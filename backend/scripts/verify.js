@@ -777,11 +777,14 @@ function mutationRoutes(src) {
   ok(offenders.length === 0, 'P1-14: khong route nao ghi SQL truc tiep ngoai transaction' + (offenders.length ? ' (' + offenders.join(' | ') + ')' : ''));
 })();
 
-// 14.8 — P1-15: cashflow() dung SQL portable + co route.
+// 14.8 — P1-15 / PHASE 1A (C5): cashflow() gom theo businessDayVN o APP + co route.
 (function cashflowPortableCheck() {
   const fin = read(path.join(ROOT, 'src/modules/finance/service.js'));
-  ok(/substr\(CAST\(paid_at AS TEXT\),1,10\)/i.test(fin), 'P1-15: cashflow dung substr(CAST(...)) (portable 2 dialect)');
   const finCode = fin.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
+  // PHASE 1A (C5): GROUP BY substr(CAST(paid_at...)) lech ngay VN (PG TIMESTAMPTZ vs
+  // SQLite TEXT) => cashflow phai gom bang Time.businessDayVN o APP.
+  ok(/businessDayVN/i.test(fin), 'P1-15: cashflow gom theo businessDayVN (PHASE 1A C5)');
+  ok(!/GROUP BY\s+substr\s*\(\s*CAST\s*\(\s*paid_at/i.test(finCode), 'P1-15: khong GROUP BY substr(CAST(paid_at...)) (lech ngay VN)');
   ok(!/date\(paid_at\)/i.test(finCode), 'P1-15: khong dung date(paid_at) (SQLite-only)');
   const route = read(path.join(ROOT, 'src/routes/finance.js'));
   ok(/\/finance\/cashflow/.test(route), 'P1-15: co route GET /api/finance/cashflow');

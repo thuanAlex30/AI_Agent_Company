@@ -29,7 +29,10 @@ async function logRejected({ provider, bankRef, payloadHash, note }) {
       'INSERT INTO pay_webhook_logs(provider,bank_ref,payload_hash,signature_ok,processed_at,note) VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO NOTHING',
       [String(provider || 'vietqr').slice(0, 20), String(bankRef || `rej-${Date.now()}-${Math.floor(Math.random() * 1e6)}`), String(payloadHash || ''), false, null, String(note || '').slice(0, 300)]
     );
-  } catch {}
+  } catch (logErr) {
+    // PHASE 1 (Gate 1): log ra server thay vi nuot loi — webhook reject van phai tra 401.
+    logger.warn('logRejected fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200), note: String(note || '').slice(0, 100) });
+  }
 }
 
 router.post('/payments/webhook', webhookLimiter, async (req, res) => {
@@ -57,7 +60,8 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     const sig = req.headers['x-signature'] || req.headers['x-webhook-signature'] || '';
     if (!hmacOk(secret, tsRaw, rawBuf, sig)) {
       let bankRefGuess = null;
-      try { bankRefGuess = JSON.parse(rawBuf.toString('utf8'))?.bank_ref || null; } catch {}
+      try { bankRefGuess = JSON.parse(rawBuf.toString('utf8'))?.bank_ref || null; }
+      catch (parseErr) { bankRefGuess = null; logger.warn('webhook bad-signature body not JSON', { msg: String((parseErr && parseErr.message) || parseErr).slice(0, 120) }); }
       await logRejected({ bankRef: bankRefGuess, payloadHash: crypto.createHash('sha256').update(rawBuf).digest('hex'), note: 'bad-signature' });
       throw new AppError('AUTH', 'Chu ky webhook khong hop le', 401);
     }
@@ -90,13 +94,11 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         debt_id: debt.id, order_id: order.id, amount: Number(amount),
         method, actor: 'webhook', note: `Webhook ${bank_ref}`, idempotency_key: `webhook-${bank_ref}`,
       });
-      try {
-        await c.run(
-          "INSERT INTO transactions(trans_date,amount,content,bank_ref,matched_order_id,status) VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO NOTHING",
-          [todayVN(), Number(amount), `Webhook ${String(bank_ref)} ${order.code}`, String(bank_ref), order.id, 'matched']
-        );
-        await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE bank_ref=?", [order.id, String(bank_ref)]);
-      } catch {}
+      // PHASE 1 (Gate 1): dung insertIdempotent cho transactions — khong nuot loi.
+      await c.insertIdempotent('transactions',
+        { trans_date: todayVN(), amount: Number(amount), content: `Webhook ${String(bank_ref)} ${order.code}`, bank_ref: String(bank_ref), matched_order_id: order.id, status: 'matched' },
+        'bank_ref');
+      await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE bank_ref=?", [order.id, String(bank_ref)]);
       await c.run('UPDATE pay_webhook_logs SET processed_at=?, signature_ok=TRUE WHERE bank_ref=?', [nowISO(), String(bank_ref)]);
       const { writeAudit } = require('../common/audit');
       await writeAudit(c, 'webhook', 'create', 'pay_webhook_logs', order.id, null, { bank_ref, order: order.code, amount });

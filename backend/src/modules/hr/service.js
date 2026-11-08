@@ -15,10 +15,10 @@ function canCheckinFor(reqUser, employeeCode) {
 }
 
 function vnNowParts() {
-  const s = new Date().toLocaleString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false });
-  // "2026-11-05, 21:30:00" hoac "2026-11-05 21:30:00"
-  const m = s.match(/(\d{4}-\d{2}-\d{2}).*?(\d{2}):(\d{2})/);
-  return { date: m ? m[1] : todayVN(), hh: m ? Number(m[2]) : 0, mm: m ? Number(m[3]) : 0 };
+  // PHASE 1A (R3): mot nguon thoi gian — qua common/time.js (Intl, khong toLocaleString).
+  const Time = require('../../common/time');
+  const t = Time.vnParts(new Date());
+  return { date: `${t.y}-${t.m}-${t.d}`, hh: Number(t.hh), mm: Number(t.mm) };
 }
 
 async function checkin(conn, reqUser, employeeCode) {

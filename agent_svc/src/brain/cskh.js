@@ -298,7 +298,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     let prices = [];
     try {
       prices = await c.query('SELECT sku, name, price, COALESCE((SELECT SUM(qty) FROM stock_moves s WHERE s.product_sku=products.sku),0) AS stock FROM products LIMIT 5');
-    } catch {}
+    } catch (priceErr) { prices = []; try { require('../logger').warn('cskh menu query fail', { msg: String((priceErr && priceErr.message) || priceErr).slice(0, 200) }); } catch (logErr) { void logErr; } }
     const wl = whitelistFrom({ prices: prices.map((p) => ({ price: Number(p.price), stock: Number(p.stock) })) }, chunks);
     const promoLine = detectPromo(n) ? 'Khuyến mãi tháng này xem trên fanpage/Zalo OA ạ. ' : '';
     const menu = prices.slice(0, 3).map((p) => `${p.name} ${Number(p.price).toLocaleString('vi-VN')}d`).join('; ');
@@ -320,7 +320,7 @@ async function createTicketFor(c, { customer_id, content, category, actor }) {
   try {
     const hd = require('./helpdesk');
     return await hd.createTicket(c, { customer_id: customer_id || null, category, content: String(content).slice(0, 500), priority: category === 'complaint' ? 'high' : 'normal', actor: actor || 'chatbot' });
-  } catch { return null; }
+  } catch (tErr) { try { require('../logger').warn('cskh ticket fail', { msg: String((tErr && tErr.message) || tErr).slice(0, 200) }); } catch (logErr) { void logErr; } return null; }
 }
 
 async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {
@@ -328,7 +328,7 @@ async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {
     const tokens = Math.ceil((String(contentIn || '').length + String(contentOut || '').length) / 4);
     await c.run('INSERT INTO messages(customer_id,direction,content,channel) VALUES(?,?,?,?)', [customer_id, 'in', String(contentIn).slice(0, 1000), channel || 'web']);
     await c.run('INSERT INTO messages(customer_id,direction,content,channel) VALUES(?,?,?,?)', [customer_id, 'out', `${String(contentOut).slice(0, 1000)} [latency=${ms}ms tokens~${tokens}]`, channel || 'web']);
-  } catch {}
+  } catch (logErr) { try { require('../logger').warn('logPair fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
 module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks };

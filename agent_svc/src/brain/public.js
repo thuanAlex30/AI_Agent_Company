@@ -124,7 +124,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: 'easy', content: String(message).slice(0, 500), priority: 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch {}
+    } catch (tErr) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr && tErr.message) || tErr).slice(0, 200) }); } catch (logErr) { void logErr; } }
     await logPub(c, { contentIn: message, contentOut: g0.text, ms: Date.now() - t0 });
     return { reply: g0.text, intent: 'easy', category: 'easy', sources: [], needsReview: true, createTicket: true, ticket_id };
   }
@@ -148,7 +148,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: 'easy', content: String(message).slice(0, 500), priority: 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch {}
+    } catch (tErr2) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr2 && tErr2.message) || tErr2).slice(0, 200) }); } catch (logErr) { void logErr; } }
     await logPub(c, { contentIn: message, contentOut: gS.text, ms: Date.now() - t0 });
     return { reply: gS.text, intent: 'easy', category: 'easy', sources: [], needsReview: gS.needsReview, createTicket: true, ticket_id };
   }
@@ -168,7 +168,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: 'easy', content: String(message).slice(0, 500), priority: 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch {}
+    } catch (tErr2) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr2 && tErr2.message) || tErr2).slice(0, 200) }); } catch (logErr) { void logErr; } }
     await logPub(c, { contentIn: message, contentOut: gM.text, ms: Date.now() - t0 });
     return { reply: gM.text, intent: 'easy', category: 'easy', sources: [], needsReview: gM.needsReview, createTicket: true, ticket_id };
   }
@@ -194,7 +194,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
         const { nowISO } = require('../db');
         const row = await c.get('SELECT * FROM order_lookup_tokens WHERE order_id=? AND token_hash=? AND expires_at > ?', [order.id, h, nowISO()]);
         if (row) tokenOk = true;
-      } catch {}
+      } catch (tokErr) { try { require('../logger').warn('public lookup token check fail', { msg: String((tokErr && tokErr.message) || tokErr).slice(0, 200) }); } catch (logErr) { void logErr; } }
     }
     if (!order || (!okContact && !tokenOk)) {
       const reply = 'Em không tìm thấy đơn với thông tin xác thực này ạ. Mình kiểm tra lại mã đơn + SĐT/email giúp em nhé.';
@@ -252,7 +252,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: cat, content: String(message).slice(0, 500), priority: cat === 'complaint' ? 'high' : 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch {}
+    } catch (tErr2) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr2 && tErr2.message) || tErr2).slice(0, 200) }); } catch (logErr) { void logErr; } }
     await logPub(c, { contentIn: message, contentOut: g.text, ms: Date.now() - t0 });
     return { reply: g.text, intent: cat, category: cat, sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id };
   }
@@ -281,7 +281,7 @@ async function logPub(c, { contentIn, contentOut, ms }) {
     const tokens = Math.ceil((String(contentIn || '').length + String(contentOut || '').length) / 4);
     await c.run('INSERT INTO messages(customer_id,direction,content,channel) VALUES(?,?,?,?)', [null, 'in', String(contentIn).slice(0, 1000), 'public']);
     await c.run('INSERT INTO messages(customer_id,direction,content,channel) VALUES(?,?,?,?)', [null, 'out', `${String(contentOut).slice(0, 1000)} [latency=${ms}ms tokens~${tokens}]`, 'public']);
-  } catch {}
+  } catch (logErr) { try { require('../logger').warn('logPub fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
 module.exports = { publicChatReply, ragPublic, guardPublic, loadPublicChunks };

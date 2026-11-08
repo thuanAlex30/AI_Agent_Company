@@ -4,9 +4,18 @@ const fs = require('fs');
 const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { AppError } = require('./errors');
+const Time = require('./time');
 require('dotenv').config();
 
-const DIALECT = process.env.PG_HOST ? 'pg' : 'sqlite';
+// PHASE 1C (C7): dialect tuong minh. DB_DIALECT=sqlite|pg uu tien hon PG_HOST.
+// NODE_ENV=production ma dialect!=pg hoac thieu PG_HOST => fail-fast khi khoi dong.
+const EXPLICIT_DIALECT = String(process.env.DB_DIALECT || '').trim().toLowerCase();
+const DIALECT = EXPLICIT_DIALECT === 'pg' || (!EXPLICIT_DIALECT && process.env.PG_HOST) ? 'pg' : 'sqlite';
+if (process.env.NODE_ENV === 'production') {
+  if (DIALECT !== 'pg' || !process.env.PG_HOST) {
+    throw new Error('C7 fail-fast: NODE_ENV=production yeu cau PG (DB_DIALECT=pg + PG_HOST)');
+  }
+}
 const SQLITE_PATH = process.env.DATABASE_PATH || './data/bizops.db';
 
 // TX-04: nhan dien loi UNIQUE constraint (idempotency key trung) de
@@ -22,56 +31,45 @@ let sqliteDb = null;
 let pgPool = null;
 
 // ---------------------------------------------------------------------------
-// INV-5 / Phase 0.5: mot nguon thoi gian duy nhat theo Asia/Ho_Chi_Minh.
-//
-// BUG CU: tzVN() dung `new Date(d.toLocaleString('en-US', {timeZone:'Asia/Ho_Chi_Minh'}))`
-// -> bien doi thanh Date theo gio dia phuong (UTC+7) roi .toISOString() lai dua ve
-// UTC. Voi moc 00:30 VN ngay 2 (17:30Z ngay 1) -> ra "2026-01-01" => LECH 1 NGAY.
-// Voi moc 07:00 VN ngay 7 (00:00Z) -> "2026-11-06" => LECH 1 NGAY.
-//
-// FIX: dung Intl.DateTimeFormat voi timeZone de trich truc tiep cac thanh phan
-// Y/M/D/H/M/S theo gio VN, KHONG di qua Date/UTC cho phan "ngay".
+// PHASE 1A: mot nguon thoi gian duy nhat — uy thac cho common/time.js
+// (timezone Asia/Ho_Chi_Minh, xem Time.vnParts/businessDayVN).
+// db.js giu export cu de tuong thich nguoc (DB van luu 'YYYY-MM-DD HH:mm:ss'
+// gio VN), nhung logic so sanh het han dung Date-voi-Date (Time.isExpired).
 // ---------------------------------------------------------------------------
-function tzParts(d = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
-  }).formatToParts(d);
-  const g = (t) => parts.find((p) => p.type === t).value;
-  return { y: g('year'), m: g('month'), d: g('day'), hh: g('hour'), mm: g('minute'), ss: g('second') };
-}
+function tzParts(d = new Date()) { return Time.vnParts(d); }
 
 /** Ngay nghiem vu theo gio VN: 'YYYY-MM-DD'. */
-function todayVN() {
-  const t = tzParts();
-  return `${t.y}-${t.m}-${t.d}`;
-}
+function todayVN() { return Time.businessDayVN(new Date(), 0); }
 
 /** Date "moc" tai thoi diem hien tai theo gio VN (dung de so sanh/co so). */
 function nowVN() {
-  const t = tzParts();
+  const t = Time.vnParts();
   return new Date(Number(t.y), Number(t.m) - 1, Number(t.d), Number(t.hh), Number(t.mm), Number(t.ss));
 }
 
-/** Ngay nghiem vu +/− N ngay, theo gio VN (khong qua UTC de tranh lech ngay). */
-function businessDayVN(offsetDays = 0) {
-  const t = tzParts();
-  const dt = new Date(Date.UTC(Number(t.y), Number(t.m) - 1, Number(t.d)) + offsetDays * 86400000);
-  return dt.toISOString().slice(0, 10);
+/**
+ * Ngay nghiem vu +/− N ngay, theo gio VN.
+ * Tuong thich nguoc: businessDayVN(offset) | businessDayVN(date, offset).
+ */
+function businessDayVN(a = 0, b = 0) {
+  if (a instanceof Date || typeof a === 'string' || typeof a === 'number' && b !== 0) {
+    // Dang moi (date, offset) — a la Date/string.
+    if (a instanceof Date || typeof a === 'string') return Time.businessDayVN(a, b || 0);
+  }
+  if (typeof a === 'number') return Time.businessDayVN(new Date(), a);
+  return Time.businessDayVN(a || new Date(), b || 0);
 }
-function sinceVN(days = 30) { return businessDayVN(-Math.abs(days)); }
+function sinceVN(days = 30) { return Time.businessDayVN(new Date(), -Math.abs(days)); }
 
-/** Timestamp chuan cho DB: 'YYYY-MM-DD HH:mm:ss' (gio VN). */
+/** Timestamp chuan cho DB: 'YYYY-MM-DD HH:mm:ss' (gio VN, tuong thich nguoc). */
 function nowISO() {
-  const t = tzParts();
+  const t = Time.vnParts();
   return `${t.y}-${t.m}-${t.d} ${t.hh}:${t.mm}:${t.ss}`;
 }
 
 /** Chuoi timestamp chuan cho mot Date bat ky (mac dinh = hien tai), gio VN. */
 function toSqlDateTime(d = new Date()) {
-  const t = tzParts(d);
+  const t = Time.vnParts(d);
   return `${t.y}-${t.m}-${t.d} ${t.hh}:${t.mm}:${t.ss}`;
 }
 
@@ -82,9 +80,14 @@ function toUtcDateTime(d = new Date()) {
 function nowPlusMinutesISO(min = 15) {
   return toUtcDateTime(new Date(Date.now() + min * 60000));
 }
-/** So sanh chuoi timestamp theo cung dinh dang (ISO-lexicographic). */
-function isExpired(value, now = nowISO()) {
-  return String(value || '').replace('T', ' ').slice(0, 19) < now;
+/**
+ * PHASE 1A (B3): so sanh Date-voi-Date qua Time.isExpired.
+ * Nhan Date | chuoi SQLite 'YYYY-MM-DD HH:mm:ss' (hieu la gio VN) | ISO.
+ * Tuong thich nguoc: isExpired(value, nowString?) — now dang chuoi cu van parse duoc.
+ */
+function isExpired(value, now) {
+  if (arguments.length < 2 || now === undefined) return Time.isExpired(value, new Date());
+  return Time.isExpired(value, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -102,6 +105,9 @@ function isExpired(value, now = nowISO()) {
 // ---------------------------------------------------------------------------
 const sqliteLock = new AsyncLocalStorage();
 let sqliteQueue = Promise.resolve();
+// PHASE 1C (C2): PG cung co ALS de ham module-level tu di qua tx dang chay.
+// Neu khong co, run/get PG trong tx se lay connection khac trong pool (ngoai tx).
+const pgTxStore = new AsyncLocalStorage();
 
 /** Chay thao tac doc/ghi ngoai transaction (co khoa). */
 async function withSqlite(fn) {
@@ -131,12 +137,30 @@ function getSqlite() {
 }
 // DB-01 + OPS-02 FIX v7: mot nguon thoi gian duy nhat — tinh o app (JS), truyen param vao SQL.
 // Khong dung datetime('now')/date('now')/strftime trong src (lint trong verify.js).
+let poolErrorHooked = false;
+function hookPoolError(pool) {
+  // PHASE 1C (C4): pool error phai log, khong de crash process im lang.
+  if (poolErrorHooked || !pool) return;
+  poolErrorHooked = true;
+  try {
+    pool.on('error', (e) => {
+      try {
+        require('./logger').error('pg pool error', { msg: String((e && e.message) || e).slice(0, 300) });
+      } catch { /* logger fail -> bo qua, khong crash */ }
+    });
+  } catch { /* hook fail -> bo qua */ }
+}
 function getPool() {
   if (!pgPool) {
     pgPool = new Pool({
       host: process.env.PG_HOST, port: process.env.PG_PORT || 5432,
       user: process.env.PG_USER, password: process.env.PG_PASSWORD,
       database: process.env.PG_DB,
+      // PHASE 1C (C4): pool that su cho production.
+      max: Number(process.env.PG_POOL_MAX || 10),
+      idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30000),
+      connectionTimeoutMillis: Number(process.env.PG_CONN_TIMEOUT_MS || 5000),
+      statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15000),
       // BUG (PG-TYPE-01): driver `pg` mac dinh tra BIGINT/NUMERIC/INT4/INT8
       // dang CHUOI (de khong lam mat do chinh xac so lon). SQLite (better-sqlite3)
       // tra dang NUMBER. => cung mot cot (`payments.id`) co 2 kieu khac nhau
@@ -145,10 +169,10 @@ function getPool() {
       //   - `SELECT id FROM payments ...` (dedup path) tra String '22'
       // => API tra `id` khac kieu giua lan moi vay lan retry -> so sanh
       //    `r1.id === r2.id` that (idempotency client sai).
-    //
-    // FIX: gan type parser de INT4/INT8/NUMERIC/FLOAT8/BOOL tra ve Number /
-    // Boolean — giong het SQLite. (Khong dung `pg.types.setTypeParser` global
-    // de khong lam anh huong module khac trong process.)
+      //
+      // FIX: gan type parser de INT4/INT8/NUMERIC/FLOAT8/BOOL tra ve Number /
+      // Boolean — giong het SQLite. (Khong dung `pg.types.setTypeParser` global
+      // de khong lam anh huong module khac trong process.)
       types: {
         getTypeParser: (oid, format) => {
           // 20=int8, 21=int2, 23=int4, 1700=numeric, 700=float4, 701=float8
@@ -163,6 +187,7 @@ function getPool() {
         },
       },
     });
+    hookPoolError(pgPool);
   }
   return pgPool;
 }
@@ -184,10 +209,87 @@ function normParams(params) {
   return params.map((p) => (typeof p === 'boolean' ? (p ? 1 : 0) : p));
 }
 
+// PHASE 1C (C2/C3): chuyen `?` sang `$n` co hieu literal/identifier/JSONB `?`.
+// Quy tac: bo qua `?` trong 'string', "identifier", -- comment, /* comment */,
+// va toan tu JSONB `?`, `?|`, `?&`, `??`, `??|`, `??&` (khong phai placeholder).
+function qmarksToPg(sql) {
+  const s = String(sql);
+  let out = '';
+  let n = 0;
+  let i = 0;
+  const len = s.length;
+  let inS = false;
+  let inD = false;
+  let inLine = false;
+  let inBlock = false;
+  while (i < len) {
+    const ch = s[i];
+    const nx = i + 1 < len ? s[i + 1] : '';
+    if (inLine) {
+      out += ch;
+      if (ch === '\n') inLine = false;
+      i++;
+      continue;
+    }
+    if (inBlock) {
+      out += ch;
+      if (ch === '*' && nx === '/') { out += nx; i += 2; inBlock = false; continue; }
+      i++;
+      continue;
+    }
+    if (inS) {
+      out += ch;
+      if (ch === "'" && nx === "'") { out += nx; i += 2; continue; }
+      if (ch === "'") inS = false;
+      i++;
+      continue;
+    }
+    if (inD) {
+      out += ch;
+      if (ch === '"' && nx === '"') { out += nx; i += 2; continue; }
+      if (ch === '"') inD = false;
+      i++;
+      continue;
+    }
+    if (ch === '-' && nx === '-') { out += ch + nx; i += 2; inLine = true; continue; }
+    if (ch === '/' && nx === '*') { out += ch + nx; i += 2; inBlock = true; continue; }
+    if (ch === "'") { out += ch; inS = true; i++; continue; }
+    if (ch === '"') { out += ch; inD = true; i++; continue; }
+    if (ch === '?') {
+      // JSONB operators: `?`, `?|`, `?&`, `??`, `??|`, `??&` — giu nguyen.
+      // Phan biet voi placeholder bang ky tu TRUOC no: placeholder dung o vi tri
+      // gia tri (sau `(`, `,`, `=`, khoang trang dau...); toan tu JSONB dung SAU
+      // toan hang (identifier/`)`/`]`/literal). Vi du `data ? 'key'` giu nguyen,
+      // con `WHERE a=?` phai thanh `$n`.
+      let k = out.length - 1;
+      while (k >= 0 && (out[k] === ' ' || out[k] === '\t' || out[k] === '\n' || out[k] === '\r')) k--;
+      const prev = k >= 0 ? out[k] : '';
+      if (/[A-Za-z0-9_)\]"']/.test(prev)) {
+        // Tieu thu ca chuoi `?`, `??`, `?|`, `?&`, `??|`, `??&`.
+        out += ch;
+        i++;
+        while (i < len && (s[i] === '?' || s[i] === '|' || s[i] === '&')) { out += s[i]; i++; }
+        continue;
+      }
+      if (nx === '?' || nx === '|' || nx === '&') { out += ch; i++; continue; }
+      n++;
+      out += '$' + n;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 async function query(sql, params = []) {
+  // PHASE 1C (C2): trong tx PG, ham module-level tu di qua tx dang chay
+  // (khong lay connection khac trong pool — tranh ghi ngoai tx).
+  const pgTx = pgTxStore.getStore();
+  if (pgTx && DIALECT === 'pg') return pgTx.query(sql, params);
   if (DIALECT === 'pg') {
-    let i = 0;
-    const pgSql = sql.replace(/\?/g, () => '$' + (++i));
+    const pgSql = qmarksToPg(sql);
     const r = await getPool().query(pgSql, params);
     return r.rows;
   }
@@ -402,10 +504,12 @@ function withForUpdate(sql) {
 
 async function run(sql, params = []) {
   // DB-04-NORM: chuan hoa tham so theo cot BIGINT dinh danh nguoi truoc khi ghi.
+  // PHASE 1C (C2): trong tx PG, ham module-level tu di qua tx dang chay.
+  const pgTx = DIALECT === 'pg' ? pgTxStore.getStore() : null;
+  if (pgTx) return pgTx.run(sql, params);
   const p = normalizeParamsForSql(sql, params);
   if (DIALECT === 'pg') {
-    let i = 0;
-    const pgSql = withReturning(sql).replace(/\?/g, () => '$' + (++i));
+    const pgSql = qmarksToPg(withReturning(sql));
     const r = await getPool().query(pgSql, p);
     return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
   }
@@ -484,34 +588,82 @@ async function findByIdOrCode(dbOrConn, table, value, opts = {}) {
   }
   return null;
 }
-async function tx(fn) {
+async function tx(fn, opts = {}) {
+  // PHASE 1C (C1): retry co gioi han cho deadlock/serialization (PG 40P01/40001).
+  const maxRetries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
+  let attempt = 0;
+  for (;;) {
   if (DIALECT === 'pg') {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
+      let spSeq = 0;
       const conn = {
-        query: (s, p = []) => { let i = 0; return client.query(s.replace(/\?/g, () => '$' + (++i)), p).then(r => r.rows); },
+        query: (s, p = []) => client.query(qmarksToPg(s), p).then(r => r.rows),
         get: async (s, p = []) => (await conn.query(s, p))[0] || null,
         run: async (s, p = []) => {
-          let i = 0;
           const np = normalizeParamsForSql(s, p);
-          const r = await client.query(withReturning(s).replace(/\?/g, () => '$' + (++i)), np);
+          const r = await client.query(qmarksToPg(withReturning(s)), np);
           return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
         },
         // TX-02/TX-03: khoa dong hang (SELECT ... FOR UPDATE) de chong race.        // Tren SQLite khong co row-level lock -> phai serialize toan bo tx
         // (da lam o TX-01), nen cung an toan.
         lock: async (s, p = []) => {
-          let i = 0;
-          const sql = withForUpdate(s).replace(/\?/g, () => '$' + (++i));
+          const sql = qmarksToPg(withForUpdate(s));
           const r = await client.query(sql, p);
           return r.rows[0] || null;
         },
+        // PHASE 1C (C1): savepoint de 1 buoc loi khong lam abort ca tx PG.
+        savepoint: async (inner) => {
+          const sp = `sp_${Date.now().toString(36)}_${(spSeq++).toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`.replace(/[^a-zA-Z0-9_]/g, '_');
+          await client.query(`SAVEPOINT ${sp}`);
+          try {
+            const out = await inner(conn);
+            await client.query(`RELEASE SAVEPOINT ${sp}`);
+            return out;
+          } catch (e) {
+            try { await client.query(`ROLLBACK TO SAVEPOINT ${sp}`); } catch (rbErr) {
+              try { require('./logger').warn('savepoint rollback fail', { msg: String((rbErr && rbErr.message) || rbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
+            }
+            throw e;
+          }
+        },
+        // PHASE 1C (C1): insert idempotent — 1 cau lenh duy nhat, khong mau "INSERT roi bat UNIQUE roi SELECT".
+        insertIdempotent: async (table, row, keyCol = 'idempotency_key') => {
+          const cols = Object.keys(row || {});
+          if (!cols.length) throw new AppError('VALIDATION', 'insertIdempotent can row khong rong', 400);
+          if (!cols.includes(keyCol)) throw new AppError('VALIDATION', `insertIdempotent thieu khoa ${keyCol}`, 400);
+          const vals = cols.map((k) => row[k]);
+          const ph = cols.map(() => '?').join(',');
+          const returning = NO_ID_TABLES.has(String(table).toLowerCase()) ? '' : ' RETURNING id';
+          const sql = qmarksToPg(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph}) ON CONFLICT(${keyCol}) DO NOTHING${returning}`);
+          const np = normalizeParamsForSql(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph})`, vals);
+          const r = await client.query(sql, np);
+          if (r.rowCount === 1) {
+            const id = r.rows[0]?.id != null ? Number(r.rows[0].id) : null;
+            return { id, deduped: false, row: r.rows[0] || null };
+          }
+          const keyVal = row[keyCol];
+          const sel = await client.query(`SELECT * FROM ${table} WHERE ${keyCol}=$1`, [keyVal]);
+          const found = sel.rows[0] || null;
+          return { id: found?.id != null ? Number(found.id) : null, deduped: true, row: found };
+        },
       };
-      const out = await fn(conn);
+      // PHASE 1C (C2): ham module-level run/get/query/all trong tx tu di qua conn nay.
+      const out = await pgTxStore.run(conn, () => fn(conn));
       await client.query('COMMIT');
       return out;
     } catch (e) {
-      try { await client.query('ROLLBACK'); } catch { /* rollback fail -> connection die */ }
+      try { await client.query('ROLLBACK'); } catch (rbErr) {
+        try { client.release(rbErr); } catch (relErr) { void relErr; }
+        throw e;
+      }
+      const sqlState = String((e && e.code) || '');
+      if ((sqlState === '40P01' || sqlState === '40001') && attempt < maxRetries) {
+        attempt++;
+        try { require('./logger').warn('pg tx retry', { attempt, code: sqlState }); } catch (logErr) { void logErr; }
+        continue;
+      }
       throw e;
     }
     finally { client.release(); }
@@ -540,6 +692,44 @@ async function tx(fn) {
         // TX-02/TX-03: SQLite khong co FOR UPDATE. Transaction da duoc serialize
         // (TX-01) nen doc-then-ghi trong cung transaction la an toan.
         lock: async (s, p = []) => Promise.resolve(db.prepare(s).get(...normParams(p)) || null),
+        // PHASE 1C (C1): savepoint cho SQLite (SAVEPOINT/RELEASE/ROLLBACK TO).
+        savepoint: async (inner) => {
+          const sp = `sp_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`.replace(/[^a-zA-Z0-9_]/g, '_');
+          db.exec(`SAVEPOINT ${sp}`);
+          try {
+            const out = await inner(conn);
+            db.exec(`RELEASE ${sp}`);
+            return out;
+          } catch (e) {
+            try { db.exec(`ROLLBACK TO ${sp}`); db.exec(`RELEASE ${sp}`); } catch (rbErr) {
+              try { require('./logger').warn('sqlite savepoint rollback fail', { msg: String((rbErr && rbErr.message) || rbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
+            }
+            throw e;
+          }
+        },
+        // PHASE 1C (C1): insert idempotent cho SQLite — 1 cau lenh duy nhat
+        // INSERT ... ON CONFLICT(key) DO NOTHING (+ RETURNING id neu co cot id).
+        insertIdempotent: async (table, row, keyCol = 'idempotency_key') => {
+          const cols = Object.keys(row || {});
+          if (!cols.length) throw new AppError('VALIDATION', 'insertIdempotent can row khong rong', 400);
+          if (!cols.includes(keyCol)) throw new AppError('VALIDATION', `insertIdempotent thieu khoa ${keyCol}`, 400);
+          const vals = cols.map((k) => row[k]);
+          const ph = cols.map(() => '?').join(',');
+          const hasId = !NO_ID_TABLES.has(String(table).toLowerCase());
+          const np = normParams(normalizeParamsForSql(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph})`, vals));
+          if (hasId) {
+            const got = db.prepare(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph}) ON CONFLICT(${keyCol}) DO NOTHING RETURNING id`).get(...np);
+            if (got && got.id != null) return { id: Number(got.id), deduped: false, row: got };
+          } else {
+            const r0 = db.prepare(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph}) ON CONFLICT(${keyCol}) DO NOTHING`).run(...np);
+            if (Number(r0.changes || 0) === 1) {
+              const found0 = db.prepare(`SELECT * FROM ${table} WHERE ${keyCol}=?`).get(...normParams([row[keyCol]])) || null;
+              return { id: found0?.id != null ? Number(found0.id) : null, deduped: false, row: found0 };
+            }
+          }
+          const found = db.prepare(`SELECT * FROM ${table} WHERE ${keyCol}=?`).get(...normParams([row[keyCol]])) || null;
+          return { id: found?.id != null ? Number(found.id) : null, deduped: true, row: found };
+        },
       };
       try {
         const out = await fn(conn);
@@ -553,6 +743,7 @@ async function tx(fn) {
   } finally {
     release();
   }
+  } // end for(;;) retry loop (PG 40P01/40001)
 }
 
 // Exports: dat o CUOI file de moi function deu da khai bao (INV-6: mot nguon).
@@ -566,4 +757,6 @@ module.exports = {
   // DB-04-NORM / PG-DB-01: expose de test + verify kiem tra truc tiep.
   withReturning, targetTable, normalizeParamsForSql, normalizeIdParam,
   NUMERIC_ID_COLUMNS, NO_ID_TABLES,
+  // PHASE 1C (C3): expose bo chuyen placeholder de test truc tiep.
+  qmarksToPg,
 };

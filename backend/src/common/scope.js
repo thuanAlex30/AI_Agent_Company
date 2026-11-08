@@ -253,7 +253,7 @@ async function assertBusinessScope(conn, user, table, id) {
         user: user && user.username, role: user && user.role,
         dept: user && user.dept_code, resource: `${table}#${rid}`,
       });
-    } catch {}
+    } catch (logErr) { void logErr; /* best-effort: log scope that bai khong duoc chan 403 */ }
     throw new AppError('FORBIDDEN', `Khong xac dinh duoc phong ban cua ${table}#${rid}`, 403);
   }
   enforceDept(user, row.dept_code, `${table}#${rid}`);

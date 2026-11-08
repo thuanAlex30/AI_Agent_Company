@@ -1,3 +1,5 @@
+const logger = (() => { try { return require('./logger'); } catch { return console; } })();
+
 class AppError extends Error {
   constructor(code, message, status = 400, details = null) {
     super(message);
@@ -8,24 +10,64 @@ class AppError extends Error {
 }
 const CODES = {
   VALIDATION: 400, AUTH: 401, FORBIDDEN: 403, APPROVAL_REQUIRED: 403,
-  NOT_FOUND: 404, STOCK_SHORTAGE: 409, DUPLICATE: 409, SLA_BREACH: 422,
+  NOT_FOUND: 404, STOCK_SHORTAGE: 409, DUPLICATE: 409, CONFLICT: 409, SLA_BREACH: 422,
+  INVALID_REFERENCE: 422, RATE_LIMITED: 429,
 };
+
+/**
+ * PHASE 1B (B8): anh xa loi rang buoc DB sang AppError co ma ro, khong lo chi tiet noi bo.
+ *  - UNIQUE (SQLITE_CONSTRAINT_UNIQUE / PG 23505 / duplicate key) -> 409 DUPLICATE
+ *  - FK (PG 23503 / FOREIGN KEY constraint failed) -> 422 INVALID_REFERENCE (khong lo ten bang/cot)
+ *  - CHECK (PG 23514 / CHECK constraint failed) -> 422 VALIDATION
+ */
+function mapDbError(err) {
+  if (!err || err instanceof AppError) return err;
+  const code = String(err.code || '');
+  const msg = String(err.message || '');
+  if (code === '23505' || code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
+    || /unique constraint|duplicate key|UNIQUE constraint failed/i.test(msg)) {
+    return new AppError('DUPLICATE', 'Du lieu da ton tai (trung khoa)', 409);
+  }
+  if (code === '23503' || /foreign key constraint|FOREIGN KEY constraint failed/i.test(msg)) {
+    return new AppError('INVALID_REFERENCE', 'Tham chieu khong hop le', 422);
+  }
+  if (code === '23514' || /check constraint|CHECK constraint failed/i.test(msg)) {
+    return new AppError('VALIDATION', 'Gia tri vi pham rang buoc', 422);
+  }
+  return err;
+}
+
 function fail(res, err) {
-  if (err instanceof AppError) {
-    return res.status(err.status).json({ ok: false, error: { code: err.code, message: err.message, details: err.details || undefined } });
+  const mapped = mapDbError(err);
+  if (mapped instanceof AppError) {
+    return res.status(mapped.status).json({ ok: false, error: { code: mapped.code, message: mapped.message, details: mapped.details || undefined } });
   }
   // cho phep proxy goi fail voi object thuong {status, code, message} (agent offline...)
-  if (err && typeof err === 'object' && (err.status || err.code)) {
-    return res.status(err.status || 500).json({ ok: false, error: { code: err.code || 'INTERNAL', message: err.message || 'Loi he thong' } });
+  if (mapped && typeof mapped === 'object' && (mapped.status || mapped.code) && !(mapped instanceof Error)) {
+    return res.status(mapped.status || 500).json({ ok: false, error: { code: mapped.code || 'INTERNAL', message: mapped.message || 'Loi he thong' } });
   }
-  if (err && err.code === 'LIMIT_FILE_SIZE') {
+  if (mapped && mapped.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'File qua lon (toi da 2MB)' } });
   }
-  return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: (err && err.message) || 'Loi he thong' } });
+  // PHASE 1B: loi noi bo -> 500 message chung + request_id; chi tiet chi log server.
+  try {
+    const rid = (logger && logger.currentRequestId && logger.currentRequestId()) || null;
+    (logger.error || console.error).call(logger, 'INTERNAL error', {
+      request_id: rid,
+      code: (err && err.code) || null,
+      msg: String((err && err.message) || err).slice(0, 500),
+      stack: String((err && err.stack) || '').slice(0, 2000),
+    });
+    const body = { ok: false, error: { code: 'INTERNAL', message: 'Loi he thong' } };
+    if (rid) body.error.request_id = rid;
+    return res.status(500).json(body);
+  } catch {
+    return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Loi he thong' } });
+  }
 }
 function errorHandler(err, req, res, next) { // eslint-disable-line
   return fail(res, err);
 }
 function ok(res, data) { return res.json({ ok: true, data }); }
 
-module.exports = { AppError, CODES, fail, errorHandler, ok };
+module.exports = { AppError, CODES, fail, errorHandler, ok, mapDbError };

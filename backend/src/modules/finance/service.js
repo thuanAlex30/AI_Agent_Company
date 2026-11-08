@@ -12,8 +12,10 @@ const { norm, todayVN, sinceVN, businessDayVN, insertedId } = require('../../com
 //   Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
 
 function dbConn(conn, fallback) {
-  // conn (trong tx) co {query,get,run,lock}; fallback la module db async
-  if (conn && typeof conn.get === 'function') return conn;
+  // PHASE 1C (A9): khong bao gio tra module db thay cho connection khi caller
+  // dang o trong tx. Neu conn hop le => dung conn. Con lai (doc ngoai tx)
+  // moi dung fallback module db.
+  if (conn && typeof conn.get === 'function' && typeof conn.query === 'function') return conn;
   return fallback;
 }
 
@@ -92,21 +94,12 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
       if (!d) throw new AppError('NOT_FOUND', 'Khong tim thay cong no', 404);
       const newPaid = Number(d.paid) + Number(amount);
       if (newPaid < 0 || newPaid > Number(d.amount)) throw new AppError('VALIDATION', `Vuot remain (remain=${Number(d.amount) - Number(d.paid)})`, 400);
-      let r;
-      try {
-        r = await c.run(
-          'INSERT INTO payments(debt_id,order_id,amount,method,actor,note,idempotency_key) VALUES(?,?,?,?,?,?,?)',
-          [debt_id, order_id || d.order_id, amount, method, actor, note, idempotency_key]
-        );
-      } catch (e) {
-        // TX-04: retry cung idempotency_key -> unique violation -> tra ban ghi cu.
-        if (idempotency_key && require('../../common/db').isUniqueViolation(e)) {
-          const dup = await c.get('SELECT * FROM payments WHERE idempotency_key=?', [idempotency_key]);
-          if (dup) return { id: dup.id, deduped: true };
-        }
-        throw e;
-      }
-    const pid = insertedId(r, 'payments');
+      // PHASE 1C (C1): insert idempotent 1 cau lenh — khong mau "INSERT roi bat UNIQUE roi SELECT".
+      const ins = await c.insertIdempotent('payments',
+        { debt_id, order_id: order_id || d.order_id, amount, method, actor, note, idempotency_key },
+        'idempotency_key');
+      if (ins.deduped) return { id: ins.id, deduped: true };
+      const pid = ins.id != null ? Number(ins.id) : insertedId({ lastInsertRowid: ins.id }, 'payments');
     // Phase 3: payment thuoc phong ban finance.
     await setBusinessScope(c, 'payments', pid, 'finance');
     const status = newPaid >= Number(d.amount) ? 'done' : d.status;
@@ -116,12 +109,10 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
     if (Number(up?.changes || 0) === 0) throw new AppError('CONFLICT', 'Cong no vua bi cap nhat boi giao dich khac — thu lai', 409);
     await writeAudit(c, actor || 'system', 'create', 'payments', pid, null, { debt_id, amount, method });
     await writeAudit(c, actor || 'system', 'update', 'debts', debt_id, { paid: d.paid }, { paid: newPaid });
-    // day trang thai don qua module sales (giu bien ownership)
+    // PHASE 1 (Gate 1): khong nuot loi day trang thai don — loi => rollback toan bo.
     if (order_id || d.order_id) {
-      try {
-        const salesService = require('../sales/service');
-        await salesService.setOrderPaid(c, order_id || d.order_id, actor);
-      } catch {}
+      const salesService = require('../sales/service');
+      await salesService.setOrderPaid(c, order_id || d.order_id, actor);
     }
     return { id: pid };
   }
@@ -132,21 +123,12 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
   constGateExpense(await c.get('SELECT * FROM approvals WHERE ref_type=\'expense\' AND ref_id=? AND status=\'approved\' ORDER BY id DESC LIMIT 1', [expense_id]), e);
   const newPaid = Number(e.paid) + Number(amount);
   if (newPaid > Number(e.amount)) throw new AppError('VALIDATION', 'Vuot tong chi phi', 400);
-  let r;
-  try {
-    r = await c.run(
-      'INSERT INTO payments(expense_id,amount,method,actor,note,idempotency_key) VALUES(?,?,?,?,?,?)',
-      [expense_id, amount, method, actor, note, idempotency_key]
-    );
-  } catch (e) {
-    // TX-04: retry cung idempotency_key -> unique violation -> tra ban ghi cu.
-    if (idempotency_key && require('../../common/db').isUniqueViolation(e)) {
-      const dup = await c.get('SELECT * FROM payments WHERE idempotency_key=?', [idempotency_key]);
-      if (dup) return { id: dup.id, deduped: true };
-    }
-    throw e;
-  }
-  const pid = insertedId(r, 'payments');
+  // PHASE 1C (C1): insert idempotent 1 cau lenh cho expense leg.
+  const insE = await c.insertIdempotent('payments',
+    { expense_id, amount, method, actor, note, idempotency_key },
+    'idempotency_key');
+  if (insE.deduped) return { id: insE.id, deduped: true };
+  const pid = insE.id != null ? Number(insE.id) : insertedId({ lastInsertRowid: insE.id }, 'payments');
   await setBusinessScope(c, 'payments', pid, 'finance');
   const up = await c.run("UPDATE expenses SET paid=?, status=? WHERE id=? AND paid=?", [newPaid, newPaid >= Number(e.amount) ? 'done' : 'open', expense_id, Number(e.paid)]);
   if (Number(up?.changes || 0) === 0) throw new AppError('CONFLICT', 'Chi phi vua bi cap nhat boi giao dich khac — thu lai', 409);
@@ -198,23 +180,39 @@ async function runReconciliation(conn) {
   const debts = await c.query("SELECT d.*, o.code AS order_code, cu.code AS cust_code FROM debts d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN customers cu ON cu.id=d.customer_id WHERE d.type='receivable' AND d.status IN ('open','overdue')");
   let matched = 0;
   const details = [];
+  const unmatched = [];
   for (const t of txs) {
-    let best = null, bestScore = 0, tie = false;
-    for (const d of debts) {
-      if (Number(d.paid) >= Number(d.amount)) continue;
-      const s = scoreTx(t, d, d.order_code, d.cust_code);
-      if (s > bestScore) { bestScore = s; best = d; tie = false; }
-      else if (s === bestScore && s > 0) tie = true;
-    }
-    if (best && bestScore >= 80 && !tie) {
-      await recordPayment(c, { debt_id: best.id, order_id: best.order_id, amount: Number(t.amount), method: 'bank', actor: 'reconcile', note: `Auto-match ${t.bank_ref}`, idempotency_key: `recon-${t.bank_ref}` });
-      await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE id=?", [best.order_id, t.id]);
-      await writeAudit(c, 'reconcile', 'update', 'transactions', t.id, { status: 'unmatched' }, { status: 'matched' });
-      matched++;
-      details.push({ bank_ref: t.bank_ref, debt_id: best.id, score: bestScore });
+    // PHASE 1 (A9): moi giao dich 1 savepoint + try/catch rieng — loi 1 giao dich
+    // danh dau unmatched + ly do, khong sap ca lan chay.
+    try {
+      const step = async (sp) => {
+        let best = null, bestScore = 0, tie = false;
+        for (const d of debts) {
+          if (Number(d.paid) >= Number(d.amount)) continue;
+          const s = scoreTx(t, d, d.order_code, d.cust_code);
+          if (s > bestScore) { bestScore = s; best = d; tie = false; }
+          else if (s === bestScore && s > 0) tie = true;
+        }
+        if (!best || bestScore < 80 || tie) {
+          unmatched.push({ bank_ref: t.bank_ref, reason: !best || bestScore < 80 ? `low-score(${bestScore})` : 'tie' });
+          return;
+        }
+        await recordPayment(sp, { debt_id: best.id, order_id: best.order_id, amount: Number(t.amount), method: 'bank', actor: 'reconcile', note: `Auto-match ${t.bank_ref}`, idempotency_key: `recon-${t.bank_ref}` });
+        await sp.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE id=?", [best.order_id, t.id]);
+        await writeAudit(sp, 'reconcile', 'update', 'transactions', t.id, { status: 'unmatched' }, { status: 'matched' });
+        // Cap nhat paid trong bo nho de giao dich tiep theo khong khop qua remain.
+        best.paid = Number(best.paid) + Number(t.amount);
+        matched++;
+        details.push({ bank_ref: t.bank_ref, debt_id: best.id, score: bestScore });
+      };
+      if (typeof c.savepoint === 'function') await c.savepoint(step);
+      else await step(c);
+    } catch (oneErr) {
+      unmatched.push({ bank_ref: t.bank_ref, reason: String((oneErr && oneErr.code) || (oneErr && oneErr.message) || oneErr).slice(0, 120) });
+      try { require('../../common/logger').warn('reconcile skip tx', { bank_ref: t.bank_ref, msg: String((oneErr && oneErr.message) || oneErr).slice(0, 200) }); } catch (logErr) { void logErr; }
     }
   }
-  return { matched, total: txs.length, details };
+  return { matched, total: txs.length, details, unmatched };
 }
 
 function classifyDebts(rows) {
@@ -252,11 +250,23 @@ async function remindAll(conn, actor) {
   const c = dbConn(conn, db);
   const rows = await c.query("SELECT * FROM debts WHERE type='receivable' AND status IN ('open','overdue') AND paid < amount");
   let sent = 0, skipped = 0;
+  const errors = [];
   for (const d of rows) {
-    try { await remindDebt(c, d.id, actor); sent++; }
-    catch { skipped++; }
+    // PHASE 1 (A9/C1): moi cong no 1 savepoint — loi 1 no khong sap ca lan chay.
+    try {
+      if (typeof c.savepoint === 'function') {
+        await c.savepoint((sp) => remindDebt(sp, d.id, actor));
+      } else {
+        await remindDebt(c, d.id, actor);
+      }
+      sent++;
+    } catch (remindErr) {
+      skipped++;
+      errors.push({ debt_id: d.id, reason: String((remindErr && remindErr.code) || (remindErr && remindErr.message) || remindErr).slice(0, 120) });
+      try { require('../../common/logger').warn('remindAll skip debt', { debt_id: d.id, msg: String((remindErr && remindErr.message) || remindErr).slice(0, 200) }); } catch (logErr) { void logErr; }
+    }
   }
-  return { sent, skipped, total: rows.length };
+  return { sent, skipped, total: rows.length, errors };
 }
 
 async function markOverdue(conn) {
@@ -280,11 +290,22 @@ async function financeKpis(conn) {
 
 async function cashflow(conn) {
   const db = require('../../common/db');
+  const Time = require('../../common/time');
   const c = dbConn(conn, db);
-  // Phase 0.2: `date(paid_at)` la SQLite-only -> luon that bi PostgreSQL.
-  // Dung substr(CAST(x AS TEXT),1,10) — chay duoc tren ca 2 dialect.
-  const rows = await c.query("SELECT substr(CAST(paid_at AS TEXT),1,10) d, SUM(CASE WHEN debt_id IS NOT NULL THEN amount ELSE 0 END) thu, SUM(CASE WHEN expense_id IS NOT NULL THEN amount ELSE 0 END) chi FROM payments GROUP BY substr(CAST(paid_at AS TEXT),1,10) ORDER BY d DESC LIMIT 30");
-  return rows;
+  // PHASE 1A (C5): gom theo businessDayVN(paid_at) o APP (JS), khong group bang SQL.
+  // Ly do: paid_at la TIMESTAMPTZ tren PG (driver tra Date) nhung TEXT 'YYYY-MM-DD HH:mm:ss'
+  // tren SQLite — GROUP BY substr(...) lech ngay VN (02:00 VN van tinh ngay hom truoc UTC).
+  // Time.businessDayVN hieu ca 2 dang qua Time.toDate => dong nhat 2 dialect.
+  const rows = await c.query('SELECT paid_at, debt_id, expense_id, amount FROM payments ORDER BY paid_at DESC LIMIT 5000');
+  const agg = new Map();
+  for (const r of rows) {
+    const day = Time.businessDayVN(r.paid_at || new Date(), 0);
+    const cur = agg.get(day) || { d: day, thu: 0, chi: 0 };
+    if (r.debt_id != null) cur.thu += Number(r.amount) || 0;
+    if (r.expense_id != null) cur.chi += Number(r.amount) || 0;
+    agg.set(day, cur);
+  }
+  return [...agg.values()].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 30);
 }
 
 module.exports = { createReceivable, createPayable, markDebtCancelled, recordPayment, runReconciliation, classifyDebts, buildReminderMessage, remindDebt, remindAll, markOverdue, financeKpis, cashflow };

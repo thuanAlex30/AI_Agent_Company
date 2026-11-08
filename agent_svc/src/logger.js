@@ -4,7 +4,7 @@ const path = require('path');
 const LOG_DIR = path.join(__dirname, '..', '..', 'logs');
 
 function ensureDir() {
-  try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch {}
+  try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch (dirErr) { void dirErr; }
 }
 function line(level, msg, meta) {
   const ts = new Date().toISOString();
@@ -13,7 +13,7 @@ function line(level, msg, meta) {
 function append(lineStr) {
   ensureDir();
   const f = path.join(LOG_DIR, `app-${new Date().toISOString().slice(0, 10)}.log`);
-  try { fs.appendFileSync(f, lineStr + '\n'); } catch {}
+  try { fs.appendFileSync(f, lineStr + '\n'); } catch (appendErr) { void appendErr; }
 }
 function info(msg, meta) { const l = line('INFO', msg, meta); console.log(l); append(l); }
 function warn(msg, meta) { const l = line('WARN', msg, meta); console.warn(l); append(l); }

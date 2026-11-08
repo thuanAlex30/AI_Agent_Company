@@ -131,21 +131,24 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       status = 'pending_approval';
     }
     const { todayVN } = require('../../common/db');
-    // TX-04: 2 request cung idempotency_key chay song song deu qua CHECK
-    // o tren (SELECT) -> ca 2 cung INSERT -> 1 bi loi UNIQUE.
-    // Bat loi unique -> tra ve ban ghi da ton tai (idempotent retry).
-    let r;
-    try {
-      r = await c.run(
+    // PHASE 1C (C1): insert idempotent 1 cau lenh — khong mau "INSERT roi bat UNIQUE roi SELECT".
+    // Van giu SELECT-check truoc de tra nhanh deduped (khong tao audit/scope trung).
+    if (idempotency_key) {
+      const pre = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
+      if (pre) return { id: pre.id, amount: Number(pre.amount), status: pre.status, deduped: true };
+      const ins = await c.insertIdempotent('orders',
+        { code, customer_id, contract_id, employee_id, amount, status, order_date: todayVN(), created_by, idempotency_key },
+        'idempotency_key');
+      if (ins.deduped) {
+        const dup = ins.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
+        return { id: Number(dup.id), amount: Number(dup.amount), status: dup.status, deduped: true };
+      }
+      var r = { changes: 1, lastInsertRowid: ins.id };
+    } else {
+      var r = await c.run(
         'INSERT INTO orders(code,customer_id,contract_id,employee_id,amount,status,order_date,created_by,idempotency_key) VALUES(?,?,?,?,?,?,?, ?,?)',
         [code, customer_id, contract_id, employee_id, amount, status, todayVN(), created_by, idempotency_key]
       );
-    } catch (e) {
-      if (idempotency_key && require('../../common/db').isUniqueViolation(e)) {
-        const dup = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
-        if (dup) return { id: dup.id, amount: Number(dup.amount), status: dup.status, deduped: true };
-      }
-      throw e;
     }
     const orderId = insertedId(r, 'orders');
     // Phase 3 (P0-4): gan phong ban cho don (de scope list + IDOR check hoat dong).

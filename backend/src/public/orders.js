@@ -89,7 +89,7 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
         if (!sku || !Number.isInteger(qty) || qty <= 0 || qty > 100) throw new AppError('VALIDATION', `Item ${sku} qty 1-100`, 400);
         const p = await c.get('SELECT * FROM products WHERE sku=? AND COALESCE(is_published, TRUE) IS TRUE', [sku]);
         if (!p) throw new AppError('NOT_FOUND', `Khong tim thay SKU ${sku}`, 404);
-        const pr = await resolvePrice(sku, p.price, 'web');
+        const pr = await resolvePrice(sku, p.price, 'web', c);
         amount += Number(pr.price) * qty;
         lines.push({ sku, qty, price: Number(pr.price), cost: Number(p.cost), rule_id: pr.rule_id });
         if (p.is_combo) {
@@ -109,12 +109,15 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       const { todayVN, businessDayVN, toSqlDateTime } = require('../common/db');
       const code = 'DHW-' + String(Date.now()).slice(-8);
       const lookupCode = code;
-      const r = await c.run(
-        "INSERT INTO orders(code,customer_id,employee_id,amount,status,order_date,created_by,idempotency_key,source,lookup_code) VALUES(?,?,?,?,?,?,?, ?,?,?)",
-        // Phase 1 (P0-1): created_by la BIGINT -> don web khong co user ERP => NULL.
-        [code, cust.id, null, amount, status, todayVN(), null, idemKey, 'storefront', lookupCode]
-      );
-      const orderId = insertedId(r, 'orders');
+      // PHASE 1C (C1): don web dung insertIdempotent — 20 request cung Idempotency-Key => 1 ban ghi.
+      const insO = await c.insertIdempotent('orders',
+        { code, customer_id: cust.id, employee_id: null, amount, status, order_date: todayVN(), created_by: null, idempotency_key: idemKey, source: 'storefront', lookup_code: lookupCode },
+        'idempotency_key');
+      if (insO.deduped) {
+        const dup = insO.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
+        return { id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status, lookup_token: null, deduped: true };
+      }
+      const orderId = Number(insO.id);
       for (const ln of lines) {
         await c.run('INSERT INTO order_items(order_id,product_sku,qty,price,cost) VALUES(?,?,?,?,?)', [orderId, ln.sku, ln.qty, ln.price, ln.cost]);
       }
@@ -141,7 +144,8 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       // Ticket CSKH liên kết đơn (helpdesk sở hữu tickets)
       const hd = require('../modules/helpdesk/service');
       const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'easy', subject: `Don web ${code}`, content: `KH ${name} ${phone} dat ${lines.map(l => l.sku + 'x' + l.qty).join(', ')} — ${note}`.slice(0, 500), priority: 'normal', actor: 'storefront' });
-      try { await c.run('UPDATE tickets SET order_id=? WHERE id=?', [orderId, tck.id]); } catch {}
+      // PHASE 1 (Gate 1): lien ket ticket-don loi => rollback thay vi nuot loi.
+      await c.run('UPDATE tickets SET order_id=? WHERE id=?', [orderId, tck.id]);
       const { writeAudit } = require('../common/audit');
       await writeAudit(c, 'storefront', 'create', 'orders', orderId, null, { code, amount, status, source: 'storefront' });
       // Lookup token phụ (30 ngày) — Phase 0.6: dinh dang timestamp thong nhat.

@@ -57,7 +57,8 @@ app.get('/api/ready', async (req, res) => {
     checks.db = true;
   } catch (e) {
     checks.db = false;
-    checks.dbError = e.message;
+    // PHASE 1B (B8): khong lo dbError ra response cong khai — chi log server.
+    try { require('./common/logger').error('readiness db fail', { msg: String((e && e.message) || e).slice(0, 300) }); } catch (logErr) { void logErr; }
   }
   // Phase 6 (OPS-04): kiem tra CA dependency (agent_svc). Agent offline =>
   // chat/CSKH khong hoat dong => readiness phai bao "degraded" (van 200

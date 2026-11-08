@@ -443,7 +443,7 @@ function requirePerm(perm) {
         method: req.method,
         request_id: req.requestId || null,
       });
-    } catch {}
+    } catch (logErr) { void logErr; /* best-effort: log RBAC that bai khong duoc chan 403 */ }
     return next(new AppError('FORBIDDEN', `Vai ${role} khong co quyen ${perm}`, 403));
   };
 }

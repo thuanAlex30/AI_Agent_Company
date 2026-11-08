@@ -8,12 +8,18 @@ function toMinutes(hhmm) {
   if (!m) return null;
   return Number(m[1]) * 60 + Number(m[2]);
 }
-function nowMinutesVN() {
-  const v = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));
-  return v.getHours() * 60 + v.getMinutes();
+function nowMinutesVN(date = new Date()) {
+  const { nowMinutesVN: m } = require('../common/time');
+  return m(date);
 }
 
-async function priceRows(sku) {
+async function priceRows(sku, conn = null) {
+  const c = conn && typeof conn.all === 'function' ? conn : (conn && typeof conn.query === 'function' ? conn : null);
+  // PHASE 1C (C2): nhan conn cua tx — khong goi module-level `all` trong tx (tranh lay connection khac tren PG).
+  if (c) {
+    if (typeof c.all === 'function') return c.all('SELECT * FROM product_prices WHERE sku=? ORDER BY priority DESC, id DESC', [sku]);
+    return c.query('SELECT * FROM product_prices WHERE sku=? ORDER BY priority DESC, id DESC', [sku]);
+  }
   return all('SELECT * FROM product_prices WHERE sku=? ORDER BY priority DESC, id DESC', [sku]);
 }
 
@@ -33,8 +39,8 @@ function pickPrice(basePrice, rows, channel = 'web', nowMin = null) {
   return { price: Number(basePrice), rule_id: null, channel: 'base' };
 }
 
-async function resolvePrice(sku, basePrice, channel = 'web') {
-  const rows = await priceRows(sku);
+async function resolvePrice(sku, basePrice, channel = 'web', conn = null) {
+  const rows = await priceRows(sku, conn);
   return pickPrice(basePrice, rows, channel);
 }
 

@@ -1,12 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 // Phase 0.5: ten file log theo ngay VN (khong lech 1 ngay 00:00-07:00).
-const { todayVN } = require('./db');
+// PHASE 1A: dung Time truc tiep — khong require('./db') o top-level de tranh
+// circular dependency (db -> errors -> logger -> db) lam todayVN undefined.
+const Time = require('./time');
+function todayVN() { return Time.businessDayVN(new Date(), 0); }
 
 const LOG_DIR = path.join(__dirname, '..', '..', 'logs');
 
 function ensureDir() {
-  try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch {}
+  try { fs.mkdirSync(LOG_DIR, { recursive: true }); } catch (dirErr) { void dirErr; /* best-effort: thu muc log khong bat buoc */ }
 }
 
 /**
@@ -44,7 +47,7 @@ function line(level, msg, meta) {
 function append(lineStr) {
   ensureDir();
   const f = path.join(LOG_DIR, `app-${todayVN()}.log`);
-  try { fs.appendFileSync(f, lineStr + '\n'); } catch {}
+  try { fs.appendFileSync(f, lineStr + '\n'); } catch (appendErr) { void appendErr; /* best-effort: ghi file log that bai khong duoc lam hong request */ }
 }
 function info(msg, meta) { const l = line('INFO', msg, meta); console.log(l); append(l); }
 function warn(msg, meta) { const l = line('WARN', msg, meta); console.warn(l); append(l); }
