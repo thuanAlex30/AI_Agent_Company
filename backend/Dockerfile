@@ -6,7 +6,7 @@ WORKDIR /app
 RUN addgroup -S bizops && adduser -S -G bizops -h /app bizops
 
 COPY package*.json ./
-RUN npm install --omit=dev && npm cache clean --force
+RUN npm ci --omit=dev && npm cache clean --force
 COPY --chown=bizops:bizops . .
 
 # Logs ghi ra volume mount (./logs) — user `bizops` phai ghi duoc.

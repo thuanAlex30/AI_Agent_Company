@@ -16,6 +16,7 @@
 //     (fail that, khong che exit code, khong nuot loi).
 //   - Release chi xoa khi nonce khop (dung owner moi duoc xoa).
 const fs = require('fs');
+const path = require('path');
 
 const ACQUIRE_TIMEOUT_MS = 120000;
 const STALE_MS = 5 * 60 * 1000;
@@ -46,6 +47,9 @@ function readLock(lockFile) {
 }
 
 async function acquireLock(lockFile, timeoutMs = ACQUIRE_TIMEOUT_MS) {
+  // D3 (Phase 0): clone sach chua co thu muc cha => tao truoc de
+  // create-exclusive khong ENOENT.
+  try { fs.mkdirSync(path.dirname(lockFile), { recursive: true }); } catch {}
   const nonce = process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
   const payload = JSON.stringify({ pid: process.pid, ts: Date.now(), nonce });
   const deadline = Date.now() + timeoutMs;
@@ -84,6 +88,9 @@ function releaseLock(lockFile, nonce) {
 
 async function withBootstrapLock(dbPath, fn) {
   const lockFile = lockFileFor(dbPath);
+  // D3 (Phase 0): clone sach chua co thu muc data/ => tao truoc de
+  // acquire bang create-exclusive khong ENOENT.
+  try { fs.mkdirSync(path.dirname(lockFile), { recursive: true }); } catch {}
   const nonce = await acquireLock(lockFile);
   try {
     return await fn();

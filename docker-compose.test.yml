@@ -1,0 +1,19 @@
+# docker-compose.test.yml — stack PG cho Phase 0 baseline (test).
+# Dung: docker compose -f docker-compose.test.yml up -d
+# Chay:  PG_HOST=localhost PG_USER=bizops PG_PASSWORD=bizops PG_DB=bizops_test npm run test:pg --prefix backend
+# (CI backend-postgres dung service postgres tuong duong.)
+services:
+  postgres-test:
+    image: postgres:15-alpine
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      - POSTGRES_USER=${PG_USER:-bizops}
+      - POSTGRES_PASSWORD=${PG_PASSWORD:-bizops}
+      - POSTGRES_DB=${PG_DB:-bizops_test}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-bizops} -d ${PG_DB:-bizops_test}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s

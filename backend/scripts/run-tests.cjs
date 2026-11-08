@@ -33,20 +33,37 @@ const ROOT = path.resolve(__dirname, '..');
 const TESTS_DIR = path.join(ROOT, 'tests');
 
 // Thu muc test co thu muc con (fixtures/...) -> bo qua, chi lay file *.test.js.
+// PHASE 0: tests/regression/ chua test hoi quy P0 (DO theo thiet ke — khoa loi
+// chua sua). De GATE 0 (`npm test` xanh) dat duoc, suite mac dinh BO QUA
+// regression; chay rieng bang `npm run test:regression` (cho phep do).
+const RUN_REGRESSION = process.argv.includes('--regression');
 function collectTestFiles(dir) {
   const out = [];
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (e) {
-    console.error(`[run-tests] khong doc duoc thu muc test: ${dir} (${e.message})`);
-    process.exit(1);
+  function walk(d) {
+    let entries;
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch (e) {
+      console.error(`[run-tests] khong doc duoc thu muc test: ${d} (${e.message})`);
+      process.exit(1);
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'fixtures' || entry.name === 'helpers' || entry.name === '__probe__') continue;
+        if (entry.name === 'regression' && !RUN_REGRESSION) continue;
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith('.test.js')) {
+        // Che do --regression: chi chay file trong tests/regression/.
+        if (RUN_REGRESSION && !full.split(path.sep).includes('regression')) continue;
+        out.push(full);
+      }
+    }
   }
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.isDirectory()) continue;
-    if (!entry.isFile()) continue;
-    if (entry.name.endsWith('.test.js')) out.push(path.join(dir, entry.name));
-  }
+  walk(dir);
   return out;
 }
 
