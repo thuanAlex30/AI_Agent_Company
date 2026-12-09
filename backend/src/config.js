@@ -14,11 +14,43 @@ function secret(name) {
   return v || `dev-only-${name.toLowerCase()}`;
 }
 
+// PHASE 2 (B9): mot nguon JWT secret duy nhat — KHONG fallback ngoai test.
+//  - NODE_ENV=test: cho phep secret mac dinh du dai de chay CI.
+//  - Moi truong con lai (dev/staging/prod): thieu hoac <32 ky tu => throw
+//    fail-fast (staging khong phai production van khong co secret mac dinh).
+function jwtSecret() {
+  const v = String(process.env.JWT_SECRET || '');
+  if (process.env.NODE_ENV === 'test') {
+    if (v && v.length >= 32) return v;
+    return 'test-secret-32-ky-tu-cho-ci-du-dai';
+  }
+  if (!v || v.length < 32 || FORBIDDEN.has(v)) {
+    throw new Error('[config] JWT_SECRET thieu hoac yeu: can >= 32 ky tu (khong fallback)');
+  }
+  return v;
+}
+
+function webhookSecret() {
+  const v = String(process.env.WEBHOOK_SECRET || '');
+  if (process.env.NODE_ENV === 'test') {
+    if (v) return v;
+    return 'test-webhook-secret-32-ky-tu-cho-ci';
+  }
+  if (prod && (!v || v.length < 32 || FORBIDDEN.has(v))) {
+    throw new Error('[config] WEBHOOK_SECRET thieu hoac yeu (prod fail-fast)');
+  }
+  if (!v) {
+    try { require('./common/logger').warn('WEBHOOK_SECRET chua cau hinh (dev)'); } catch { /* bo qua */ }
+    return '';
+  }
+  return v;
+}
+
 const cfg = {
   AGENT_INTERNAL_KEY: secret('AGENT_INTERNAL_KEY'),
   AGENT_PUBLIC_KEY: secret('AGENT_PUBLIC_KEY'),
-  JWT_SECRET: secret('JWT_SECRET'),
-  WEBHOOK_SECRET: secret('WEBHOOK_SECRET'),
+  JWT_SECRET: jwtSecret(),
+  WEBHOOK_SECRET: webhookSecret(),
   isProd: prod,
   // Phase 5: 1 nguon version (FE doc tu /api/health thay vi hardcode 'v6.1').
   APP_VERSION: process.env.APP_VERSION || '11.1.0',

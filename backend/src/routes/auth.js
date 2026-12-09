@@ -1,10 +1,11 @@
 const express = require('express');
 const {
   login, refresh, logout, logoutAll, authenticate, userPermissions,
-  listSessions, revokeSession, changePassword,
+  listSessions, revokeSession, changePassword, setUserRole, lockUser, adminResetPassword,
 } = require('../common/auth');
-const { ok, fail } = require('../common/errors');
-const { loginLimiter, loginUserLimiter, refreshLimiter, newCsrfToken } = require('../common/security');
+const { ok, fail, AppError } = require('../common/errors');
+const { loginLimiter, loginUserLimiter, refreshLimiter, changePasswordLimiter, newCsrfToken } = require('../common/security');
+const { requirePerm } = require('../common/auth');
 
 const router = express.Router();
 
@@ -50,6 +51,20 @@ function issueCsrf(res) {
   return token;
 }
 
+// PHASE 2 (B4): cookie httpOnly la kenh chinh — body KHONG tra token/refresh
+// (giua csrf_token de FE dung). Chi tra token trong body khi ALLOW_BEARER=1
+// (client khong-trinh-duyet) hoac NODE_ENV=test (test dung Bearer).
+function isBearerMode() {
+  if ((process.env.ALLOW_BEARER || '') === '1') return true;
+  if (process.env.NODE_ENV === 'test') return true;
+  return false;
+}
+function authBody(out, csrf) {
+  if (isBearerMode()) return { ...out, csrf_token: csrf };
+  // Che do cookie: chi tra user + csrf_token, KHONG tra token/refresh.
+  return { user: out.user, csrf_token: csrf };
+}
+
 router.post('/login', loginLimiter, loginUserLimiter, async (req, res) => {
   try {
     const { username, password } = req.body || {};
@@ -58,7 +73,7 @@ router.post('/login', loginLimiter, loginUserLimiter, async (req, res) => {
     res.cookie('access_token', out.token, cookieOptions(ACCESS_MAX_AGE));
     res.cookie('refresh_token', out.refresh, cookieOptions(REFRESH_MAX_AGE));
     const csrf = issueCsrf(res);
-    return ok(res, { ...out, csrf_token: csrf });
+    return ok(res, authBody(out, csrf));
   } catch (e) { return fail(res, e); }
 });
 
@@ -69,7 +84,7 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
     res.cookie('access_token', out.token, cookieOptions(ACCESS_MAX_AGE));
     res.cookie('refresh_token', out.refresh, cookieOptions(REFRESH_MAX_AGE));
     const csrf = issueCsrf(res);
-    return ok(res, { ...out, csrf_token: csrf });
+    return ok(res, authBody(out, csrf));
   } catch (e) { return fail(res, e); }
 });
 
@@ -121,7 +136,8 @@ router.get('/me', authenticate, async (req, res) => {
 
 // ENTERPRISE-AUTH-01: doi mat khau cua chinh user goi (can CSRF + auth).
 // Doi xong thu hoi TOAN BO session (ke ca phien hien tai) => FE phai login lai.
-router.post('/change-password', authenticate, async (req, res) => {
+// PHASE 2 (B9): rate-limit rieng (chong brute-force old_password).
+router.post('/change-password', authenticate, changePasswordLimiter, async (req, res) => {
   try {
     const out = await changePassword(
       req.user.id,
@@ -144,6 +160,28 @@ router.get('/sessions', authenticate, async (req, res) => {
 router.delete('/sessions/:id', authenticate, async (req, res) => {
   try { return ok(res, await revokeSession(req.user.id, req.params.id)); }
   catch (e) { return fail(res, e); }
+});
+
+// PHASE 2 (B9): API quan tri — doi role / khoa user / reset mat khau.
+// Truoc day khong co API nao goi bumpAuthVersion => token cu van song.
+// Moi thao tac deu bump auth_version => access token cu bi tu choi ngay.
+router.post('/users/:id/role', authenticate, requirePerm('users.write'), async (req, res) => {
+  try {
+    const out = await setUserRole(req.params.id, (req.body && req.body.role) || null, req.user.username);
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+router.post('/users/:id/lock', authenticate, requirePerm('users.write'), async (req, res) => {
+  try {
+    const out = await lockUser(req.params.id, req.user.username, (req.body && req.body.minutes) || undefined);
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+router.post('/users/:id/reset-password', authenticate, requirePerm('users.write'), async (req, res) => {
+  try {
+    const out = await adminResetPassword(req.params.id, (req.body && req.body.new_password) || null, req.user.username);
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
 });
 
 module.exports = router;

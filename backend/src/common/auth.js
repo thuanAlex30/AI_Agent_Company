@@ -3,13 +3,63 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { get, run, all, tx, nowISO, toSqlDateTime, isExpired, insertedId } = require('./db');
+const { get, run, all, tx, nowISO, toSqlDateTime, insertedId } = require('./db');
+const Time = require('./time');
 const { AppError } = require('./errors');
 const logger = require('./logger');
 
-const JWT_SECRET = process.env.JWT_SECRET || '';
-if (process.env.NODE_ENV === 'production' && !JWT_SECRET) {
-  throw new Error('Thieu JWT_SECRET khi NODE_ENV=production (fail-fast)');
+// PHASE 2 (B9): mot nguon JWT secret duy nhat = config.JWT_SECRET.
+// KHONG fallback ngoai NODE_ENV=test (config.js da fail-fast).
+function jwtSecret() {
+  try {
+    const cfg = require('../config');
+    if (cfg && cfg.JWT_SECRET) return cfg.JWT_SECRET;
+  } catch (e) { /* config throw fail-fast -> nem tiep */ throw e; }
+  if (process.env.NODE_ENV === 'test') return 'test-secret-32-ky-tu-cho-ci-du-dai';
+  throw new Error('[config] JWT_SECRET thieu (fail-fast)');
+}
+const JWT_SECRET = jwtSecret();
+const JWT_ALGORITHMS = ['HS256'];
+// PHASE 2 (B1): khoa tai khoan = nowUtc + LOCK_MINUTES (mac dinh 15), luu UTC.
+const LOCK_MINUTES = Number(process.env.LOCK_MINUTES || 15);
+const LOCK_THRESHOLD = Number(process.env.LOCK_THRESHOLD || 5);
+const LOCK_WINDOW_MINUTES = Number(process.env.LOCK_WINDOW_MINUTES || 15);
+// Backoff theo cap username+ip: nguong thap hon, khoa mem truoc.
+const PAIR_THRESHOLD = Number(process.env.LOCK_PAIR_THRESHOLD || 5);
+const PAIR_LOCK_MINUTES = Number(process.env.LOCK_PAIR_MINUTES || 15);
+// Hash gia de login luon chay bcrypt.compare khi user khong ton tai (chong enumeration).
+const DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8aQ8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8';
+// PHASE 2 (B9): cache ngan auth_version+locked_until (TTL <=30s), invalidate khi bump.
+const AUTH_CACHE_TTL_MS = Math.min(Number(process.env.AUTH_CACHE_TTL_MS || 15000), 30000);
+const _authCache = new Map(); // userId -> { at, av, locked_until }
+function authCacheGet(uid) {
+  const e = _authCache.get(Number(uid));
+  if (!e) return null;
+  if (Date.now() - e.at > AUTH_CACHE_TTL_MS) { _authCache.delete(Number(uid)); return null; }
+  return e;
+}
+function authCacheSet(uid, row) {
+  _authCache.set(Number(uid), { at: Date.now(), av: Number(row.auth_version || 1), locked_until: row.locked_until || null });
+}
+function authCacheInvalidate(uid) { _authCache.delete(Number(uid)); }
+// UTC ISO cho khoa/thoi han (khong dung gio VN).
+// B1: PHAI co 'Z' — chuoi khong tz bi PG hieu theo timezone phien (VN, +7)
+// => moc luu bi lech 7h => khoa tai khoan vo hieu. ISO co Z dung ca 2 dialect.
+function utcSql(d = new Date()) { return new Date(d).toISOString(); }
+// PHASE 2 (B1): doc lai moc UTC da luu ('YYYY-MM-DD HH:mm:ss' = UTC, KHONG phai gio VN).
+// Time.toDate coi chuoi khong TZ la gio VN => lech 7h => cua so khoa vo hieu.
+// parseUtc() o duoi parse dung: chuoi khong TZ => hieu la UTC.
+function parseUtc(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (/[zZ]$/.test(s) || /[+-]\d{2}:?\d{2}$/.test(s)) {
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(s.replace(' ', 'T') + 'Z');
+  return isNaN(d.getTime()) ? null : d;
 }
 // Phase 2 (P1-13): access token rut ngan 30p (truoc 8h) + refresh tu dong o FE.
 // ACCESS_TTL (dung dang "30m") hoac ACCESS_TTL_MINUTES (dung dang so phut).
@@ -53,9 +103,17 @@ function signAccess(user) {
       jti: crypto.randomUUID(),
       av: Number(user.auth_version || 1),
     },
-    JWT_SECRET || 'dev-secret-khong-dung-prod',
-    { expiresIn: ACCESS_TTL }
+    JWT_SECRET,
+    { expiresIn: ACCESS_TTL, algorithm: 'HS256' }
   );
+}
+function verifyAccess(token) {
+  // PHASE 2 (B9): khoa thuat toan HS256, tu choi alg:none / secret mac dinh.
+  return jwt.verify(token, JWT_SECRET, { algorithms: JWT_ALGORITHMS });
+}
+// PHASE 2 (B10): dung chung parseBearer voi csrfGuard.
+function parseBearerLocal(h) {
+  try { return require('./security').parseBearer(h); } catch { return ''; }
 }
 function hashToken(t) { return crypto.createHash('sha256').update(t).digest('hex'); }
 
@@ -111,22 +169,73 @@ async function enforceSessionLimit(userId) {
 }
 
 async function login(username, password, req = null) {
-  const user = await get('SELECT * FROM users WHERE username=?', [username]);
-  if (!user) throw new AppError('AUTH', 'Sai tai khoan hoac mat khau', 401);
-  if (user.locked_until && new Date(user.locked_until) > new Date()) {
-    throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi, thu lai sau 15 phut', 401);
+  const uname = String(username || '').trim();
+  const ip = req ? requestIp(req) : 'unknown';
+  const user = uname ? await get('SELECT * FROM users WHERE username=?', [uname]) : null;
+  // PHASE 2 (B1): backoff cap username+ip. Chi CHAN SOM khi tai khoan KHONG ton
+  // tai (chong spray/enumeration ma khong ton chi phi bcrypt). Voi tai khoan
+  // that, bo dem khoa chuan ben duoi quyet dinh (tranh bi chiem khoa admin).
+  if (!user) {
+    try {
+      const pair = await get('SELECT * FROM login_throttles WHERE username=? AND ip=?', [uname.toLowerCase(), ip]);
+      const pairUntil = pair && parseUtc(pair.locked_until);
+      if (pairUntil && pairUntil > new Date()) {
+        throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi, thu lai sau 15 phut', 401);
+      }
+    } catch (e) { if (e instanceof AppError) throw e; /* bang chua migrate -> bo qua */ }
   }
-  const okPwd = await bcrypt.compare(password, user.password_hash);
-  if (!okPwd) {
-    const failed = (user.failed_attempts || 0) + 1;
-    if (failed >= 5) {
-      await run('UPDATE users SET failed_attempts=?, locked_until=? WHERE id=?', [failed, nowISO(), user.id]);
-    } else {
-      await run('UPDATE users SET failed_attempts=? WHERE id=?', [failed, user.id]);
+  // PHASE 2 (B9): luon bcrypt.compare (ke ca user khong ton tai) + thong bao dong nhat.
+  const hashToCheck = user ? user.password_hash : DUMMY_HASH;
+  let okPwd = false;
+  try { okPwd = await bcrypt.compare(String(password || ''), hashToCheck); } catch { okPwd = false; }
+  if (!user || !okPwd) {
+    // Dem sai theo cua so thoi gian; reset khi dang nhap dung.
+    if (user) {
+      const now = new Date();
+      const winStart = parseUtc(user.failed_window_start);
+      const winExpired = !winStart || (now.getTime() - winStart.getTime()) > LOCK_WINDOW_MINUTES * 60000;
+      const failed = winExpired ? 1 : (Number(user.failed_attempts || 0) + 1);
+      if (failed >= LOCK_THRESHOLD) {
+        const until = utcSql(new Date(now.getTime() + LOCK_MINUTES * 60000));
+        await run('UPDATE users SET failed_attempts=?, failed_window_start=?, locked_until=? WHERE id=?', [failed, utcSql(now), until, user.id]);
+        authCacheInvalidate(user.id);
+        await bumpAuthVersion(user.id);
+      } else if (winExpired) {
+        await run('UPDATE users SET failed_attempts=1, failed_window_start=? WHERE id=?', [utcSql(now), user.id]);
+      } else {
+        await run('UPDATE users SET failed_attempts=? WHERE id=?', [failed, user.id]);
+      }
     }
+    // Backoff cap username+ip.
+    try {
+      const now = new Date();
+      const pair = await get('SELECT * FROM login_throttles WHERE username=? AND ip=?', [uname.toLowerCase(), ip]);
+      const winStart = pair && parseUtc(pair.window_start);
+      const winExpired = !pair || !winStart || (now.getTime() - winStart.getTime()) > LOCK_WINDOW_MINUTES * 60000;
+      const fails = winExpired ? 1 : (Number((pair && pair.fails) || 0) + 1);
+      if (fails >= PAIR_THRESHOLD) {
+        const until = utcSql(new Date(now.getTime() + PAIR_LOCK_MINUTES * 60000));
+        await run(
+          'INSERT INTO login_throttles(username,ip,fails,window_start,locked_until) VALUES(?,?,?,?,?) ON CONFLICT(username,ip) DO UPDATE SET fails=excluded.fails, window_start=excluded.window_start, locked_until=excluded.locked_until',
+          [uname.toLowerCase(), ip, fails, utcSql(now), until]
+        );
+      } else if (!pair || winExpired) {
+        await run(
+          'INSERT INTO login_throttles(username,ip,fails,window_start,locked_until) VALUES(?,?,?,?,?) ON CONFLICT(username,ip) DO UPDATE SET fails=excluded.fails, window_start=excluded.window_start, locked_until=NULL',
+          [uname.toLowerCase(), ip, fails, utcSql(now), null]
+        );
+      } else {
+        await run('UPDATE login_throttles SET fails=? WHERE username=? AND ip=?', [fails, uname.toLowerCase(), ip]);
+      }
+    } catch (e) { if (e instanceof AppError) throw e; /* best-effort */ }
     throw new AppError('AUTH', 'Sai tai khoan hoac mat khau', 401);
   }
-  await run('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?', [user.id]);
+  // PHASE 2 (B1): so sanh Date-voi-Date (khong so chuoi), thong bao khop thoi han.
+  if (user.locked_until && parseUtc(user.locked_until) && parseUtc(user.locked_until) > new Date()) {
+    throw new AppError('AUTH', `Tai khoan bi khoa tam thoi, thu lai sau ${LOCK_MINUTES} phut`, 401);
+  }
+  await run('UPDATE users SET failed_attempts=0, failed_window_start=NULL, locked_until=NULL WHERE id=?', [user.id]);
+  try { await run('UPDATE login_throttles SET fails=0, window_start=NULL, locked_until=NULL WHERE username=? AND ip=?', [uname.toLowerCase(), ip]); } catch { /* best-effort */ }
   const access = signAccess(user);
   const refresh = crypto.randomBytes(32).toString('hex');
   const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : null;
@@ -172,24 +281,29 @@ async function refresh(refreshToken, req = null) {
   const row = await db.get('SELECT * FROM refresh_tokens WHERE token_hash=?', [h]);
   if (!row) throw new AppError('AUTH', 'Refresh token het han', 401);
 
-  // Phase 0.6: so sanh chuoi theo cung dinh dang (ISO-lexicographic).
-  const expired = isExpired(row.expires_at, nowISO());
+  // PHASE 2 (B9/B1): so sanh Date-voi-Date qua Time (khong so chuoi).
+  const expired = Time.isExpired(row.expires_at, new Date());
   const revoked = row.revoked === 1 || row.revoked === true;
 
   if (revoked) {
-    // REUSE DETECTED -> thu hoi TOAN BO session cua user.
-    // GHI NGOAI TX (khong rollback) — bat buoc, xem comment o tren.
-    await db.run(
-      "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='reuse' WHERE user_id=? AND revoked IS NOT TRUE",
-      [row.user_id]
-    );
-    logger.warn('refresh token reuse detected — thu hoi toan bo session', {
-      user_id: row.user_id, token_id: row.id,
-    });
-    await db.run(
-      "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
-      [String(row.user_id), 'security.refresh_reuse', 'refresh_tokens', row.id, null, JSON.stringify({ revoked_all: true })]
-    );
+    // PHASE 2 (B2): reuse-detection CHI khi revoked_reason='rotated'.
+    // Token bi revoke vi logout/session_limit/password_change/expired/logout_all/
+    // revoked_by_user => 401 thuong, KHONG thu hoi ca ho.
+    if (String(row.revoked_reason || '') === 'rotated') {
+      // REUSE DETECTED -> thu hoi TOAN BO session cua user.
+      // GHI NGOAI TX (khong rollback) — bat buoc, xem comment o tren.
+      await db.run(
+        "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='reuse' WHERE user_id=? AND revoked IS NOT TRUE",
+        [row.user_id]
+      );
+      logger.warn('refresh token reuse detected — thu hoi toan bo session', {
+        user_id: row.user_id, token_id: row.id,
+      });
+      await db.run(
+        "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
+        [String(row.user_id), 'security.refresh_reuse', 'refresh_tokens', row.id, null, JSON.stringify({ revoked_all: true })]
+      );
+    }
     throw new AppError('AUTH', 'Refresh token het han', 401);
   }
   if (expired) {
@@ -201,21 +315,21 @@ async function refresh(refreshToken, req = null) {
   }
 
   // --- Bước 2: binding UA/IP (mềm) ----------------------------------------
+  // PHASE 2 (B2): BO so sanh UA cung; UA doi chi log canh bao + tang risk_score.
   const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : null;
   const ip = req ? requestIp(req) : null;
   if (row.user_agent && ua && row.user_agent !== ua) {
-    // Khac hoan toan user-agent => coi nhu reuse (thiet bi khac).
-    await db.run(
-      "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='reuse' WHERE user_id=? AND revoked IS NOT TRUE",
-      [row.user_id]
-    );
-    await db.run(
-      "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
-      [String(row.user_id), 'security.refresh_ua_mismatch', 'refresh_tokens', row.id, null,
-        JSON.stringify({ expected: row.user_agent, actual: ua })]
-    );
-    logger.warn('refresh token user-agent mismatch — thu hoi toan bo session', { user_id: row.user_id });
-    throw new AppError('AUTH', 'Refresh token het han', 401);
+    try {
+      await db.run('UPDATE refresh_tokens SET risk_score=COALESCE(risk_score,0)+1 WHERE id=?', [row.id]);
+    } catch { /* cot risk_score chua migrate -> bo qua */ }
+    try {
+      await db.run(
+        "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
+        [String(row.user_id), 'security.refresh_ua_mismatch', 'refresh_tokens', row.id, null,
+          JSON.stringify({ expected: row.user_agent, actual: ua })]
+      );
+    } catch { /* best-effort */ }
+    logger.warn('refresh token user-agent mismatch (chi canh bao + risk_score)', { user_id: row.user_id });
   }
   if (row.ip && ip && row.ip !== ip) {
     // IP khac (NAT doi IP la binh thuong) -> CHI ghi canh bao, KHONG chan.
@@ -240,7 +354,8 @@ async function refresh(refreshToken, req = null) {
     }
     const user = await c.get('SELECT * FROM users WHERE id=?', [row.user_id]);
     if (!user) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
-    if (user.locked_until && new Date(user.locked_until) > new Date()) {
+    const _lu = parseUtc(user.locked_until);
+    if (_lu && _lu > new Date()) {
       throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi', 401);
     }
     const access = signAccess(user);
@@ -315,7 +430,34 @@ async function revokeSession(userId, sessionId) {
 /** Tang auth_version -> vohieu hoa toan bo access token dang hieu luc. */
 async function bumpAuthVersion(userId) {
   await run('UPDATE users SET auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [userId]);
+  authCacheInvalidate(userId);
   return true;
+}
+
+// PHASE 2 (B9): 1 truy van duy nhat cho authenticate (gom dept_code + auth_version).
+async function loadAuthContext(userId, employeeCode) {
+  const db = require('./db');
+  const cached = authCacheGet(userId);
+  let av, lockedUntil;
+  if (cached) {
+    av = cached.av; lockedUntil = cached.locked_until;
+  } else {
+    const u = await db.get('SELECT auth_version, locked_until FROM users WHERE id=?', [userId]);
+    if (!u) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+    av = Number(u.auth_version || 1);
+    lockedUntil = u.locked_until || null;
+    authCacheSet(userId, u);
+  }
+  let deptCode = null;
+  if (employeeCode) {
+    try {
+      const emp = await db.get('SELECT dept_code FROM employees WHERE code=?', [employeeCode]);
+      if (emp) deptCode = emp.dept_code;
+    } catch (e) {
+      logger.warn('resolve dept_code that bai', { employee_code: employeeCode, msg: e.message });
+    }
+  }
+  return { av, lockedUntil, deptCode };
 }
 
 /**
@@ -355,15 +497,75 @@ async function changePassword(userId, oldPassword, newPassword) {
   if (sameAsOld) throw new AppError('VALIDATION', 'Mat khau moi khong duoc trung mat khau cu', 400, { fields: ['new_password'] });
   const hash = await bcrypt.hash(pw, 10);
   await db.tx(async (c) => {
-    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, locked_until=NULL, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, uid]);
+    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, uid]);
     await c.run(
       "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='password_change' WHERE user_id=? AND revoked IS NOT TRUE",
       [uid]
     );
     await writeAudit(c, String(user.username), 'security.password_change', 'users', uid, null, { changed: true });
   });
+  authCacheInvalidate(uid);
   logger.info('password changed — thu hoi toan bo session', { user_id: uid });
   return { changed: true };
+}
+
+// PHASE 2 (B9): doi role + khoa/mor khoa user — deu bumpAuthVersion de token cu 401 ngay.
+// Dung trong API quan tri (thieu truoc day nen bumpAuthVersion "khong ai goi").
+const VALID_ROLES = ['owner','ceo','coo','cfo','director','manager','leader','legal','hr','accountant','warehouse','sales','cskh','staff'];
+async function setUserRole(targetId, newRole, actorUsername) {
+  const rid = Number(targetId);
+  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  if (!VALID_ROLES.includes(String(newRole))) throw new AppError('VALIDATION', 'Role khong hop le', 400, { fields: ['role'] });
+  const db = require('./db');
+  const { writeAudit } = require('./audit');
+  const u = await db.get('SELECT * FROM users WHERE id=?', [rid]);
+  if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
+  const oldRole = u.role;
+  await db.tx(async (c) => {
+    await c.run('UPDATE users SET role=?, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [String(newRole), rid]);
+    await writeAudit(c, String(actorUsername || 'system'), 'security.role_change', 'users', rid, { role: oldRole }, { role: String(newRole) });
+  });
+  authCacheInvalidate(rid);
+  logger.warn('role changed — auth_version bumped', { user_id: rid, oldRole, newRole });
+  return { id: rid, role: String(newRole) };
+}
+
+async function lockUser(targetId, actorUsername, minutes = LOCK_MINUTES) {
+  const rid = Number(targetId);
+  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  const mins = Math.max(1, Math.min(Number(minutes) || LOCK_MINUTES, 24 * 60));
+  const until = utcSql(new Date(Date.now() + mins * 60000));
+  const db = require('./db');
+  const { writeAudit } = require('./audit');
+  const u = await db.get('SELECT * FROM users WHERE id=?', [rid]);
+  if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
+  await db.tx(async (c) => {
+    await c.run('UPDATE users SET locked_until=?, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [until, rid]);
+    await writeAudit(c, String(actorUsername || 'system'), 'security.lock', 'users', rid, null, { locked_until: until });
+  });
+  authCacheInvalidate(rid);
+  return { id: rid, locked_until: until };
+}
+
+async function adminResetPassword(targetId, newPassword, actorUsername) {
+  const rid = Number(targetId);
+  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  const pw = checkPasswordPolicy(newPassword);
+  const db = require('./db');
+  const { writeAudit } = require('./audit');
+  const u = await db.get('SELECT * FROM users WHERE id=?', [rid]);
+  if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
+  const hash = await bcrypt.hash(pw, 10);
+  await db.tx(async (c) => {
+    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, rid]);
+    await c.run(
+      "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='password_change' WHERE user_id=? AND revoked IS NOT TRUE",
+      [rid]
+    );
+    await writeAudit(c, String(actorUsername || 'system'), 'security.password_reset', 'users', rid, null, { changed: true });
+  });
+  authCacheInvalidate(rid);
+  return { id: rid, changed: true };
 }
 
 async function authenticate(req, res, next) {  // dev-only: x-user-code (cam o prod)
@@ -375,46 +577,35 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (cam o p
     return next(new AppError('FORBIDDEN', 'x-user-code bi cam o production', 403));
   }
   // SPA dung httpOnly cookie (credentials:include) — uu tien Bearer, fallback cookie
-  const h = req.headers.authorization || '';
-  const m = h.match(/^Bearer (.+)$/);
-  const token = (m && m[1]) || (req.cookies && req.cookies.access_token) || '';
+  // PHASE 2 (B10): dung chung parseBearer voi csrfGuard.
+  const token = parseBearerLocal(req.headers.authorization || '') || (req.cookies && req.cookies.access_token) || '';
   if (!token) return next(new AppError('AUTH', 'Thieu token', 401));
+  let p;
   try {
-    const p = jwt.verify(token, JWT_SECRET || 'dev-secret-khong-dung-prod');
-    req.user = { id: p.sub, username: p.username, role: p.role, employee_code: p.employee_code };
-    // SEC-01: kem phong ban cua nhan vien vao req.user de enforce scope
-    // theo phong ban (khong chi theo role matrix).
-    if (req.user.employee_code) {
-      try {
-        const db = require('./db');
-        const emp = await db.get('SELECT dept_code FROM employees WHERE code=?', [req.user.employee_code]);
-        if (emp) req.user.dept_code = emp.dept_code;
-      } catch (e) {
-        logger.warn('resolve dept_code that bai', { employee_code: req.user.employee_code, msg: e.message });
-      }
-    }
-    // Phase 2 (P1-13): auth_version — neu user doi mat khau / doi role /
-    // khoa tai khoan thi auth_version tang => access token cu phai 401 NGAY.
-    try {
-      const db = require('./db');
-      const u = await db.get('SELECT auth_version, locked_until FROM users WHERE id=?', [p.sub]);
-      if (!u) return next(new AppError('AUTH', 'Tai khoan khong ton tai', 401));
-      if (u.locked_until && new Date(u.locked_until) > new Date()) {
-        return next(new AppError('AUTH', 'Tai khoan bi khoa tam thoi', 401));
-      }
-      const curAv = Number(u.auth_version || 1);
-      if (p.av !== undefined && Number(p.av) !== curAv) {
-        logger.warn('access token bi vohieu hoa (auth_version thay doi)', { user_id: p.sub });
-        return next(new AppError('AUTH', 'Token het han hoac khong hop le', 401));
-      }
-    } catch (e) {
-      if (e instanceof AppError) return next(e);
-      logger.warn('auth_version check fail', { msg: e.message });
-    }
-    return next();
+    p = verifyAccess(token);
   } catch {
     return next(new AppError('AUTH', 'Token het han hoac khong hop le', 401));
   }
+  req.user = { id: p.sub, username: p.username, role: p.role, employee_code: p.employee_code };
+  // Phase 2 (P1-13) + B9: auth_version — doi mat khau / doi role / khoa user
+  // => token cu 401 NGAY. Fail-closed: loi DB => 503, khong next().
+  try {
+    const ctx = await loadAuthContext(p.sub, req.user.employee_code);
+    if (ctx.deptCode) req.user.dept_code = ctx.deptCode;
+    const lu = parseUtc(ctx.lockedUntil);
+    if (lu && lu > new Date()) {
+      return next(new AppError('AUTH', 'Tai khoan bi khoa tam thoi', 401));
+    }
+    if (p.av !== undefined && Number(p.av) !== Number(ctx.av)) {
+      logger.warn('access token bi vohieu hoa (auth_version thay doi)', { user_id: p.sub });
+      return next(new AppError('AUTH', 'Token het han hoac khong hop le', 401));
+    }
+  } catch (e) {
+    if (e instanceof AppError) return next(e);
+    logger.warn('auth_version check fail (fail-closed 503)', { msg: e.message });
+    return next(new AppError('INTERNAL', 'Khong xac thuc duoc phien (loi dich vu)', 503));
+  }
+  return next();
 }
 
 let rolesCache = null;
@@ -462,6 +653,9 @@ function userPermissions(role) {
 
 module.exports = {
   login, refresh, logout, logoutAll, authenticate, requirePerm, filterEmployeeRow,
-  userPermissions, signAccess, actorId, deviceLabel, listSessions, revokeSession,
-  bumpAuthVersion, changePassword, checkPasswordPolicy, ACCESS_TTL, ACCESS_TTL_MINUTES, REFRESH_DAYS, MAX_SESSIONS,
+  userPermissions, signAccess, verifyAccess, actorId, deviceLabel, listSessions, revokeSession,
+  bumpAuthVersion, changePassword, checkPasswordPolicy, setUserRole, lockUser, adminResetPassword,
+  loadAuthContext, authCacheInvalidate,
+  ACCESS_TTL, ACCESS_TTL_MINUTES, REFRESH_DAYS, MAX_SESSIONS,
+  LOCK_MINUTES, LOCK_THRESHOLD, LOCK_WINDOW_MINUTES, VALID_ROLES,
 };

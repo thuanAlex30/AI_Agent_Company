@@ -327,6 +327,7 @@ const NO_ID_TABLES = new Set([
   'departments',     // khoa: code
   'resource_dept',   // khoa: (table_name, record_id)
   'schema_migrations', // khoa: version
+  'login_throttles', // PHASE 2 (B1): khoa: (username, ip) — khong co cot id
 ]);
 
 /** Lay ten bang dich cua cau lenh INSERT/UPDATE/DELETE. */

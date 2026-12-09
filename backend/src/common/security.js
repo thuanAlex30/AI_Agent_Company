@@ -71,9 +71,22 @@ function publicKey(req) {
   return clientIp(req) + ':' + clientSignature(req);
 }
 
+// PHASE 2 (B10): mot ham parseBearer duy nhat — dung chung cho csrfGuard
+// va authenticate (cung regex, cung phan biet hoa/thuong).
+// Chap nhan "Bearer <token>" (hoa B), tu choi bien the hoa/thuong khac.
+function parseBearer(authHeader) {
+  const h = String(authHeader || '');
+  const m = /^Bearer (.+)$/.exec(h);
+  if (!m) return '';
+  const tok = m[1].trim();
+  return tok || '';
+}
+
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => clientIp(req),
+  // PHASE 2 (B5): login dung khong tinh quota (chong khoa user that).
+  skipSuccessfulRequests: true,
 });
 // ERP noi bo: 300 req / 15p / IP (nho).
 // BO SUNG (SEC-03 b): KHONG ap cho /api/public — storefront public co
@@ -95,11 +108,25 @@ const chatLimiter = rateLimit({
   keyGenerator: (req) => clientIp(req),
 });
 
+// PHASE 2 (B5): store dung chung cho multi-instance.
+// Mac dinh memory; neu NODE_ENV=production ma khong cau hinh RATE_LIMIT_STORE
+// (redis/pg) thi ghi canh bao (khong fail de tranh pha deploy hien tai).
+const RATE_LIMIT_STORE = String(process.env.RATE_LIMIT_STORE || 'memory').toLowerCase();
+if (process.env.NODE_ENV === 'production' && RATE_LIMIT_STORE === 'memory') {
+  try { require('./logger').warn('RATE_LIMIT_STORE=memory o production (multi-instance se khong share quota)'); } catch { /* bo qua */ }
+}
+
 // --- Phase 2 (P1-14): rate-limit rieng cho refresh ---------------------------
 // Refresh la endpoint nhay cam: attacker co refresh token bi lo (hoac token
 // cu bi replay) se spam /api/auth/refresh de thu xoay vong lien tuc.
 // 10 req / 15 phút / IP.
 const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => clientIp(req),
+});
+
+// PHASE 2 (B9): rate-limit rieng cho doi mat khau (chong brute-force old_password).
+const changePasswordLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => clientIp(req),
 });
@@ -132,7 +159,9 @@ const loginUserLimiter = rateLimit({
 //   - request co Authorization: Bearer (khong dung cookie)
 // ---------------------------------------------------------------------------
 const CSRF_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const CSRF_EXEMPT_PATHS = [/^\/api\/public\//, /^\/api\/auth\/login$/, /^\/api\/auth\/refresh$/];
+// PHASE 2 (B4): /api/auth/refresh BAT BUOC CSRF (chua co session nhung da co
+// cookie refresh sau login) — bo khoi EXEMPT. Chi login duoc mien.
+const CSRF_EXEMPT_PATHS = [/^\/api\/public\//, /^\/api\/auth\/login$/];
 
 // CSRF_ENABLED=0 tat guard (chi dung cho test/tool CLI).
 // Production BAT BUOC bat: fail-fast neu production tat.
@@ -147,7 +176,12 @@ function csrfGuard(req, res, next) {
   const path = String(req.originalUrl || req.url || '').split('?')[0];
   if (CSRF_EXEMPT_PATHS.some((re) => re.test(path))) return next();
   // Bearer token => khong phai cookie session => CSRF khong ap dung.
-  if (/^Bearer\s+\S+/i.test(req.headers.authorization || '')) return next();
+  // PHASE 2 (B10): dung chung parseBearer voi authenticate.
+  const hasBearer = !!parseBearer(req.headers.authorization || '');
+  // PHASE 2 (B4): che do Bearer chi cho client khong-trinh-duyet, bat bang co
+  // ALLOW_BEARER=1. Mac dinh (browser cookie) Bearer khong mien CSRF.
+  const bearerAllowed = (process.env.ALLOW_BEARER || '') === '1';
+  if (hasBearer && bearerAllowed) return next();
 
   const cookieToken = (req.cookies && req.cookies.csrf_token) || '';
   const headerToken = req.headers['x-csrf-token'] || '';
@@ -168,6 +202,7 @@ function newCsrfToken() { return crypto.randomBytes(32).toString('hex'); }
 
 module.exports = {
   applySecurity, loginLimiter, apiLimiter, publicLimiter, chatLimiter,
-  refreshLimiter, loginUserLimiter, csrfGuard, newCsrfToken, CSRF_ENABLED,
-  clientIp, clientSignature, publicKey, resolveTrustProxy,
+  refreshLimiter, loginUserLimiter, changePasswordLimiter, csrfGuard, newCsrfToken, CSRF_ENABLED,
+  CSRF_EXEMPT_PATHS, RATE_LIMIT_STORE,
+  parseBearer, clientIp, clientSignature, publicKey, resolveTrustProxy,
 };

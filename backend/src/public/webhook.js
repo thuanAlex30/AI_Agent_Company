@@ -38,7 +38,9 @@ async function logRejected({ provider, bankRef, payloadHash, note }) {
 router.post('/payments/webhook', webhookLimiter, async (req, res) => {
   const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}), 'utf8');
   try {
-    const secret = process.env.WEBHOOK_SECRET || '';
+    // PHASE 2 (B11-secret): doc tu config (1 nguon), KHONG process.env truc tiep.
+    const cfgKeys = require('../config');
+    const secret = String(cfgKeys.WEBHOOK_SECRET || '');
     if (!secret) throw new AppError('VALIDATION', 'Webhook chua cau hinh (thieu WEBHOOK_SECRET)', 500);
     // 1. timestamp BAT BUOC, cua so ±5 phut (chong replay). Qua han -> 401 (khong 200 deduped).
     const tsRaw = String(req.headers['x-timestamp'] || '').trim();
