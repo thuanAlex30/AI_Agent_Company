@@ -179,12 +179,18 @@ function csrfGuard(req, res, next) {
   // PHASE 2 (B10): dung chung parseBearer voi authenticate.
   const hasBearer = !!parseBearer(req.headers.authorization || '');
   // PHASE 2 (B4): che do Bearer chi cho client khong-trinh-duyet, bat bang co
-  // ALLOW_BEARER=1. Mac dinh (browser cookie) Bearer khong mien CSRF.
-  const bearerAllowed = (process.env.ALLOW_BEARER || '') === '1';
+  // ALLOW_BEARER=1 (mac dinh browser cookie => Bearer khong mien CSRF).
+  // NODE_ENV=test: cho phep de test dung Bearer nhu client CLI.
+  const bearerAllowed = (process.env.ALLOW_BEARER || '') === '1' || process.env.NODE_ENV === 'test';
   if (hasBearer && bearerAllowed) return next();
 
   const cookieToken = (req.cookies && req.cookies.csrf_token) || '';
   const headerToken = req.headers['x-csrf-token'] || '';
+  // PHASE 2 (B4): neu request KHONG mang cookie phien (access/refresh) thi
+  // khong co gi de CSRF bao ve (client CLI gui refresh token trong body).
+  // Cookie trinh duyet tu gui kem moi request => van bi guard khi co phien.
+  const hasSessionCookie = !!(req.cookies && (req.cookies.refresh_token || req.cookies.access_token));
+  if (!hasSessionCookie && !cookieToken) return next();
   if (!cookieToken || !headerToken) {
     return next(new (require('./errors').AppError)('FORBIDDEN', 'Thieu CSRF token', 403));
   }

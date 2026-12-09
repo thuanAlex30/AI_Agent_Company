@@ -62,7 +62,10 @@ test('p502: POST /api/auth/refresh xoay vong cookie va tra csrf_token moi', asyn
   assert.ok(/httponly/i.test(accCookie), 'access_token cookie phai httpOnly');
 
   const cookieStr = cookies.map((c) => c.split(';')[0]).join('; ');
-  const ref = await request(app).post('/api/auth/refresh').set('Cookie', cookieStr).send({});
+  // PHASE 2 (B4): /api/auth/refresh BAT BUOC CSRF header khi dung cookie session.
+  const noCsrf = await request(app).post('/api/auth/refresh').set('Cookie', cookieStr).send({});
+  assert.equal(noCsrf.status, 403, 'refresh thieu CSRF phai 403, thay ' + noCsrf.status);
+  const ref = await request(app).post('/api/auth/refresh').set('Cookie', cookieStr).set('X-CSRF-Token', csrf).send({});
   assert.equal(ref.status, 200, JSON.stringify(ref.body));
   assert.ok(ref.body.data.token && ref.body.data.refresh, 'refresh phai tra token moi');
   assert.ok(ref.body.data.csrf_token, 'refresh phai tra csrf_token moi');
