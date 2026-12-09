@@ -106,7 +106,7 @@ async function main() {
       `INSERT INTO banners(slug,title,image_url,link,sort_order,is_active) VALUES('hero-teabreak','Teabreak van phong tron goi','/img/hero-teabreak.jpg','/dich-vu/DV-TEABREAK',1,TRUE) ON CONFLICT(slug) DO NOTHING`
     );
     await c.run(
-      `INSERT INTO promotions(code,title,description,start_date,end_date,is_active) VALUES('KM-SANG','Giam 5k combo truoc 9h','Ap dung kenh web 7h-9h hang ngay',?,?,TRUE) ON CONFLICT(code) DO NOTHING`,
+      `INSERT INTO promotions(code,title,description,start_date,end_date,is_active) VALUES('KM-SANG','Giam 5k combo truoc 9h','Ap dung kenh web 7h-9h hang ngay',?,?,TRUE) ON CONFLICT(code) DO UPDATE SET start_date=excluded.start_date, end_date=excluded.end_date, is_active=TRUE`,
       [businessDayVN(-1), businessDayVN(30)]
     );
   });
