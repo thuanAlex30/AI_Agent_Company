@@ -18,9 +18,16 @@ const router = express.Router();
 function cookieOptions(maxAgeMs) {
   const isProd = process.env.NODE_ENV === 'production';
   const sameSite = (process.env.COOKIE_SAMESITE || 'lax').toLowerCase();
+  // PHASE 3 (D6): cookie Secure chi hoat dong qua HTTPS. Mac dinh bat o prod;
+  // co the ep bat/tat bang COOKIE_SECURE (vd tat khi dev qua http, bat khi
+  // TLS terminate o nginx/Caddy/Traefik phia truoc).
+  const secureFlag = process.env.COOKIE_SECURE;
+  const secure = secureFlag === undefined || secureFlag === ''
+    ? isProd
+    : !(secureFlag === '0' || secureFlag.toLowerCase() === 'false');
   return {
     httpOnly: true,
-    secure: isProd,
+    secure,
     sameSite: sameSite === 'strict' ? 'strict' : sameSite === 'none' ? 'none' : 'lax',
     path: '/',
     maxAge: maxAgeMs,

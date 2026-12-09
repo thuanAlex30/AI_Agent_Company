@@ -28,6 +28,10 @@ function resolveTrustProxy() {
   if (raw === 'loopback') return 'loopback';
   const n = Number(raw);
   if (Number.isInteger(n) && n >= 0) return n;
+  // PHASE 3 (B6): cho phep CIDR / danh sach proxy tin duoc
+  // (vd '172.16.0.0/12' cho docker network, hoac '10.0.0.0/8,127.0.0.1').
+  // Express chap nhan chuoi nay truc tiep (proxy-addr parse).
+  if (/^[0-9a-f.:\/,\s-]+$/i.test(raw) && raw.includes('/')) return raw;
   return 'loopback';
 }
 

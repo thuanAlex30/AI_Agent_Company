@@ -73,8 +73,11 @@ services:
       - AGENT_INTERNAL_KEY_OLD=${AGENT_INTERNAL_KEY_OLD:-}
       - AGENT_PUBLIC_KEY_OLD=${AGENT_PUBLIC_KEY_OLD:-}
       - WEBHOOK_SECRET=${WEBHOOK_SECRET:?dat WEBHOOK_SECRET trong .env truoc khi up}
-      # Phase 6 (OPS-05): bien moi truong van hanh.
-      - TRUST_PROXY=${TRUST_PROXY:-loopback}
+      # PHASE 3 (B6): backend nam SAU nginx (frontend/storefront) trong docker
+      # network => tin proxy trong dai private cua docker, KHONG tin ca internet.
+      # Nho vay req.ip = IP that cua khach (rate-limit dung), khong bi bypass
+      # bang X-Forwarded-For tu client. Doi qua TRUST_PROXY neu topology khac.
+      - TRUST_PROXY=${TRUST_PROXY:-172.16.0.0/12,127.0.0.1,::1}
       - COOKIE_SAMESITE=${COOKIE_SAMESITE:-lax}
       - CSRF_ENABLED=${CSRF_ENABLED:-1}
       - ACCESS_TTL=${ACCESS_TTL:-30m}
@@ -86,8 +89,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # PHASE 3 (D5): agent la phu thuoc MEM. Truoc day service_healthy =>
+      # agent chet la backend khong bao gio start (ca ERP/storefront sap theo).
+      # Gio chi doi agent da start; backend tu degrade qua /api/ready.
       agent:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       # OPS-03: readiness — kiem tra DB thật, khong chi process con song.
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

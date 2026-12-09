@@ -1,0 +1,58 @@
+# D6 (Phase 3) — TLS termination mau (Caddy)
+
+# Caddy tu xin/gia han Let's Encrypt khi domain that; voi noi bo dung `tls internal`.
+# Dat file nay o may chu (khong phai trong repo server) va doi domain that.
+
+{
+  # Email cho ACME (Let's Encrypt).
+  email {$ACME_EMAIL:admin@example.com}
+}
+
+# ---------------------------------------------------------------------------
+# Storefront (CONG KHAI) — shop.example.com
+# ---------------------------------------------------------------------------
+shop.example.com {
+  encode zstd gzip
+
+  # HSTS + CSP: nginx ben trong cung dat, nhung dat o day de chac chan
+  # (header tu proxy ngoai thang header ben trong).
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+
+  # Chi proxy /api/public/* + /api/health da duoc gioi han trong nginx (B7).
+  reverse_proxy storefront:80
+}
+
+# ---------------------------------------------------------------------------
+# ERP noi bo — erp.example.com (hoac chi VPN noi bo)
+# ---------------------------------------------------------------------------
+erp.example.com {
+  encode zstd gzip
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
+  reverse_proxy frontend:80
+}
+
+# ---------------------------------------------------------------------------
+# Lien he webhook ngan hang: route RIENG (B7), allow-list IP neu co the.
+# Duong nay can body THO (HMAC) => Caddy khong decode body.
+# ---------------------------------------------------------------------------
+hooks.example.com {
+  # Neu ngan hang cung cap dai IP, gioi han o day:
+  # @bank remote_ip 203.0.113.0/24
+  # handle @bank { reverse_proxy backend:3000 }
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    -Server
+  }
+  reverse_proxy backend:3000
+}

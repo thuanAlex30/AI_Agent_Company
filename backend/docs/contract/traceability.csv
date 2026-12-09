@@ -89,3 +89,4 @@ SEC-12,Agent audit fail-closed + ID parity (insertedId + no ORDER BY id fallback
 PG-DB-REG,Dialect/data-integrity regression (PG-DB-01/04/06/07/08/09 + TYPE-01 + TEST-ISO-01),system,dialect-regression.test.js,tab-all
 TEST-BOOT-01,SQLite test bootstrap khong race (bootstrap-lock + pre-bootstrap 1 lan + guard DB dev),system,test-bootstrap.test.js,tab-all
 SEC-09,"Khoa tai khoan 15p (UTC, 2 timezone) + reuse detection chi khi rotated + CSRF cho refresh + JWT HS256 + doi role bump auth_version","users,refresh_tokens",gate2-auth.test.js,tab-all
+OPS-02,"Trust proxy CIDR sau nginx + storefront chi mo /api/public + agent phu thuoc mem + TLS/HSTS/CSP",system,gate3-deploy.test.js,tab-all
