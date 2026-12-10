@@ -27,8 +27,11 @@ function contactHash(phone, email) {
 function lookupToken() {
   return crypto.randomBytes(24).toString('hex');
 }
+// [L16] Khong xoa ky tu khi luu: giu nguyen van (chi trim + gioi han do dai).
+// An toan dua vao escape luc render (React text node) — repo khong dung
+// dangerouslySetInnerHTML.
 function sanitize(s, max = 500) {
-  return String(s || '').replace(/[<>"']/g, '').trim().slice(0, max);
+  return String(s ?? '').trim().slice(0, max);
 }
 
 async function findOrCreateCustomer(c, { name, phone, email, address }) {
