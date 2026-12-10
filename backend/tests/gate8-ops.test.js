@@ -31,40 +31,7 @@ test('g8-1: withLeader chi cho 1 nguoi chay, lock duoc giai phong (C6)', async (
   assert.equal(ran, 2);
 });
 
-test('g8-2: SQLite file lock — don lock cua process da chet, khong xoa lock cua process song (C6)', async () => {
-  const { withLeader } = require('../src/common/scheduler');
-  const lockPath = path.join(path.dirname(process.env.DATABASE_PATH), '.cron.lock');
-  // Ep duong SQLite: backend/.env co the dat PG_HOST (dotenv) => withLeader se di
-  // duong advisory lock. Test nay kiem tra rieng nhanh FILE LOCK.
-  const prevPg = process.env.PG_HOST;
-  const prevDialect = process.env.DB_DIALECT;
-  delete process.env.PG_HOST;
-  delete process.env.DB_DIALECT;
-  try {
-    // Lock cua 1 process DA CHET (pid chac chan khong ton tai) => phai don duoc.
-    fs.writeFileSync(lockPath, '999999');
-    assert.equal(await withLeader(async () => 'ran-after-dead-lock'), 'ran-after-dead-lock',
-      'phai don duoc lock cua process da chet');
-    assert.equal(fs.existsSync(lockPath), false, 'lock duoc giai phong sau khi xong');
-
-    // Lock cua process DANG SONG (chinh process test) => khong gianh duoc, khong xoa.
-    fs.writeFileSync(lockPath, String(process.pid));
-    assert.equal(await withLeader(async () => 'should-not-run'), null,
-      'khong duoc chay khi lock thuoc process dang song');
-    assert.equal(fs.readFileSync(lockPath, 'utf8'), String(process.pid), 'khong duoc xoa lock nguoi khac');
-
-    // Lock rong (file tam) => coi nhu khong chu, don duoc.
-    fs.writeFileSync(lockPath, '');
-    assert.equal(await withLeader(async () => 'ran-after-empty-lock'), 'ran-after-empty-lock');
-  } finally {
-    try { fs.unlinkSync(lockPath); } catch (e) { /* khong con */ }
-    if (prevPg !== undefined) process.env.PG_HOST = prevPg;
-    if (prevDialect !== undefined) process.env.DB_DIALECT = prevDialect;
-  }
-});
-
-test('g8-2b: PG advisory lock — 2 lan chay song song thi chi 1 duoc chay (C6)', async () => {
-  if (!process.env.PG_HOST) return; // chi chay tren PG
+test('g8-2b: advisory lock PostgreSQL — 2 lan chay song song thi chi 1 duoc chay (C6)', async () => {
   const { withLeader } = require('../src/common/scheduler');
   let release;
   const held = new Promise((r) => { release = r; });

@@ -1,19 +1,10 @@
-// helpers/triggers.js — tien ich DIALECT-AWARE cho test.
+// helpers/triggers.js — tien ich append-only trigger (PostgreSQL).
 //
-// BUG (PG-DB-06): nhieu test drop/tao trigger append-only bang SQL:
-//     DROP TRIGGER IF EXISTS trg_no_delete_stock          <- SQLite
-//     CREATE TRIGGER IF NOT EXISTS ... BEGIN SELECT RAISE(ABORT,'...'); END
-// Tren PostgreSQL:
-//   - `DROP TRIGGER IF EXISTS x` (thieu `ON <table>`) -> ERROR 42601
-//     "syntax error at end of input" => ca `cleanup()`/setup() throw.
-//   - `CREATE TRIGGER IF NOT EXISTS ... BEGIN ... END` -> PG KHONG ho tro
-//     `IF NOT EXISTS` cho CREATE TRIGGER.
-// => job `backend-postgres` FAIL o cac test reconcile/public-write.
-//
-// FIX: ham duy nhat cho ca 2 dialect:
-//   - SQLite: trigger inline (BEGIN ... END) theo bang.
-//   - PostgreSQL: 1 function plpgsql + trigger BEFORE UPDATE OR DELETE.
-const { run, DIALECT } = require('../../src/common/db');
+// Truoc day file nay co 2 nhanh SQLite/PostgreSQL. Nay chi con PostgreSQL:
+//   - PostgreSQL khong ho tro `CREATE TRIGGER IF NOT EXISTS` va
+//     `DROP TRIGGER IF EXISTS x` phai kem `ON <table>`.
+//   - Trigger duoc cai bang 1 function plpgsql + trigger BEFORE UPDATE OR DELETE.
+const { run } = require('../../src/common/db');
 
 const PG_FN = {
   payments: 'fn_block_payments_write',
@@ -27,20 +18,13 @@ const PG_MSG = {
   audit_log: 'audit append-only',
 };
 
-/** Tao trigger chan UPDATE/DELETE tren bang (append-only). Dialect-aware. */
+/** Tao trigger chan UPDATE/DELETE tren bang (append-only). */
 async function createAppendOnlyTrigger(table) {
-  if (DIALECT === 'pg') {
-    const fn = PG_FN[table];
-    const msg = PG_MSG[table];
-    await run(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION '${msg}'; END; $$ LANGUAGE plpgsql`);
-    await run(`DROP TRIGGER IF EXISTS trg_no_update_${table} ON ${table}`);
-    await run(`CREATE TRIGGER trg_no_update_${table} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
-    return;
-  }
-  await run(`DROP TRIGGER IF EXISTS trg_no_update_${table}`);
-  await run(`DROP TRIGGER IF EXISTS trg_no_delete_${table}`);
-  await run(`CREATE TRIGGER IF NOT EXISTS trg_no_update_${table} BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT,'${PG_MSG[table]}'); END`);
-  await run(`CREATE TRIGGER IF NOT EXISTS trg_no_delete_${table} BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT,'${PG_MSG[table]}'); END`);
+  const fn = PG_FN[table];
+  const msg = PG_MSG[table];
+  await run(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION '${msg}'; END; $$ LANGUAGE plpgsql`);
+  await run(`DROP TRIGGER IF EXISTS trg_no_update_${table} ON ${table}`);
+  await run(`CREATE TRIGGER trg_no_update_${table} BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
 }
 
 /**
@@ -57,14 +41,9 @@ async function ensureAppendOnlyTrigger(table) {
   await createAppendOnlyTrigger(table);
 }
 
-/** Xoa trigger chan UPDATE/DELETE tren bang. Dialect-aware. */
+/** Xoa trigger chan UPDATE/DELETE tren bang. */
 async function dropAppendOnlyTrigger(table) {
-  if (DIALECT === 'pg') {
-    await run(`DROP TRIGGER IF EXISTS trg_no_update_${table} ON ${table}`);
-    return;
-  }
-  await run(`DROP TRIGGER IF EXISTS trg_no_update_${table}`);
-  await run(`DROP TRIGGER IF EXISTS trg_no_delete_${table}`);
+  await run(`DROP TRIGGER IF EXISTS trg_no_update_${table} ON ${table}`);
 }
 
 module.exports = { createAppendOnlyTrigger, dropAppendOnlyTrigger, ensureAppendOnlyTrigger };

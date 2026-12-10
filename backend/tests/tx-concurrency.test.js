@@ -17,9 +17,7 @@ require('./setup');
 
 const db = require('../src/common/db');
 
-const ID_DDL = db.DIALECT === 'pg'
-  ? 'BIGSERIAL PRIMARY KEY'
-  : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+const ID_DDL = 'BIGSERIAL PRIMARY KEY';
 
 async function makeProbeTable(prefix) {
   const table = prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -71,37 +69,12 @@ test('tx01: rollback cua request A khong xoa du lieu ghi cua request B', async (
   await dropProbeTable(table);
 });
 
-// --- TX-01: serialize hanh vi ----------------------------------------------
-// CHI ap dung cho SQLite: SQLite chi co MOT connection nen phai serialize
-// de tranh "database is locked" + cross-request contamination.
-// Tren PostgreSQL co connection pool + MVCC: cac transaction chay SONG SONG
-// binh thuong (va THAT la hanh vi mong muon). Ap dung assertion "tuan tu"
-// tren PG se fail sai (cac tx song song co thể interleave).
-test('tx01: cac transaction tren SQLite chay tuan tu (khong long nhau)', { skip: db.DIALECT === 'pg' ? 'TX-01 serialize la dac thu SQLite; PG dung MVCC + connection pool' : false }, async () => {
-  const table = await makeProbeTable('tx_seq_');
-  const order = [];
-  const jobs = ['A', 'B', 'C'].map((tag) => db.tx(async (c) => {
-    order.push(tag + '-in');
-    await c.run(`INSERT INTO ${table}(tag) VALUES(?)`, [tag]);
-    await new Promise((r) => setTimeout(r, 25));
-    order.push(tag + '-out');
-  }));
-
-  await Promise.all(jobs);
-
-  assert.equal(order.length, 6);
-  for (let i = 0; i < 3; i++) {
-    assert.equal(order[i * 2], ['A', 'B', 'C'][i] + '-in', 'Thu tu vao phai tuan tu');
-    assert.equal(order[i * 2 + 1], ['A', 'B', 'C'][i] + '-out', 'Thu tu ra phai tuan tu');
-  }
-
-  await dropProbeTable(table);
-});
-
 // --- TX-01 (PG): transaction rollback KHONG lam mat du lieu tx khac ----------
 // Tren PostgreSQL, 2 transaction tren 2 connection deu co the chay song song;
 // rollback cua A KHONG duoc xoa du lieu da COMMIT cua B.
-test('tx01: rollback cua request A khong xoa du lieu da commit cua request B (PG)', { skip: db.DIALECT !== 'pg' ? 'Dac thu PostgreSQL' : false }, async () => {
+// (Test "serialize tuan tu" cua SQLite da bi xoa cung voi nhanh SQLite: tren
+//  PostgreSQL cac transaction chay SONG SONG la hanh vi dung, khong phai loi.)
+test('tx01: rollback cua request A khong xoa du lieu da commit cua request B', async () => {
   const table = await makeProbeTable('tx_probe_pg_');
 
   let signalB = null;

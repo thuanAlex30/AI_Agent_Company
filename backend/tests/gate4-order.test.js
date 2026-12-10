@@ -166,12 +166,11 @@ test('g4-7: 2 truc doc lap + migration parity (A12)', async () => {
   assert.equal(salesService.deriveLegacyStatus('delivered', 'paid'), 'paid');
   assert.equal(salesService.deriveLegacyStatus('pending_approval', 'unpaid'), 'pending_approval');
 
-  // Migration parity: ban SQLite va PG phai cung bo cot/bang.
+  // Migration PostgreSQL phai co du bo cot/tinh nang cua order status split.
+  // (Ban SQLite da la legacy trong migrations/legacy-sqlite/ va khong con chay.)
   const dir = path.join(__dirname, '..', 'src', 'db', 'migrations');
-  const lite = fs.readFileSync(path.join(dir, '009_order_status_split.sql'), 'utf8');
   const pg = fs.readFileSync(path.join(dir, '009_order_status_split.postgres.sql'), 'utf8');
   for (const need of ['fulfillment_status', 'payment_status', 'released_at', 'unallocated_payments', 'approval_level', 'decision_note']) {
-    assert.ok(lite.includes(need), 'ban SQLite thieu ' + need);
     assert.ok(pg.includes(need), 'ban PG thieu ' + need);
   }
   // Cot moi phai ton tai that trong DB dang chay

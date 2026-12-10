@@ -273,11 +273,11 @@ test('pgr12: helper ensureStock lam ton kho du o moi thoi diem', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// PG-DB-05: probe table phai dung DIALECT cua DB dang test
+// PG-DB-05: probe table tao qua adapter, DDL theo PostgreSQL
 // ---------------------------------------------------------------------------
-test('pgr05: probe table duoc tao qua adapter (dung dialect DB dang test)', async () => {
+test('pgr05: probe table duoc tao qua adapter (PostgreSQL)', async () => {
   const table = 'pgr05_probe_' + Date.now().toString(36);
-  await db.run(`CREATE TABLE IF NOT EXISTS ${table} (id ${db.DIALECT === 'pg' ? 'BIGSERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT'}, tag TEXT NOT NULL)`);
+  await db.run(`CREATE TABLE IF NOT EXISTS ${table} (id BIGSERIAL PRIMARY KEY, tag TEXT NOT NULL)`);
   const r = await db.run(`INSERT INTO ${table}(tag) VALUES(?)`, ['x']);
   assert.ok(r.lastInsertRowid, 'insert vao probe table phai tra ID');
   const row = await db.get(`SELECT tag FROM ${table} WHERE id=?`, [r.lastInsertRowid]);
