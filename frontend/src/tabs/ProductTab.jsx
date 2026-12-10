@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { useQuery } from '../hooks/useApi.js';
+import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, useMutation } from '../components/ui.jsx';
+import { Icon } from '../components/icons.jsx';
 
 const STAGES = ['idea', 'spec', 'building', 'testing', 'released'];
+const STAGE_LABEL = { idea: 'Ý tưởng', spec: 'Đặc tả', building: 'Đang xây', testing: 'Kiểm thử', released: 'Đã phát hành' };
 
 export default function ProductTab({ toast }) {
   const { data, loading, error, reload } = useQuery(async () => api('/api/product-features'), []);
@@ -13,31 +15,52 @@ export default function ProductTab({ toast }) {
     toast('Đã tạo feature', 'ok'); setTitle(''); reload();
   });
 
-  if (loading) return (<><PageHeader title="Sản phẩm" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Sản phẩm" actions={<button className="btn small ghost" onClick={reload}>Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (loading) return (<><PageHeader title="Sản phẩm" desc="Đang tải danh sách tính năng…" /><LoadingState /></>);
+  if (error) return (<><PageHeader title="Sản phẩm" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const rows = data || [];
 
   return (
     <>
-      <PageHeader title="Sản phẩm" desc="Kanban tính năng theo stage backend trả về (idea→released). UI không tự chuyển stage vì API hiện chỉ hỗ trợ tạo." actions={<button className="btn small ghost" onClick={reload}>Tải lại</button>} />
-      <SectionCard title="Tạo tính năng" desc="POST /api/product-features.">
+      <PageHeader
+        title="Sản phẩm"
+        eyebrow="Product Management"
+        desc="Bảng tính năng theo stage backend trả về (idea → released). Giao diện không tự chuyển stage vì API hiện chỉ hỗ trợ tạo."
+        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+      />
+
+      <div className="stat-strip" aria-label="Tóm tắt sản phẩm">
+        <div className="stat-box"><span>Tính năng</span><b>{rows.length}</b><em>tổng từ API</em></div>
+        {STAGES.slice(0, 3).map((s) => (
+          <div className="stat-box" key={s}><span>{STAGE_LABEL[s]}</span><b>{rows.filter((x) => x.stage === s).length}</b><em>stage {s}</em></div>
+        ))}
+      </div>
+
+      <SectionCard title="Tạo tính năng" desc="POST /api/product-features — backend gán stage mặc định.">
         <form className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-          <FormField label="Tên tính năng"><input className="input" style={{ minWidth: 220 }} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
-          <button className="btn" type="submit" disabled={m.busy}>{m.busy ? 'Đang gửi…' : 'Tạo'}</button>
+          <FormField label="Tên tính năng"><input className="input" style={{ minWidth: 240 }} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
+          <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>{m.busy ? 'Đang gửi…' : 'Tạo'}</button>
         </form>
       </SectionCard>
+
       {!rows.length
-        ? <EmptyState title="Chưa có tính năng" hint="Tạo feature đầu tiên bằng form phía trên." />
-        : (<div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))' }}>
-          {STAGES.map((s) => (
-            <div className="kpi" key={s} aria-label={'Cột ' + s}>
-              <small>{s} ({rows.filter((x) => x.stage === s).length})</small>
-              {rows.filter((x) => x.stage === s).slice(0, 10).map((r, i) => <div key={i} style={{ padding: '6px 0', borderBottom: '1px solid var(--line)', fontSize: '.9rem' }}>{r.title}</div>)}
-              {!rows.some((x) => x.stage === s) && <div style={{ color: 'var(--ink-400)', fontSize: '.85rem' }}>—</div>}
+        ? <EmptyState title="Chưa có tính năng" hint="Tạo feature đầu tiên bằng form phía trên." icon="product" />
+        : (
+          <SectionCard title="Bảng tính năng" desc="Kanban theo stage do backend quyết định.">
+            <div className="kanban">
+              {STAGES.map((s) => {
+                const items = rows.filter((x) => x.stage === s);
+                return (
+                  <div className="kanban-col" key={s} aria-label={'Cột ' + s}>
+                    <div className="kanban-col-head"><b>{STAGE_LABEL[s]}</b><span className="kanban-count">{items.length}</span></div>
+                    {items.slice(0, 12).map((r, i) => <div className="kanban-card" key={i}>{r.title}</div>)}
+                    {!items.length && <div className="kanban-empty">Chưa có mục nào</div>}
+                  </div>
+                );
+              })}
             </div>
-          ))}
-        </div>)}
-      <p style={{ color: 'var(--ink-400)', fontSize: '.85rem' }}>Giới hạn backend: API hiện chỉ hỗ trợ tạo và liệt kê feature; chuyển stage chưa có endpoint nên UI không dựng nút chuyển state giả.</p>
+          </SectionCard>
+        )}
+      <p className="muted">Giới hạn backend: API hiện chỉ hỗ trợ tạo và liệt kê feature; chuyển stage chưa có endpoint nên giao diện không dựng nút chuyển state giả.</p>
     </>
   );
 }

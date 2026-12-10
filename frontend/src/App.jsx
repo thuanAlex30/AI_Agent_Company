@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
+import { AppSidebar, CommandBar } from './components/shell.jsx';
+import { Icon } from './components/icons.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CeoTab from './tabs/CeoTab.jsx';
 import SalesTab from './tabs/SalesTab.jsx';
 import FinanceTab from './tabs/FinanceTab.jsx';
@@ -16,7 +19,7 @@ import ApprovalsTab from './tabs/ApprovalsTab.jsx';
 
 // [U1] Visibility dung quyen DOC cua tab (moi tab chi can 1 quyen doc de thay;
 // quyen ghi chi mo khoa nut thao tac ben trong tab, backend van enforce 403).
-const GROUPS = [
+export const GROUPS = [
   {
     name: 'Tổng quan',
     items: [{ id: 'ceo', label: 'CEO', need: ['finance.read'] }],
@@ -49,7 +52,7 @@ const GROUPS = [
   },
 ];
 
-const TITLES = {
+export const TITLES = {
   ceo: 'Tổng quan CEO', sales: 'Kinh doanh', finance: 'Tài chính', ops: 'Kho & Vận hành',
   cskh: 'Chăm sóc khách hàng', marketing: 'Marketing', hr: 'Nhân sự', it: 'Công nghệ',
   legal: 'Pháp chế & Kiểm soát', qa: 'Chất lượng', product: 'Sản phẩm', approvals: 'Phê duyệt',
@@ -68,6 +71,12 @@ export function defaultTabFor(perms, role) {
   return first ? first.id : 'ceo';
 }
 
+const TAB_VIEW = {
+  ceo: CeoTab, sales: SalesTab, finance: FinanceTab, ops: OpsTab, cskh: CskhTab,
+  marketing: MarketingTab, hr: HrTab, it: ItTab, legal: LegalTab, qa: QaTab,
+  product: ProductTab, approvals: ApprovalsTab,
+};
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [perms, setPerms] = useState([]);
@@ -76,6 +85,9 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [search, setSearch] = useState('');
+  const searchRef = useRef(null);
 
   // [U5] Toast loi khong tu tat (can doc het) + co nut dong tay; toast ok tu tat sau 4,5s.
   function toast(msg, kind) {
@@ -86,11 +98,12 @@ export default function App() {
   function dismissToast(id) { setToasts((t) => t.filter((x) => x.id !== id)); }
   function renderToasts() {
     return (
-      <div id="toast" aria-live="polite">
+      <div id="toast" aria-live="polite" aria-atomic="false">
         {toasts.map((t) => (
           <div className={'toast' + (t.kind ? ' ' + t.kind : '')} key={t.id}>
-            <span>{t.msg}</span>
-            <button type="button" className="btn small ghost" aria-label="Đóng thông báo" onClick={() => dismissToast(t.id)}>Đóng</button>
+            <span className="toast-icon" aria-hidden="true"><Icon name={t.kind === 'err' ? 'alert' : t.kind === 'ok' ? 'check' : 'info'} size={16} /></span>
+            <span className="toast-msg">{t.msg}</span>
+            <button type="button" className="icon-btn toast-close" aria-label="Đóng thông báo" onClick={() => dismissToast(t.id)}><Icon name="close" size={14} /></button>
           </div>
         ))}
       </div>
@@ -139,6 +152,20 @@ export default function App() {
     return () => window.removeEventListener('auth:expired', onExpired);
   }, []);
 
+  // Phím tắt "/" đưa focus vào ô tìm nhanh (bỏ qua khi đang gõ trong ô nhập).
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target;
+      const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+      if (typing) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   async function logout() {
     try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* logout luôn clear FE */ }
     setUser(null);
@@ -149,79 +176,108 @@ export default function App() {
   function goto(id) {
     setTab(id);
     setNavOpen(false);
+    setSearch('');
   }
+
+  const role = user?.role;
+  const visibleGroups = useMemo(
+    () => GROUPS
+      .map((g) => ({ ...g, items: g.items.filter((t) => canSeeTab(perms, role, t.need)) }))
+      .filter((g) => g.items.length),
+    [perms, role],
+  );
 
   if (!user) {
     return (
-      <>
+      <div className="auth-shell">
         <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
-        <main id="main" className="erp-content"><Login onDone={boot} toast={toast} /></main>
+        <div className="auth-aside" aria-hidden="true">
+          <div className="auth-aside-brand">
+            <span className="brand-mark big">
+              <svg viewBox="0 0 32 32" width="34" height="34" role="presentation">
+                <rect x="1" y="1" width="30" height="30" rx="9" fill="#2F6BFF" />
+                <path d="M10 9h7.2a4.1 4.1 0 0 1 0 8.2H10V9z" fill="#fff" opacity=".95" />
+                <path d="M10 17.2h7.9a4.1 4.1 0 0 1 0 8.2H10v-8.2z" fill="#fff" opacity=".62" />
+              </svg>
+            </span>
+            <div>
+              <b>BizOps AI</b>
+              <em>Enterprise Operating System</em>
+            </div>
+          </div>
+          <p className="auth-aside-note">Nền tảng điều hành doanh nghiệp thống nhất — tài chính, kinh doanh, vận hành, nhân sự và quản trị trong một không gian làm việc.</p>
+          <ul className="auth-aside-list">
+            <li><Icon name="shield" size={16} />Phân quyền theo vai và phòng ban</li>
+            <li><Icon name="database" size={16} />Dữ liệu nghiệp vụ hợp nhất PostgreSQL</li>
+            <li><Icon name="spark" size={16} />Trợ lý AI có guardrail</li>
+          </ul>
+        </div>
+        <main id="main" className="auth-main"><Login onDone={boot} toast={toast} /></main>
         {renderToasts()}
-      </>
+      </div>
     );
   }
 
-  const role = user.role;
   const canDecide = role === 'owner' || role === 'ceo' || perms.includes('approvals.decide');
-  const visibleGroups = GROUPS
-    .map((g) => ({ ...g, items: g.items.filter((t) => canSeeTab(perms, role, t.need)) }))
-    .filter((g) => g.items.length);
   const scopeText = scope
     ? (scope.all_depts ? 'toàn công ty' : (scope.depts === 'ALL' ? 'toàn công ty' : (scope.depts || []).join(', ')))
     : '';
+  const View = TAB_VIEW[tab] || CeoTab;
+  const activeLabel = (GROUPS.flatMap((g) => g.items).find((t) => t.id === tab) || {}).label || '';
 
   return (
-    <div className={'erp' + (navOpen ? ' open' : '')}>
+    <div className={'erp' + (navOpen ? ' open' : '') + (collapsed ? ' side-collapsed' : '')}>
       <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
-      <aside className="erp-side" aria-label="Điều hướng ERP">
-        <div className="erp-brand"><b>BizOps AI</b>{version && <span className="ver">{version}</span>}</div>
-        <nav className="erp-nav">
-          {visibleGroups.map((g) => (
-            <div key={g.name}>
-              <div className="erp-nav-group">{g.name}</div>
-              {g.items.map((t) => (
-                <button key={t.id} className={tab === t.id ? 'active' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={() => goto(t.id)}>
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="erp-side-foot">Vai {role} · {perms.length} quyền · tab ẩn theo RBAC (backend enforce 403)</div>
-      </aside>
+
+      <AppSidebar
+        groups={visibleGroups}
+        active={tab}
+        onNavigate={goto}
+        collapsed={collapsed}
+        onToggleCollapse={() => setCollapsed((v) => !v)}
+        mobileOpen={navOpen}
+        onCloseMobile={() => setNavOpen(false)}
+        version={version}
+        footer={(
+          <div className="side-foot-inner">
+            <span className="pill role-pill"><Icon name="shield" size={12} />{role}</span>
+            <span className="side-foot-meta">{perms.length} quyền · RBAC do server quyết định</span>
+          </div>
+        )}
+      />
 
       <div className="erp-main">
-        <header className="erp-top">
-          <button className="btn ghost small menu-btn" onClick={() => setNavOpen((v) => !v)} aria-expanded={navOpen} aria-label="Mở menu điều hướng">☰</button>
-          <h1>{TITLES[tab] || 'BizOps AI'}</h1>
-          <div className="erp-user">
-            <span className="pill">{role}</span>
-            <span style={{ fontSize: '.85rem' }}>{user.username}{user.employee_code ? ' (' + user.employee_code + ')' : ''}</span>
-            {scope && (
-              <span className="pill" title="Phạm vi dữ liệu do server quyết định">
-                {scope.dept_code || scope.dept || '—'} · {scopeText || '—'}
-              </span>
-            )}
-            <button className="btn ghost small" onClick={logout}>Đăng xuất</button>
-          </div>
-        </header>
+        <CommandBar
+          title={TITLES[tab] || 'BizOps AI'}
+          activeLabel={activeLabel}
+          onMenu={() => setNavOpen((v) => !v)}
+          user={user}
+          role={role}
+          onLogout={logout}
+          searchValue={search}
+          onSearch={setSearch}
+          scopePill={scope && (
+            <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">
+              <Icon name="building" size={12} />
+              {scope.dept_code || scope.dept || '—'} · {scopeText || '—'}
+            </span>
+          )}
+          actions={(
+            <button className="icon-btn logout-btn" onClick={logout} aria-label="Đăng xuất" title="Đăng xuất">
+              <Icon name="logout" size={17} />
+            </button>
+          )}
+        />
         <main id="main" className="erp-content" tabIndex={-1}>
-          {tab === 'ceo' && <CeoTab toast={toast} />}
-          {tab === 'sales' && <SalesTab toast={toast} />}
-          {tab === 'finance' && <FinanceTab toast={toast} />}
-          {tab === 'ops' && <OpsTab toast={toast} />}
-          {tab === 'cskh' && <CskhTab toast={toast} />}
-          {tab === 'marketing' && <MarketingTab toast={toast} />}
-          {tab === 'hr' && <HrTab toast={toast} />}
-          {tab === 'it' && <ItTab toast={toast} />}
-          {tab === 'legal' && <LegalTab toast={toast} />}
-          {tab === 'qa' && <QaTab toast={toast} />}
-          {tab === 'product' && <ProductTab toast={toast} />}
-          {tab === 'approvals' && <ApprovalsTab toast={toast} canDecide={canDecide} />}
+          <div className="workspace" key={tab}>
+            <ErrorBoundary resetKey={tab}>
+              <View toast={toast} canDecide={canDecide} search={search} user={user} />
+            </ErrorBoundary>
+          </div>
         </main>
       </div>
 
-      {navOpen && <button className="scrim" aria-label="Đóng menu" onClick={() => setNavOpen(false)} />}
+      {navOpen && <button type="button" className="scrim" aria-label="Đóng menu" onClick={() => setNavOpen(false)} />}
       {renderToasts()}
     </div>
   );

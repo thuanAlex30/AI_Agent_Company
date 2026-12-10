@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { useQuery } from '../hooks/useApi.js';
-import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { Icon } from '../components/icons.jsx';
 
 export default function QaTab({ toast }) {
   const { data, loading, error, reload } = useQuery(async () => api('/api/qa-checks'), []);
@@ -14,8 +15,8 @@ export default function QaTab({ toast }) {
     toast('Đã ghi QA', 'ok'); setRef(''); setDefect(''); reload();
   });
 
-  if (loading) return (<><PageHeader title="Chất lượng" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Chất lượng" actions={<button className="btn small ghost" onClick={reload}>Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (loading) return (<><PageHeader title="Chất lượng" desc="Đang tải lịch sử kiểm tra…" /><LoadingState /></>);
+  if (error) return (<><PageHeader title="Chất lượng" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const rows = data || [];
   const t = rows.length, f = rows.filter((r) => r.result === 'fail').length;
@@ -24,25 +25,43 @@ export default function QaTab({ toast }) {
 
   return (
     <>
-      <PageHeader title="Chất lượng" desc="Ghi nhận pass/fail theo ref_type backend hỗ trợ (order|shipment|product). Không chuyển state tùy ý ngoài result." actions={<button className="btn small ghost" onClick={reload}>Tải lại</button>} />
-      <div className="kpis">
-        <div className="kpi"><small>Pass rate (dữ liệu thật)</small><strong>{passPct}%</strong></div>
-        <div className="kpi"><small>Pass / Tổng</small><strong>{t - f}/{t}</strong></div>
-        <div className="kpi"><small>Repeat</small><strong>{rep}</strong></div>
+      <PageHeader
+        title="Chất lượng"
+        eyebrow="Quality Management"
+        desc="Ghi nhận pass/fail theo ref_type backend hỗ trợ (order | shipment | product). Không chuyển state tùy ý ngoài result."
+        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+      />
+
+      <div className="kpis" role="list" aria-label="Chỉ số chất lượng">
+        <KpiCard label="Pass rate" value={passPct + '%'} hint="tính trên dữ liệu thật" icon="qa" tone={passPct >= 95 ? 'ok' : passPct >= 80 ? 'warn' : 'err'} />
+        <KpiCard label="Pass / Tổng" value={`${t - f}/${t}`} hint="lượt kiểm tra đã ghi" icon="chart" />
+        <KpiCard label="Không đạt" value={f} hint="result = fail" icon="alert" tone={f ? 'err' : 'ok'} />
+        <KpiCard label="Lặp lại" value={rep} hint="kiểm tra lại sau lỗi" icon="refresh" />
       </div>
-      <SectionCard title="Ghi kiểm tra" desc="POST /api/qa-checks. Fail nên nhập defect.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!ref) { toast('Nhập ref_id', 'err'); return; } if (res === 'fail' && !defect.trim()) { toast('Fail cần nhập defect', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-          <FormField label="Loại ref"><select className="input" value={type} onChange={(e) => setType(e.target.value)}><option value="order">order</option><option value="shipment">shipment</option><option value="product">product</option></select></FormField>
-          <FormField label="Ref ID"><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} type="number" min="1" placeholder="ref_id" /></FormField>
-          <FormField label="Kết quả"><select className="input" value={res} onChange={(e) => setRes(e.target.value)}><option value="pass">pass</option><option value="fail">fail</option></select></FormField>
-          <FormField label="Defect (nếu fail)"><input className="input" value={defect} onChange={(e) => setDefect(e.target.value)} placeholder="defect (nếu fail)" /></FormField>
-          <button className="btn" type="submit" disabled={m.busy}>{m.busy ? 'Đang gửi…' : 'Ghi'}</button>
-        </form>
-      </SectionCard>
-      <SectionCard title="Lịch sử kiểm tra">
-        <DataTable columns={[{ key: 'ref', head: 'Ref', render: (r) => r.ref_type + '#' + r.ref_id }, { key: 'result', head: 'Kết quả', render: (r) => <StatusBadge value={r.result} /> }, { key: 'defect', head: 'Lỗi phát hiện', render: (r) => r.defect || '—' }, { key: 'repeat_of', head: 'Lặp lại của', render: (r) => r.repeat_of ?? '—' }]}
-          rows={rows.slice(0, 20)} keyOf={(r, i) => (r.id ?? '') + i} empty={{ title: 'Chưa có kiểm tra QA' }} />
-      </SectionCard>
+
+      <div className="split-main-side">
+        <SectionCard title="Lịch sử kiểm tra" desc="Mới nhất ở trên theo thứ tự API trả về.">
+          <DataTable
+            columns={[
+              { key: 'ref', head: 'Ref', render: (r) => <code>{r.ref_type}#{r.ref_id}</code> },
+              { key: 'result', head: 'Kết quả', render: (r) => <StatusBadge value={r.result} /> },
+              { key: 'defect', head: 'Lỗi phát hiện', render: (r) => r.defect || '—' },
+              { key: 'repeat_of', head: 'Lặp lại của', align: 'right', render: (r) => r.repeat_of ?? '—' },
+            ]}
+            rows={rows.slice(0, 20)} keyOf={(r, i) => (r.id ?? '') + i}
+            empty={{ title: 'Chưa có kiểm tra QA', hint: 'Ghi lượt kiểm tra đầu tiên bằng form bên cạnh.', icon: 'qa' }} />
+        </SectionCard>
+
+        <SectionCard title="Ghi kiểm tra" desc="POST /api/qa-checks. Fail bắt buộc nhập defect.">
+          <form onSubmit={(e) => { e.preventDefault(); if (!ref) { toast('Nhập ref_id', 'err'); return; } if (res === 'fail' && !defect.trim()) { toast('Fail cần nhập defect', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+            <FormField label="Loại ref"><select className="input" value={type} onChange={(e) => setType(e.target.value)}><option value="order">order</option><option value="shipment">shipment</option><option value="product">product</option></select></FormField>
+            <FormField label="Ref ID"><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} type="number" min="1" placeholder="ref_id" /></FormField>
+            <FormField label="Kết quả"><select className="input" value={res} onChange={(e) => setRes(e.target.value)}><option value="pass">pass</option><option value="fail">fail</option></select></FormField>
+            <FormField label="Defect (nếu fail)"><input className="input" value={defect} onChange={(e) => setDefect(e.target.value)} placeholder="mô tả lỗi" /></FormField>
+            <button className="btn" type="submit" disabled={m.busy} style={{ width: '100%' }}>{m.busy ? 'Đang gửi…' : 'Ghi kết quả'}</button>
+          </form>
+        </SectionCard>
+      </div>
     </>
   );
 }

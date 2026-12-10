@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { Icon } from '../components/icons.jsx';
 
 async function loadSales() {
   const settled = await Promise.allSettled([api('/api/leads'), api('/api/orders'), api('/api/customers'), api('/api/products')]);
@@ -20,14 +21,14 @@ function Combobox({ id, label, value, options, onPick, placeholder }) {
   }, [query, options]);
   return (
     <FormField label={label} htmlFor={id}>
-      <input id={id} className="input" role="combobox" aria-expanded={open} aria-haspopup="listbox" autoComplete="off"
+      <input id={id} className="input" role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id + '-list'} autoComplete="off"
         value={query} placeholder={placeholder}
         onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
       {open && filtered.length > 0 && (
-        <ul role="listbox" aria-label={label} style={{ margin: '4px 0 0', padding: 0, listStyle: 'none', border: '1px solid var(--line, #ddd)', borderRadius: 6, background: '#fff' }}>
+        <ul id={id + '-list'} className="combo-list" role="listbox" aria-label={label}>
           {filtered.map((o) => (
-            <li key={o.value} role="option" aria-selected={false} style={{ padding: '6px 8px', cursor: 'pointer' }}
+            <li key={o.value} role="option" aria-selected={false}
               onMouseDown={(e) => { e.preventDefault(); setQuery(o.label); setOpen(false); onPick(o); }}>{o.label}</li>
           ))}
         </ul>
@@ -76,8 +77,9 @@ export default function SalesTab({ toast }) {
     reload();
   });
 
-  if (loading && !data) return (<><PageHeader title="Kinh doanh" /><LoadingState /></>);
-  if (error && !data) return (<><PageHeader title="Kinh doanh" actions={<button className="btn small ghost" onClick={reload}>Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (loading && !data) return (<><PageHeader title="Kinh doanh" desc="Đang tải khách hàng, đơn hàng và sản phẩm…" /><LoadingState /></>);
+  if (error && !data) return (<><PageHeader title="Kinh doanh" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+
   const { leads, orders, customers, products } = data || { leads: [], orders: [], customers: [], products: [] };
   const custOptions = customers.map((c) => ({ value: String(c.id), label: `${c.name}${c.code ? ' (' + c.code + ')' : ''}${c.phone ? ' · ' + c.phone : ''}` }));
   const prodOptions = products.map((p) => ({ value: p.sku, label: `${p.name ? p.name + ' — ' : ''}${p.sku}` }));
@@ -92,66 +94,100 @@ export default function SalesTab({ toast }) {
     return (pay === 'paid' || pay === 'partial') && !['cancelled', 'rejected'].includes(o.fulfillment_status || '');
   };
 
+  const openLeads = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
+  const orderValue = orders.reduce((s, o) => s + Number(o.amount || 0), 0);
+
   return (
     <>
-      <PageHeader title="Kinh doanh" desc="Khách tiềm năng → đơn hàng. Tạo đơn trừ kho và sinh công nợ tại máy chủ."
-        actions={<button className="btn small ghost" onClick={reload} disabled={refreshing}>{refreshing ? 'Đang tải lại…' : 'Tải lại'}</button>} />
-      {data && data.firstErr && <div className="alert err" role="alert">{friendlyErr(data.firstErr)} <button className="btn small ghost" onClick={reload}>Thử lại</button></div>}
+      <PageHeader
+        title="Kinh doanh"
+        eyebrow="Sales & CRM"
+        desc="Khách tiềm năng → đơn hàng. Tạo đơn trừ kho và sinh công nợ tại máy chủ."
+        actions={<button className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+      />
 
-      <SectionCard title="Khách hàng tiềm năng" desc="Chuyển đổi sẽ tạo khách hàng mới.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!ln.trim()) { toast('Nhập tên khách hàng', 'err'); return; } m.run('lead', { name: ln.trim(), phone: lp.trim() }).then(() => { setLn(''); setLp(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-          <FormField label="Tên khách hàng" htmlFor="lead-name"><input id="lead-name" className="input" value={ln} onChange={(e) => setLn(e.target.value)} placeholder="Tên khách hàng" autoComplete="off" /></FormField>
-          <FormField label="Số điện thoại" htmlFor="lead-phone"><input id="lead-phone" className="input" value={lp} onChange={(e) => setLp(e.target.value)} placeholder="Số điện thoại" inputMode="tel" autoComplete="off" /></FormField>
-          <button className="btn" type="submit" disabled={m.busy}>{m.busy ? 'Đang gửi…' : 'Thêm khách tiềm năng'}</button>
-        </form>
-        <DataTable caption="30 khách tiềm năng gần nhất"
-          columns={[
-            { key: 'id', head: 'STT', align: 'right' },
-            { key: 'name', head: 'Tên' },
-            { key: 'phone', head: 'SĐT' },
-            { key: 'stage', head: 'Giai đoạn', render: (l) => <StatusBadge value={l.stage} /> },
-            { key: 'act', head: 'Thao tác', render: (l) => (l.stage !== 'won' && l.stage !== 'lost')
-              ? <button className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
-          ]}
-          rows={leads.slice(0, 30)} keyOf={(l) => l.id}
-          empty={{ title: 'Chưa có khách tiềm năng', hint: 'Thêm khách tiềm năng đầu tiên bằng form phía trên.' }} />
-      </SectionCard>
+      <div className="stat-strip" aria-label="Tóm tắt kinh doanh">
+        <div className="stat-box"><span>Lead đang mở</span><b>{openLeads}</b><em>{leads.length} tổng lead</em></div>
+        <div className="stat-box"><span>Đơn hàng</span><b>{orders.length}</b><em>30 đơn gần nhất hiển thị</em></div>
+        <div className="stat-box"><span>Giá trị đơn hiển thị</span><b>{fmtVND(orderValue)}</b><em>không phải doanh thu đã duyệt</em></div>
+        <div className="stat-box"><span>Khách hàng</span><b>{customers.length}</b><em>danh bạ từ API</em></div>
+      </div>
 
-      <SectionCard title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
-        <form className="row" onSubmit={(e) => {
-          e.preventDefault();
-          const items = lines.filter((l) => l.sku && Number(l.qty) > 0).map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
-          if (!cust) { toast('Chọn khách hàng', 'err'); return; }
-          if (!items.length) { toast('Thêm ít nhất một sản phẩm', 'err'); return; }
-          setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: orderKey } });
-        }}>
-          <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" onPick={(o) => setCust({ id: o.value, label: o.label })} />
-          {lines.map((line, i) => (
-            <span className="row" key={i} style={{ display: 'inline-flex', gap: 8, alignItems: 'end' }}>
-              <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o.value, skuLabel: o.label } : l))} />
-              <FormField label="Số lượng" htmlFor={`order-qty-${i}`}><input id={`order-qty-${i}`} className="input" value={line.qty} onChange={(e) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, qty: e.target.value } : l))} type="number" min="1" /></FormField>
-              {lines.length > 1 && <button type="button" className="btn small ghost" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Xóa dòng</button>}
-            </span>
-          ))}
-          <span className="btn-row">
-            <button type="button" className="btn small ghost" onClick={() => setLines((ls) => [...ls, prodOptions[0] ? { sku: prodOptions[0].value, skuLabel: prodOptions[0].label, qty: 1 } : { sku: '', skuLabel: '', qty: 1 }])}>Thêm dòng</button>
-            <button className="btn" type="submit" disabled={m.busy}>Tạo đơn</button>
-          </span>
-        </form>
-        <DataTable caption="30 đơn gần nhất"
-          columns={[
-            { key: 'code', head: 'Mã đơn' },
-            { key: 'amount', head: 'Tổng tiền', align: 'right', render: (o) => fmtVND(o.amount) },
-            { key: 'fulfillment_status', head: 'Giao hàng', render: (o) => <StatusBadge value={o.fulfillment_status || o.status || '—'} /> },
-            { key: 'payment_status', head: 'Thanh toán', render: (o) => <StatusBadge value={o.payment_status || (o.status === 'paid' ? 'paid' : 'unpaid')} /> },
-            { key: 'act', head: 'Thao tác', render: (o) => (<span className="btn-row">
-              <button className="btn small ghost" disabled={m.busy || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
-              <button className="btn small ghost" disabled={m.busy || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button>
-            </span>) },
-          ]}
-          rows={orders.slice(0, 30)} keyOf={(o) => o.id}
-          empty={{ title: 'Chưa có đơn hàng', hint: 'Tạo đơn đầu tiên bằng form phía trên.' }} />
-      </SectionCard>
+      {data && data.firstErr && (
+        <div className="alert err" role="alert">
+          <span className="alert-icon"><Icon name="alert" size={18} /></span>
+          <div className="alert-body">{friendlyErr(data.firstErr)}</div>
+          <button className="btn small ghost" onClick={reload}>Thử lại</button>
+        </div>
+      )}
+
+      <div className="split-main-side">
+        <div className="stack">
+          <SectionCard title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const items = lines.filter((l) => l.sku && Number(l.qty) > 0).map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
+              if (!cust) { toast('Chọn khách hàng', 'err'); return; }
+              if (!items.length) { toast('Thêm ít nhất một sản phẩm', 'err'); return; }
+              setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: orderKey } });
+            }}>
+              <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" onPick={(o) => setCust({ id: o.value, label: o.label })} />
+              <div className="stack" style={{ gap: 10 }}>
+                {lines.map((line, i) => (
+                  <div className="row" key={i} style={{ alignItems: 'flex-start' }}>
+                    <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o.value, skuLabel: o.label } : l))} />
+                    <FormField label="Số lượng" htmlFor={`order-qty-${i}`}><input id={`order-qty-${i}`} className="input" style={{ width: 100 }} value={line.qty} onChange={(e) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, qty: e.target.value } : l))} type="number" min="1" /></FormField>
+                    {lines.length > 1 && <button type="button" className="btn small ghost" style={{ marginBottom: 20 }} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Icon name="close" size={13} />Xóa dòng</button>}
+                  </div>
+                ))}
+              </div>
+              <div className="btn-row" style={{ marginTop: 4 }}>
+                <button type="button" className="btn small ghost" onClick={() => setLines((ls) => [...ls, prodOptions[0] ? { sku: prodOptions[0].value, skuLabel: prodOptions[0].label, qty: 1 } : { sku: '', skuLabel: '', qty: 1 }])}><Icon name="plus" size={13} />Thêm dòng</button>
+                <button className="btn" type="submit" disabled={m.busy}>Tạo đơn</button>
+              </div>
+            </form>
+          </SectionCard>
+
+          <SectionCard title="Đơn hàng gần nhất" desc="Hủy chỉ mở cho đơn chưa thanh toán; hoàn tiền chỉ cho đơn đã thanh toán.">
+            <DataTable caption="30 đơn gần nhất"
+              columns={[
+                { key: 'code', head: 'Mã đơn', render: (o) => <b>{o.code}</b> },
+                { key: 'amount', head: 'Tổng tiền', align: 'right', render: (o) => fmtVND(o.amount) },
+                { key: 'fulfillment_status', head: 'Giao hàng', render: (o) => <StatusBadge value={o.fulfillment_status || o.status || '—'} /> },
+                { key: 'payment_status', head: 'Thanh toán', render: (o) => <StatusBadge value={o.payment_status || (o.status === 'paid' ? 'paid' : 'unpaid')} /> },
+                { key: 'act', head: '', render: (o) => (
+                  <span className="btn-row">
+                    <button className="btn small ghost" disabled={m.busy || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
+                    <button className="btn small ghost" disabled={m.busy || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button>
+                  </span>
+                ) },
+              ]}
+              rows={orders.slice(0, 30)} keyOf={(o) => o.id}
+              empty={{ title: 'Chưa có đơn hàng', hint: 'Tạo đơn đầu tiên bằng form bên cạnh.' }} />
+          </SectionCard>
+        </div>
+
+        <div className="stack">
+          <SectionCard title="Khách hàng tiềm năng" desc="Chuyển đổi sẽ tạo khách hàng mới.">
+            <form onSubmit={(e) => { e.preventDefault(); if (!ln.trim()) { toast('Nhập tên khách hàng', 'err'); return; } m.run('lead', { name: ln.trim(), phone: lp.trim() }).then(() => { setLn(''); setLp(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+              <FormField label="Tên khách hàng" htmlFor="lead-name"><input id="lead-name" className="input" value={ln} onChange={(e) => setLn(e.target.value)} placeholder="Tên khách hàng" autoComplete="off" /></FormField>
+              <FormField label="Số điện thoại" htmlFor="lead-phone"><input id="lead-phone" className="input" value={lp} onChange={(e) => setLp(e.target.value)} placeholder="Số điện thoại" inputMode="tel" autoComplete="off" /></FormField>
+              <button className="btn" type="submit" disabled={m.busy}>{m.busy ? 'Đang gửi…' : 'Thêm khách tiềm năng'}</button>
+            </form>
+            <div style={{ height: 14 }} />
+            <DataTable caption="30 khách tiềm năng gần nhất"
+              columns={[
+                { key: 'name', head: 'Tên', render: (l) => <b>{l.name}</b> },
+                { key: 'phone', head: 'SĐT' },
+                { key: 'stage', head: 'Giai đoạn', render: (l) => <StatusBadge value={l.stage} /> },
+                { key: 'act', head: '', render: (l) => (l.stage !== 'won' && l.stage !== 'lost')
+                  ? <button className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
+              ]}
+              rows={leads.slice(0, 30)} keyOf={(l) => l.id}
+              empty={{ title: 'Chưa có khách tiềm năng', hint: 'Thêm khách tiềm năng đầu tiên bằng form phía trên.' }} />
+          </SectionCard>
+        </div>
+      </div>
 
       <ConfirmDialog open={!!confirm} danger={confirm?.kind === 'cancel' || confirm?.kind === 'refund'}
         title={confirm?.kind === 'convert' ? 'Chuyển đổi khách tiềm năng?' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn hàng?' : confirm?.kind === 'cancel' ? 'Xác nhận hủy đơn?' : 'Xác nhận hoàn tiền?'}

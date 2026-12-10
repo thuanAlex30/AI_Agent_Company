@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { api, writeCsrf } from '../api.js';
+import { writeCsrf } from '../api.js';
+import { api } from '../api.js';
+import { Icon } from './icons.jsx';
 
 // Chỉ gợi ý tài khoản demo ở môi trường development.
 // Production build: không điền sẵn, không render credential thật.
@@ -32,20 +34,24 @@ export default function Login({ onDone, toast }) {
 
   return (
     <div className="card login-wrap">
-      <h2 style={{ marginTop: 0 }}>Đăng nhập BizOps AI</h2>
-      <p style={{ color: 'var(--ink-400)', fontSize: '.9rem' }}>ERP nội bộ. Phiên dùng cookie httpOnly + CSRF, tự refresh khi hết hạn.</p>
+      <div className="cluster" style={{ gap: 10, marginBottom: 14 }}>
+        <span className="dlg-icon primary" style={{ width: 38, height: 38 }}><Icon name="lock" size={18} /></span>
+        <span className="muted" style={{ letterSpacing: '.12em', textTransform: 'uppercase', fontWeight: 700, fontSize: 10 }}>Khu vực nội bộ</span>
+      </div>
+      <h2>Đăng nhập BizOps AI</h2>
+      <p>ERP nội bộ. Phiên dùng cookie httpOnly + CSRF, tự refresh khi hết hạn.</p>
       <form onSubmit={submit} noValidate>
-        <label className="field" htmlFor="login-u"><span>Tên đăng nhập</span>
+        <label className="field" htmlFor="login-u"><span className="field-label">Tên đăng nhập</span>
           <input id="login-u" className="input" value={u} onChange={(e) => setU(e.target.value)} placeholder="username" autoComplete="username" required />
         </label>
-        <label className="field" htmlFor="login-p"><span>Mật khẩu</span>
+        <label className="field" htmlFor="login-p"><span className="field-label">Mật khẩu</span>
           <input id="login-p" className="input" value={p} onChange={(e) => setP(e.target.value)} type="password" placeholder="mật khẩu" autoComplete="current-password" required />
         </label>
-        {err && <div className="alert err" role="alert">{err}</div>}
-        <button className="btn" type="submit" disabled={busy} style={{ width: '100%' }}>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</button>
+        {err && <div className="alert err" role="alert"><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{err}</div></div>}
+        <button className="btn" type="submit" disabled={busy} style={{ width: '100%' }}>{busy ? 'Đang đăng nhập…' : <><Icon name="arrowRight" size={15} />Đăng nhập</>}</button>
       </form>
       {IS_DEV && (
-        <p style={{ fontSize: 12, color: '#64748b' }}>Môi trường dev: dùng tài khoản được cấp (vd admin). Production không hiển thị gợi ý này.</p>
+        <p style={{ fontSize: 12, color: 'var(--ink-400)', marginTop: 14, marginBottom: 0 }}>Môi trường dev: dùng tài khoản được cấp (vd admin). Production không hiển thị gợi ý này.</p>
       )}
     </div>
   );
