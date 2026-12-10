@@ -106,3 +106,7 @@ US-OPS-02,docker-compose up (health version),"config",gate8-ops.test.js,tab-ceo
 US-OPS-03,GET /api/health (version),config,gate8-ops.test.js,tab-ceo
 US-OPS-04,GET /api/hr/* (scope dept),"resource_dept",gate8-ops.test.js,tab-hr
 US-OPS-05,cron don refresh_tokens,"refresh_tokens",gate8-ops.test.js,tab-ceo
+US-E2E-01,vong doi O2C (order -> giao -> thu tien),"orders,shipments,debts,payments,stock_moves",gate9-acceptance.test.js,tab-sales
+US-E2E-02,vong doi P2P (PO -> receive -> payable),"purchase_orders,stock_moves,debts",gate9-acceptance.test.js,tab-supply
+US-E2E-03,trang thai giao hang theo van don,"orders,shipments",gate9-acceptance.test.js,tab-sales
+US-E2E-04,bat bien I1..I8 sau nghiem thu,"debts,stock_moves,payments,transactions",gate9-acceptance.test.js,tab-ceo

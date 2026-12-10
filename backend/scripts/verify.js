@@ -1380,6 +1380,39 @@ function mutationRoutes(src) {
 })();
 
 // ===========================================================================
+// 21. PHASE 9 (Gate 9) — NGHIEM THU VONG DOI END-TO-END
+// ===========================================================================
+(function phase9Lifecycle() {
+  const fsx = require('fs');
+  const readX = (p) => fsx.readFileSync(path.join(ROOT, p), 'utf8');
+
+  // --- Giao hang phai duoc day boi van don (lo hong that: khong ai cap nhat) --
+  const sales = readX('src/modules/sales/service.js');
+  ok(/function advanceFulfillmentFromShipments/.test(sales),
+    'E2E: co ham day fulfillment tu van don');
+  ok(/advanceFulfillmentFromShipments/.test(readX('src/modules/supply/service.js')),
+    'E2E: setShipment goi advanceFulfillmentFromShipments (giao xong => delivered)');
+  // Khong duoc co duong nao chuyen thang sang delivered ma bo qua van don.
+  ok(!/fulfillment_status\s*=\s*'delivered'/.test(sales.replace(/\/\/.*$/gm, '')),
+    'E2E: khong UPDATE thang fulfillment_status=delivered (phai qua ham)');
+  // Hai truc doc lap: setOrderPaid KHONG dong toi fulfillment_status.
+  const paidFn = (sales.match(/async function setOrderPaid[\s\S]*?\n\}/) || [''])[0];
+  ok(paidFn && !/fulfillment_status=/.test(paidFn),
+    'E2E: setOrderPaid khong ghi fulfillment_status (2 truc doc lap)');
+
+  // --- Bat bien: contract invariants.sql ton tai va co du bo ----
+  const inv = readX('docs/contract/invariants.sql');
+  for (const tag of ['I1', 'I2', 'I4', 'I5', 'I6', 'I7']) {
+    ok(new RegExp('^-- ' + tag + ':', 'm').test(inv), 'E2E: invariants.sql co ' + tag);
+  }
+
+  // --- Gate 9 phai ton tai va duoc trace ----
+  ok(fsx.existsSync(path.join(ROOT, 'tests', 'gate9-acceptance.test.js')), 'E2E: co tests/gate9-acceptance.test.js');
+  ok(readX('docs/contract/traceability.csv').includes('gate9-acceptance.test.js'),
+    'E2E: traceability.csv tro toi gate9-acceptance.test.js');
+})();
+
+// ===========================================================================
 // 19. DIALECT / DATA-INTEGRITY REGRESSION (v11.2)
 //     Verify phai bat loi da XAC NHAN tren CI run 42340162280 (job
 //     `backend-postgres`) va loi phai sinh tu cac fix v11.2.

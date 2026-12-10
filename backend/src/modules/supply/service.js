@@ -198,8 +198,14 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
     const attempt = status === 'shipping' && s.status === 'failed' ? Number(s.attempt) + 1 : s.attempt;
     await c.run('UPDATE shipments SET status=?, tracking_code=COALESCE(?,tracking_code), carrier=COALESCE(?,carrier), attempt=? WHERE id=?', [status, tracking_code, carrier, attempt, id]);
     await writeAudit(c, actor || 'system', 'update', 'shipments', id, { status: s.status }, { status });
-    // done khi moi shipments done + qa pass -> service khac quyet; o day chi cap nhat van don
-    return { id, status };
+    // PHASE 9 (A2/A12): day truc giao hang cua don theo van don (shipping =>
+    // in_progress, moi van don done => delivered). Truoc day khong ai cap nhat
+    // => don khong bao gio dat 'delivered'.
+    const salesService = require('../sales/service');
+    const order = s.order_id
+      ? await salesService.advanceFulfillmentFromShipments(c, s.order_id, actor)
+      : null;
+    return { id, status, order };
   }, conn);
 }
 

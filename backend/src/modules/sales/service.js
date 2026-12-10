@@ -402,6 +402,44 @@ async function cancelOrder(conn, orderId, actor, actor_id = null) {
   }, conn);
 }
 
+/**
+ * PHASE 9 (A2/A12): cap nhat truc GIAO HANG tu trang thai van don.
+ *
+ * Loi: truoc day `setShipment` chi sua dong `shipments`, khong ai day
+ * `orders.fulfillment_status` => don khong bao gio toi `delivered` du da giao
+ * xong, va `payment_status='paid'` + `delivered` (dieu kien "hoan tat") khong
+ * bao gio xay ra. Ham nay la noi DUY NHAT chuyen fulfillment theo van don.
+ *
+ * Quy tac:
+ *   - co van don 'shipping'  => in_progress
+ *   - MOI van don 'done'     => delivered
+ *   - con van don dang giao  => in_progress (khong tut cap)
+ * Khong doi 2 truc con lai; `status` chi la gia tri dan xuat.
+ */
+async function advanceFulfillmentFromShipments(c, orderId, actor = 'system') {
+  const o = await lockOrder(c, orderId);
+  if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
+  const cur = String(o.fulfillment_status || '');
+  // Chi day tu cac trang thai da release; don huy/tu choi/chua duyet giu nguyen.
+  if (!['approved', 'in_progress'].includes(cur)) return { id: orderId, fulfillment_status: cur, changed: false };
+  const ships = await c.query('SELECT status FROM shipments WHERE order_id=?', [orderId]);
+  const live = ships.filter((s) => s.status !== 'cancelled');
+  let next = cur;
+  if (live.length && live.every((s) => s.status === 'done')) next = 'delivered';
+  else if (ships.some((s) => ['shipping', 'done'].includes(s.status))) next = 'in_progress';
+  if (next === cur) return { id: orderId, fulfillment_status: cur, changed: false };
+  assertFulfillmentTransition(cur, next);
+  const legacy = deriveLegacyStatus(next, o.payment_status);
+  const up = await updateIfUnchanged(c, 'orders', 'fulfillment_status=?, status=?', [next, legacy],
+    orderId, 'fulfillment_status', o.fulfillment_status == null ? null : o.fulfillment_status);
+  if (Number(up?.changes || 0) !== 1) {
+    throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
+  }
+  await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
+    { fulfillment_status: cur, status: o.status }, { fulfillment_status: next, status: legacy });
+  return { id: orderId, fulfillment_status: next, changed: true };
+}
+
 async function refundOrder(conn, orderId, actor, actor_id = null) {
   return withTx(async (c) => {
     const o = await lockOrder(c, orderId);
@@ -497,6 +535,7 @@ async function convertLead(conn, leadId, actor) {
 module.exports = {
   createOrder, setOrderPaid, cancelOrder, refundOrder, convertLead,
   releaseOrder, rejectOrder, allocateUnallocated, deriveLegacyStatus,
+  advanceFulfillmentFromShipments,
   ORDER_FLOW, ORDER_STATES, assertOrderTransition, orderTransitionPath, APPROVED_REVENUE_SQL,
   FULFILLMENT_FLOW, PAYMENT_FLOW, assertFulfillmentTransition, assertPaymentTransition,
 };
