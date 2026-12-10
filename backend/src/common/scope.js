@@ -184,6 +184,8 @@ const DEPT_RULES = {
   contracts: { from: 'customer', fallback: 'sales' },
   shipments: { from: 'order', fallback: 'supply' },
   tickets: { from: 'customer', fallback: 'cskh' },
+  // [L1] Yeu cau dich vu (dat lich/bao gia) do CSKH xu ly, suy tu KH neu co.
+  service_requests: { from: 'customer', fallback: 'cskh' },
   debts: { from: 'order', fallback: 'finance' },
   payments: { from: 'order', fallback: 'finance' },
   stock_moves: { fallback: 'supply' },

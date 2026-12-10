@@ -8,6 +8,8 @@ const { all, get, tx, insertedId, findByIdOrCode } = require('../common/db');
 const { reqStr, reqIntPos } = require('../common/validate');
 const { publicOrderLimiter } = require('./limiters');
 const { resolvePrice } = require('./price');
+// [L1] Moi ban ghi tao tu nguon ngoai ERP phai gan scope TRONG cung transaction.
+const { setBusinessScope, resolveResourceDept } = require('../common/scope');
 
 const router = express.Router();
 // SEC-03/PAY-01 FIX v7: limiter GAN THEO ROUTE — router.use o day se dem ca webhook/lookup/chat
@@ -38,6 +40,13 @@ async function findOrCreateCustomer(c, { name, phone, email, address }) {
   const hash = contactHash(ph, em);
   if (cust) {
     await c.run('UPDATE customers SET contact_hash=?, email=COALESCE(email,?), address=COALESCE(address,?) WHERE id=?', [hash, email || null, address || null, cust.id]);
+    // [L1] KH cu co the chua co dong scope (du lieu truoc migration) — bo sung
+    // trong cung tx, khong ghi de phong ban da gan.
+    const had = await c.get('SELECT 1 AS x FROM resource_dept WHERE table_name=? AND record_id=?', ['customers', cust.id]);
+    if (!had) {
+      const dept = await resolveResourceDept(c, 'customers', { ownerEmployeeId: cust.owner_employee_id });
+      await setBusinessScope(c, 'customers', cust.id, dept, cust.owner_employee_id);
+    }
     return (await c.get('SELECT * FROM customers WHERE id=?', [cust.id]));
   }
   // PHASE 6 (A11): ma khach khong dua vao dong ho (truoc day lap sau ~16,7 phut).
@@ -47,6 +56,9 @@ async function findOrCreateCustomer(c, { name, phone, email, address }) {
     [code, sanitize(name, 120), ph || null, em || null, sanitize(address, 300), 'retail', hash]
   );
   const id = insertedId(r, 'customers');
+  // [L1] Gan scope cho KH moi tao (cung transaction).
+  const dept = await resolveResourceDept(c, 'customers', {});
+  await setBusinessScope(c, 'customers', id, dept);
   return c.get('SELECT * FROM customers WHERE id=?', [id]);
 }
 
@@ -115,8 +127,12 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
         return { id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status, lookup_token: null, deduped: true };
       }
       const orderId = Number(insO.id);
+      // [L1] Gan scope cho don + tung dong hang (cung transaction voi du lieu).
+      const orderDept = await resolveResourceDept(c, 'orders', { ownerEmployeeId: null });
+      await setBusinessScope(c, 'orders', orderId, orderDept);
       for (const ln of lines) {
-        await c.run('INSERT INTO order_items(order_id,product_sku,qty,price,cost) VALUES(?,?,?,?,?)', [orderId, ln.sku, ln.qty, ln.price, ln.cost]);
+        const ri = await c.run('INSERT INTO order_items(order_id,product_sku,qty,price,cost) VALUES(?,?,?,?,?)', [orderId, ln.sku, ln.qty, ln.price, ln.cost]);
+        await setBusinessScope(c, 'order_items', insertedId(ri, 'order_items'), orderDept);
       }
       // PHASE 4 (A1): CHUA duyet => khong tru kho, khong tao van don, khong tao cong no.
       if (needsApproval) {
@@ -187,7 +203,17 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
   const code = require('../common/codes').newBusinessCode('KHW', 6);
         const r = await c.run('INSERT INTO customers(code,name,phone,email,type,contact_hash) VALUES(?,?,?,?,?,?)', [code, name, phone, email, 'retail', contactHash(phone, email)]);
         const id = insertedId(r, 'customers');
+        // [L1] Gan scope cho KH moi (cung transaction).
+        const cd = await resolveResourceDept(c, 'customers', {});
+        await setBusinessScope(c, 'customers', id, cd);
         cust = await c.get('SELECT * FROM customers WHERE id=?', [id]);
+      } else {
+        // [L1] KH cu thieu scope (du lieu cu) => bo sung, khong ghi de.
+        const had = await c.get('SELECT 1 AS x FROM resource_dept WHERE table_name=? AND record_id=?', ['customers', cust.id]);
+        if (!had) {
+          const cd = await resolveResourceDept(c, 'customers', { ownerEmployeeId: cust.owner_employee_id });
+          await setBusinessScope(c, 'customers', cust.id, cd, cust.owner_employee_id);
+        }
       }
       // PHASE 6 (A11): ma yeu cau dich vu khong dua vao dong ho.
       const reqCode = require('../common/codes').newBusinessCode('SRV', 8);
@@ -196,6 +222,9 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
         [reqCode, svc.id, cust.id, name, phone, email, slotTime, partySize, location || null, taxCode, note || null, 'new']
       );
       const id = insertedId(r, 'service_requests');
+      // [L1] Gan scope cho yeu cau dich vu (cung transaction).
+      const srDept = await resolveResourceDept(c, 'service_requests', { customerId: cust.id });
+      await setBusinessScope(c, 'service_requests', id, srDept);
       const hd = require('../modules/helpdesk/service');
       const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'policy_inquiry', subject: `Dat lich ${svc.code} ${reqCode}`, content: `${name} ${phone} slot ${slotTime || 'lien he'} x${partySize || '?'} @${location || '?'} MST:${taxCode || '-'} — ${note}`.slice(0, 500), priority: 'normal', actor: 'storefront' });
       const { writeAudit } = require('../common/audit');

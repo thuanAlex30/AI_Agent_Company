@@ -22,3 +22,19 @@ SELECT 'I6 bad-sign' AS inv, id FROM stock_moves WHERE (type = 'in' AND qty <= 0
 SELECT 'I7 paid-range' AS inv, id FROM debts WHERE paid < 0 OR paid > amount;
 -- I8: reminder 1 tin/ngay/khoan (UNIQUE thuc thi, day la kiem phong)
 SELECT 'I8 dup-reminder' AS inv, debt_id, sent_date, COUNT(*) AS c FROM reminder_log GROUP BY debt_id, sent_date HAVING COUNT(*) > 1;
+-- I9 [L1]: ban ghi tao tu NGUON NGOAI ERP (storefront) PHAI co dong resource_dept.
+-- ADR-0013/0014: thieu dong = bug du lieu => nguoi dung hop le bi 403 (fail-closed).
+-- Gioi han o du lieu do luong storefront tao (orders.source='storefront' + cac
+-- bang chi luong do ghi: tickets, service_requests) de KHONG bao dong gia tren
+-- fixture test chen truc tiep bang SQL.
+SELECT 'I9 missing-scope-orders' AS inv, o.id FROM orders o
+WHERE o.source = 'storefront'
+  AND NOT EXISTS (SELECT 1 FROM resource_dept rd WHERE rd.table_name = 'orders' AND rd.record_id = o.id);
+SELECT 'I9 missing-scope-order-items' AS inv, oi.id FROM order_items oi
+JOIN orders o ON o.id = oi.order_id
+WHERE o.source = 'storefront'
+  AND NOT EXISTS (SELECT 1 FROM resource_dept rd WHERE rd.table_name = 'order_items' AND rd.record_id = oi.id);
+SELECT 'I9 missing-scope-tickets' AS inv, t.id FROM tickets t
+WHERE NOT EXISTS (SELECT 1 FROM resource_dept rd WHERE rd.table_name = 'tickets' AND rd.record_id = t.id);
+SELECT 'I9 missing-scope-service-requests' AS inv, s.id FROM service_requests s
+WHERE NOT EXISTS (SELECT 1 FROM resource_dept rd WHERE rd.table_name = 'service_requests' AND rd.record_id = s.id);

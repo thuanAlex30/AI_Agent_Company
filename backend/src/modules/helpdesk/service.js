@@ -3,6 +3,7 @@ const path = require('path');
 const { AppError } = require('../../common/errors');
 const { writeAudit } = require('../../common/audit');
 const { insertedId } = require('../../common/db');
+const { setBusinessScope, resolveResourceDept } = require('../../common/scope');
 
 function loadSlaHours() {
   const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs/contract/manifest.json'), 'utf8'));
@@ -28,7 +29,10 @@ async function createTicket(conn, { customer_id = null, category = 'easy', subje
     [code, customer_id, category, subject, content, 'open', priority, due]
   );
   const id = insertedId(r, 'tickets');
-  await writeAudit(c, actor || 'system', 'create', 'tickets', id, null, { code, priority });
+  // [L1] Ticket tu gan scope (khong phu thuoc noi goi) — cung transaction voi du lieu.
+  const dept = await resolveResourceDept(c, 'tickets', { customerId: customer_id });
+  await setBusinessScope(c, 'tickets', id, dept);
+  await writeAudit(c, actor || 'system', 'create', 'tickets', id, null, { code, priority, dept });
   return { id, code, sla_due: due };
 }
 

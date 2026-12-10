@@ -511,6 +511,26 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   }
   ok(mig6.length > 0 && mig6pg.length > 0, 'Phase 3: co migration 006 backfill resource_dept (2 dialect)');
   ok(/ON CONFLICT\s*\(\s*table_name\s*,\s*record_id\s*\)\s*DO NOTHING/i.test(mig6), 'Phase 3: backfill idempotent (ON CONFLICT DO NOTHING)');
+  // [L1] migration 010 lap cac dong THIEU resource_dept phat sinh sau 006, ca 2 dialect.
+  const mig10 = read(path.join(ROOT, 'src/db/migrations/010_backfill_scope_gaps.sql'));
+  const mig10pg = read(path.join(ROOT, 'src/db/migrations/010_backfill_scope_gaps.postgres.sql'));
+  for (const [tag, src] of [['sqlite', mig10], ['postgres', mig10pg]]) {
+    ok(src.length > 0, '[L1] migration 010 backfill scope gaps ton tai (' + tag + ')');
+    ok(/service_requests/i.test(src) && /order_items/i.test(src), '[L1] migration 010 phu service_requests + order_items (' + tag + ')');
+    ok(/WHERE NOT EXISTS\s*\(\s*SELECT 1 FROM resource_dept/i.test(src), '[L1] migration 010 chi chen dong CON THIEU (idempotent, khong ghi de) (' + tag + ')');
+  }
+  // [L1] invariant I9 bat du lieu thieu scope; ADR-0017 ghi quyet dinh fail-closed.
+  const inv = read(path.join(ROOT, '..', 'docs/contract/invariants.sql'));
+  ok(/--\s*I9[:\s]/i.test(inv) && /missing-scope-orders/i.test(inv), '[L1] invariants.sql co I9 (missing-scope-orders)');
+  ok(fs.existsSync(path.join(ROOT, '..', 'docs/adr/0017-missing-scope-fail-closed.md')), '[L1] ADR-0017 ghi quyet dinh assertBusinessScope fail-closed ke ca allDepts');
+  // [L1] createTicket tu gan scope (khong phu thuoc noi goi).
+  const hdSrc = read(path.join(ROOT, 'src/modules/helpdesk/service.js'));
+  ok(/setBusinessScope\(c,\s*'tickets'/.test(hdSrc), '[L1] createTicket tu goi setBusinessScope(tickets)');
+  // [L1] public/orders.js gan scope cho orders/customers/order_items/service_requests.
+  const pubSrc = read(path.join(ROOT, 'src/public/orders.js'));
+  for (const t of ['orders', 'customers', 'order_items', 'service_requests']) {
+    ok(new RegExp("setBusinessScope\\(c,\\s*'" + t + "'").test(pubSrc), '[L1] public/orders.js gan scope cho ' + t);
+  }
   // Backfill phai phu du cac bang nghiep vu chinh.
   for (const t of ['customers', 'leads', 'orders', 'debts', 'payments', 'shipments', 'tickets', 'approvals', 'campaigns']) {
     ok(new RegExp("'" + t + "'", 'i').test(mig6), 'Phase 3: backfill phu bang ' + t);

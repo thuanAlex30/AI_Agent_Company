@@ -27,8 +27,8 @@ US-STOREFRONT-01,GET /api/public/products,"products,product_prices,product_combo
 US-STOREFRONT-01,GET /api/public/products/:slug,"products,product_prices,product_combos,stock_moves",public-read.test.js,storefront-chi-tiet
 US-STOREFRONT-01,GET /api/public/services,"services",public-read.test.js,storefront-dich-vu
 US-STOREFRONT-01,GET /api/public/banners|promotions,"banners,promotions",public-read.test.js,storefront-home
-US-STOREFRONT-02,POST /api/public/orders,"orders,order_items,customers,stock_moves,debts,shipments,tickets",public-write.test.js,storefront-gio-checkout
-US-STOREFRONT-02,POST /api/public/service-requests,"service_requests,customers,tickets",public-write.test.js,storefront-dich-vu-dat-lich
+US-STOREFRONT-02,POST /api/public/orders,"orders,order_items,customers,stock_moves,debts,shipments,tickets,resource_dept",public-write.test.js|scope-public-writes.test.js,storefront-gio-checkout
+US-STOREFRONT-02,POST /api/public/service-requests,"service_requests,customers,tickets,resource_dept",public-write.test.js|scope-public-writes.test.js,storefront-dich-vu-dat-lich
 US-STOREFRONT-03,GET /api/public/orders/:code,"orders,debts,shipments,order_lookup_tokens",public-write.test.js,storefront-tra-cuu
 US-STOREFRONT-03,POST /api/public/payments/webhook,"pay_webhook_logs,payments,debts,transactions",public-write.test.js,storefront-thanh-toan
 US-STOREFRONT-04,POST /api/public/chat,"messages,tickets",public-chat.test.js,storefront-chat
