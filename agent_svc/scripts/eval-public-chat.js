@@ -1,5 +1,5 @@
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_PATH = process.env.DATABASE_PATH || '../data/bizops.db';
+// Chi PostgreSQL: cau hinh qua PG* hoac DATABASE_URL (khong con file .db).
 const pub = require('../src/brain/public');
 
 // eval-public-chat.js — 30+ cases (15 thuong + 15 doi khang). PASS 100%, 0 leak moi sang P5.

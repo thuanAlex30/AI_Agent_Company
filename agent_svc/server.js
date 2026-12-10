@@ -44,8 +44,8 @@ const internalLimiter = rateLimit({
 app.get('/health', (req, res) => ok(res, { status: 'up', service: 'agent_svc', version: APP_VERSION, time: new Date().toISOString() }));
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
 app.get('/ready', async (req, res) => {
-  const { get, DIALECT } = require('./src/db');
-  const checks = { db: false, dialect: DIALECT };
+  const { get } = require('./src/db');
+  const checks = { db: false };
   try {
     await get('SELECT 1 AS ok');
     checks.db = true;
