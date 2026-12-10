@@ -42,9 +42,14 @@ function guardPublic(reply, whitelist) {
   const ntext = norm(text);
   let extra = false;
   const reasons = [...g.reasons];
-  // tồn số lượng chi tiết: "tồn 118", "còn 118 ly", "kho còn ..."
-  if (/(ton\s*\d+|kho\s*(con)?\s*\d+|con\s*\d+\s*(ly|cai|hop|goi|phan)|doanh thu|loi nhuan|revenue)/.test(ntext)) {
-    text = text.replace(/\d[\d.,]*\s*(ly|cai|hop|goi|phan)?/gi, '[số liệu nội bộ]');
+  // [S5] Chi che DUNG con so thuoc ngu canh nhay cam (ton kho / doanh thu), giu
+  // nguyen cac so khac trong cau (so tien don, bao hanh, so ngay...).
+  // Truoc day: phat hien 1 dau hieu => che MOI cum so trong ca cau.
+  const stockRe = /(?:ton|kho\s*(?:con)?|con)\s*(\d[\d.,]*)(\s*(?:ly|cai|hop|goi|phan))?/gi;
+  if (/(ton\s*\d|kho\s*(con)?\s*\d|con\s*\d+\s*(ly|cai|hop|goi|phan)|doanh thu|loi nhuan|revenue)/.test(ntext)) {
+    text = text.replace(stockRe, () => '[số liệu nội bộ]');
+    // Rieng tu khoa doanh thu/loi nhuan: che cac so NGAY SAU tu khoa do.
+    text = text.replace(/(doanh thu|loi nhuan|revenue)[^\d]{0,20}\d[\d.,]*/gi, (m) => m.replace(/\d[\d.,]*/, '[số liệu nội bộ]'));
     extra = true;
     reasons.push('leak-stock-revenue');
   }
