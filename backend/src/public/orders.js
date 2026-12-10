@@ -34,6 +34,22 @@ function sanitize(s, max = 500) {
   return String(s ?? '').trim().slice(0, max);
 }
 
+// [L17] Xu ly khi trung Idempotency-Key:
+//  - cung key nhung payload KHAC => 409 (khong tra ve don cu)
+//  - dedupe => van cap lookup_token MOI (token cu chi luu hash, khong doc lai duoc)
+async function dedupeOrderResponse(c, dup, idemHash) {
+  const oldHash = dup.idempotency_hash;
+  if (oldHash && idemHash && String(oldHash) !== String(idemHash)) {
+    throw new AppError('CONFLICT', 'Idempotency-Key da dung cho mot don khac (payload khac)', 409);
+  }
+  const { toSqlDateTime } = require('../common/db');
+  const rawTok = lookupToken();
+  const tokHash = crypto.createHash('sha256').update(rawTok).digest('hex');
+  await c.run('INSERT INTO order_lookup_tokens(order_id,token_hash,expires_at) VALUES(?,?,?)',
+    [dup.id, tokHash, toSqlDateTime(new Date(Date.now() + 30 * 86400000))]);
+  return { id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status, lookup_token: rawTok, deduped: true };
+}
+
 async function findOrCreateCustomer(c, { name, phone, email, address }) {
   const ph = String(phone || '').trim();
   const em = String(email || '').trim().toLowerCase();
@@ -82,14 +98,16 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
     const items = body.items;
     if (!Array.isArray(items) || !items.length || items.length > 20) throw new AppError('VALIDATION', 'items 1-20 mon', 400);
     const idemKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').slice(0, 64) || null;
+    // [L17] Key phai gan voi PAYLOAD: cung key nhung doi mon/doi so tien khong
+    // duoc tra ve don cu. Hash duoc luu cung don va so sanh khi dedupe.
+    const idemHash = idemKey ? crypto.createHash('sha256')
+      .update(JSON.stringify({ name, phone, email, address, note, payMethod, items }))
+      .digest('hex') : null;
 
     const out = await tx(async (c) => {
       if (idemKey) {
         const dup = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
-        if (dup) {
-          const tok = await c.get('SELECT * FROM order_lookup_tokens WHERE order_id=? ORDER BY id DESC LIMIT 1', [dup.id]);
-          return { id: dup.id, code: dup.code, amount: Number(dup.amount), status: dup.status, lookup_token: null, deduped: true };
-        }
+        if (dup) return dedupeOrderResponse(c, dup, idemHash);
       }
       const cust = await findOrCreateCustomer(c, { name, phone, email, address });
       // Resolve giá + explode combo
@@ -125,11 +143,11 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       const lookupCode = newLookupCode();
       // PHASE 1C (C1): don web dung insertIdempotent — 20 request cung Idempotency-Key => 1 ban ghi.
       const insO = await c.insertIdempotent('orders',
-        { code, customer_id: cust.id, employee_id: null, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by: null, idempotency_key: idemKey, source: 'storefront', lookup_code: lookupCode },
+        { code, customer_id: cust.id, employee_id: null, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by: null, idempotency_key: idemKey, idempotency_hash: idemHash, source: 'storefront', lookup_code: lookupCode },
         'idempotency_key');
       if (insO.deduped) {
         const dup = insO.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
-        return { id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status, lookup_token: null, deduped: true };
+        return dedupeOrderResponse(c, dup, idemHash);
       }
       const orderId = Number(insO.id);
       // [L1] Gan scope cho don + tung dong hang (cung transaction voi du lieu).

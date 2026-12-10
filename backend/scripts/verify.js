@@ -519,6 +519,18 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
     ok(/service_requests/i.test(src) && /order_items/i.test(src), '[L1] migration 010 phu service_requests + order_items (' + tag + ')');
     ok(/WHERE NOT EXISTS\s*\(\s*SELECT 1 FROM resource_dept/i.test(src), '[L1] migration 010 chi chen dong CON THIEU (idempotent, khong ghi de) (' + tag + ')');
   }
+  // [L17] Idempotency-Key gan voi payload: migration 011 + so sanh hash khi dedupe.
+  const mig11 = read(path.join(ROOT, 'src/db/migrations/011_order_idempotency_hash.sql'));
+  const mig11pg = read(path.join(ROOT, 'src/db/migrations/011_order_idempotency_hash.postgres.sql'));
+  for (const [tag, src] of [['sqlite', mig11], ['postgres', mig11pg]]) {
+    ok(/idempotency_hash/i.test(src), '[L17] migration 011 them cot idempotency_hash (' + tag + ')');
+  }
+  const pubOrdersSrc = read(path.join(ROOT, 'src/public/orders.js'));
+  ok(/idempotency_hash:\s*idemHash/.test(pubOrdersSrc), '[L17] checkout luu hash payload cung Idempotency-Key');
+  ok(/'CONFLICT'[^\n]*409/.test(pubOrdersSrc) && /Idempotency-Key da dung cho mot don khac/.test(pubOrdersSrc),
+    '[L17] cung key khac payload => 409');
+  ok(/dedupeOrderResponse/.test(pubOrdersSrc) && /order_lookup_tokens\(order_id,token_hash,expires_at\)/.test(pubOrdersSrc),
+    '[L17] khi dedupe van cap lookup_token moi');
   // [L1] invariant I9 bat du lieu thieu scope; ADR-0017 ghi quyet dinh fail-closed.
   const inv = read(path.join(ROOT, '..', 'docs/contract/invariants.sql'));
   ok(/--\s*I9[:\s]/i.test(inv) && /missing-scope-orders/i.test(inv), '[L1] invariants.sql co I9 (missing-scope-orders)');

@@ -124,3 +124,4 @@ US-FIN-12,POST /api/payments,"debts,payments",l14-payment-overdue.test.js,tab-fi
 US-STOREFRONT-03,GET /api/public/orders/:code,"orders,debts,unallocated_payments",l5-lookup-remain.test.js,storefront-tra-cuu
 US-FIN-13,POST /api/debts/:id/remind,"debts,orders,reminder_log",l13-reminder-order-code.test.js,tab-finance
 US-STOREFRONT-02,POST /api/public/orders (text nguyen van),"orders,customers,tickets",l16-storefront-keep-text.test.js,storefront-gio-checkout
+US-STOREFRONT-04,POST /api/public/orders (idempotency),"orders,order_lookup_tokens",l17-idempotency-payload.test.js,storefront-gio-checkout
