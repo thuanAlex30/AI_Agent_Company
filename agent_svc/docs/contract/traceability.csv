@@ -122,3 +122,4 @@ US-SUP-05,POST /api/purchase-orders/:id/receive,"purchase_orders,stock_moves,deb
 US-SUP-06,POST /api/purchase-orders/:id/receive (idempotent),"purchase_orders,stock_moves,debts",l12-receive-po-idempotent.test.js,tab-supply
 US-FIN-12,POST /api/payments,"debts,payments",l14-payment-overdue.test.js,tab-finance
 US-STOREFRONT-03,GET /api/public/orders/:code,"orders,debts,unallocated_payments",l5-lookup-remain.test.js,storefront-tra-cuu
+US-FIN-13,POST /api/debts/:id/remind,"debts,orders,reminder_log",l13-reminder-order-code.test.js,tab-finance

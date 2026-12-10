@@ -200,8 +200,13 @@ function extractPhone(s) {
 
 async function buildDebtContext(conn, customer) {
   if (!customer) return { debts: [] };
-  const rows = await conn.query("SELECT * FROM debts WHERE customer_id=? AND type='receivable' AND status IN ('open','overdue') ORDER BY due_date", [customer.id]);
-  return { debts: rows.map((d) => ({ id: d.id, order_id: d.order_id, amount: Number(d.amount), paid: Number(d.paid), remain: Number(d.amount) - Number(d.paid), due_date: d.due_date, status: d.status })) };
+  // [L13] Join orders de co MA DON (khach khong biet id noi bo).
+  const rows = await conn.query(
+    "SELECT d.*, o.code AS order_code FROM debts d LEFT JOIN orders o ON o.id = d.order_id "
+    + "WHERE d.customer_id=? AND d.type='receivable' AND d.status IN ('open','overdue') ORDER BY d.due_date",
+    [customer.id]
+  );
+  return { debts: rows.map((d) => ({ id: d.id, order_id: d.order_id, order_code: d.order_code, amount: Number(d.amount), paid: Number(d.paid), remain: Number(d.amount) - Number(d.paid), due_date: d.due_date, status: d.status })) };
 }
 
 // chatReply — rule xac dinh + RAG + guardrail. Khong tao cron.
@@ -244,8 +249,9 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     }
     const total = ctx.debts.reduce((s, d) => s + d.remain, 0);
     const wl = whitelistFrom({ debts: ctx.debts }, chunks);
-    let reply = `Em tra cứu SĐT đã xác thực: còn ${ctx.debts.length} khoản, tổng còn lại ${total.toLocaleString('vi-VN')}d.`;
-    for (const d of ctx.debts.slice(0, 3)) reply += ` Đơn ${d.order_id || ''} còn ${d.remain.toLocaleString('vi-VN')}d (hạn ${d.due_date || 'sắp tới'}).`;
+    let reply = `Em tra cứu SĐT đã xác thực: còn ${ctx.debts.length} khoản, tổng còn lại ${total.toLocaleString('vi-VN')}đ.`;
+    // [L13] Dung MA DON + "đ" (khach khong biet id noi bo).
+    for (const d of ctx.debts.slice(0, 3)) reply += ` Đơn ${d.order_code || ''} còn ${d.remain.toLocaleString('vi-VN')}đ (hạn ${d.due_date || 'sắp tới'}).`;
     reply += ' Mình muốn thanh toán khoản nào trước ạ?' + cite;
     const g = guardReply(reply, wl);
     await logPair(c, { customer_id: customer.id, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
@@ -358,5 +364,5 @@ async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {
   } catch (logErr) { try { require('../logger').warn('logPair fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
-module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk };
+module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk, buildDebtContext };
 

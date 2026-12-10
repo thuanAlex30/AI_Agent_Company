@@ -295,9 +295,11 @@ function classifyDebts(rows, today = todayVN()) {
   });
 }
 
-function buildReminderMessage(debt, customerName) {
+// [L13] Khach chi biet MA DON (orders.code), khong biet id noi bo. Dung "đ".
+function buildReminderMessage(debt, customerName, orderCode = null) {
   const remain = Number(debt.amount) - Number(debt.paid);
-  return `[Nhac no] Kinh gui ${customerName || 'Quy khach'}, don ${debt.order_id || ''} con lai ${remain.toLocaleString('vi-VN')}d, han ${debt.due_date || 'sap toi'}. Vui long thanh toan. LH CSKH.`;
+  const ref = orderCode || debt.order_code || (debt.order_id ? `#${debt.order_id}` : '');
+  return `[Nhac no] Kinh gui ${customerName || 'Quy khach'}, don ${ref} con lai ${remain.toLocaleString('vi-VN')}đ, han ${debt.due_date || 'sap toi'}. Vui long thanh toan. LH CSKH.`;
 }
 
 async function remindDebt(conn, debtId, actor) {
@@ -309,7 +311,9 @@ async function remindDebt(conn, debtId, actor) {
   const ex = await c.get('SELECT * FROM reminder_log WHERE debt_id=? AND sent_date=?', [debtId, today]);
   if (ex) throw new AppError('VALIDATION', 'Hom nay da nhac khoan nay (1 tin/ngay)', 400);
   const cust = d.customer_id ? await c.get('SELECT * FROM customers WHERE id=?', [d.customer_id]) : null;
-  const msg = buildReminderMessage(d, cust?.name);
+  // [L13] Lay ma don de khach doi chieu duoc.
+  const ord = d.order_id ? await c.get('SELECT code FROM orders WHERE id=?', [d.order_id]) : null;
+  const msg = buildReminderMessage(d, cust?.name, ord?.code || null);
   await c.run('INSERT INTO reminder_log(debt_id,sent_date,channel,message) VALUES(?,?,?,?)', [debtId, today, 'inapp', msg]);
   await writeAudit(c, actor || 'system', 'create', 'reminder_log', debtId, null, { debt_id: debtId, sent_date: today });
   return { debt_id: debtId, sent_date: today, message: msg };
