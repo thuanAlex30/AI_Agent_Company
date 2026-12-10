@@ -467,6 +467,19 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
     assertPaymentTransition(oldPay, 'refunded');
     const financeService = require('../finance/service');
     const supplyService = require('../supply/service');
+    // [L4] Hang dang giao / da giao => KHONG nhap lai kho tu dong: phai qua
+    // luong tra hang (kiem hang, QA, quyet dinh nhap lai).
+    const ships = await c.query('SELECT * FROM shipments WHERE order_id=?', [orderId]);
+    const outThere = ships.filter((s) => s.status !== 'cancelled' && ['shipping', 'done'].includes(String(s.status)));
+    if (outThere.length) {
+      throw new AppError(
+        'VALIDATION',
+        `Van don ${outThere.map((s) => `${s.id}:${s.status}`).join(', ')} dang giao/da giao — khong the hoan tien truc tiep. Hay tao phieu tra hang (kiem hang ve kho) roi moi hoan tien.`,
+        400
+      );
+    }
+    // Van don pending/failed => huy (hang chua ra khoi cua hang).
+    await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-refunded' });
     const debts = await c.query('SELECT * FROM debts WHERE order_id=? AND type=\'receivable\'', [orderId]);
     for (const d of debts) {
       if (Number(d.paid) > 0) {
