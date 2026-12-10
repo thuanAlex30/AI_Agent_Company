@@ -53,12 +53,12 @@ test('avail01a: limiter agent dung x-client-ip (khong phai req.ip)', () => {
   const srcServer = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const srcChat = fs.readFileSync(path.join(__dirname, '..', 'src/routes/chat.js'), 'utf8');
 
-  // 1. Limiter TOAN CUC phai lay x-client-ip
-  assert.ok(/x-client-ip/.test(srcServer), 'server.js phai doc x-client-ip cho keyGenerator');
+  // 1. Limiter TOAN CUC phai lay x-client-ip qua trustedClientIp [S3]
+  assert.ok(/trustedClientIp\(req\)/.test(srcServer), 'server.js phai qua trustedClientIp cho keyGenerator');
   assert.ok(/keyGenerator/.test(srcServer), 'limiter toan cuc phai co keyGenerator theo IP khach');
 
-  // 2. Route /public-chat phai co keyGenerator theo x-client-ip
-  assert.ok(/keyGenerator[\s\S]{0,200}x-client-ip/.test(srcChat), 'route chat phai key theo x-client-ip');
+  // 2. Route /public-chat phai co keyGenerator theo x-client-ip (qua trustedClientIp)
+  assert.ok(/keyGenerator[\s\S]{0,200}trustedClientIp\(req\)/.test(srcChat), 'route chat phai key theo trustedClientIp');
 
   // 3. Nguong prod 10 tin / 5 phut phai duoc giu nguyen
   assert.ok(/max: isTest \? 200 : 10/.test(srcChat), 'prod giu 5p/10req, test noi long 200');

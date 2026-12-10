@@ -25,8 +25,9 @@ app.use(helmet());
 // Request noi bo (khong co x-client-ip) dem theo key dich vu (x-agent-key) de moi backend 1 bucket.
 const isTest = process.env.NODE_ENV === 'test';
 function clientKey(req) {
-  const ip = String(req.headers['x-client-ip'] || '').trim().slice(0, 64);
-  if (ip) return ip;
+  // [S3] Chi tin x-client-ip khi kem agent-key hop le (backend gui).
+  const ip = cfg.trustedClientIp(req);
+  if (ip && ip !== 'unknown') return ip;
   const svc = String(req.headers['x-agent-key'] || '').trim().slice(0, 64);
   return svc || 'unknown';
 }

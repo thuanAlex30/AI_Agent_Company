@@ -197,6 +197,20 @@ function extractPhone(s) {
   const m = String(s || '').match(/0\d{9,10}/);
   return m ? m[0] : null;
 }
+// [S4] Chuan hoa SĐT de so khop dung nghia: bo khoang trang/./-, +84/84 -> 0.
+function normContactForDebt(s) {
+  let v = String(s || '').trim().toLowerCase().replace(/[\s.\-()]/g, '');
+  if (v.startsWith('+84')) v = '0' + v.slice(3);
+  else if (/^84\d{9,10}$/.test(v)) v = '0' + v.slice(2);
+  return v;
+}
+function phoneVariants(s) {
+  const n = normContactForDebt(s);
+  if (!n) return [];
+  const out = [n];
+  if (n.startsWith('0') && n.length >= 10) { out.push('84' + n.slice(1)); out.push('+84' + n.slice(1)); }
+  return out;
+}
 
 async function buildDebtContext(conn, customer) {
   if (!customer) return { debts: [] };
@@ -230,12 +244,21 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
   // Hoi chinh sach chung ('Han thanh toan cong no la may ngay?') -> policy, KHONG vao day.
   // Tra cuu vi tri don ('Tra cuu don DH001 o dau?') -> info, KHONG phai debt.
   if (detectPersonalDebt(n, message)) {
+    // [S4] Chi xac thuc bang SDT da luu (phone field hoac trong message).
+    // customer_id la so tu tang doan duoc; OTP hard-code truoc day da bi xoa.
+    // Neu co customer_id kem theo ma SDT khong khop KH do => tu choi (chong IDOR).
     let customer = null;
     const ph = phone || extractPhone(message);
-    if (ph) customer = await c.get('SELECT * FROM customers WHERE phone=?', [ph]);
-    if (!customer && customer_id) customer = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
-    // OTP dev '000000' + customer_id -> xac thuc
-    if (!customer && otp === '000000' && customer_id) customer = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
+    if (ph) {
+      for (const v of phoneVariants(ph)) {
+        customer = await c.get('SELECT * FROM customers WHERE phone=?', [v]);
+        if (customer) break;
+      }
+      if (!customer && customer_id) {
+        const byId = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
+        if (byId && normContactForDebt(byId.phone) && normContactForDebt(byId.phone) === normContactForDebt(ph)) customer = byId;
+      }
+    }
     if (!customer) {
       const reply = 'Em chào anh/chị, để tra cứu công nợ vui lòng cho em xin SĐT đã mua hàng để xác thực ạ.';
       await logPair(c, { customer_id: null, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });

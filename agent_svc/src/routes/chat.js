@@ -16,7 +16,7 @@ let concurrent = 0;
 const MAX_CONCURRENT = 50;
 const publicLimiter = rateLimit({
   windowMs: 5 * 60 * 1000, max: isTest ? 200 : 10, standardHeaders: true, legacyHeaders: false, handler: limitHandler,
-  keyGenerator: (req) => String(req.headers['x-client-ip'] || req.ip || 'unknown').slice(0, 64),
+  keyGenerator: (req) => cfg.trustedClientIp(req),
 });
 function concurrentGuard(req, res, next) {
   if (concurrent >= MAX_CONCURRENT) return limitHandler(req, res);
