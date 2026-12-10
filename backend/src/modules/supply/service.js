@@ -276,6 +276,9 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     const financeService = require('../finance/service');
     await financeService.createPayable(c, {
       order_id: null, amount: Number(po.amount), created_by: actor_id, actor,
+      // [L12] Truyen idempotency_key => createPayable dedupe theo PO, khong tao
+      // cong no thu 2 khi PO duoc nhan lai (retry sau loi mang / rollback mot phan).
+      idempotency_key: idempotency_key ? `payable-po-${idempotency_key}` : `payable-po-${id}`,
       note: `Payable ${po.code} [payable-po-${id}]`,
     });
     return { id, status: 'received' };
