@@ -98,6 +98,35 @@ router.post('/reconcile/run', requirePerm('payments.write'), async (req, res) =>
   } catch (e) { return fail(res, e); }
 });
 
+// [U4] Ghép tay 1 giao dịch unmatched vào 1 đơn (kế toán review thủ công):
+// ghi payment thật qua recordPayment (cùng transaction) + đánh dấu matched.
+router.post('/transactions/:id/match', requireScoped('payments.write'), async (req, res) => {
+  try {
+    const orderId = reqIntPos(req.body, 'order_id');
+    await assertBusinessScope(null, req.user, 'transactions', req.params.id);
+    await assertBusinessScope(null, req.user, 'orders', orderId);
+    const out = await tx(async (c) => {
+      const { writeAudit } = require('../common/audit');
+      const t = typeof c.lock === 'function'
+        ? await c.lock('SELECT * FROM transactions WHERE id=?', [req.params.id])
+        : await c.get('SELECT * FROM transactions WHERE id=?', [req.params.id]);
+      if (!t) throw new AppError('NOT_FOUND', 'Không tìm thấy giao dịch', 404);
+      if (String(t.status) !== 'unmatched') throw new AppError('VALIDATION', 'Giao dịch đã được ghép', 400);
+      const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
+      if (!debt) throw new AppError('VALIDATION', 'Đơn đích chưa có công nợ phải thu', 400);
+      const pay = await financeService.recordPayment(c, {
+        debt_id: debt.id, order_id: orderId, amount: Number(t.amount), method: 'bank',
+        actor: req.user.username, note: `Ghép tay ${t.bank_ref}`, idempotency_key: `manual-match-${t.id}`,
+      });
+      const up = await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE id=? AND status='unmatched'", [orderId, t.id]);
+      if (Number(up?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Giao dịch vừa được xử lý bởi người khác', 409);
+      await writeAudit(c, req.user.username, 'update', 'transactions', t.id, { status: 'unmatched' }, { status: 'matched', order_id: orderId, payment_id: pay.id });
+      return { id: t.id, status: 'matched', order_id: orderId, payment_id: pay.id };
+    });
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+
 // debts
 router.get('/debts', requireScoped('finance.read'), async (req, res) => {
   try {

@@ -198,7 +198,7 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
       }
     }
     return ok(res, await salesService.createOrder(null, {
-      code: reqCode(req.body, 'code'),
+      code: req.body.code ? reqCode(req.body, 'code') : null, // [U3] server tu sinh ma don
       customer_id: reqIntPos(req.body, 'customer_id'),
       items: req.body.items,
       employee_id: employeeId,

@@ -12,12 +12,42 @@ const router = express.Router();
 router.use(authenticate);
 
 // Phase 3 (P0-5): GET /approvals — chi thay approval lien quan phong ban minh.
+// [U2] Bo sung thong tin chung tu (ma, so tien) + nguoi de xuat de UI khong phai doan.
+const REF_CODE_TABLES = {
+  order: 'orders', purchase_order: 'purchase_orders', expense: 'expenses',
+  contract: 'contracts', discount: 'quotes',
+};
 router.get('/approvals', requireScoped('approvals.read'), async (req, res) => {
   try {
     const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'approvals',
       paginateSql('SELECT a.* FROM approvals a ORDER BY a.id DESC', pg));
-    return ok(res, rows);
+    const byType = {};
+    const requesterIds = [...new Set(rows.map((r) => r.requester).filter((v) => v != null))];
+    for (const r of rows) {
+      if (r.ref_type === 'leave') continue;
+      (byType[r.ref_type] = byType[r.ref_type] || new Set()).add(r.ref_id);
+    }
+    const refInfo = {};
+    for (const [type, ids] of Object.entries(byType)) {
+      const tbl = REF_CODE_TABLES[type];
+      if (!tbl || !ids.size) continue;
+      const list = [...ids];
+      const ph = list.map(() => '?').join(',');
+      const found = await all(`SELECT id, code, amount FROM ${tbl} WHERE id IN (${ph})`, list);
+      for (const f of found) refInfo[type + ':' + f.id] = f;
+    }
+    const usernames = {};
+    if (requesterIds.length) {
+      const ph = requesterIds.map(() => '?').join(',');
+      const us = await all(`SELECT id, username FROM users WHERE id IN (${ph})`, requesterIds);
+      for (const u of us) usernames[u.id] = u.username;
+    }
+    const enriched = rows.map((r) => {
+      const info = refInfo[r.ref_type + ':' + r.ref_id] || {};
+      return { ...r, ref_code: info.code || null, ref_amount: info.amount != null ? Number(info.amount) : null, requester_username: usernames[r.requester] || null };
+    });
+    return ok(res, enriched);
   } catch (e) { return fail(res, e); }
 });
 router.post('/approvals', requirePerm('approvals.request'), async (req, res) => {
@@ -55,7 +85,7 @@ router.post('/approvals/:id/decide', requirePerm('approvals.decide'), async (req
     await assertBusinessScope(null, req.user, 'approvals', req.params.id);
     return ok(res, await gov.decideApproval(null, req.params.id, {
       decider: req.user.id, decider_username: req.user.username,
-      decision: req.body.decision, note: req.body.note || null,
+      decision: req.body.decision, note: req.body.decision_note ?? req.body.note ?? null, // [U2] ly do quyet dinh
     }));
   } catch (e) { return fail(res, e); }
 });

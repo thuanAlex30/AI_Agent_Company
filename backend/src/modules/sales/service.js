@@ -180,8 +180,13 @@ async function readOnhand(c, sku) {
 // Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
 async function createOrder(conn, { code, customer_id, items, employee_id = null, created_by = null, actor = null, idempotency_key = null, contract_id = null, requester_username = null }) {
   return withTx(async (c) => {
-    if (!code || !customer_id || !Array.isArray(items) || items.length === 0) {
-      throw new AppError('VALIDATION', 'Don can code + customer + items', 400);
+    if (!customer_id || !Array.isArray(items) || items.length === 0) {
+      throw new AppError('VALIDATION', 'Đơn cần khách hàng + danh sách hàng', 400);
+    }
+    // [U3] Mã đơn do server tự sinh (crypto, không dựa vào đồng hồ) khi client không gửi.
+    if (!code) {
+      const { newBusinessCode } = require('../../common/codes');
+      code = newBusinessCode('DH', 6);
     }
     if (idempotency_key) {
       const dup = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
