@@ -25,7 +25,7 @@ export default function HrTab({ toast }) {
 
   function attend(kind) {
     if (!code.trim()) { toast('Nhập mã nhân viên', 'err'); return; }
-    m.run(kind, code).catch((e) => toast(e.message, 'err'));
+    m.run(kind, code).catch((e) => toast(friendlyErr(e), 'err'));
   }
 
   if (loading) return (<><PageHeader title="Nhân sự" /><LoadingState /></>);
@@ -41,10 +41,10 @@ export default function HrTab({ toast }) {
           <span className="btn-row">
             <button className="btn" disabled={m.busy} onClick={() => attend('checkin')}>Checkin</button>
             <button className="btn ghost" disabled={m.busy} onClick={() => attend('checkout')}>Checkout</button>
-            <button className="btn ghost" disabled={m.busy} onClick={() => m.run('today').catch((e) => toast(e.message, 'err'))}>Hôm nay</button>
+            <button className="btn ghost" disabled={m.busy} onClick={() => m.run('today').catch((e) => toast(friendlyErr(e), 'err'))}>Hôm nay</button>
           </span>
         </div>
-        {today && <DataTable columns={[{ key: 'employee_code', head: 'Mã' }, { key: 'name', head: 'Tên' }, { key: 'status', head: 'Status', render: (r) => <StatusBadge value={r.status} /> }]} rows={today.slice(0, 30)} keyOf={(r, i) => (r.employee_code || '') + i} empty={{ title: 'Hôm nay chưa có chấm công' }} />}
+        {today && <DataTable columns={[{ key: 'employee_code', head: 'Mã' }, { key: 'name', head: 'Tên' }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]} rows={today.slice(0, 30)} keyOf={(r, i) => (r.employee_code || '') + i} empty={{ title: 'Hôm nay chưa có chấm công' }} />}
       </SectionCard>
 
       <SectionCard title="Nhân sự" desc="GET /api/employees — lương đã lọc backend (sales không thấy).">
@@ -60,7 +60,7 @@ export default function HrTab({ toast }) {
       </SectionCard>
 
       <SectionCard title="Payroll preview" desc="GET /api/hr/payroll-preview — salary/26 × ngày present. Chỉ là preview, không phải bảng lương chính thức.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); m.run('payroll', month).catch((e2) => toast(e2.message, 'err')); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); m.run('payroll', month).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
           <FormField label="Tháng" hint="Định dạng YYYY-MM, để trống = tháng hiện tại"><input className="input" value={month} onChange={(e) => setMonth(e.target.value)} placeholder="YYYY-MM" /></FormField>
           <button className="btn" type="submit" disabled={m.busy}>Xem</button>
         </form>

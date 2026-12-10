@@ -75,7 +75,7 @@ export default function OpsTab({ toast }) {
           columns={[
             { key: 'id', head: 'ID' },
             { key: 'order_id', head: 'Đơn' },
-            { key: 'status', head: 'Status', render: (s) => <StatusBadge value={s.status} /> },
+            { key: 'status', head: 'Trạng thái', render: (s) => <StatusBadge value={s.status} /> },
             { key: 'act', head: '', render: (s) => {
               const next = s.status === 'pending' ? 'shipping' : s.status === 'shipping' ? 'done' : null;
               return next ? <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>→ {next}</button> : '—';
@@ -85,7 +85,7 @@ export default function OpsTab({ toast }) {
           empty={{ title: 'Chưa có vận đơn', hint: 'Đơn mới tạo sẽ sinh shipment tại đây.' }} />
       </SectionCard>
 
-      <SectionCard title="PO + Receive" desc="POST /api/purchase-orders, POST /:id/receive.">
+      <SectionCard title="Đơn mua + nhập hàng" desc="POST /api/purchase-orders, POST /:id/receive.">
         <form className="row" onSubmit={(e) => { e.preventDefault(); if (!poCode.trim()) { toast('Nhập mã PO', 'err'); return; } setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: poAmt } }); }}>
           <FormField label="Mã PO"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} placeholder="mã PO" /></FormField>
           <FormField label="Amount"><input className="input" value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="0" placeholder="amount" /></FormField>
@@ -93,10 +93,10 @@ export default function OpsTab({ toast }) {
         </form>
         <DataTable
           columns={[
-            { key: 'code', head: 'Code' },
-            { key: 'amount', head: 'Amount', render: (p) => fmtVND(p.amount) },
-            { key: 'status', head: 'Status', render: (p) => <StatusBadge value={p.status} /> },
-            { key: 'act', head: '', render: (p) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Receive</button> },
+            { key: 'code', head: 'Mã' },
+            { key: 'amount', head: 'Số tiền', render: (p) => fmtVND(p.amount) },
+            { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
+            { key: 'act', head: '', render: (p) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> },
           ]}
           rows={pos.slice(0, 20)} keyOf={(p) => p.id}
           empty={{ title: 'Chưa có PO', hint: 'Tạo PO đầu tiên bằng form phía trên.' }} />
@@ -106,7 +106,7 @@ export default function OpsTab({ toast }) {
         title={confirm?.kind === 'in' ? 'Xác nhận nhập kho?' : confirm?.kind === 'out' ? 'Xác nhận xuất kho?' : confirm?.kind === 'ship' ? 'Chuyển trạng thái vận đơn?' : confirm?.kind === 'po' ? 'Xác nhận tạo PO?' : 'Xác nhận receive PO?'}
         body={confirm?.kind === 'in' || confirm?.kind === 'out' ? `${confirm?.kind === 'in' ? 'Nhập' : 'Xuất'} ${confirm?.payload.qty} × ${confirm?.payload.sku}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm?.payload.id} → ${confirm?.payload.next}?` : confirm?.kind === 'po' ? `Tạo PO ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt || 0)}?` : `Receive PO ${confirm?.payload.code}? Tồn kho sẽ tăng theo items backend trả về.`}
         confirmLabel="Xác nhận" busy={m.busy} onCancel={() => setConfirm(null)}
-        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => toast(e.message, 'err'))} />
+        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => toast(friendlyErr(e), 'err'))} />
     </>
   );
 }

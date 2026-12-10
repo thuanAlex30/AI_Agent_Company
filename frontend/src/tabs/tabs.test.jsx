@@ -53,9 +53,9 @@ describe('Tab: loading / error / empty / CRUD', () => {
       '/api/ops/alerts': () => ({ body: okBody([{ sku: 'CF-SUA-01', stock: 2, name: 'Ca phe sua' }]) }),
     });
     render(<CeoTab toast={noop} />);
-    expect(await screen.findByText('1.500.000d')).toBeInTheDocument();
+    expect(await screen.findByText('1.500.000đ')).toBeInTheDocument();
     expect(screen.getByText('40%')).toBeInTheDocument();
-    expect(screen.getByText('500.000d')).toBeInTheDocument();
+    expect(screen.getByText('500.000đ')).toBeInTheDocument();
     expect(screen.getByText('9 ngày')).toBeInTheDocument();
     // Chi phe duyet pending, da duyet khong hien trong bang pending
     expect(screen.getByText('PO-1')).toBeInTheDocument();
@@ -63,7 +63,7 @@ describe('Tab: loading / error / empty / CRUD', () => {
     expect(screen.getByText('CF-SUA-01')).toBeInTheDocument();
   });
 
-  it('CeoTab: 1 API loi -> hien ErrorState (khong fake so 0)', async () => {
+  it('CeoTab [U1]: 1 API loi 500 -> hien canh bao khoi do nhung khoi khac van hien (allSettled, khong fake so 0)', async () => {
     mockFetch({
       '/api/sales/kpi': () => ({ body: okBody({ revenue30d: 9 }) }),
       '/api/finance/kpis': () => ({ status: 500, body: { ok: false, error: { code: 'INTERNAL', message: 'db down' } } }),
@@ -71,7 +71,9 @@ describe('Tab: loading / error / empty / CRUD', () => {
       '/api/ops/alerts': () => ({ body: okBody([]) }),
     });
     render(<CeoTab toast={noop} />);
-    expect(await screen.findByText('Không tải được dữ liệu')).toBeInTheDocument();
+    expect(await screen.findByText('9đ')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Hệ thống gặp lỗi');
+    expect(screen.queryByText('Công nợ phải thu (AR)')).toBeNull();
   });
 
   it('HrTab: danh sach nhan vien rong -> EmptyState (khong crash)', async () => {

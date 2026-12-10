@@ -137,7 +137,7 @@ export async function apiUpload(path, formData, opts = {}, _retry = true) {
 }
 
 export function fmtVND(n) {
-  return Number(n || 0).toLocaleString('vi-VN') + 'd';
+  return Number(n || 0).toLocaleString('vi-VN') + 'đ';
 }
 
 export function timeLeft(due) {

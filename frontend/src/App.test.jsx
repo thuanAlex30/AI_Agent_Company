@@ -6,7 +6,7 @@ import { mockFetch, okBody } from './test/mockFetch.js';
 
 const ME_STAFF = {
   user: { username: 'nv1', role: 'staff', employee_code: 'NV001' },
-  permissions: ['qa.write', 'sop.write', 'it.write'],
+  permissions: ['orders.read', 'qa.write', 'sop.write', 'it.write'], // [U1] staff co orders.read -> thay tab doc orders.read
   scope: { dept_code: 'qa', depts: ['qa'] },
 };
 

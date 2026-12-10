@@ -21,7 +21,7 @@ export default function ProductTab({ toast }) {
     <>
       <PageHeader title="Sản phẩm" desc="Kanban tính năng theo stage backend trả về (idea→released). UI không tự chuyển stage vì API hiện chỉ hỗ trợ tạo." actions={<button className="btn small ghost" onClick={reload}>Tải lại</button>} />
       <SectionCard title="Tạo tính năng" desc="POST /api/product-features.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(e2.message, 'err')); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
           <FormField label="Tên tính năng"><input className="input" style={{ minWidth: 220 }} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
           <button className="btn" type="submit" disabled={m.busy}>{m.busy ? 'Đang gửi…' : 'Tạo'}</button>
         </form>

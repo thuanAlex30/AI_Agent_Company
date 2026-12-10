@@ -1,0 +1,158 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { canSeeTab, defaultTabFor } from './App.jsx';
+import { fmtVND } from './api.js';
+import { StatusBadge, ConfirmDialog } from './components/ui.jsx';
+import CeoTab from './tabs/CeoTab.jsx';
+import ApprovalsTab from './tabs/ApprovalsTab.jsx';
+import SalesTab from './tabs/SalesTab.jsx';
+import FinanceTab from './tabs/FinanceTab.jsx';
+import { mockFetch, okBody, errBody } from './test/mockFetch.js';
+
+const noop = () => {};
+
+describe('[U1] tab visibility theo quyen DOC (.some)', () => {
+  it('warehouse co orders.read thay Ops, khong can stock.write', () => {
+    expect(canSeeTab(['orders.read'], 'warehouse', ['orders.read'])).toBe(true);
+    expect(canSeeTab(['orders.read'], 'warehouse', ['stock.write', 'shipments.write'])).toBe(false);
+  });
+  it('cfo chi co approvals.read thay tab Phe duyet rieng, khong can audit.read/risks.write', () => {
+    expect(canSeeTab(['approvals.read'], 'cfo', ['approvals.read'])).toBe(true);
+  });
+  it('defaultTabFor la tab dau tien role co quyen doc', () => {
+    expect(defaultTabFor(['orders.read'], 'warehouse')).toBe('sales'); // Sales dung orders.read, xuat hien truoc Ops? neu khong thi bat ky tab doc nao co that
+  });
+});
+
+describe('[U5-text] tien va nhan trang thai', () => {
+  it('fmtVND dung ky hieu đ', () => {
+    expect(fmtVND(1500000)).toContain('đ');
+    expect(fmtVND(1500000)).not.toMatch(/\dd$/);
+  });
+  it('StatusBadge tieng Viet co dau cho enum nghiep vu', () => {
+    const { container } = render(<StatusBadge value="overdue" />);
+    expect(container.textContent).toContain('Quá hạn');
+    const r2 = render(<StatusBadge value="unpaid" />);
+    expect(r2.container.textContent).toContain('Chưa thanh toán');
+  });
+});
+
+describe('[U5] ConfirmDialog a11y', () => {
+  it('danger -> focus nut Huy, Esc bi khoa khi busy, tra focus khi dong', async () => {
+    const trigger = document.createElement('button');
+    trigger.id = 'trigger-x'; document.body.appendChild(trigger); trigger.focus();
+    let cancelled = 0;
+    const { rerender } = render(
+      <ConfirmDialog open title="Hủy đơn?" body="Nội dung" danger busy={false} onCancel={() => { cancelled++; }} onConfirm={noop} onClose={() => {}} />,
+    );
+    await waitFor(() => expect(document.activeElement.textContent).toContain('Hủy'));
+    rerender(<ConfirmDialog open title="Hủy đơn?" body="Nội dung" danger busy onCancel={() => { cancelled++; }} onConfirm={noop} onClose={() => {}} />);
+    await userEvent.keyboard('{Escape}');
+    expect(cancelled).toBe(0);
+    rerender(<ConfirmDialog open={false} title="Hủy đơn?" body="Nội dung" danger busy={false} onCancel={() => { cancelled++; }} onConfirm={noop} onClose={() => {}} />);
+    await waitFor(() => expect(document.activeElement.id).toBe('trigger-x'));
+  });
+});
+
+describe('[U1] CEO dashboard allSettled: 403 mot khoi khong lam sap ca tab', () => {
+  it('an khoi finance khi 403 nhung van hien doanh thu', async () => {
+    mockFetch({
+      '/api/sales/kpi': () => ({ body: okBody({ revenue30d: 1500000, orders30d: 3, win_rate: 50 }) }),
+      '/api/finance/kpis': () => ({ status: 403, body: errBody('FORBIDDEN', 'khong quyen') }),
+      '/api/approvals': () => ({ status: 403, body: errBody('FORBIDDEN', 'khong quyen') }),
+      '/api/ops/alerts': () => ({ body: okBody([]) }),
+    });
+    render(<CeoTab toast={noop} />);
+    expect(await screen.findByText(/1\.500\.000đ/)).toBeInTheDocument();
+    expect(screen.queryByText('Công nợ phải thu (AR)')).toBeNull();
+  });
+});
+
+describe('[U2] Phe duyet: ma chung tu + tien + nguoi de xuat + ly do', () => {
+  it('hien ref_code/ref_amount/requester va gui decision_note', async () => {
+    const fetchFn = mockFetch({
+      '/api/approvals': () => ({ body: okBody([{ id: 9, ref_type: 'order', ref_id: 42, ref_code: 'DH-001', ref_amount: 75000000, requester_username: 'lan', level: 'manager', status: 'pending', created_at: '2026-12-01 09:00:00', note: 'Don lon' }]) }),
+      '/api/approvals/9/decide': () => ({ body: okBody({ id: 9, status: 'approved' }) }),
+    });
+    render(<ApprovalsTab toast={noop} canDecide />);
+    expect(await screen.findByText('DH-001')).toBeInTheDocument();
+    expect(screen.getByText(/75\.000\.000đ/)).toBeInTheDocument();
+    expect(screen.getByText(/lan/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
+    const reason = await screen.findByLabelText(/Lý do/i);
+    await userEvent.type(reason, 'Hop le');
+    await userEvent.click(screen.getByRole('button', { name: 'Xác nhận duyệt' }));
+    await waitFor(() => expect(fetchFn.mock.calls.some(([, i]) => String(i?.method || '').toUpperCase() === 'POST')).toBe(true));
+    const post = fetchFn.mock.calls.find(([, i]) => String(i?.method || '').toUpperCase() === 'POST');
+    expect(JSON.parse(post[1].body)).toMatchObject({ decision: 'approved', decision_note: 'Hop le' });
+  });
+});
+
+describe('[U3] Sales: combobox KH/SP, nhieu dong, khong nhap ma don, nut Huy/Hoan theo trang thai', () => {
+  it('gui items nhieu dong + khong co o ma don', async () => {
+    const fetchFn = mockFetch({
+      '/api/leads': () => ({ body: okBody([]) }),
+      '/api/customers': () => ({ body: okBody([{ id: 5, code: 'KH001', name: 'An Nguyen', phone: '0912' }]) }),
+      '/api/products': () => ({ body: okBody([{ sku: 'CF-SUA-01', name: 'Ca phe sua' }, { sku: 'BANH-01', name: 'Banh mi' }]) }),
+      '/api/orders': ({ method }) => method === 'POST' ? { body: okBody({ id: 1, code: 'DH-SERVER-1' }) } : { body: okBody([]) },
+    });
+    render(<SalesTab toast={noop} />);
+    expect(await screen.findByText('Chưa có đơn hàng')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Mã đơn/)).toBeNull();
+    // chon khach bang tim kiem
+    const custInput = screen.getByLabelText('Khách hàng');
+    await userEvent.type(custInput, 'An Nguyen');
+    await userEvent.click(await screen.findByRole('option', { name: /An Nguyen/ }));
+    // them dong thu hai
+    await userEvent.click(screen.getByRole('button', { name: /Thêm dòng/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tạo đơn' }));
+    // xac nhan dialog
+    await userEvent.click(await screen.findByRole('button', { name: 'Xác nhận tạo đơn' }));
+    await waitFor(() => expect(fetchFn.mock.calls.some(([, i]) => String(i?.method || '').toUpperCase() === 'POST' && String(i.body || '').includes('items'))).toBe(true));
+    const post = fetchFn.mock.calls.find(([, i]) => String(i?.method || '').toUpperCase() === 'POST' && String(i.body || '').includes('items'));
+    const body = JSON.parse(post[1].body);
+    expect(body.code).toBeUndefined();
+    expect(Array.isArray(body.items)).toBe(true);
+    expect(body.items.length).toBeGreaterThanOrEqual(2);
+    expect(body.customer_id).toBe(5);
+  });
+
+  it('nut Huy tat khi da co thanh toan / Hoan tat khi chua tra', async () => {
+    mockFetch({
+      '/api/leads': () => ({ body: okBody([]) }),
+      '/api/customers': () => ({ body: okBody([]) }),
+      '/api/products': () => ({ body: okBody([]) }),
+      '/api/orders': () => ({ body: okBody([{ id: 1, code: 'DH1', amount: 100000, fulfillment_status: 'in_progress', payment_status: 'paid', status: 'paid' }]) }),
+    });
+    render(<SalesTab toast={noop} />);
+    expect(await screen.findByText('DH1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hủy' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Hoàn' })).toBeEnabled();
+  });
+});
+
+describe('[U4] Finance: idempotency theo dialog, cong no phai tra, tien cho phan bo', () => {
+  it('retry cung thao tac dung lai Idempotency-Key', async () => {
+    let posts = 0;
+    const fetchFn = mockFetch({
+      '/api/debts': () => ({ body: okBody([{ id: 3, type: 'receivable', order_id: 1, amount: 100000, paid: 0, due_date: '2026-12-20', status: 'open' }, { id: 4, type: 'payable', amount: 50000, paid: 0, status: 'open' }]) }),
+      '/api/transactions': () => ({ body: okBody([]) }),
+      '/api/unallocated-payments': () => ({ body: okBody([{ id: 8, bank_ref: 'BR-HELD', amount: 20000, status: 'held' }]) }),
+      '/api/payments': () => { posts++; return posts === 1 ? { status: 500, body: errBody('INTERNAL', 'loi tam') } : { body: okBody({ id: 99 }) }; },
+    });
+    render(<FinanceTab toast={noop} />);
+    expect(await screen.findByText(/Công nợ phải trả/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/BR-HELD/)).length).toBeGreaterThan(0);
+    await userEvent.type(screen.getByLabelText(/Mã khoản nợ/), '3');
+    await userEvent.type(screen.getByLabelText(/Số tiền/), '50000');
+    await userEvent.click(screen.getByRole('button', { name: 'Ghi khoản thanh toán' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Ghi thanh toán' }));
+    // loi 500 -> dialog van mo, bam lai
+    await userEvent.click(await screen.findByRole('button', { name: 'Ghi thanh toán' }));
+    await waitFor(() => expect(posts).toBe(2));
+    const keys = fetchFn.mock.calls.filter(([u]) => String(u).includes('/api/payments')).map(([, i]) => i.headers['Idempotency-Key']);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
+});

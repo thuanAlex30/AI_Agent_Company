@@ -39,7 +39,7 @@ export default function ItTab({ toast }) {
       {health?.note && <p style={{ color: 'var(--ink-400)', fontSize: '.85rem' }}>{health.note} — uptime là ước tính từ API, không phải SLA cam kết.</p>}
 
       <SectionCard title="Tạo sự cố" desc="POST /api/it-incidents.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!code.trim() || !title.trim()) { toast('Nhập mã và tiêu đề', 'err'); return; } m.run('create', { code: code.trim(), title: title.trim(), sev }).catch((e2) => toast(e2.message, 'err')); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!code.trim() || !title.trim()) { toast('Nhập mã và tiêu đề', 'err'); return; } m.run('create', { code: code.trim(), title: title.trim(), sev }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
           <FormField label="Mã"><input className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="mã (INC-...)" /></FormField>
           <FormField label="Tiêu đề"><input className="input" style={{ minWidth: 220 }} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tiêu đề" /></FormField>
           <FormField label="Mức độ"><select className="input" value={sev} onChange={(e) => setSev(e.target.value)}><option value="p1">p1</option><option value="p2">p2</option><option value="p3">p3</option><option value="p4">p4</option></select></FormField>
@@ -50,13 +50,13 @@ export default function ItTab({ toast }) {
       <SectionCard title="Sự cố">
         <DataTable
           columns={[
-            { key: 'code', head: 'Code' },
+            { key: 'code', head: 'Mã' },
             { key: 'title', head: 'Title' },
             { key: 'severity', head: 'Sev', render: (r) => <StatusBadge value={r.severity} /> },
-            { key: 'status', head: 'Status', render: (r) => <StatusBadge value={r.status} /> },
+            { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
             { key: 'act', head: '', render: (r) => (<span className="btn-row">
-              <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(e2.message, 'err'))}>Fixing</button>
-              <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(e2.message, 'err'))}>Resolve</button>
+              <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Fixing</button>
+              <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>
             </span>) },
           ]}
           rows={rows.slice(0, 20)} keyOf={(r) => r.id}

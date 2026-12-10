@@ -1,15 +1,18 @@
 import { useState } from 'react';
 import { api, apiUpload, fmtVND, timeLeft, uuid } from '../api.js';
-import { useQuery } from '../hooks/useApi.js';
+import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 
 async function loadFinance() {
-  const [debts, txs] = await Promise.all([api('/api/debts'), api('/api/transactions')]);
-  return { debts: debts || [], txs: txs || [] };
+  const settled = await Promise.allSettled([api('/api/debts'), api('/api/transactions'), api('/api/unallocated-payments')]);
+  const val = (i, fb) => (settled[i].status === 'fulfilled' ? (settled[i].value ?? fb) : fb);
+  return { debts: val(0, []), txs: val(1, []), held: val(2, []), errors: settled.map((s) => (s.status === 'rejected' ? s.reason : null)) };
 }
 
+const remainOf = (d) => Number(d.amount || 0) - Number(d.paid || 0);
+
 export default function FinanceTab({ toast }) {
-  const { data, loading, error, reload } = useQuery(loadFinance, []);
+  const { data, loading, refreshing, error, reload } = useQuery(loadFinance, []);
   const [kpi, setKpi] = useState(null);
   const [debtId, setDebtId] = useState('');
   const [amt, setAmt] = useState('');
@@ -17,26 +20,39 @@ export default function FinanceTab({ toast }) {
   const [csvOut, setCsvOut] = useState('');
   const [uploading, setUploading] = useState(false);
   const [confirm, setConfirm] = useState(null);
+  // [U4] Idempotency-Key sinh khi mở dialog xác nhận, giữ nguyên khi retry cùng thao tác; sinh mới sau khi xong / đổi khoản.
+  const [payKey, setPayKey] = useState(() => uuid());
+  const [manualOrder, setManualOrder] = useState({}); // txId -> orderId text
+
   const m = useMutation(async (kind, payload) => {
     if (kind === 'payment') {
-      await api('/api/payments', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, body: JSON.stringify({ debt_id: Number(payload.debtId), amount: Number(payload.amt), method: payload.method }) });
-      toast('Đã ghi payment', 'ok'); setDebtId(''); setAmt('');
+      await api('/api/payments', { method: 'POST', headers: { 'Idempotency-Key': payload.idem }, body: JSON.stringify({ debt_id: Number(payload.debtId), amount: Number(payload.amt), method: payload.method }) });
+      toast('Đã ghi khoản thanh toán', 'ok'); setDebtId(''); setAmt(''); setPayKey(uuid());
     } else if (kind === 'remind') {
       const r = await api('/api/debts/' + payload.id + '/remind', { method: 'POST' });
-      toast('Đã nhắc: ' + (r.sent_date || 'ok'), 'ok');
+      toast('Đã gửi nhắc nợ: ' + (r.sent_date || 'xong'), 'ok');
     } else if (kind === 'remind-all') {
       const r = await api('/api/debts/remind-all', { method: 'POST' });
-      toast('Nhắc xong: gửi ' + r.sent + '/' + r.total, 'ok');
+      toast('Nhắc nợ xong: đã gửi ' + r.sent + '/' + r.total, 'ok');
     } else if (kind === 'reconcile') {
       const r = await api('/api/reconcile/run', { method: 'POST' });
-      toast('Đối soát: matched ' + r.matched + '/' + r.total, 'ok');
+      toast('Đối soát xong: đã khớp ' + r.matched + '/' + r.total, 'ok');
+    } else if (kind === 'match') {
+      await api('/api/transactions/' + payload.txId + '/match', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
+      toast('Đã ghép giao dịch vào đơn ' + payload.orderId, 'ok');
+    } else if (kind === 'allocate-held') {
+      await api('/api/unallocated-payments/' + payload.id + '/allocate', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
+      toast('Đã phân bổ khoản tiền chờ', 'ok');
+    } else if (kind === 'refund-held') {
+      await api('/api/unallocated-payments/' + payload.id + '/mark-refunded', { method: 'POST', body: '{}' });
+      toast('Đã đánh dấu hoàn khoản tiền chờ', 'ok');
     }
     setConfirm(null);
     reload();
   });
 
   async function loadKpi() {
-    try { setKpi(await api('/api/finance/kpis')); } catch (e) { toast(e.message, 'err'); }
+    try { setKpi(await api('/api/finance/kpis')); } catch (e) { toast(friendlyErr(e), 'err'); }
   }
 
   async function uploadCsv(e) {
@@ -48,26 +64,33 @@ export default function FinanceTab({ toast }) {
       const fd = new FormData(); fd.append('file', f);
       const out = await apiUpload('/api/transactions/import-csv', fd);
       const skipped = out.skipped ?? 0, invalid = out.invalid ?? 0, total = out.total ?? out.imported ?? 0;
-      setCsvOut(`Import: ${out.imported} / skipped ${skipped}${invalid ? ' / invalid ' + invalid : ''} / total ${total}`);
-      toast('Import CSV xong', 'ok');
+      setCsvOut(`Kết quả nhập: ${out.imported} dòng mới / bỏ qua ${skipped}${invalid ? ' / không hợp lệ ' + invalid : ''} / tổng ${total}`);
+      toast('Nhập sao kê xong', 'ok');
       reload();
-    } catch (err) { toast(err.message, 'err'); } finally { setUploading(false); }
+    } catch (err) { toast(friendlyErr(err), 'err'); } finally { setUploading(false); }
   }
 
-  if (loading) return (<><PageHeader title="Tài chính" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Tài chính" actions={<button className="btn small ghost" onClick={reload}>Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
-  const { debts, txs } = data;
+  if (loading && !data) return (<><PageHeader title="Tài chính" /><LoadingState /></>);
+  if (error && !data) return (<><PageHeader title="Tài chính" actions={<button className="btn small ghost" onClick={reload}>Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  const { debts, txs, held } = data || { debts: [], txs: [], held: [] };
   const recv = debts.filter((x) => x.type === 'receivable');
+  const paya = debts.filter((x) => x.type === 'payable');
   const unmatched = txs.filter((x) => x.status === 'unmatched');
+  const heldList = (held || []).filter((h) => ['held', 'refund_queued'].includes(String(h.status)));
+
+  const openPayment = () => {
+    setPayKey((k) => (debtId || amt ? k : uuid()));
+    setConfirm({ kind: 'payment', payload: { debtId, amt, method, idem: payKey } });
+  };
 
   return (
     <>
-      <PageHeader title="Tài chính" desc="Công nợ, payment, đối soát, import sao kê. Payment là nghiệp vụ — luôn xác nhận trước khi gửi."
+      <PageHeader title="Tài chính" desc="Công nợ, thanh toán, đối soát, nhập sao kê. Thanh toán là nghiệp vụ — luôn xác nhận trước khi gửi."
         actions={<span className="btn-row">
-          <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('remind-all').catch((e) => toast(e.message, 'err'))}>Nhắc tất cả</button>
-          <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('reconcile').catch((e) => toast(e.message, 'err'))}>Chạy đối soát</button>
-          <button className="btn small ghost" onClick={loadKpi}>KPI</button>
-          <button className="btn small ghost" onClick={reload}>Tải lại</button>
+          <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('remind-all').catch((e) => toast(friendlyErr(e), 'err'))}>Nhắc tất cả</button>
+          <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('reconcile').catch((e) => toast(friendlyErr(e), 'err'))}>Chạy đối soát</button>
+          <button className="btn small ghost" onClick={loadKpi}>Chỉ số tài chính</button>
+          <button className="btn small ghost" onClick={reload} disabled={refreshing}>{refreshing ? 'Đang tải lại…' : 'Tải lại'}</button>
         </span>} />
       {kpi && <div className="kpis">
         <div className="kpi"><small>Công nợ phải thu (AR)</small><strong>{fmtVND(kpi.ar)}</strong></div>
@@ -76,57 +99,110 @@ export default function FinanceTab({ toast }) {
         <div className="kpi"><small>Chi</small><strong>{fmtVND(kpi.chi)}</strong></div>
       </div>}
 
-      <SectionCard title="Công nợ phải thu" desc="Từ /api/debts. Nhắc nợ gửi 1 lần, không retry tự động.">
-        <DataTable caption="30 khoản receivable gần nhất"
+      <SectionCard title="Công nợ phải thu" desc="Nhắc nợ gửi một lần, không tự gửi lại.">
+        <DataTable caption="30 khoản phải thu gần nhất"
           columns={[
-            { key: 'id', head: 'ID' },
+            { key: 'id', head: 'STT', align: 'right' },
             { key: 'order_id', head: 'Đơn' },
-            { key: 'amount', head: 'Amount', render: (d) => fmtVND(d.amount) },
-            { key: 'paid', head: 'Paid', render: (d) => fmtVND(d.paid) },
-            { key: 'remain', head: 'Còn lại', render: (d) => fmtVND(Number(d.amount) - Number(d.paid)) },
-            { key: 'due', head: 'Due', render: (d) => (d.due_date || '—') + (d.due_date ? ' · ' + timeLeft(d.due_date) : '') },
-            { key: 'status', head: 'Status', render: (d) => <StatusBadge value={d.status} /> },
-            { key: 'act', head: '', render: (d) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'remind', payload: d })}>Nhắc</button> },
+            { key: 'amount', head: 'Tổng nợ', align: 'right', render: (d) => fmtVND(d.amount) },
+            { key: 'paid', head: 'Đã trả', align: 'right', render: (d) => fmtVND(d.paid) },
+            { key: 'remain', head: 'Còn lại', align: 'right', render: (d) => fmtVND(remainOf(d)) },
+            { key: 'due', head: 'Hạn trả', render: (d) => (d.due_date || '—') + (d.due_date ? ' · ' + timeLeft(d.due_date) : '') },
+            { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
+            { key: 'act', head: '', render: (d) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'remind', payload: d })}>Nhắc nợ</button> },
           ]}
           rows={recv.slice(0, 30)} keyOf={(d) => d.id}
-          empty={{ title: 'Không có công nợ phải thu', hint: 'Đơn mới tạo sẽ sinh receivable tại đây.' }} />
+          empty={{ title: 'Không có công nợ phải thu', hint: 'Đơn mới tạo sẽ sinh khoản phải thu tại đây.' }} />
       </SectionCard>
 
-      <SectionCard title="Ghi payment" desc="POST /api/payments. Giữ Idempotency-Key cho cùng một thao tác — không sinh key mới khi retry thủ công.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!debtId || !amt) { toast('Nhập debt_id và amount', 'err'); return; } setConfirm({ kind: 'payment', payload: { debtId, amt, method } }); }}>
-          <FormField label="Debt ID"><input className="input" value={debtId} onChange={(e) => setDebtId(e.target.value)} placeholder="debt_id" type="number" min="1" /></FormField>
-          <FormField label="Số tiền (VND)"><input className="input" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="amount" type="number" min="1" /></FormField>
-          <FormField label="Phương thức"><select className="input" value={method} onChange={(e) => setMethod(e.target.value)}><option value="cash">cash</option><option value="bank">bank</option><option value="ewallet">ewallet</option></select></FormField>
-          <button className="btn" type="submit" disabled={m.busy}>Ghi payment</button>
+      <SectionCard title="Công nợ phải trả" desc="Các khoản phải trả nhà cung cấp / chi phí.">
+        <DataTable caption="30 khoản phải trả gần nhất"
+          columns={[
+            { key: 'id', head: 'STT', align: 'right' },
+            { key: 'order_id', head: 'Đơn' },
+            { key: 'amount', head: 'Tổng nợ', align: 'right', render: (d) => fmtVND(d.amount) },
+            { key: 'paid', head: 'Đã trả', align: 'right', render: (d) => fmtVND(d.paid) },
+            { key: 'remain', head: 'Còn lại', align: 'right', render: (d) => fmtVND(remainOf(d)) },
+            { key: 'due', head: 'Hạn trả', render: (d) => (d.due_date || '—') + (d.due_date ? ' · ' + timeLeft(d.due_date) : '') },
+            { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
+          ]}
+          rows={paya.slice(0, 30)} keyOf={(d) => d.id}
+          empty={{ title: 'Không có công nợ phải trả' }} />
+      </SectionCard>
+
+      <SectionCard title="Tiền chờ phân bổ" desc="Tiền đã nhận qua ngân hàng nhưng chưa gắn được vào đơn — phân bổ tay hoặc hoàn lại.">
+        <DataTable caption="Khoản tiền chờ phân bổ"
+          columns={[
+            { key: 'bank_ref', head: 'Mã ngân hàng' },
+            { key: 'amount', head: 'Số tiền', align: 'right', render: (h) => fmtVND(h.amount) },
+            { key: 'status', head: 'Trạng thái', render: (h) => <StatusBadge value={h.status} /> },
+            { key: 'act', head: 'Thao tác', render: (h) => (
+              <span className="btn-row">
+                <button className="btn small ghost" disabled={m.busy || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
+                <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'refund-held', payload: { id: h.id, bankRef: h.bank_ref } })}>Đánh dấu đã hoàn</button>
+              </span>
+            ) },
+          ]}
+          rows={heldList.slice(0, 20)} keyOf={(h) => h.id}
+          empty={{ title: 'Không có tiền chờ phân bổ' }} />
+        {heldList.length > 0 && (
+          <div className="row">
+            {heldList.slice(0, 5).map((h) => (
+              <FormField key={h.id} label={`Mã đơn cho ${h.bank_ref}`} htmlFor={`held-order-${h.id}`}>
+                <input id={`held-order-${h.id}`} className="input" type="number" min="1" value={manualOrder[h.id] || ''} onChange={(e) => setManualOrder((s) => ({ ...s, [h.id]: e.target.value }))} placeholder="Mã đơn đích" />
+              </FormField>
+            ))}
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard title="Ghi khoản thanh toán" desc="Mỗi lần mở hộp xác nhận dùng một mã chống trùng; thử lại cùng thao tác giữ nguyên mã đó.">
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!debtId || !amt) { toast('Nhập mã khoản nợ và số tiền', 'err'); return; } openPayment(); }}>
+          <FormField label="Mã khoản nợ" htmlFor="pay-debt"><input id="pay-debt" className="input" value={debtId} onChange={(e) => setDebtId(e.target.value)} placeholder="Mã khoản nợ" type="number" min="1" /></FormField>
+          <FormField label="Số tiền (VND)" htmlFor="pay-amt"><input id="pay-amt" className="input" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="Số tiền" type="number" min="1" /></FormField>
+          <FormField label="Phương thức" htmlFor="pay-method"><select id="pay-method" className="input" value={method} onChange={(e) => setMethod(e.target.value)}><option value="cash">Tiền mặt</option><option value="bank">Ngân hàng</option><option value="ewallet">Ví điện tử</option></select></FormField>
+          <button className="btn" type="submit" disabled={m.busy}>Ghi khoản thanh toán</button>
         </form>
       </SectionCard>
 
-      <SectionCard title="Import sao kê CSV" desc="POST /api/transactions/import-csv (multipart).">
+      <SectionCard title="Nhập sao kê ngân hàng" desc="Tải lên file sao kê định dạng bảng.">
         <div className="row">
-          <FormField label="File CSV"><input className="input" type="file" accept=".csv" onChange={uploadCsv} disabled={uploading} aria-label="Chọn file CSV sao kê" /></FormField>
+          <FormField label="File sao kê"><input className="input" type="file" accept=".csv" onChange={uploadCsv} disabled={uploading} aria-label="Chọn file sao kê" /></FormField>
           {uploading && <span>Đang tải lên…</span>}
         </div>
         {csvOut && <div className="alert ok" role="status">{csvOut}</div>}
       </SectionCard>
 
-      <SectionCard title="Giao dịch chưa đối soát" desc="Từ /api/transactions — review thủ công khi đối soát hòa điểm.">
+      <SectionCard title="Giao dịch chưa đối soát" desc="Ghép tay vào đơn khi đối soát tự động chưa khớp.">
         <DataTable
           columns={[
-            { key: 'bank_ref', head: 'Bank ref' },
-            { key: 'amount', head: 'Amount', render: (x) => fmtVND(x.amount) },
-            { key: 'content', head: 'Content' },
-            { key: 'status', head: 'Status', render: (x) => <StatusBadge value={x.status + ' (cần review)'} tone="warn" /> },
+            { key: 'bank_ref', head: 'Mã ngân hàng' },
+            { key: 'amount', head: 'Số tiền', align: 'right', render: (x) => fmtVND(x.amount) },
+            { key: 'content', head: 'Nội dung' },
+            { key: 'status', head: 'Trạng thái', render: () => <StatusBadge value="unmatched" /> },
+            { key: 'act', head: 'Thao tác', render: (x) => (
+              <span className="btn-row">
+                <input aria-label={`Mã đơn cho giao dịch ${x.bank_ref}`} className="input" style={{ width: 120 }} type="number" min="1" placeholder="Mã đơn" value={manualOrder['tx' + x.id] || ''} onChange={(e) => setManualOrder((s) => ({ ...s, ['tx' + x.id]: e.target.value }))} />
+                <button className="btn small ghost" disabled={m.busy || !manualOrder['tx' + x.id]} onClick={() => setConfirm({ kind: 'match', payload: { txId: x.id, orderId: manualOrder['tx' + x.id], bankRef: x.bank_ref } })}>Ghép vào đơn</button>
+              </span>
+            ) },
           ]}
           rows={unmatched.slice(0, 20)} keyOf={(x) => x.id || x.bank_ref}
-          empty={{ title: 'Không có giao dịch unmatched', hint: 'Mọi giao dịch đã được đối soát.' }} />
+          empty={{ title: 'Không có giao dịch chưa đối soát', hint: 'Mọi giao dịch đã được đối soát.' }} />
       </SectionCard>
 
       <ConfirmDialog open={!!confirm}
-        title={confirm?.kind === 'payment' ? 'Xác nhận ghi payment?' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ?' : 'Xác nhận?'}
-        body={confirm?.kind === 'payment' ? `Debt #${confirm.payload.debtId} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method}?` : confirm?.kind === 'remind' ? `Nhắc debt #${confirm.payload.id} (còn lại ${fmtVND(Number(confirm.payload.amount) - Number(confirm.payload.paid))})?` : ''}
-        confirmLabel={confirm?.kind === 'payment' ? 'Ghi payment' : 'Gửi'}
+        title={confirm?.kind === 'payment' ? 'Xác nhận ghi khoản thanh toán?' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ?' : confirm?.kind === 'match' ? 'Xác nhận ghép giao dịch?' : confirm?.kind === 'allocate-held' ? 'Xác nhận phân bổ tiền chờ?' : confirm?.kind === 'refund-held' ? 'Xác nhận đã hoàn tiền chờ?' : 'Xác nhận?'}
+        body={
+          confirm?.kind === 'payment' ? `Khoản nợ #${confirm.payload.debtId} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method === 'cash' ? 'tiền mặt' : confirm.payload.method === 'bank' ? 'ngân hàng' : 'ví điện tử'}?`
+          : confirm?.kind === 'remind' ? `Nhắc khoản nợ #${confirm.payload.id} (còn lại ${fmtVND(remainOf(confirm.payload))})?`
+          : confirm?.kind === 'match' ? `Ghép giao dịch ${confirm.payload.bankRef} vào đơn #${confirm.payload.orderId}?`
+          : confirm?.kind === 'allocate-held' ? `Phân bổ khoản chờ ${confirm.payload.bankRef} vào đơn #${confirm.payload.orderId}?`
+          : confirm?.kind === 'refund-held' ? `Đánh dấu đã hoàn khoản chờ ${confirm.payload.bankRef}?`
+          : ''}
+        confirmLabel={confirm?.kind === 'payment' ? 'Ghi thanh toán' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ' : 'Xác nhận'}
         busy={m.busy} onCancel={() => setConfirm(null)}
-        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => toast(e.message, 'err'))} />
+        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => toast(friendlyErr(e), 'err'))} />
     </>
   );
 }

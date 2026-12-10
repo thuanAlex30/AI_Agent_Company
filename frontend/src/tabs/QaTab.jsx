@@ -31,7 +31,7 @@ export default function QaTab({ toast }) {
         <div className="kpi"><small>Repeat</small><strong>{rep}</strong></div>
       </div>
       <SectionCard title="Ghi kiểm tra" desc="POST /api/qa-checks. Fail nên nhập defect.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!ref) { toast('Nhập ref_id', 'err'); return; } if (res === 'fail' && !defect.trim()) { toast('Fail cần nhập defect', 'err'); return; } m.run().catch((e2) => toast(e2.message, 'err')); }}>
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!ref) { toast('Nhập ref_id', 'err'); return; } if (res === 'fail' && !defect.trim()) { toast('Fail cần nhập defect', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
           <FormField label="Loại ref"><select className="input" value={type} onChange={(e) => setType(e.target.value)}><option value="order">order</option><option value="shipment">shipment</option><option value="product">product</option></select></FormField>
           <FormField label="Ref ID"><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} type="number" min="1" placeholder="ref_id" /></FormField>
           <FormField label="Kết quả"><select className="input" value={res} onChange={(e) => setRes(e.target.value)}><option value="pass">pass</option><option value="fail">fail</option></select></FormField>
@@ -40,7 +40,7 @@ export default function QaTab({ toast }) {
         </form>
       </SectionCard>
       <SectionCard title="Lịch sử kiểm tra">
-        <DataTable columns={[{ key: 'ref', head: 'Ref', render: (r) => r.ref_type + '#' + r.ref_id }, { key: 'result', head: 'Result', render: (r) => <StatusBadge value={r.result} /> }, { key: 'defect', head: 'Defect', render: (r) => r.defect || '—' }, { key: 'repeat_of', head: 'Repeat_of', render: (r) => r.repeat_of ?? '—' }]}
+        <DataTable columns={[{ key: 'ref', head: 'Ref', render: (r) => r.ref_type + '#' + r.ref_id }, { key: 'result', head: 'Kết quả', render: (r) => <StatusBadge value={r.result} /> }, { key: 'defect', head: 'Lỗi phát hiện', render: (r) => r.defect || '—' }, { key: 'repeat_of', head: 'Lặp lại của', render: (r) => r.repeat_of ?? '—' }]}
           rows={rows.slice(0, 20)} keyOf={(r, i) => (r.id ?? '') + i} empty={{ title: 'Chưa có kiểm tra QA' }} />
       </SectionCard>
     </>

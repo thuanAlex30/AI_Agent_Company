@@ -12,35 +12,39 @@ import ItTab from './tabs/ItTab.jsx';
 import LegalTab from './tabs/LegalTab.jsx';
 import QaTab from './tabs/QaTab.jsx';
 import ProductTab from './tabs/ProductTab.jsx';
+import ApprovalsTab from './tabs/ApprovalsTab.jsx';
 
+// [U1] Visibility dung quyen DOC cua tab (moi tab chi can 1 quyen doc de thay;
+// quyen ghi chi mo khoa nut thao tac ben trong tab, backend van enforce 403).
 const GROUPS = [
   {
     name: 'Tổng quan',
-    items: [{ id: 'ceo', label: 'CEO', need: ['orders.read'] }],
+    items: [{ id: 'ceo', label: 'CEO', need: ['finance.read'] }],
   },
   {
     name: 'Kinh doanh',
     items: [
-      { id: 'sales', label: 'Sales', need: ['orders.write', 'leads.write'] },
-      { id: 'marketing', label: 'Marketing', need: ['campaigns.write'] },
-      { id: 'cskh', label: 'CSKH', need: ['tickets.write', 'chat.write'] },
+      { id: 'sales', label: 'Sales', need: ['orders.read'] },
+      { id: 'marketing', label: 'Marketing', need: ['orders.read'] },
+      { id: 'cskh', label: 'CSKH', need: ['orders.read'] },
     ],
   },
   {
     name: 'Vận hành',
     items: [
-      { id: 'ops', label: 'Ops / Kho', need: ['stock.write', 'shipments.write', 'po.write'] },
-      { id: 'finance', label: 'Finance', need: ['finance.read', 'payments.write'] },
-      { id: 'product', label: 'Product', need: ['productfeat.write', 'sop.write'] },
-      { id: 'qa', label: 'QA', need: ['qa.write'] },
+      { id: 'ops', label: 'Ops / Kho', need: ['orders.read'] },
+      { id: 'finance', label: 'Finance', need: ['finance.read'] },
+      { id: 'product', label: 'Product', need: ['orders.read'] },
+      { id: 'qa', label: 'QA', need: ['orders.read'] },
     ],
   },
   {
     name: 'Hỗ trợ & Quản trị',
     items: [
-      { id: 'hr', label: 'HR', need: ['hr.read', 'employees.write'] },
-      { id: 'it', label: 'IT', need: ['it.write'] },
-      { id: 'legal', label: 'Legal', need: ['approvals.read', 'audit.read', 'risks.write'] },
+      { id: 'approvals', label: 'Phê duyệt', need: ['approvals.read'] },
+      { id: 'hr', label: 'HR', need: ['hr.read'] },
+      { id: 'it', label: 'IT', need: ['orders.read'] },
+      { id: 'legal', label: 'Legal', need: ['audit.read'] },
     ],
   },
 ];
@@ -48,14 +52,20 @@ const GROUPS = [
 const TITLES = {
   ceo: 'Tổng quan CEO', sales: 'Kinh doanh', finance: 'Tài chính', ops: 'Kho & Vận hành',
   cskh: 'Chăm sóc khách hàng', marketing: 'Marketing', hr: 'Nhân sự', it: 'Công nghệ',
-  legal: 'Pháp chế & Kiểm soát', qa: 'Chất lượng', product: 'Sản phẩm',
+  legal: 'Pháp chế & Kiểm soát', qa: 'Chất lượng', product: 'Sản phẩm', approvals: 'Phê duyệt',
 };
 
-// Khớp backend (`requirePerm` cần ĐỦ quyền của tab). `.some()` trước đây
-// chỉ cần 1 quyền là đủ => hiện tab nhưng backend 403.
+// canSeeTab: can DU cac quyen trong `need` (moi tab U1 chi khai 1 quyen doc).
 export function canSeeTab(perms, role, need) {
   if (role === 'owner' || role === 'ceo') return true;
   return (need || []).every((p) => (perms || []).includes(p));
+}
+
+// [U1] Tab mac dinh: tab dau tien (theo thu tu menu) role co du quyen doc.
+export function defaultTabFor(perms, role) {
+  const all = GROUPS.flatMap((g) => g.items);
+  const first = all.find((t) => canSeeTab(perms, role, t.need));
+  return first ? first.id : 'ceo';
 }
 
 export default function App() {
@@ -67,10 +77,24 @@ export default function App() {
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
 
+  // [U5] Toast loi khong tu tat (can doc het) + co nut dong tay; toast ok tu tat sau 4,5s.
   function toast(msg, kind) {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, msg, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+    if (kind !== 'err') setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+  }
+  function dismissToast(id) { setToasts((t) => t.filter((x) => x.id !== id)); }
+  function renderToasts() {
+    return (
+      <div id="toast" aria-live="polite">
+        {toasts.map((t) => (
+          <div className={'toast' + (t.kind ? ' ' + t.kind : '')} key={t.id}>
+            <span>{t.msg}</span>
+            <button type="button" className="btn small ghost" aria-label="Đóng thông báo" onClick={() => dismissToast(t.id)}>Đóng</button>
+          </div>
+        ))}
+      </div>
+    );
   }
 
   async function boot() {
@@ -78,12 +102,11 @@ export default function App() {
       const data = await api('/api/auth/me');
       setUser(data.user);
       setPerms(data.permissions || []);
-      // Hiển thị phạm vi scope server trả về — server vẫn là nơi quyết định.
       setScope(data.scope || null);
       const role = data.user && data.user.role;
-      const all = GROUPS.flatMap((g) => g.items);
-      const allowed = all.filter((t) => canSeeTab(data.permissions || [], role, t.need));
-      if (allowed.length && !allowed.some((t) => t.id === tab)) setTab(allowed[0].id);
+      if (!canSeeTab(data.permissions || [], role, (GROUPS.flatMap((g) => g.items).find((t) => t.id === tab) || {}).need)) {
+        setTab(defaultTabFor(data.permissions || [], role));
+      }
     } catch {
       setUser(null);
       setPerms([]);
@@ -133,12 +156,13 @@ export default function App() {
       <>
         <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
         <main id="main" className="erp-content"><Login onDone={boot} toast={toast} /></main>
-        <div id="toast" aria-live="polite">{toasts.map((t) => <div className={'toast' + (t.kind ? ' ' + t.kind : '')} key={t.id}>{t.msg}</div>)}</div>
+        {renderToasts()}
       </>
     );
   }
 
   const role = user.role;
+  const canDecide = role === 'owner' || role === 'ceo' || perms.includes('approvals.decide');
   const visibleGroups = GROUPS
     .map((g) => ({ ...g, items: g.items.filter((t) => canSeeTab(perms, role, t.need)) }))
     .filter((g) => g.items.length);
@@ -193,11 +217,12 @@ export default function App() {
           {tab === 'legal' && <LegalTab toast={toast} />}
           {tab === 'qa' && <QaTab toast={toast} />}
           {tab === 'product' && <ProductTab toast={toast} />}
+          {tab === 'approvals' && <ApprovalsTab toast={toast} canDecide={canDecide} />}
         </main>
       </div>
 
       {navOpen && <button className="scrim" aria-label="Đóng menu" onClick={() => setNavOpen(false)} />}
-      <div id="toast" aria-live="polite">{toasts.map((t) => <div className={'toast' + (t.kind ? ' ' + t.kind : '')} key={t.id}>{t.msg}</div>)}</div>
+      {renderToasts()}
     </div>
   );
 }

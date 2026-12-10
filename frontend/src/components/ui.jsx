@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { errText } from '../hooks/useApi.js';
 
 /* ---------- Page header ---------- */
@@ -30,17 +30,33 @@ export function SectionCard({ title, desc, actions, children }) {
   );
 }
 
-/* ---------- Status badge: khong chi dung mau, co text ---------- */
+/* ---------- Status badge: nhãn tiếng Việt có dấu + màu (U4/U5-text) ---------- */
 const TONE = {
-  ok: 'ok', success: 'ok', done: 'ok', pass: 'ok', resolved: 'ok', approved: 'ok', active: 'ok', matched: 'ok', present: 'ok',
-  warn: 'warn', pending: 'warn', processing: 'warn', fixing: 'warn', shipping: 'warn', normal: 'warn', medium: 'warn',
-  err: 'err', bad: 'err', fail: 'err', failed: 'err', rejected: 'err', urgent: 'err', critical: 'err', high: 'err', p1: 'err',
-  info: 'info', low: 'info', easy: 'info', idea: 'info', spec: 'info',
+  ok: 'ok', success: 'ok', done: 'ok', pass: 'ok', resolved: 'ok', approved: 'ok', active: 'ok', matched: 'ok', present: 'ok', delivered: 'ok', signed: 'ok', won: 'ok', paid: 'ok',
+  warn: 'warn', pending: 'warn', processing: 'warn', fixing: 'warn', shipping: 'warn', normal: 'warn', medium: 'warn', in_progress: 'warn', pending_approval: 'warn', open: 'warn', draft: 'warn', partial: 'warn', idea: 'info',
+  err: 'err', bad: 'err', fail: 'err', failed: 'err', rejected: 'err', urgent: 'err', critical: 'err', high: 'err', p1: 'err', overdue: 'err', cancelled: 'err', canceled: 'err', refunded: 'err', lost: 'err',
+  info: 'info', low: 'info', easy: 'info', spec: 'info', unpaid: 'info', current: 'info', held: 'warn', refund_queued: 'warn',
+};
+const LABEL_VI = {
+  overdue: 'Quá hạn', cancelled: 'Đã hủy', canceled: 'Đã hủy', refunded: 'Đã hoàn tiền',
+  open: 'Đang mở', unpaid: 'Chưa thanh toán', draft: 'Bản nháp', partial: 'Thanh toán một phần',
+  pending: 'Đang chờ', approved: 'Đã duyệt', rejected: 'Đã từ chối', done: 'Hoàn thành',
+  paid: 'Đã thanh toán', delivered: 'Đã giao', shipping: 'Đang giao', in_progress: 'Đang thực hiện',
+  pending_approval: 'Chờ phê duyệt', matched: 'Đã đối soát', unmatched: 'Chưa đối soát',
+  held: 'Đang giữ chờ phân bổ', refund_queued: 'Chờ hoàn tiền', allocated: 'Đã phân bổ',
+  active: 'Đang hoạt động', inactive: 'Ngừng hoạt động', present: 'Có mặt', absent: 'Vắng',
+  late: 'Đi muộn', leave: 'Nghỉ phép', pass: 'Đạt', fail: 'Không đạt', won: 'Đã thắng', lost: 'Đã mất',
+  new: 'Mới', contacted: 'Đã liên hệ', qualified: 'Đủ tiêu chuẩn', negotiation: 'Đang đàm phán',
+  low: 'Thấp', medium: 'Trung bình', high: 'Cao', critical: 'Nghiêm trọng', urgent: 'Khẩn cấp', normal: 'Bình thường',
+  idea: 'Ý tưởng', spec: 'Đặc tả', fixing: 'Đang sửa', resolved: 'Đã xử lý', processing: 'Đang xử lý',
+  current: 'Còn hạn', probation: 'Thử việc', off: 'Đã nghỉ', closed: 'Đã đóng', cancelled_debt: 'Đã hủy',
 };
 export function StatusBadge({ value, tone }) {
   const v = String(value ?? '—');
-  const t = tone || TONE[v.toLowerCase()] || 'neutral';
-  return <span className={'badge ' + t}>{v}</span>;
+  const key = v.toLowerCase();
+  const t = tone || TONE[key] || 'neutral';
+  const label = LABEL_VI[key] || v;
+  return <span className={'badge ' + t}>{label}</span>;
 }
 
 /* ---------- Data states ---------- */
@@ -89,7 +105,7 @@ export function FormField({ label, hint, error, children, htmlFor }) {
   );
 }
 
-/* ---------- Data table ---------- */
+/* ---------- Data table (cột số căn phải qua align="right") ---------- */
 export function DataTable({ caption, columns, rows, keyOf, empty }) {
   if (!rows || !rows.length) {
     return <EmptyState title={empty?.title || 'Chưa có dữ liệu'} hint={empty?.hint} action={empty?.action} />;
@@ -98,11 +114,11 @@ export function DataTable({ caption, columns, rows, keyOf, empty }) {
     <div className="tbl-wrap">
       <table className="tbl">
         {caption && <caption>{caption}</caption>}
-        <thead><tr>{columns.map((c) => <th key={c.key} scope="col">{c.head}</th>)}</tr></thead>
+        <thead><tr>{columns.map((c) => <th key={c.key} scope="col" style={c.align === 'right' ? { textAlign: 'right' } : undefined}>{c.head}</th>)}</tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={keyOf ? keyOf(r, i) : (r.id ?? i)}>
-              {columns.map((c) => <td key={c.key}>{c.render ? c.render(r) : r[c.key]}</td>)}
+              {columns.map((c) => <td key={c.key} style={c.align === 'right' ? { textAlign: 'right' } : undefined}>{c.render ? c.render(r) : r[c.key]}</td>)}
             </tr>
           ))}
         </tbody>
@@ -111,25 +127,62 @@ export function DataTable({ caption, columns, rows, keyOf, empty }) {
   );
 }
 
-/* ---------- Confirm dialog (focus trap co ban + Esc) ---------- */
-export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận', onCancel, onConfirm, busy }) {
+/* ---------- Phân trang đơn giản (limit/offset) ---------- */
+export function Pager({ page, pageSize, total, onPage }) {
+  const pages = Math.max(1, Math.ceil((total || 0) / pageSize));
+  if (pages <= 1) return null;
+  return (
+    <div className="btn-row" style={{ marginTop: 8 }}>
+      <button type="button" className="btn small ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>Trang trước</button>
+      <span>Trang {page}/{pages}</span>
+      <button type="button" className="btn small ghost" disabled={page >= pages} onClick={() => onPage(page + 1)}>Trang sau</button>
+    </div>
+  );
+}
+
+/* ---------- Confirm dialog: focus trap thật, trả focus, khóa khi busy (U5) ---------- */
+export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận', onCancel, onConfirm, busy, danger, onClose }) {
   const okRef = useRef(null);
+  const cancelRef = useRef(null);
+  const dlgRef = useRef(null);
+  const prevFocusRef = useRef(null);
+  const titleId = useId();
+  const close = onClose || onCancel;
+  // Callback/busy qua ref: effect chi chay khi mo/dong, khong chay lai moi render
+  // (neu phu thuoc callback inline moi, focus bi keo ve nut Xac nhan khi dang go -> space kich hoat nut).
+  const closeRef = useRef(close); closeRef.current = close;
+  const busyRef = useRef(busy); busyRef.current = busy;
   useEffect(() => {
     if (!open) return;
-    okRef.current?.focus();
-    function onKey(e) { if (e.key === 'Escape') onCancel?.(); }
+    prevFocusRef.current = document.activeElement;
+    const target = danger ? cancelRef.current : okRef.current;
+    if (target) target.focus(); else dlgRef.current?.focus();
+    function onKey(e) {
+      if (e.key === 'Escape') { if (!busyRef.current) closeRef.current?.(); return; }
+      if (e.key !== 'Tab' || !dlgRef.current) return;
+      const focusables = dlgRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
+      if (!focusables.length) return;
+      const first = focusables[0]; const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onCancel]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      const prev = prevFocusRef.current;
+      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   if (!open) return null;
   return (
-    <div className="dlg-scrim" onClick={(e) => { if (e.target === e.currentTarget) onCancel?.(); }}>
-      <div className="dlg" role="dialog" aria-modal="true" aria-label={title}>
-        <h2>{title}</h2>
+    <div className="dlg-scrim" onClick={(e) => { if (e.target === e.currentTarget && !busy) close?.(); }}>
+      <div ref={dlgRef} className="dlg" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+        <h2 id={titleId}>{title}</h2>
         <div>{typeof body === 'string' ? <p>{body}</p> : body}</div>
         <div className="dlg-foot">
-          <button className="btn ghost" onClick={onCancel} disabled={busy}>Hủy</button>
-          <button ref={okRef} className="btn" onClick={onConfirm} disabled={busy}>{busy ? 'Đang gửi…' : confirmLabel}</button>
+          <button ref={cancelRef} type="button" className="btn ghost" onClick={close} disabled={busy}>Hủy</button>
+          <button ref={okRef} type="button" className={'btn' + (danger ? ' danger' : '')} onClick={onConfirm} disabled={busy}>{busy ? 'Đang gửi…' : confirmLabel}</button>
         </div>
       </div>
     </div>

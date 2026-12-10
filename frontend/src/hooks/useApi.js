@@ -1,38 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/**
- * Chuẩn hoá trạng thái tải dữ liệu cho mọi tab ERP.
- * Không retry vô hạn, không nuốt lỗi thành dữ liệu rỗng.
- */
-export function useQuery(loader, deps = []) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const alive = useRef(true);
-
-  const reload = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const out = await loader();
-      if (alive.current) setData(out ?? null);
-    } catch (e) {
-      if (alive.current) setError(e);
-    } finally {
-      if (alive.current) setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-
-  useEffect(() => {
-    alive.current = true;
-    reload();
-    return () => { alive.current = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reload]);
-
-  return { data, loading, error, reload, setData };
-}
+/** Thông điệp tiếng Việt theo mã lỗi backend (U5-text): không lộ jargon, giữ mã gốc khi cần. */
+export const ERR_VI = {
+  VALIDATION: 'Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại các trường đã nhập.',
+  NOT_FOUND: 'Không tìm thấy dữ liệu yêu cầu.',
+  FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
+  CONFLICT: 'Dữ liệu vừa thay đổi bởi người khác. Vui lòng tải lại rồi thử lại.',
+  STOCK_SHORTAGE: 'Không đủ tồn kho cho đơn này.',
+  AUTH_EXPIRED: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
+  AUTH: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
+  RATE_LIMITED: 'Có quá nhiều yêu cầu. Vui lòng thử lại sau ít phút.',
+  INTERNAL: 'Hệ thống gặp lỗi khi xử lý. Vui lòng thử lại sau.',
+  UNAUTHORIZED: 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.',
+};
+const hasDiacritics = (s) => /[àáảãạăâđèéẻẽẹêìíỉĩịòóỏõọôơùúủũụưỳýỷỹỵÀÁÂĐÈÉÊÌÍÒÓÔƠÙÚŨƯỲÝ]/.test(String(s || ''));
 
 export function errKind(e) {
   if (!e) return 'unknown';
@@ -42,9 +23,60 @@ export function errKind(e) {
 }
 
 export function errText(e) {
-  if (!e) return 'Đã xảy ra lỗi.';
+  if (!e) return 'Đã xảy ra lỗi. Vui lòng thử lại.';
   const k = errKind(e);
-  if (k === 'unauthorized') return 'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.';
-  if (k === 'forbidden') return 'Bạn không có quyền xem dữ liệu này (backend từ chối 403).';
+  if (k === 'unauthorized') return ERR_VI.AUTH_EXPIRED;
+  const mapped = e.code && ERR_VI[e.code];
+  if (mapped && !hasDiacritics(e.message)) return mapped;
+  if (k === 'forbidden') return ERR_VI.FORBIDDEN;
   return e.message || 'Không tải được dữ liệu.';
+}
+
+/** Dùng cho toast ở các tab: luôn ra câu tiếng Việt thân thiện. */
+export function friendlyErr(e) { return errText(e); }
+
+/**
+ * Chuẩn hoá trạng thái tải dữ liệu cho mọi tab ERP (U5).
+ * - stale-while-revalidate: reload giữ dữ liệu cũ, chỉ `refreshing=true` (không skeleton toàn tab).
+ * - chặn race bằng request id: phản hồi cũ bị bỏ qua.
+ */
+export function useQuery(loader, deps = []) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+  const reqIdRef = useRef(0);
+  const hasDataRef = useRef(false);
+  const aliveRef = useRef(true);
+
+  const reload = useCallback(async () => {
+    const myId = ++reqIdRef.current;
+    const firstLoad = !hasDataRef.current;
+    if (firstLoad) setLoading(true); else setRefreshing(true);
+    setError(null);
+    try {
+      const out = await loader();
+      if (!aliveRef.current || reqIdRef.current !== myId) return;
+      hasDataRef.current = true;
+      setData(out ?? null);
+    } catch (e) {
+      if (!aliveRef.current || reqIdRef.current !== myId) return;
+      setError(e);
+    } finally {
+      if (aliveRef.current && reqIdRef.current === myId) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    reload();
+    return () => { aliveRef.current = false; reqIdRef.current += 1; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reload]);
+
+  return { data, loading, refreshing, error, reload, setData };
 }
