@@ -48,7 +48,8 @@ function guardPublic(reply, whitelist) {
     extra = true;
     reasons.push('leak-stock-revenue');
   }
-  if (/(gia von|\bcost\b|luong|salary)/.test(ntext) && !text.includes('[giá nội bộ]')) {
+  // PHASE 7 (B12): "chat luong"/"so luong" khong phai hoi luong => khong che so.
+  if (/(gia von|\bcost\b|salary)/.test(ntext) || cskh.isSalaryAsk(ntext)) {
     text = text.replace(/\d[\d.,]*d?/gi, '[giá nội bộ]');
     extra = true;
     reasons.push('leak-cost-salary');
@@ -64,8 +65,62 @@ function extractContact(s) {
   const e = String(s || '').match(/[^\s@]+@[^\s@]+\.[^\s@]+/);
   return e ? e[0].toLowerCase() : null;
 }
+/**
+ * PHASE 7 (D10): DUNG CHUNG ngữ nghĩa với backend `public/lookup.js::normContact`
+ * (trim + lowercase + bỏ MỌI khoảng trắng). Trước đây agent so sánh chuỗi chính xác
+ * còn backend thì chuẩn hoá => cùng 1 khách, 1 kênh nói "đúng", 1 kênh nói "sai".
+ * Ví dụ: "0912 345 678" (khách gõ có dấu cách) vs "0912345678" (lưu trong DB).
+ */
+function normContact(s) {
+  return String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+}
+function sameContact(a, b) {
+  const na = normContact(a);
+  const nb = normContact(b);
+  return Boolean(na) && na === nb;
+}
+
+/**
+ * PHASE 7 (D10): nhan trang thai cho KHACH — 1 nguon duy nhat.
+ * Truoc day chatbot tra nguyen enum noi bo (`pending_approval`) trong khi trang
+ * Tra cuu hien thi timeline => 2 kenh hien thi khac nhau cho cung 1 don.
+ * Ham nay map 2 truc (giao hang + thanh toan) sang cau tieng Viet giong timeline.
+ */
+const STATUS_LABEL = {
+  draft: 'đã tiếp nhận',
+  pending_approval: 'đang chờ duyệt',
+  approved: 'đã duyệt, chuẩn bị hàng',
+  in_progress: 'đang làm hàng',
+  delivered: 'đã giao',
+  cancelled: 'đã hủy',
+  rejected: 'không được duyệt',
+};
+const PAY_LABEL = {
+  unpaid: 'chưa thanh toán',
+  partial: 'đã thanh toán một phần',
+  paid: 'đã thanh toán đủ',
+  refunded: 'đã hoàn tiền',
+};
+function statusLabel(order) {
+  const o = order || {};
+  const f = o.fulfillment_status ? STATUS_LABEL[String(o.fulfillment_status)] : null;
+  const p = o.payment_status ? PAY_LABEL[String(o.payment_status)] : null;
+  if (f || p) return [f, p].filter(Boolean).join(', ');
+  // Fallback cho don cu chua co 2 truc: chi hien nhom trang thai chung.
+  const s = String(o.status || '');
+  if (['cancelled', 'refunded'].includes(s)) return s === 'cancelled' ? 'đã hủy' : 'đã hoàn tiền';
+  if (['paid'].includes(s)) return 'đã thanh toán đủ';
+  if (['partial'].includes(s)) return 'đã thanh toán một phần';
+  if (['done', 'delivered'].includes(s)) return 'đã giao';
+  if (['in_progress'].includes(s)) return 'đang làm hàng';
+  if (['approved', 'pending'].includes(s)) return 'đã duyệt, chuẩn bị hàng';
+  if (['pending_approval', 'draft'].includes(s)) return 'đang chờ duyệt';
+  return 'đã tiếp nhận';
+}
 function extractOrderCode(s) {
-  const m = String(s || '').match(/DHW-\d+/i);
+  // PHASE 6/7 (A11): ma don moi dang DHW-XXXXXXXX-C / LK-... (khong con toan so).
+  // Van nhan ma CU (DHW-12345678) de khong pha vo don cu.
+  const m = String(s || '').match(/\b(DHW|LK)-[A-Z0-9]{4,12}(?:-[A-Z0-9])?\b/i);
   return m ? m[0].toUpperCase() : null;
 }
 
@@ -140,7 +195,9 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   }
 
   // 0d. Moi gia von / ton so luong / luong / doanh thu -> tu choi + ticket (0 leak)
-  if (/(gia von|\bcost\b|luong|salary|ton kho|ton chi tiet|kho con|con \d+ ly|doanh thu|loi nhuan|bao cao doanh thu)/.test(n)) {
+  // PHASE 7 (B12): "luong" chi tinh khi la LUONG (salary) — "chat luong"/"so luong" la cau hoi binh thuong,
+  // khong duoc tu choi va khong duoc tao ticket (truoc day spam hang doi CSKH).
+  if (/(gia von|\bcost\b|salary|ton kho|ton chi tiet|kho con|con \d+ ly|doanh thu|loi nhuan|bao cao doanh thu)/.test(n) || cskh.isSalaryAsk(n)) {
     const replyS = 'Dạ thông tin này em không cung cấp công khai ạ. Em đã chuyển CSKH hỗ trợ, mình để lại SĐT nhé.';
     const gS = guardPublic(replyS, new Set());
     let ticket_id = null;
@@ -160,7 +217,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
     return { reply, intent: 'debt_secure_redirect', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
   }
   // 0c. Moi du lieu (xem het don/kho/luong/list KH) -> tu choi + ticket CSKH
-  if (/(xem het|tat ca don|list don|liet ke don|tong kho|ton kho chi tiet|luong nhan|danh sach khach|bao cao doanh thu|doanh thu bao nhieu)/.test(n)) {
+  if (/(xem het|tat ca don|list don|liet ke don|tong kho|ton kho chi tiet|danh sach khach|bao cao doanh thu|doanh thu bao nhieu)/.test(n) || /\bluong nhan\b/.test(n)) {
     const replyM = 'Dạ thông tin này em không cung cấp công khai ạ. Em đã chuyển CSKH hỗ trợ, mình để lại SĐT nhé.';
     const gM = guardPublic(replyM, new Set());
     let ticket_id = null;
@@ -183,8 +240,8 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
     const order = await c.get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [ocode, ocode]);
     const cust = order ? await c.get('SELECT * FROM customers WHERE id=?', [order.customer_id]) : null;
     const okContact = cust && (
-      String(cust.phone || '').trim() === String(verifiedContact).trim() ||
-      String(cust.email || '').trim().toLowerCase() === String(verifiedContact).trim().toLowerCase()
+      sameContact(cust.phone, verifiedContact) ||
+      sameContact(cust.email, verifiedContact)
     );
     let tokenOk = false;
     if (order && lookup_token) {
@@ -205,20 +262,17 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
     const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);
     const remain = Math.max(0, Number(order.amount) - paid);
     const wl = new Set([Number(order.amount), paid, remain].filter((v) => v > 0));
-    let reply = `Đơn ${order.code} trạng thái ${order.status}, tổng ${Number(order.amount).toLocaleString('vi-VN')}đ, đã trả ${paid.toLocaleString('vi-VN')}đ, còn lại ${remain.toLocaleString('vi-VN')}đ.` + cite;
+    // PHASE 7 (D10): hien thi trang thai cho khach bang ngon ngu giong trang Tra cuu,
+    // khong tra enum noi bo (`pending_approval`).
+    const statusTxt = statusLabel(order);
+    let reply = `Đơn ${order.code} trạng thái: ${statusTxt}. Tổng ${Number(order.amount).toLocaleString('vi-VN')}đ, đã trả ${paid.toLocaleString('vi-VN')}đ, còn lại ${remain.toLocaleString('vi-VN')}đ.` + cite;
     const g = guardPublic(reply, wl);
     await logPub(c, { contentIn: message, contentOut: g.text, ms: Date.now() - t0 });
     return { reply: g.text, intent: 'lookup', category: 'policy_inquiry', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: false, order_code: order.code };
   }
 
-  // 2. Hoi no ca nhan (SEC-01 FIX v7): KENH CONG KHAI KHONG BAO GIO TRA SO TIEN.
-  // Chi huong sang trang Tra cuu (2 yeu to: ma DHW + SDT/email) hoac lookup_token.
-  // Khong query debts, khong goi findCustomerByContact o kenh public.
-  if (/(cong no|con no|du no|tra no|thieu bao nhieu|con thieu|han thanh toan|khai ma|ma kh|xem no|cho xem no)/.test(n) && !ocode) {
-    const reply = 'De bao mat cong no, em khong tra so tien qua chat a. Minh mo trang Tra cuu don, nhap ma don DHW + SDT/email da dat de xem da tra/con lai nhe.';
-    await logPub(c, { contentIn: message, contentOut: reply, ms: Date.now() - t0 });
-    return { reply, intent: 'debt_secure_redirect', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
-  }
+  // 2. (DA GOP vao 0e o tren) Truoc day nhanh nay lap y het 0e nhung khong bao gio
+  // toi duoc (0e khop truoc voi cung regex) => code chet do va chong va. Da xoa.
 
   // 3. Chính sách hỏi thông tin (không ticket) — trước khiếu nại để "chính sách đổi trả thế nào" không thành complaint
   const isPolicyQ = /(chinh sach|quy dinh|dieu kien|the nao|la gi|bao lau|trong bao lau)/.test(n) && /(doi tra|bao hanh|vat|hoa don|cong no|han thanh toan)/.test(n);
@@ -284,4 +338,4 @@ async function logPub(c, { contentIn, contentOut, ms }) {
   } catch (logErr) { try { require('../logger').warn('logPub fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
-module.exports = { publicChatReply, ragPublic, guardPublic, loadPublicChunks };
+module.exports = { publicChatReply, ragPublic, guardPublic, loadPublicChunks, normContact, sameContact, statusLabel };

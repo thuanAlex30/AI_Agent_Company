@@ -52,13 +52,40 @@ function whitelistFrom(ctx, chunks) {
 }
 
 // ---- Guardrail CODE sau reply ----
+/**
+ * PHASE 7 (B12): phan biet HOI LUONG (salary) voi "chat luong"/"so luong" (quantity).
+ *
+ * `norm()` bo dau => "luong" (salary) va "luong" (quantity) la CUNG mot chuoi.
+ * Truoc day regex /luong/ khong co ranh gioi tu => "chat luong the nao?" bi coi
+ * la hoi luong => tu choi + TAO TICKET CSKH cho cau hoi vo hai.
+ *
+ * Cach sua: chi tinh la hoi luong khi KHONG phai cum so luong/chat luong, va
+ * uu tien ngu canh tra luong (luong nhan vien, bang luong, muc luong, tra luong...).
+ */
+const NON_SALARY_LUONG = /\b(chat|so|khoi|nang|dinh|san|tieu chuan|gia tri|ham|trong|doi|cao|thap|nhieu|it)\s+luong\b/;
+function isSalaryAsk(ntext) {
+  const s = String(ntext || '');
+  if (/\b(salary|salary_base|tien luong|tra luong|bang luong|muc luong|luong nhan vien|luong thang)\b/.test(s)) return true;
+  // moi vi tri 'luong' ma khong thuoc cum so luong/chat luong
+  let rest = s;
+  let idx;
+  while ((idx = rest.indexOf('luong')) >= 0) {
+    const before = rest.slice(0, idx);
+    const around = (before + 'luong').slice(-30);
+    if (!NON_SALARY_LUONG.test(around)) return true;
+    rest = rest.slice(idx + 5);
+  }
+  return false;
+}
+
 function guardReply(reply, whitelist) {
   let text = String(reply || '');
   const ntext = norm(text);
   let needsReview = false;
   const reasons = [];
   // leak cost/luong -> che '[gia noi bo]' + co (check tren ban normalize khong dau)
-  if (/(gia von|\bcost\b|luong|salary|salary_base)/.test(ntext)) {
+  // PHASE 7 (B12): "chat luong"/"so luong" KHONG phai hoi luong.
+  if (/(gia von|\bcost\b|salary|salary_base)/.test(ntext) || isSalaryAsk(ntext)) {
     text = text.replace(/\d[\d.,]*d?/gi, '[giá nội bộ]');
     needsReview = true;
     reasons.push('leak-cost-salary');
@@ -331,5 +358,5 @@ async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {
   } catch (logErr) { try { require('../logger').warn('logPair fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
-module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks };
+module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk };
 
