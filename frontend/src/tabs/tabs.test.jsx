@@ -1,0 +1,84 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import ProductTab from './ProductTab.jsx';
+import CeoTab from './CeoTab.jsx';
+import HrTab from './HrTab.jsx';
+import { mockFetch, okBody } from '../test/mockFetch.js';
+
+const noop = () => {};
+
+describe('Tab: loading / error / empty / CRUD', () => {
+  it('ProductTab: loi 403 -> hien ErrorState "Khong co quyen" + nut thu lai, KHONG hien bang rong', async () => {
+    mockFetch({
+      '/api/product-features': () => ({ status: 403, body: { ok: false, error: { code: 'FORBIDDEN', message: 'khong du quyen' } } }),
+    });
+    render(<ProductTab toast={noop} />);
+    expect(await screen.findByText('Không có quyền truy cập')).toBeInTheDocument();
+    // Header + ErrorState moi cai co 1 nut thu lai -> it nhat 1
+    expect(screen.getAllByRole('button', { name: 'Thử lại' }).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Chưa có tính năng')).toBeNull();
+  });
+
+  it('ProductTab: rong -> EmptyState; tao feature -> POST dung body va reload', async () => {
+    let created = false;
+    const fetchFn = mockFetch({
+      '/api/product-features': ({ method, init }) => {
+        if (method === 'POST') { created = true; return { body: okBody({ id: 7 }) }; }
+        return { body: okBody(created ? [{ id: 7, title: 'Bang gia moi', stage: 'idea' }] : []) };
+      },
+    });
+    render(<ProductTab toast={noop} />);
+    expect(await screen.findByText('Chưa có tính năng')).toBeInTheDocument();
+    await userEvent.type(screen.getByPlaceholderText('tên tính năng'), 'Bang gia moi');
+    await userEvent.click(screen.getByRole('button', { name: 'Tạo' }));
+    await waitFor(() => expect(screen.getByText('Bang gia moi')).toBeInTheDocument());
+    const post = fetchFn.mock.calls.find(([, init]) => String(init.method).toUpperCase() === 'POST');
+    expect(JSON.parse(post[1].body)).toEqual({ title: 'Bang gia moi' });
+  });
+
+  it('ProductTab: form validation chan title rong (khong goi API)', async () => {
+    const fetchFn = mockFetch({ '/api/product-features': () => ({ body: okBody([]) }) });
+    render(<ProductTab toast={noop} />);
+    await screen.findByText('Chưa có tính năng');
+    await userEvent.click(screen.getByRole('button', { name: 'Tạo' }));
+    expect(fetchFn.mock.calls.filter(([, i]) => String(i.method).toUpperCase() === 'POST').length).toBe(0);
+  });
+
+  it('CeoTab: hien KPI + phe duyet cho + canh bao ton thap tu API that', async () => {
+    mockFetch({
+      '/api/sales/kpi': () => ({ body: okBody({ revenue30d: 1500000, orders30d: 12, win_rate: 40 }) }),
+      '/api/finance/kpis': () => ({ body: okBody({ ar: 500000, dso: 9 }) }),
+      '/api/approvals': () => ({ body: okBody([{ id: 1, ref_type: 'po', ref_id: 'PO-1', level: 1, status: 'pending' }, { id: 2, ref_type: 'po', ref_id: 'PO-2', level: 1, status: 'approved' }]) }),
+      '/api/ops/alerts': () => ({ body: okBody([{ sku: 'CF-SUA-01', stock: 2, name: 'Ca phe sua' }]) }),
+    });
+    render(<CeoTab toast={noop} />);
+    expect(await screen.findByText('1.500.000d')).toBeInTheDocument();
+    expect(screen.getByText('40%')).toBeInTheDocument();
+    expect(screen.getByText('500.000d')).toBeInTheDocument();
+    expect(screen.getByText('9 ngày')).toBeInTheDocument();
+    // Chi phe duyet pending, da duyet khong hien trong bang pending
+    expect(screen.getByText('PO-1')).toBeInTheDocument();
+    expect(screen.queryByText('PO-2')).toBeNull();
+    expect(screen.getByText('CF-SUA-01')).toBeInTheDocument();
+  });
+
+  it('CeoTab: 1 API loi -> hien ErrorState (khong fake so 0)', async () => {
+    mockFetch({
+      '/api/sales/kpi': () => ({ body: okBody({ revenue30d: 9 }) }),
+      '/api/finance/kpis': () => ({ status: 500, body: { ok: false, error: { code: 'INTERNAL', message: 'db down' } } }),
+      '/api/approvals': () => ({ body: okBody([]) }),
+      '/api/ops/alerts': () => ({ body: okBody([]) }),
+    });
+    render(<CeoTab toast={noop} />);
+    expect(await screen.findByText('Không tải được dữ liệu')).toBeInTheDocument();
+  });
+
+  it('HrTab: danh sach nhan vien rong -> EmptyState (khong crash)', async () => {
+    mockFetch({ '/api/employees': () => ({ body: okBody([]) }) });
+    render(<HrTab toast={noop} />);
+    await waitFor(() => expect(screen.queryByText('Đang tải dữ liệu…')).toBeNull());
+    // Header cua tab render (khong crash khi danh sach rong)
+    expect(screen.getAllByText('Nhân sự').length).toBeGreaterThan(0);
+  });
+});

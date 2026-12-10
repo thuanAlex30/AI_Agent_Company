@@ -29,6 +29,10 @@ const PAY_METHODS = [
 export default function Checkout({ toast }) {
   const nav = useNavigate();
   const [rows, setRows] = useState(null);
+  // 'loading' | 'ok' | 'error'  — 'error' KHONG duoc hieu la "san pham khong ton tai".
+  const [loadState, setLoadState] = useState('loading');
+  const [loadErr, setLoadErr] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
   const [total, setTotal] = useState(0);
   const [step, setStep] = useState(0);
   const [f, setF] = useState({ name: '', phone: '', email: '', address: '', note: '', pay_method: 'bank' });
@@ -44,10 +48,27 @@ export default function Checkout({ toast }) {
 
   useEffect(() => {
     let alive = true;
+    setLoadState('loading');
+    setLoadErr('');
     (async () => {
       const cart = getCart();
-      if (!cart.length) { if (alive) setRows([]); return; }
-      const map = await getProductsBySkus(cart.map((i) => i.sku)).catch(() => new Map());
+      if (!cart.length) {
+        if (alive) { setRows([]); setLoadState('ok'); }
+        return;
+      }
+      // Loi goi catalog PHAI hien thi thanh "khong tai duoc du lieu san pham"
+      // (co nut thu lai), KHONG duoc nuot thanh Map rong => truoc day loi mang
+      // bi hien nham la "san pham ngung ban" va gio hang co the bi dat voi gia 0.
+      let map;
+      try {
+        map = await getProductsBySkus(cart.map((i) => i.sku));
+      } catch (e) {
+        if (!alive) return;
+        setRows(null);
+        setLoadState('error');
+        setLoadErr((e && e.message) || 'Không tải được thông tin sản phẩm.');
+        return;
+      }
       let sum = 0;
       const out = cart.map((it) => {
         const p = map.get(it.sku);
@@ -55,10 +76,10 @@ export default function Checkout({ toast }) {
         sum += Number(p.price) * Number(it.qty);
         return { ...it, name: p.name, price: p.price, stock: p.stock };
       });
-      if (alive) { setRows(out); setTotal(sum); }
+      if (alive) { setRows(out); setTotal(sum); setLoadState('ok'); }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [reloadTick]);
 
   function validateStep(s) {
     const e = {};
@@ -83,6 +104,11 @@ export default function Checkout({ toast }) {
   async function submit(ev) {
     ev.preventDefault();
     if (submitLock.current) return;            // chong bam dup
+    // Chua xac minh duoc du lieu san pham (loi mang) => KHONG cho dat hang.
+    if (loadState !== 'ok') {
+      toast && toast('Chưa tải được thông tin sản phẩm — thử lại trước khi đặt');
+      return;
+    }
     if (!rows || !rows.length) { toast && toast('Giỏ trống'); return; }
     if (rows.some((r) => r.missing || r.stock === 'out_of_stock')) {
       toast && toast('Có món hết/ngừng bán — quay lại giỏ');
@@ -118,12 +144,25 @@ export default function Checkout({ toast }) {
     }
   }
 
-  if (rows === null) {
+  if (loadState === 'loading') {
     return (
       <div className="card">
         <Skeleton h={28} w="35%" />
         <Skeleton h={220} style={{ marginTop: 16 }} />
       </div>
+    );
+  }
+
+  if (loadState === 'error') {
+    // Khong phai "san pham khong ton tai" — catalog khong truy cap duoc.
+    // Gio hang KHONG bi xoa; nguoi dung co the thu lai.
+    return (
+      <ErrorState
+        heading="Thanh toán"
+        title="Không tải được thông tin sản phẩm"
+        description={`${loadErr} Giỏ hàng của bạn vẫn được giữ nguyên.`}
+        onRetry={() => setReloadTick((t) => t + 1)}
+      />
     );
   }
 

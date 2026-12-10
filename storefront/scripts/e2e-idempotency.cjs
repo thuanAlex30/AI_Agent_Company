@@ -44,7 +44,12 @@ function req(method, path, body, headers = {}) {
   const cat = await req('GET', '/api/public/products?limit=20');
   const items = cat.body && cat.body.data && cat.body.data.items;
   if (!items || !items.length) throw new Error('khong lay duoc san pham');
-  const pick = items.find((p) => !p.is_combo) || items[0];
+  // Lay 1 mon CON TON KHO. Seed co san pham het hang (out_of_stock) dung de
+  // test 409, nen phai loc theo ton kho — neu khong E2E se chon dung mon het
+  // hang va bao FAIL oan (backend tra 409 STOCK_SHORTAGE la DUNG nghiep vu).
+  const pick = items.find((p) => !p.is_combo && p.stock !== 'out_of_stock')
+    || items.find((p) => p.stock !== 'out_of_stock');
+  if (!pick) throw new Error('khong co san pham nao con ton kho de test');
 
   const key = 'e2e-' + crypto.randomBytes(12).toString('hex');
   const payload = {

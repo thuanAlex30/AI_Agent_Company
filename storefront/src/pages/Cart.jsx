@@ -8,13 +8,15 @@ import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
-import { EmptyState } from '../components/ui/States.jsx';
+import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 export default function Cart({ toast }) {
   const [tick, setTick] = useState(0);
   const [rows, setRows] = useState(null);
   const [total, setTotal] = useState(0);
+  // Loi tai catalog KHONG duoc hien thanh "het hang / ngung ban" (gia 0).
+  const [loadErr, setLoadErr] = useState('');
 
   usePageMeta('Giỏ hàng (demo F&B)', 'Giỏ hàng mẫu trong khu demo F&B — dữ liệu minh họa.');
 
@@ -26,6 +28,7 @@ export default function Cart({ toast }) {
 
   useEffect(() => {
     let alive = true;
+    setLoadErr('');
     (async () => {
       const cart = getCart();
       if (!cart.length) { if (alive) setRows([]); return; }
@@ -39,8 +42,12 @@ export default function Cart({ toast }) {
           return { ...it, name: p.name, price: p.price, stock: p.stock, slug: p.slug, is_combo: p.is_combo, category: p.category };
         });
         if (alive) { setRows(out); setTotal(sum); }
-      } catch {
-        if (alive) setRows(cart.map((it) => ({ ...it, name: it.sku, price: 0, stock: 'out_of_stock' })));
+      } catch (e) {
+        // Giu nguyen gio hang, bao loi ro rang + cho thu lai. Truoc day loi
+        // mang bi hien thanh "Het hang" voi gia 0 (sai nghiep vu).
+        if (!alive) return;
+        setRows(null);
+        setLoadErr((e && e.message) || 'Không tải được thông tin sản phẩm.');
       }
     })();
     return () => { alive = false; };
@@ -62,6 +69,17 @@ export default function Cart({ toast }) {
         })
         : toast(`Đã xóa ${r.name}`);
     }
+  }
+
+  if (loadErr) {
+    return (
+      <ErrorState
+        heading="Giỏ hàng"
+        title="Không tải được thông tin sản phẩm"
+        description={`${loadErr} Giỏ hàng của bạn vẫn được giữ nguyên.`}
+        onRetry={() => setTick((t) => t + 1)}
+      />
+    );
   }
 
   if (rows === null) {

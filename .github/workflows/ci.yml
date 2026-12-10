@@ -109,6 +109,10 @@ jobs:
         working-directory: frontend
       - run: npm run build
         working-directory: frontend
+      # Automated test ERP (vitest + jsdom): login/logout, refresh session,
+      # phan quyen tab theo permission, loading/error/empty state, CRUD form.
+      - run: npm test
+        working-directory: frontend
   storefront:
     runs-on: ubuntu-latest
     steps:
@@ -166,6 +170,17 @@ jobs:
       - name: Start backend
         working-directory: backend
         env:
+          # E2E la MOI TRUONG TEST, khong phai production: dat ro NODE_ENV=test
+          # + secret test co dinh de config.js khong fail-fast (truoc day thieu
+          # JWT_SECRET => backend khong khoi dong => job do o buoc nay).
+          # Validation secret o production KHONG bi noi long.
+          NODE_ENV: test
+          JWT_SECRET: ci-e2e-jwt-secret-32-chars-minimum-ok
+          WEBHOOK_SECRET: ci-e2e-webhook-secret-32-chars-min
+          AGENT_INTERNAL_KEY: ci-e2e-agent-internal-32-chars-min
+          AGENT_PUBLIC_KEY: ci-e2e-agent-public-32-chars-min-xx
+          # Scheduler (cron) khong can cho E2E -> tat de test tat dinh.
+          DISABLE_CRON: 1
           PG_HOST: localhost
           PG_USER: bizops
           PG_PASSWORD: bizops
@@ -241,8 +256,20 @@ jobs:
       - name: Start backend
         working-directory: backend
         env:
-          PORT: 3000
+          # E2E la MOI TRUONG TEST (khong phai production): NODE_ENV=test +
+          # secret test co dinh de config.js khong fail-fast. Validation secret
+          # o production KHONG bi noi long.
+          NODE_ENV: test
+          JWT_SECRET: ci-e2e-jwt-secret-32-chars-minimum-ok
+          WEBHOOK_SECRET: ci-e2e-webhook-secret-32-chars-min
+          AGENT_INTERNAL_KEY: ci-e2e-agent-internal-32-chars-min
+          AGENT_PUBLIC_KEY: ci-e2e-agent-public-32-chars-min-xx
           DISABLE_CRON: 1
+          PG_HOST: localhost
+          PG_USER: bizops
+          PG_PASSWORD: bizops
+          PG_DB: bizops_test
+          PORT: 3000
         run: |
           node src/server.js &
           for i in $(seq 1 30); do

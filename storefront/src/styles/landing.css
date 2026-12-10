@@ -39,6 +39,9 @@ details.faq-item summary.faq-q::-webkit-details-marker { display: none; }
 @media (max-width: 900px) {
   .lz-hero { grid-template-columns: 1fr; }
   .lz-flow { grid-template-columns: 1fr 1fr; }
+  /* UI-CHECK: badge hero co chu dai + white-space: nowrap => min-content cua
+     cot grid rong hon viewport 360/390px => tran ngang. Cho phep xuong dong. */
+  .lz-hero .ui-badge { white-space: normal; max-width: 100%; }
 }
 @media (max-width: 600px) {
   .lz-flow { grid-template-columns: 1fr; }

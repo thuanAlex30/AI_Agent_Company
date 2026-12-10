@@ -2,12 +2,23 @@
   "base": "http://127.0.0.1:5174",
   "routes": [
     {
-      "name": "Home",
+      "name": "Landing",
       "path": "/",
-      "title": "Đặt món & Teabreak văn phòng · BizOps Café",
+      "title": "BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 1667,
+      "text": 4858,
+      "imgsNoAlt": 0,
+      "btnNoLabel": 0,
+      "inputNoLabel": 0
+    },
+    {
+      "name": "DemoFb",
+      "path": "/demo-fb",
+      "title": "Demo ngành F&B (dữ liệu minh họa) · BizOps AI",
+      "hasMain": true,
+      "h1": 1,
+      "text": 2042,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -15,43 +26,10 @@
     {
       "name": "Catalog",
       "path": "/san-pham",
-      "title": "Thực đơn · BizOps Café",
+      "title": "Thực đơn (demo F&B) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 823,
-      "imgsNoAlt": 0,
-      "btnNoLabel": 0,
-      "inputNoLabel": 0
-    },
-    {
-      "name": "Detail",
-      "path": "/san-pham/ca-phe-sua",
-      "title": "Ca phe sua · BizOps Café",
-      "hasMain": true,
-      "h1": 1,
-      "text": 792,
-      "imgsNoAlt": 0,
-      "btnNoLabel": 0,
-      "inputNoLabel": 0
-    },
-    {
-      "name": "Checkout",
-      "path": "/thanh-toan",
-      "title": "Thanh toán · BizOps Café",
-      "hasMain": true,
-      "h1": 1,
-      "text": 579,
-      "imgsNoAlt": 0,
-      "btnNoLabel": 0,
-      "inputNoLabel": 0
-    },
-    {
-      "name": "Cart",
-      "path": "/gio",
-      "title": "Giỏ hàng · BizOps Café",
-      "hasMain": true,
-      "h1": 1,
-      "text": 602,
+      "text": 1509,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -59,32 +37,21 @@
     {
       "name": "Lookup",
       "path": "/tra-cuu",
-      "title": "Tra cứu đơn · BizOps Café",
+      "title": "Tra cứu đơn (demo F&B) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 727,
+      "text": 831,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
     },
     {
-      "name": "Services",
-      "path": "/dich-vu",
-      "title": "Teabreak văn phòng · BizOps Café",
+      "name": "Cart",
+      "path": "/gio",
+      "title": "Giỏ hàng (demo F&B) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 1344,
-      "imgsNoAlt": 0,
-      "btnNoLabel": 0,
-      "inputNoLabel": 0
-    },
-    {
-      "name": "Promos",
-      "path": "/khuyen-mai",
-      "title": "Khuyến mãi · BizOps Café",
-      "hasMain": true,
-      "h1": 1,
-      "text": 809,
+      "text": 706,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -92,10 +59,10 @@
     {
       "name": "Support",
       "path": "/ho-tro",
-      "title": "Hỗ trợ & FAQ · BizOps Café",
+      "title": "Hỗ trợ & FAQ · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 922,
+      "text": 1111,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -103,10 +70,10 @@
     {
       "name": "404",
       "path": "/khong-co-trang-abc",
-      "title": "BizOps Café — Đặt món & Teabreak",
+      "title": "BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ",
       "hasMain": true,
       "h1": 1,
-      "text": 562,
+      "text": 586,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -114,7 +81,7 @@
   ],
   "responsive": [
     {
-      "route": "Home",
+      "route": "Landing",
       "path": "/",
       "width": 360,
       "scrollW": 360,
@@ -123,7 +90,7 @@
       "offenders": []
     },
     {
-      "route": "Home",
+      "route": "Landing",
       "path": "/",
       "width": 390,
       "scrollW": 390,
@@ -132,7 +99,7 @@
       "offenders": []
     },
     {
-      "route": "Home",
+      "route": "Landing",
       "path": "/",
       "width": 768,
       "scrollW": 768,
@@ -141,7 +108,7 @@
       "offenders": []
     },
     {
-      "route": "Home",
+      "route": "Landing",
       "path": "/",
       "width": 1024,
       "scrollW": 1024,
@@ -150,8 +117,53 @@
       "offenders": []
     },
     {
-      "route": "Home",
+      "route": "Landing",
       "path": "/",
+      "width": 1440,
+      "scrollW": 1440,
+      "clientW": 1440,
+      "hOverflow": false,
+      "offenders": []
+    },
+    {
+      "route": "DemoFb",
+      "path": "/demo-fb",
+      "width": 360,
+      "scrollW": 360,
+      "clientW": 360,
+      "hOverflow": false,
+      "offenders": []
+    },
+    {
+      "route": "DemoFb",
+      "path": "/demo-fb",
+      "width": 390,
+      "scrollW": 390,
+      "clientW": 390,
+      "hOverflow": false,
+      "offenders": []
+    },
+    {
+      "route": "DemoFb",
+      "path": "/demo-fb",
+      "width": 768,
+      "scrollW": 768,
+      "clientW": 768,
+      "hOverflow": false,
+      "offenders": []
+    },
+    {
+      "route": "DemoFb",
+      "path": "/demo-fb",
+      "width": 1024,
+      "scrollW": 1024,
+      "clientW": 1024,
+      "hOverflow": false,
+      "offenders": []
+    },
+    {
+      "route": "DemoFb",
+      "path": "/demo-fb",
       "width": 1440,
       "scrollW": 1440,
       "clientW": 1440,
@@ -208,141 +220,6 @@
       "offenders": []
     },
     {
-      "route": "Detail",
-      "path": "/san-pham/ca-phe-sua",
-      "width": 360,
-      "scrollW": 360,
-      "clientW": 360,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Detail",
-      "path": "/san-pham/ca-phe-sua",
-      "width": 390,
-      "scrollW": 390,
-      "clientW": 390,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Detail",
-      "path": "/san-pham/ca-phe-sua",
-      "width": 768,
-      "scrollW": 768,
-      "clientW": 768,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Detail",
-      "path": "/san-pham/ca-phe-sua",
-      "width": 1024,
-      "scrollW": 1024,
-      "clientW": 1024,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Detail",
-      "path": "/san-pham/ca-phe-sua",
-      "width": 1440,
-      "scrollW": 1440,
-      "clientW": 1440,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Checkout",
-      "path": "/thanh-toan",
-      "width": 360,
-      "scrollW": 360,
-      "clientW": 360,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Checkout",
-      "path": "/thanh-toan",
-      "width": 390,
-      "scrollW": 390,
-      "clientW": 390,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Checkout",
-      "path": "/thanh-toan",
-      "width": 768,
-      "scrollW": 768,
-      "clientW": 768,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Checkout",
-      "path": "/thanh-toan",
-      "width": 1024,
-      "scrollW": 1024,
-      "clientW": 1024,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Checkout",
-      "path": "/thanh-toan",
-      "width": 1440,
-      "scrollW": 1440,
-      "clientW": 1440,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Cart",
-      "path": "/gio",
-      "width": 360,
-      "scrollW": 360,
-      "clientW": 360,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Cart",
-      "path": "/gio",
-      "width": 390,
-      "scrollW": 390,
-      "clientW": 390,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Cart",
-      "path": "/gio",
-      "width": 768,
-      "scrollW": 768,
-      "clientW": 768,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Cart",
-      "path": "/gio",
-      "width": 1024,
-      "scrollW": 1024,
-      "clientW": 1024,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Cart",
-      "path": "/gio",
-      "width": 1440,
-      "scrollW": 1440,
-      "clientW": 1440,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
       "route": "Lookup",
       "path": "/tra-cuu",
       "width": 360,
@@ -388,8 +265,8 @@
       "offenders": []
     },
     {
-      "route": "Services",
-      "path": "/dich-vu",
+      "route": "Cart",
+      "path": "/gio",
       "width": 360,
       "scrollW": 360,
       "clientW": 360,
@@ -397,8 +274,8 @@
       "offenders": []
     },
     {
-      "route": "Services",
-      "path": "/dich-vu",
+      "route": "Cart",
+      "path": "/gio",
       "width": 390,
       "scrollW": 390,
       "clientW": 390,
@@ -406,8 +283,8 @@
       "offenders": []
     },
     {
-      "route": "Services",
-      "path": "/dich-vu",
+      "route": "Cart",
+      "path": "/gio",
       "width": 768,
       "scrollW": 768,
       "clientW": 768,
@@ -415,8 +292,8 @@
       "offenders": []
     },
     {
-      "route": "Services",
-      "path": "/dich-vu",
+      "route": "Cart",
+      "path": "/gio",
       "width": 1024,
       "scrollW": 1024,
       "clientW": 1024,
@@ -424,53 +301,8 @@
       "offenders": []
     },
     {
-      "route": "Services",
-      "path": "/dich-vu",
-      "width": 1440,
-      "scrollW": 1440,
-      "clientW": 1440,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Promos",
-      "path": "/khuyen-mai",
-      "width": 360,
-      "scrollW": 360,
-      "clientW": 360,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Promos",
-      "path": "/khuyen-mai",
-      "width": 390,
-      "scrollW": 390,
-      "clientW": 390,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Promos",
-      "path": "/khuyen-mai",
-      "width": 768,
-      "scrollW": 768,
-      "clientW": 768,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Promos",
-      "path": "/khuyen-mai",
-      "width": 1024,
-      "scrollW": 1024,
-      "clientW": 1024,
-      "hOverflow": false,
-      "offenders": []
-    },
-    {
-      "route": "Promos",
-      "path": "/khuyen-mai",
+      "route": "Cart",
+      "path": "/gio",
       "width": 1440,
       "scrollW": 1440,
       "clientW": 1440,

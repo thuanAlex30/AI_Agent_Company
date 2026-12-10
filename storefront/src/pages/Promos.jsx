@@ -5,7 +5,7 @@ import Badge from '../components/ui/Badge.jsx';
 import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
-import { EmptyState } from '../components/ui/States.jsx';
+import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 function isActive(m) {
@@ -48,13 +48,16 @@ function PromoCard({ m, active }) {
 
 export default function Promos() {
   const [items, setItems] = useState(null);
+  const [err, setErr] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   usePageMeta('Khuyến mãi (demo F&B)', 'Ưu đãi mẫu trong khu demo F&B — dữ liệu minh họa.');
 
   useEffect(() => {
     setItems(null);
-    getPromos().then(setItems).catch(() => setItems([]));
+    setErr('');
+    // Loi mang khong duoc hien thanh "chua co chuong trinh nao".
+    getPromos().then(setItems).catch((e) => setErr((e && e.message) || 'Không tải được khuyến mãi.'));
   }, [reloadKey]);
 
   const act = (items || []).filter(isActive);
@@ -70,7 +73,15 @@ export default function Promos() {
 
       {!items ? <div className="grid">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div> : null}
 
-      {items && items.length === 0 ? (
+      {err ? (
+        <ErrorState
+          title="Không tải được khuyến mãi"
+          description={err}
+          onRetry={() => setReloadKey((k) => k + 1)}
+        />
+      ) : null}
+
+      {items && items.length === 0 && !err ? (
         <EmptyState
           icon="tag"
           title="Chưa có chương trình"

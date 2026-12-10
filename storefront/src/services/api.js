@@ -21,10 +21,18 @@ export async function getProductsBySkus(skus = []) {
   const d = await getProducts('limit=50');
   const map = new Map();
   for (const p of (d.items || [])) map.set(p.sku, p);
-  // SKU chua co trong page 1 -> fetch rieng tung cai con thieu
+  // SKU chua co trong page 1 -> fetch rieng tung cai con thieu.
   const missing = uniq.filter((s) => !map.has(s));
+  // CHI 404 (san pham khong ton tai/ngung ban) moi duoc coi la "khong co";
+  // loi mang / 5xx / rate-limit PHAI noi len cho caller, neu khong UI se
+  // hieu nham "mat ket noi" thanh "san pham da bi xoa" (va co the dat hang
+  // voi gia 0).
   await Promise.all(missing.map(async (s) => {
-    try { const p = await getProduct(s); map.set(p.sku || s, p); } catch {}
+    try { const p = await getProduct(s); map.set(p.sku || s, p); }
+    catch (e) {
+      if (e && (e.code === 'NOT_FOUND' || e.status === 404)) return;
+      throw e;
+    }
   }));
   return map;
 }

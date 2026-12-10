@@ -5,7 +5,7 @@ import ProductCard from '../components/ProductCard.jsx';
 import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
-import { EmptyState } from '../components/ui/States.jsx';
+import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 const GROUPS = [
@@ -21,6 +21,7 @@ export default function SearchPage({ toast }) {
   const [sp] = useSearchParams();
   const q = (sp.get('q') || '').trim();
   const [items, setItems] = useState(null);
+  const [err, setErr] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const abortRef = useRef(null);
 
@@ -28,6 +29,7 @@ export default function SearchPage({ toast }) {
 
   useEffect(() => {
     setItems(null);
+    setErr('');
     if (!q) { setItems([]); return; }
     let alive = true;
     // Huy request cu khi doi tu khoa
@@ -36,7 +38,12 @@ export default function SearchPage({ toast }) {
     abortRef.current = ctrl;
     getProducts('search=' + encodeURIComponent(q) + '&limit=20')
       .then((d) => { if (alive) setItems(d.items || []); })
-      .catch(() => { if (alive) setItems([]); });
+      // Loi mang KHONG duoc hien thanh "khong tim thay mon nao".
+      .catch((e) => {
+        if (!alive || (e && e.code === 'ABORTED')) return;
+        setItems(null);
+        setErr((e && e.message) || 'Không tìm được lúc này.');
+      });
     return () => { alive = false; ctrl.abort(); };
   }, [q, reloadKey]);
 
@@ -66,7 +73,15 @@ export default function SearchPage({ toast }) {
         />
       ) : null}
 
-      {!items && !!q ? (
+      {err ? (
+        <ErrorState
+          title="Không tìm được lúc này"
+          description={err}
+          onRetry={() => setReloadKey((k) => k + 1)}
+        />
+      ) : null}
+
+      {!items && !!q && !err ? (
         <div className="grid">{[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}</div>
       ) : null}
 
