@@ -120,3 +120,4 @@ US-FIN-10,GET /api/finance/kpis + /api/finance/cashflow,"payments,debts,orders",
 US-FIN-11,GET /api/sales/kpi + agent overview,"orders",l8-revenue-single-source.test.js,tab-ceo
 US-SUP-05,POST /api/purchase-orders/:id/receive,"purchase_orders,stock_moves,debts",l11-receive-po-items.test.js,tab-supply
 US-SUP-06,POST /api/purchase-orders/:id/receive (idempotent),"purchase_orders,stock_moves,debts",l12-receive-po-idempotent.test.js,tab-supply
+US-FIN-12,POST /api/payments,"debts,payments",l14-payment-overdue.test.js,tab-finance

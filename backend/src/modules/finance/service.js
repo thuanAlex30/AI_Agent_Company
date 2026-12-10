@@ -147,7 +147,10 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
     // phan van la 'done'; cong no 'cancelled' thu tien van 'cancelled'.
     let status;
     if (newPaid >= Number(d.amount)) status = 'done';
+    // [L14] Tra mot phan ma da qua han => GIU 'overdue' (khong ha ve 'open').
     else if (newPaid <= 0) status = 'open';
+    else if (d.due_date && String(d.due_date).slice(0, 10) < todayVN()) status = 'overdue';
+    else if (String(d.status) === 'overdue') status = 'overdue';
     else status = 'open';
     // TX-03: UPDATE co dieu kien (WHERE paid=? cu) -> neu row dang bi doi
     // boi giao dich khac thi changes=0 va ta rollback thay vi ghi de.
