@@ -1,6 +1,9 @@
 // config.js — SEC-02 FIX v7: fail-fast secrets, 2 key doc lap, khong fallback.
 // Luu y: tranh literal khoa mac dinh trong src de grep bao mat = 0 (dung base64).
+const crypto = require('crypto');
 const prod = process.env.NODE_ENV === 'production';
+// [S1] Moi moi truong ngoai test (dev/staging/prod) deu fail-fast khi thieu/yeu key.
+const strict = process.env.NODE_ENV !== 'test';
 const _dflt = Buffer.from('ZGV2LWFnZW50LWtleQ==', 'base64').toString(); // khoa mac dinh (khong viet literal)
 const FORBIDDEN = new Set(['', 'changeme', _dflt]);
 
@@ -20,7 +23,7 @@ function readRepoVersion() {
 
 function secret(name) {
   const v = String(process.env[name] || '');
-  if (prod) {
+  if (strict) {
     if (FORBIDDEN.has(v) || v.length < 32) {
       throw new Error(`[config] ${name} thieu hoac yeu: can >= 32 ky tu, khong dung gia tri mac dinh`);
     }
@@ -72,16 +75,26 @@ const cfg = {
   // 4 package.json 8.0.0, agent hardcode '8.0.0' => 4 con so khac nhau.
   APP_VERSION: process.env.APP_VERSION || readRepoVersion(),
 };
-// 2 key doc lap, khong fallback (prod)
-if (prod && cfg.AGENT_INTERNAL_KEY === cfg.AGENT_PUBLIC_KEY) {
+// 2 key doc lap, khong fallback (ngoai test)
+if (strict && cfg.AGENT_INTERNAL_KEY === cfg.AGENT_PUBLIC_KEY) {
   throw new Error('[config] AGENT_INTERNAL_KEY va AGENT_PUBLIC_KEY phai khac nhau');
 }
+// [S1] timingSafeEqual cho moi lan so sanh key.
+function safeKeyEq(given, expected) {
+  const a = Buffer.from(String(given ?? ''));
+  const b = Buffer.from(String(expected ?? ''));
+  if (!a.length || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+function anyKeyEq(given, current, oldEnv) {
+  if (safeKeyEq(given, current)) return true;
+  return String(oldEnv || '').split(',').map((s) => s.trim()).filter(Boolean)
+    .some((old) => safeKeyEq(given, old));
+}
 function checkInternalKey(given) {
-  const olds = String(process.env.AGENT_INTERNAL_KEY_OLD || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return given === cfg.AGENT_INTERNAL_KEY || olds.includes(given);
+  return anyKeyEq(given, cfg.AGENT_INTERNAL_KEY, process.env.AGENT_INTERNAL_KEY_OLD);
 }
 function checkPublicKey(given) {
-  const olds = String(process.env.AGENT_PUBLIC_KEY_OLD || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return given === cfg.AGENT_PUBLIC_KEY || olds.includes(given);
+  return anyKeyEq(given, cfg.AGENT_PUBLIC_KEY, process.env.AGENT_PUBLIC_KEY_OLD);
 }
-module.exports = { ...cfg, checkInternalKey, checkPublicKey };
+module.exports = { ...cfg, checkInternalKey, checkPublicKey, safeKeyEq };
