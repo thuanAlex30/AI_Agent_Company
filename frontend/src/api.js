@@ -20,7 +20,9 @@ export function readCsrf() {
 export function writeCsrf(token) {
   if (!token || typeof document === 'undefined') return;
   const maxAge = 7 * 24 * 3600; // cùng TTL với refresh cookie
-  document.cookie = `csrf_token=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; samesite=${cookieSameSite()}`;
+  const sameSite = cookieSameSite();
+  const secure = sameSite === 'none' ? '; secure' : '';
+  document.cookie = `csrf_token=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; samesite=${sameSite}${secure}`;
 }
 
 function cookieSameSite() {

@@ -15,16 +15,19 @@ const router = express.Router();
 //   - sameSite: 'lax' cho SPA cung-site; 'strict' neu COOKIE_SAMESITE=strict.
 // Cookie xoa (clearCookie) PHAI dung DUNG cac thuoc tinh giong luc set
 // (neu khong, trinh duyet khong xoa duoc cookie).
-function cookieOptions(maxAgeMs) {
+function secureFlag() {
   const isProd = process.env.NODE_ENV === 'production';
+  const v = process.env.COOKIE_SECURE;
+  return v === undefined || v === ''
+    ? isProd
+    : !(v === '0' || v.toLowerCase() === 'false');
+}
+function cookieOptions(maxAgeMs) {
   const sameSite = (process.env.COOKIE_SAMESITE || 'lax').toLowerCase();
   // PHASE 3 (D6): cookie Secure chi hoat dong qua HTTPS. Mac dinh bat o prod;
   // co the ep bat/tat bang COOKIE_SECURE (vd tat khi dev qua http, bat khi
   // TLS terminate o nginx/Caddy/Traefik phia truoc).
-  const secureFlag = process.env.COOKIE_SECURE;
-  const secure = secureFlag === undefined || secureFlag === ''
-    ? isProd
-    : !(secureFlag === '0' || secureFlag.toLowerCase() === 'false');
+  const secure = secureFlag();
   return {
     httpOnly: true,
     secure,
@@ -37,11 +40,10 @@ function cookieOptions(maxAgeMs) {
 // Phase 2 (P1-16): CSRF token cookie — KHONG httpOnly (FE can doc de gui
 // header X-CSRF-Token). Gia tri random 32 bytes.
 function csrfCookieOptions(maxAgeMs) {
-  const isProd = process.env.NODE_ENV === 'production';
   const sameSite = (process.env.COOKIE_SAMESITE || 'lax').toLowerCase();
   return {
     httpOnly: false,
-    secure: isProd,
+    secure: secureFlag(),
     sameSite: sameSite === 'strict' ? 'strict' : sameSite === 'none' ? 'none' : 'lax',
     path: '/',
     maxAge: maxAgeMs,
