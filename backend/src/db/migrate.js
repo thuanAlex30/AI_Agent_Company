@@ -287,6 +287,40 @@ async function seedDemo() {
     db.exec(sql);
     db.close();
   }
+  // [L1] Seed chen du lieu SAU khi migration 010 da chay => cac dong seed (vd
+  // tickets) thieu `resource_dept` => vi pham invariant I9. Chay lai backfill
+  // (idempotent, chi chen dong con thieu) ngay sau seed.
+  const backfillFile = DIALECT === 'pg' ? '010_backfill_scope_gaps.postgres.sql' : '010_backfill_scope_gaps.sql';
+  const backfillPath = path.join(MIG_DIR, backfillFile);
+  if (fs.existsSync(backfillPath)) {
+    const backfillSql = fs.readFileSync(backfillPath, 'utf8');
+    if (DIALECT === 'pg') {
+      const { Pool } = require('pg');
+      const pool = new Pool({
+        host: process.env.PG_HOST, port: process.env.PG_PORT || 5432,
+        user: process.env.PG_USER, password: process.env.PG_PASSWORD,
+        database: process.env.PG_DB,
+      });
+      const client = await pool.connect();
+      try {
+        for (const stmt of splitStatements(backfillSql)) {
+          try { await client.query(stmt); } catch (e) {
+            if (!IGNORABLE_PG.test(String(e.message || ''))) throw e;
+          }
+        }
+      } finally { client.release(); await pool.end(); }
+    } else {
+      const Database = require('better-sqlite3');
+      const db = new Database(SQLITE_PATH);
+      db.pragma('foreign_keys = ON');
+      for (const stmt of splitStatements(backfillSql)) {
+        try { db.exec(stmt); } catch (e) {
+          if (!IGNORABLE_SQLITE.test(String(e.message || ''))) { db.close(); throw e; }
+        }
+      }
+      db.close();
+    }
+  }
   console.log('Seeded demo.');
 }
 
