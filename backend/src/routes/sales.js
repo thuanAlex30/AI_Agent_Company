@@ -6,6 +6,7 @@ const { reqStr, reqIntPos, reqCode } = require('../common/validate');
 const {
   scopeFilter, assertResourceScope, assertBusinessScope, enforceDept,
   requireScoped, scopedList, setBusinessScope, resolveResourceDept,
+  parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const { writeAudit } = require('../common/audit');
 const salesService = require('../modules/sales/service');
@@ -19,8 +20,9 @@ router.use(authenticate);
 // customers
 router.get('/customers', requireScoped('orders.read'), async (req, res) => {
   try {
+    const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'customers',
-      'SELECT c.* FROM customers c ORDER BY c.id DESC LIMIT 200');
+      paginateSql('SELECT c.* FROM customers c ORDER BY c.id DESC', pg));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -57,8 +59,9 @@ router.get('/customers/:id', requireScoped('orders.read'), async (req, res) => {
 // leads
 router.get('/leads', requireScoped('orders.read'), async (req, res) => {
   try {
+    const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'leads',
-      'SELECT l.* FROM leads l ORDER BY l.id DESC LIMIT 200');
+      paginateSql('SELECT l.* FROM leads l ORDER BY l.id DESC', pg));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -176,8 +179,9 @@ router.post('/contracts/:id/submit-approval', requireScoped('quotes.write'), asy
 router.get('/orders', requireScoped('orders.read'), async (req, res) => {
   try {
     // Phase 3 (P0-5): route quan trong nhat — chi don trong pham vi scope.
+    const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'orders',
-      'SELECT o.* FROM orders o ORDER BY o.id DESC LIMIT 200');
+      paginateSql('SELECT o.* FROM orders o ORDER BY o.id DESC', pg));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });

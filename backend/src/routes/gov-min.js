@@ -4,6 +4,7 @@ const { ok, fail, AppError } = require('../common/errors');
 const { get, all, run, tx } = require('../common/db');
 const {
   requireScoped, scopedList, assertBusinessScope, enforceDept, setBusinessScope,
+  parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const gov = require('../modules/governance/approvals');
 
@@ -13,8 +14,9 @@ router.use(authenticate);
 // Phase 3 (P0-5): GET /approvals — chi thay approval lien quan phong ban minh.
 router.get('/approvals', requireScoped('approvals.read'), async (req, res) => {
   try {
+    const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'approvals',
-      'SELECT a.* FROM approvals a ORDER BY a.id DESC LIMIT 200');
+      paginateSql('SELECT a.* FROM approvals a ORDER BY a.id DESC', pg));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -62,13 +64,14 @@ router.post('/approvals/:id/decide', requirePerm('approvals.decide'), async (req
 router.get('/audit', requirePerm('audit.read'), async (req, res) => {
   try {
     const { table, record } = req.query;
+    const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
     if (s.allDepts) {
-      let sql = 'SELECT * FROM audit_log ORDER BY id DESC LIMIT 200';
+      let sql = 'SELECT * FROM audit_log ORDER BY id DESC';
       let params = [];
-      if (table && record) { sql = 'SELECT * FROM audit_log WHERE table_name=? AND record_id=? ORDER BY id DESC LIMIT 200'; params = [table, record]; }
-      return ok(res, await all(sql, params));
+      if (table && record) { sql = 'SELECT * FROM audit_log WHERE table_name=? AND record_id=? ORDER BY id DESC'; params = [table, record]; }
+      return ok(res, await all(paginateSql(sql, pg), params));
     }
     if (s.denied || !s.depts.length) return ok(res, []);
     // Loc theo resource_dept: audit cua ban ghi thuoc phong ban trong scope.
@@ -77,7 +80,7 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
                WHERE EXISTS (SELECT 1 FROM resource_dept d
                              WHERE d.table_name=a.table_name AND d.record_id=a.record_id
                                AND d.dept_code IN (${ph}))
-               ORDER BY a.id DESC LIMIT 200`;
+               ORDER BY a.id DESC`;
     let params = [...s.depts];
     if (table && record) {
       sql = `SELECT a.* FROM audit_log a
@@ -85,10 +88,10 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
                AND EXISTS (SELECT 1 FROM resource_dept d
                            WHERE d.table_name=a.table_name AND d.record_id=a.record_id
                              AND d.dept_code IN (${ph}))
-             ORDER BY a.id DESC LIMIT 200`;
+             ORDER BY a.id DESC`;
       params = [table, record, ...s.depts];
     }
-    return ok(res, await all(sql, params));
+    return ok(res, await all(paginateSql(sql, pg), params));
   } catch (e) { return fail(res, e); }
 });
 

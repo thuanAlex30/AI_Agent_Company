@@ -252,7 +252,7 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   ok(/resolveTrustProxy/.test(secSrc) && !/app\.set\(\s*['"]trust proxy['"]\s*,\s*1\s*\)/.test(secCode), 'SEC-03: trust proxy khong hard-code =1 (theo TRUST_PROXY env)');
   // SEC-04: cookie secure + httpOnly + sameSite.
   ok(/httpOnly:\s*true/.test(routesAuthSrc) && /sameSite/i.test(routesAuthSrc), 'SEC-04: cookie httpOnly + sameSite');
-  ok(/secure:\s*isProd/.test(routesAuthSrc) && /NODE_ENV\s*===\s*['"]production['"]/.test(routesAuthSrc), 'SEC-04: cookie secure o production');
+  ok(/function secureFlag/.test(routesAuthSrc) && /secure:\s*secureFlag\(\)/.test(routesAuthSrc) && /NODE_ENV\s*===\s*['"]production['"]/.test(routesAuthSrc), 'SEC-04: cookie secure o production (secureFlag dung COOKIE_SECURE ca access+csrf)');
   // OPS-03: readiness kiem tra DB that.
   ok(/\/api\/ready/.test(serverSrc), 'OPS-03: co endpoint /api/ready');
   ok(/SELECT 1/.test(serverSrc), 'OPS-03: readiness kiem tra ket noi DB');

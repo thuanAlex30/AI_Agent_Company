@@ -7,6 +7,7 @@ const { uploadCsv } = require('../common/upload');
 const {
   requireScoped, scopedList, assertBusinessScope, enforceDept,
   setBusinessScope, resolveResourceDept, scopeFilter, resolveScope,
+  parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const financeService = require('../modules/finance/service');
 
@@ -16,8 +17,9 @@ router.use(authenticate);
 // transactions
 router.get('/transactions', requireScoped('finance.read'), async (req, res) => {
   try {
+    const pg = parsePagination(req, 500); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'transactions',
-      'SELECT t.* FROM transactions t ORDER BY t.id DESC LIMIT 500');
+      paginateSql('SELECT t.* FROM transactions t ORDER BY t.id DESC', pg));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -99,8 +101,9 @@ router.post('/reconcile/run', requirePerm('payments.write'), async (req, res) =>
 // debts
 router.get('/debts', requireScoped('finance.read'), async (req, res) => {
   try {
+    const pg = parsePagination(req, 500); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'debts',
-      'SELECT d.* FROM debts d ORDER BY d.id DESC LIMIT 500');
+      paginateSql('SELECT d.* FROM debts d ORDER BY d.id DESC', pg));
     return ok(res, financeService.classifyDebts(rows));
   } catch (e) { return fail(res, e); }
 });

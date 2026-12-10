@@ -413,7 +413,41 @@ function requireDept(param = 'dept_code') {
   };
 }
 
+// [L18] Phan trang limit/offset: parse + clamp (default giu cap cu 200/500),
+// tra meta qua header X-Limit/X-Offset de FE khong can doi body {ok,data}.
+function parsePagination(req, defaultLimit = 200) {
+  const q = (req && req.query) || {};
+  let limit = defaultLimit;
+  if (q.limit !== undefined && q.limit !== '') {
+    const n = Number(q.limit);
+    if (Number.isFinite(n)) limit = Math.floor(n);
+  }
+  if (!Number.isFinite(limit) || limit <= 0) limit = defaultLimit;
+  limit = Math.min(Math.max(limit, 1), 500);
+  let offset = 0;
+  if (q.offset !== undefined && q.offset !== '') {
+    const o = Number(q.offset);
+    if (Number.isFinite(o) && o > 0) offset = Math.floor(o);
+  }
+  return { limit, offset };
+}
+function setPaginationHeaders(res, pg) {
+  if (res && pg) {
+    res.setHeader('X-Limit', String(pg.limit));
+    res.setHeader('X-Offset', String(pg.offset));
+  }
+}
+// LIMIT/OFFSET la so nguyen da clamp -> noi thang an toan ca 2 dialect,
+// tranh loi thu tu placeholder voi tham so dept do scopedList chen phia truoc.
+function paginateSql(sql, pg) {
+  const base = String(sql).replace(/\s+LIMIT\s+\d+(\s+OFFSET\s+\d+)?\s*;?\s*$/i, '').trim();
+  return `${base} LIMIT ${pg.limit} OFFSET ${pg.offset}`;
+}
+
 module.exports = {
+  parsePagination,
+  setPaginationHeaders,
+  paginateSql,
   resolveScope,
   canAccessDept,
   canReadAllDepts,

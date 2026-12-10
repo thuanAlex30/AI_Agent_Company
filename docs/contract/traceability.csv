@@ -126,3 +126,7 @@ US-FIN-13,POST /api/debts/:id/remind,"debts,orders,reminder_log",l13-reminder-or
 US-STOREFRONT-02,POST /api/public/orders (text nguyen van),"orders,customers,tickets",l16-storefront-keep-text.test.js,storefront-gio-checkout
 US-STOREFRONT-04,POST /api/public/orders (idempotency),"orders,order_lookup_tokens",l17-idempotency-payload.test.js,storefront-gio-checkout
 US-CHAT-02,POST /api/public/chat (guard so lieu),"chat_messages",s5-guard-public-numbers.test.js,storefront-chat
+US-SEC-10,POST /api/auth/login (csrf cookie Secure),users,s2-csrf-cookie.test.js,tab-login
+US-SEC-11,agent config (keys fail-fast + timingSafeEqual),users,s1-agent-keys.test.js,tab-login
+US-SEC-12,POST /api/cskh/chat + /api/public/chat (x-client-ip trusted),customers,s3s4-chat-auth.test.js,tab-cskh
+US-PAG-01,GET /api/orders|customers|leads|debts|transactions|approvals|audit (limit/offset),"orders,customers,leads,debts,transactions,approvals,audit_log",l18-pagination.test.js,tab-sales
