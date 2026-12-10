@@ -4,27 +4,34 @@
 > Backend enforce tại: `src/modules/sales/service.js` (ORDER_FLOW), `src/modules/helpdesk/service.js`
 > (TICKET_FLOW), `src/modules/supply/service.js` (SHIP_FLOW), `src/modules/it/service.js` (IT_FLOW).
 
-## orders (ORDER_FLOW — src/modules/sales/service.js)
+## orders (2 trục độc lập — PHASE 4, src/modules/sales/service.js)
+
+> **A2/A12**: giao hàng và thanh toán là **2 máy trạng thái độc lập**. Cột `status` (cũ) chỉ còn là
+> **giá trị dẫn xuất** (`deriveLegacyStatus`) cho UI/báo cáo cũ — không ai được ghi trực tiếp.
 
 ```
-draft             → pending_approval | pending | cancelled
-pending_approval  → pending | cancelled | rejected
-pending           → approved | partial | cancelled
-approved          → in_progress | partial | cancelled
-in_progress       → done | partial | cancelled
-done              → paid | partial
-partial           → paid | partial | refunded
-paid              → refunded
-cancelled         → (terminal)
-refunded          → (terminal)
+# fulfillment_status (FULFILLMENT_FLOW)          # payment_status (PAYMENT_FLOW)
+draft            → pending_approval|approved|…    unpaid   → partial | paid
+pending_approval → approved | rejected | cancelled         (hoặc → paid khi trả đủ 1 lần)
+approved         → in_progress | cancelled        partial  → paid | refunded
+in_progress      → delivered | cancelled          paid     → refunded | (partial khi hoàn 1 phần)
+delivered        → (terminal, doi chieu QA)        refunded → (terminal)
+cancelled        → (terminal)
+rejected         → (terminal)
 ```
 
-- `paid` khi `SUM(payments) >= amount`; `partial` khi `0 < SUM(payments) < amount`.
-- Thanh toán đầy đủ khi đơn chưa qua `done` **vẫn phải đi qua `partial` trước `paid`**
-  (`orderTransitionPath`) ⇒ không bỏ qua bước giao hàng.
+- **A1 (đơn cần duyệt)**: `amount >= 50tr` hoặc hợp đồng chưa `signed` ⇒ đơn tạo ra ở
+  `pending_approval`: **chưa trừ kho, chưa có vận đơn, chưa có công nợ**. Duyệt xong mới
+  `releaseOrder` (trừ kho + tạo phiếu thu + vận đơn + phân bổ tiền đã nhận).
+- **A2**: trả đủ tiền **trước** khi giao ⇒ `payment_status='paid'` nhưng `fulfillment_status`
+  vẫn đi tiếp `approved → in_progress → delivered`. Không còn bắt đi vòng qua `partial`.
+- **A1 (tiền về khi chưa duyệt)**: webhook ghi vào `unallocated_payments` (`status='held'`),
+  **không** ghi công nợ, **không** đặt `debts.status='done'`. Khi duyệt ⇒ `allocateUnallocated`;
+  khi từ chối ⇒ `queueUnallocatedRefund` (hàng đợi hoàn tiền).
+- **A10**: doanh thu/KPI/retention chỉ tính đơn đã duyệt (`APPROVED_REVENUE_SQL`).
 - `cancelled` chỉ khi **chưa có payment** nào; `refunded` chỉ từ `paid`/`partial`
-  (payments âm + hoàn kho theo `order_items`).
-- `done` khi mọi shipments `done` + qa `pass`.
+  (payments âm + hoàn kho theo ledger).
+- `delivered` khi mọi shipments `done` + qa `pass`.
 
 ## debts
 ```

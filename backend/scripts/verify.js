@@ -705,7 +705,11 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   const code = pub.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
   ok(!/COALESCE\(SUM\(qty\),0\)\s+s\s+FROM\s+stock_moves/.test(code), 'P1-10: khong kiem tra ton thu cong (chi moveStock)');
   // Sap xep SKU alphabet truoc khi tru (tranh deadlock PG).
-  ok(/localeCompare/.test(code), 'P1-10: sap xep SKU alphabet truoc khi tru kho');
+  // PHASE 4: viec sap xep nam trong issueStockForOrder dung chung (ERP + storefront)
+  // => kiem tra o do, va storefront phai di qua releaseOrder (khong tu tru kho).
+  const supply = read(path.join(ROOT, 'src/modules/supply/service.js'));
+  ok(/localeCompare/.test(supply), 'P1-10: sap xep SKU alphabet truoc khi tru kho');
+  ok(/releaseOrder/.test(code), 'P1-10: storefront dung chung releaseOrder (khong tu tru kho)');
 })();
 
 // 14.6 — INV-8: state machine — ORDER_FLOW / IT_FLOW la bang transition + assert.

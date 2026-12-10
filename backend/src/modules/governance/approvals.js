@@ -19,6 +19,8 @@ function routingFor(refType) {
   const m = loadMatrix();
   const r = m.amount_routing || {};
   if (refType === 'contract' && Array.isArray(r.contract)) return r.contract;
+  // PHASE 4 (A1): don hang co nguong duyet rieng trong approval-matrix.json.
+  if (refType === 'order' && Array.isArray(r.order)) return r.order;
   if (Array.isArray(r.expense_po)) return r.expense_po;
   return [];
 }
@@ -110,23 +112,23 @@ function canDecide(deciderLevel, requiredLevel) {
 async function requestApproval(conn, { ref_type, ref_id, requester, requester_username = null, level = null, note = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  if (!['contract', 'purchase_order', 'expense', 'leave', 'discount'].includes(ref_type)) {
+  // PHASE 4 (A1): them 'order' (don hang can duyet truoc khi tru kho).
+  if (!['contract', 'purchase_order', 'expense', 'leave', 'discount', 'order'].includes(ref_type)) {
     throw new AppError('VALIDATION', 'ref_type khong hop le', 400);
   }
   // P1-6: chi ref_type co bang tien moi tu dong xep cap duoc.
   const tbl = ref_type === 'expense' ? 'expenses'
     : ref_type === 'purchase_order' ? 'purchase_orders'
       : ref_type === 'contract' ? 'contracts'
-        : ref_type === 'discount' ? 'quotes' : null;
+        : ref_type === 'order' ? 'orders'
+          : ref_type === 'discount' ? 'quotes' : null;
   if (!tbl) throw new AppError('VALIDATION', `ref_type ${ref_type} chua ho tro tu dong xep cap`, 400);
   const row = await c.get(`SELECT * FROM ${tbl} WHERE id=?`, [ref_id]);
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
 
-  // P1-6: cap duyet LUON tu matrix — KHONG tin client.
+  // P1-6 / INV-6: cap duyet LUON tu approval-matrix.json — KHONG tin client.
   const amount = Number(row.amount || 0);
-  const lv = (ref_type === 'expense' || ref_type === 'purchase_order')
-    ? levelForAmount(amount, 'expense_po')
-    : (ref_type === 'contract' ? levelForContract(amount) : levelForAmount(amount, 'expense_po'));
+  const lv = levelForAmount(amount, ref_type === 'order' ? 'order' : (ref_type === 'contract' ? 'contract' : 'expense_po'));
 
   if (level && level !== lv && !(extraLevelsFor(ref_type, amount, note) || []).includes(level)) {
     throw new AppError('VALIDATION', `Cap duyet bat buoc cho ${ref_type} la '${lv}', khong cho ep cap '${level}'`, 400);
@@ -135,12 +137,26 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
   // Cap duyet cuoi cung: cap chinh (tu matrix) hoac cap bo sung (legal).
   const finalLevel = (level && level !== lv && (extraLevelsFor(ref_type, amount, note) || []).includes(level))
     ? level : lv;
+  // PHASE 4 (A1): 1 don chi can 1 yeu cau duyet dang mo (idempotent khi retry).
+  // Chi dedupe khi CUNG nguoi yeu cau + cung cap (khong lay approval cua nguoi khac
+  // => giu dung quy tac "requester khong duoc tu duyet").
+  // KHONG dung "? IS NULL" (PG khong suy duoc kieu tham so) => 2 bien the SQL.
+  const dup = requester == null
+    ? await c.get(
+      "SELECT * FROM approvals WHERE ref_type=? AND ref_id=? AND level=? AND status='pending' AND requester IS NULL ORDER BY id DESC LIMIT 1",
+      [ref_type, ref_id, finalLevel]
+    )
+    : await c.get(
+      "SELECT * FROM approvals WHERE ref_type=? AND ref_id=? AND level=? AND status='pending' AND requester=? ORDER BY id DESC LIMIT 1",
+      [ref_type, ref_id, finalLevel, requester]
+    );
+  if (dup) return { id: dup.id, level: dup.level, deduped: true };
   const r = await c.run(
     'INSERT INTO approvals(ref_type,ref_id,requester,level,status,note) VALUES(?,?,?,?,?,?)',
     [ref_type, ref_id, requester, finalLevel, 'pending', note]
   );
   const id = insertedId(r, 'approvals');
-  await writeAudit(c, String(requester_username || requester), 'create', 'approvals', id, null, { ref_type, ref_id, level: finalLevel, note });
+  await writeAudit(c, String(requester_username || requester || 'system'), 'create', 'approvals', id, null, { ref_type, ref_id, level: finalLevel, note });
   return { id, level: finalLevel };
 }
     
@@ -152,31 +168,31 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
  */
 async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null }) {
   const db = require('../../common/db');
-  const c = (conn && conn.run) ? conn : db;
-  return db.tx(async (tc) => {
+  // PHASE 4 (A12): ton trong `conn` cua caller (khong mo tx moi khi da o trong tx).
+  // Truoc day luon `db.tx(...)` => neu caller da co tx thi tao transaction long nhau
+  // (SQLite khong ho tro) hoac ghi ngoai tx cua caller.
+  const runIn = async (tc) => {
     const ap = await tc.lock('SELECT * FROM approvals WHERE id=?', [approvalId]);
     if (!ap) throw new AppError('NOT_FOUND', 'Khong tim thay approval', 404);
     if (ap.status !== 'pending') throw new AppError('VALIDATION', 'Approval da quyet, cam chuyen tiep', 400);
-    if (Number(ap.requester) === Number(decider)) {
+    if (ap.requester != null && Number(ap.requester) === Number(decider)) {
       throw new AppError('FORBIDDEN', 'Requester khong duoc tu duyet (ke ca CEO)', 403);
     }
-     if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
-    // xac dinh level cua decider qua employees.title / users.role
+    if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
     const decUser = await tc.get('SELECT * FROM users WHERE id=?', [decider]);
     if (!decUser) throw new AppError('NOT_FOUND', 'Khong tim thay nguoi duyet', 404);
-    let title = null;
-    if (decUser.employee_code) {
-      const emp = await tc.get('SELECT * FROM employees WHERE code=?', [decUser.employee_code]);
-      title = emp?.title;
-    }
-    const dl = userLevel(title, decUser.role);
-     if (!dl) throw new AppError('FORBIDDEN', `Vai ${decUser.role} khong co quyen duyet`, 403);
+    // PHASE 4 (A12): cap duyet lay tu COT users.approval_level do admin cap,
+    // KHONG suy tu chuoi employees.title (de bi sua title => leo quyen).
+    const dl = String(decUser.approval_level || '').trim() || userLevel(null, decUser.role);
+    if (!dl) throw new AppError('FORBIDDEN', `Vai ${decUser.role} khong co quyen duyet`, 403);
     if (!canDecide(dl, ap.level)) {
       throw new AppError('FORBIDDEN', `Level ${dl} khong duoc duyet buoc ${ap.level}`, 403);
     }
     // P1-7: conditional update — chi 1 request duoc quyet.
+    // PHASE 4 (A12): ghi `decision_note`, KHONG ghi de `note` (ly do de xuat)
+    // — note cu quyet dinh legal/nguong khi duyet tiep.
     const up = await tc.run(
-      "UPDATE approvals SET status=?, decided_by=?, decided_at=?, note=? WHERE id=? AND status='pending'",
+      "UPDATE approvals SET status=?, decided_by=?, decided_at=?, decision_note=? WHERE id=? AND status='pending'",
       [decision, decider, nowISO(), note, approvalId]
     );
     if (Number(up?.changes || 0) !== 1) {
@@ -187,7 +203,9 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     // day trang thai chung tu khi dieu kien (CUNG transaction).
     await propagateApproval(tc, ap, decision, String(decider_username || decider));
     return { id: approvalId, status: decision };
-  });
+  };
+  if (conn && typeof conn.run === 'function') return runIn(conn);
+  return db.tx(runIn);
 }
 
 async function propagateApproval(c, ap, decision, actor) {
@@ -195,6 +213,30 @@ async function propagateApproval(c, ap, decision, actor) {
     // rejected -> danh dau chung tu rejected/cancelled nhe
     if (ap.ref_type === 'contract') await c.run("UPDATE contracts SET status='rejected' WHERE id=?", [ap.ref_id]);
     if (ap.ref_type === 'purchase_order') await c.run("UPDATE purchase_orders SET status='rejected' WHERE id=?", [ap.ref_id]);
+    // PHASE 4 (A1): tu choi don => rejected + hoan tac toan bo + tien vao hang doi hoan.
+    if (ap.ref_type === 'order') {
+      const salesService = require('../sales/service');
+      await salesService.rejectOrder(c, ap.ref_id, actor);
+    }
+    return;
+  }
+  // PHASE 4 (A1): duyet don => release (tru kho + van don + cong no + phan bo tien).
+  if (ap.ref_type === 'order') {
+    const salesService = require('../sales/service');
+    const o = typeof c.lock === 'function'
+      ? (await c.lock('SELECT * FROM orders WHERE id=?', [ap.ref_id]))
+      : await c.get('SELECT * FROM orders WHERE id=?', [ap.ref_id]);
+    if (!o) return;
+    if (String(o.fulfillment_status) === 'pending_approval') {
+      const up = await c.run(
+        "UPDATE orders SET fulfillment_status='approved', status=? WHERE id=? AND fulfillment_status='pending_approval'",
+        [require('../sales/service').deriveLegacyStatus('approved', o.payment_status), ap.ref_id]
+      );
+      if (Number(up?.changes || 0) === 1) {
+        await writeAudit(c, actor, 'update', 'orders', ap.ref_id, { fulfillment_status: 'pending_approval' }, { fulfillment_status: 'approved' });
+      }
+    }
+    await salesService.releaseOrder(c, ap.ref_id, actor);
     return;
   }
   if (ap.ref_type === 'contract') {

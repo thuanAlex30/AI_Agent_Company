@@ -79,6 +79,30 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
       if (existed && existed.processed_at) return { deduped: true };
       const order = await c.get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [String(order_code), String(order_code)]);
       if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don cho webhook', 404);
+      const method0 = ['cash', 'bank', 'ewallet'].includes(payload.method) ? payload.method : 'bank';
+      // PHASE 4 (A1): don CHUA duyet => tien vao "chua phan bo", KHONG ghi cong no
+      // va KHONG dat debts.status='done'. Se phan bo khi don duoc duyet
+      // (allocateUnallocated trong releaseOrder); neu bi tu choi => hang doi hoan.
+      const ful = String(order.fulfillment_status || '');
+      if (['pending_approval', 'draft', 'rejected', 'cancelled'].includes(ful)) {
+        await c.run(
+          'INSERT INTO pay_webhook_logs(provider,bank_ref,payload_hash,signature_ok,processed_at,note) VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO NOTHING',
+          [String(provider || 'vietqr').slice(0, 20), String(bank_ref), payloadHash, true, null, `order=${order.code} unallocated amount=${amount}`]
+        );
+        await c.run(
+          "INSERT INTO unallocated_payments(bank_ref,order_id,amount,method,status,note) VALUES(?,?,?,?,'held',?) ON CONFLICT(bank_ref) DO NOTHING",
+          [String(bank_ref), order.id, Number(amount), method0, `Webhook cho don ${order.code} (${ful})`]
+        );
+        // Ghi giao dich ngan hang nguon (unmatched) de tien khong bi "vo chu":
+        // allocateUnallocated se danh dau matched khi don duoc duyet (I5).
+        await c.insertIdempotent('transactions',
+          { trans_date: todayVN(), amount: Number(amount), content: `Webhook ${String(bank_ref)} ${order.code}`, bank_ref: String(bank_ref), matched_order_id: null, status: 'unmatched' },
+          'bank_ref');
+        await c.run('UPDATE pay_webhook_logs SET processed_at=?, signature_ok=TRUE WHERE bank_ref=?', [nowISO(), String(bank_ref)]);
+        const { writeAudit } = require('../common/audit');
+        await writeAudit(c, 'webhook', 'create', 'unallocated_payments', order.id, null, { bank_ref, order: order.code, amount });
+        return { order_code: order.code, status: 'unallocated', order_status: ful };
+      }
       const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [order.id]);
       if (!debt) throw new AppError('NOT_FOUND', 'Don chua co cong no', 404);
       const remain = Number(debt.amount) - Number(debt.paid);

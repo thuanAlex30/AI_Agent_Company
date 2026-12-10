@@ -53,7 +53,8 @@ test('o2c3: thanh toan du -> paid; cancel sau paid bi chan', async () => {
   const debt = await get('SELECT * FROM debts WHERE order_id=?', [o.id]);
   await financeService.recordPayment(null, { debt_id: debt.id, order_id: o.id, amount: 70000, method: 'cash', actor: 'test' });
   const o2 = await get('SELECT * FROM orders WHERE id=?', [o.id]);
-  assert.equal(o2.status, 'paid');
+  // PHASE 4: truc thanh toan la nguon su that (status chi la dan xuat).
+  assert.equal(o2.payment_status, 'paid');
   await assert.rejects(() => salesService.cancelOrder(null, o.id, 'test'), /refund/);
 });
 

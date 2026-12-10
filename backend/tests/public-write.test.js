@@ -150,7 +150,9 @@ test('p3b: webhook HMAC byte-tho + timestamp bat buoc + idempotency + khong doub
   void sigRe; void bodyRe; void rawRe;
   // sau webhook don paid + remain 0
   const after = await request(app).get(`/api/public/orders/${ORDER.code}?contact=${PHONE}`).expect(200);
-  assert.equal(after.body.data.status, 'paid');
+  // PHASE 4: truc thanh toan la nguon su that; `status` cu la dan xuat
+  // (da tra du nhung chua giao => 'partial' theo dung thiet ke 2 truc).
+  assert.equal(after.body.data.payment_status, 'paid');
   assert.equal(after.body.data.remain, 0);
   // I5: moi payment bank co transaction matched
   const pays = await query('SELECT * FROM payments WHERE order_id=? AND method=?', [ORDER.id, 'bank']);

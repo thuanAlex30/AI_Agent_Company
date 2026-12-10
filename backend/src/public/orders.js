@@ -81,8 +81,7 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       // la supplyService.moveStock (co lock + kiem tra ton) chay trong cung tx.
       // Kiem tra thu cong co the LECH voi moveStock (race) => oversell.
       let amount = 0;
-      const lines = []; // {sku, qty, price, cost, is_parent}
-      const stockOuts = []; // {sku, qty(am)}
+      const lines = []; // {sku, qty, price, cost}
       for (const it of items) {
         const sku = String(it.sku || '').slice(0, 32);
         const qty = Number(it.qty);
@@ -92,26 +91,20 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
         const pr = await resolvePrice(sku, p.price, 'web', c);
         amount += Number(pr.price) * qty;
         lines.push({ sku, qty, price: Number(pr.price), cost: Number(p.cost), rule_id: pr.rule_id });
-        if (p.is_combo) {
-          const parts = await c.query('SELECT * FROM product_combos WHERE parent_sku=?', [sku]);
-          if (!parts.length) throw new AppError('VALIDATION', `Combo ${sku} chua cau hinh thanh phan`, 400);
-          for (const pt of parts) {
-            // Combo tru kho THANH PHAN (khong tru combo cha).
-            stockOuts.push({ sku: pt.child_sku, qty: -(Number(pt.qty) * qty) });
-          }
-        } else {
-          stockOuts.push({ sku, qty: -qty });
-        }
       }
       if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
-      let status = 'pending';
-      if (amount >= 50000000) status = 'pending_approval';
+      // PHASE 4 (A1): don >=50tr phai duyet truoc khi tru kho.
+      const needsApproval = amount >= 50000000;
+      const fulfillment = needsApproval ? 'pending_approval' : 'approved';
+      const payment = 'unpaid';
+      const salesService = require('../modules/sales/service');
+      const status = salesService.deriveLegacyStatus(fulfillment, payment);
       const { todayVN, businessDayVN, toSqlDateTime } = require('../common/db');
       const code = 'DHW-' + String(Date.now()).slice(-8);
       const lookupCode = code;
       // PHASE 1C (C1): don web dung insertIdempotent — 20 request cung Idempotency-Key => 1 ban ghi.
       const insO = await c.insertIdempotent('orders',
-        { code, customer_id: cust.id, employee_id: null, amount, status, order_date: todayVN(), created_by: null, idempotency_key: idemKey, source: 'storefront', lookup_code: lookupCode },
+        { code, customer_id: cust.id, employee_id: null, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by: null, idempotency_key: idemKey, source: 'storefront', lookup_code: lookupCode },
         'idempotency_key');
       if (insO.deduped) {
         const dup = insO.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
@@ -121,26 +114,18 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       for (const ln of lines) {
         await c.run('INSERT INTO order_items(order_id,product_sku,qty,price,cost) VALUES(?,?,?,?,?)', [orderId, ln.sku, ln.qty, ln.price, ln.cost]);
       }
-      const supplyService = require('../modules/supply/service');
-      const financeService = require('../modules/finance/service');
-      // P1-10: (d) DAT TRUOC TON KHO — nguon kiem tra ton DUY NHAT.
-      //   moveStock khoa dong theo SKU + nem STOCK_SHORTAGE (409) neu thieu;
-      //   tx rollback toan bo => khong tao don thieu hang.
-      //   Gom theo SKU (tru 2 dong cung SKU) + sap xep ALPHABET de thu tu
-      //   khoa on dinh (tranh deadlock tren PostgreSQL).
-      const agg = new Map();
-      for (const so of stockOuts) {
-        agg.set(so.sku, Number(agg.get(so.sku) || 0) + Number(so.qty));
+      // PHASE 4 (A1): CHUA duyet => khong tru kho, khong tao van don, khong tao cong no.
+      if (needsApproval) {
+        const gov = require('../modules/governance/approvals');
+        await gov.requestApproval(c, {
+          ref_type: 'order', ref_id: orderId, requester: null,
+          requester_username: 'storefront', note: `Don web ${code} cho duyet`,
+        });
+      } else {
+        // Da duyet (khong can duyet) => release: tru kho + van don + cong no.
+        // DUNG CHUNG releaseOrder voi ERP => combo chi explode o 1 noi.
+        await salesService.releaseOrder(c, orderId, 'storefront', null);
       }
-      const sortedOuts = [...agg.entries()]
-        .map(([sku, qty]) => ({ sku, qty }))
-        .sort((a, b) => a.sku.localeCompare(b.sku));
-      for (const so of sortedOuts) {
-        await supplyService.moveStock(c, { sku: so.sku, type: 'out', qty: so.qty, ref_code: code, created_by: null, actor: 'storefront', idempotency_key: idemKey ? `stk-${idemKey}-${so.sku}` : null });
-      }
-      // Phase 0.5: due_date = ngay VN + 7.
-      await financeService.createReceivable(c, { customer_id: cust.id, order_id: orderId, amount, due_date: businessDayVN(7), created_by: null, actor: 'storefront', note: `Cong no ${code} (${payMethod})` });
-      await supplyService.createShipment(c, { order_id: orderId, created_by: null, actor: 'storefront' });
       // Ticket CSKH liên kết đơn (helpdesk sở hữu tickets)
       const hd = require('../modules/helpdesk/service');
       const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'easy', subject: `Don web ${code}`, content: `KH ${name} ${phone} dat ${lines.map(l => l.sku + 'x' + l.qty).join(', ')} — ${note}`.slice(0, 500), priority: 'normal', actor: 'storefront' });

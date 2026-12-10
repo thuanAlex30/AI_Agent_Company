@@ -91,9 +91,12 @@ function splitStatements(sql) {
     buf += ch;
 
     // Bat dau 1 statement moi -> kiem tra co phai CREATE TRIGGER khong.
-    if (!inTrigger && /^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(buf)) {
-      inTrigger = true;
-      continue;
+    // Bo comment/khoang trang dau buffer truoc khi kiem tra: trigger thuong co
+    // dong comment ngay truoc => neu khong bo, `^\s*CREATE` khong khop va body
+    // trigger bi cat tai dau ';' dau tien => "incomplete input".
+    if (!inTrigger) {
+      const code = buf.replace(/^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*/, '');
+      if (/^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(code)) inTrigger = true;
     }
     if (ch === ';') {
       if (inTrigger) {
@@ -131,8 +134,8 @@ function fileVersion(file) {
 
 async function migrate() {
   const files = DIALECT === 'pg'
-    ? ['001_init.postgres.sql', '002_storefront.postgres.sql', '003_datetime_normalize.postgres.sql', '004_session.postgres.sql', '005_dept_scope.postgres.sql', '006_backfill_dept_scope.postgres.sql', '007_qa_ref_id_text.postgres.sql', '008_phase2_auth.postgres.sql']
-    : ['001_init.sql', '002_storefront.sql', '003_datetime_normalize.sql', '004_session.sql', '005_dept_scope.sql', '006_backfill_dept_scope.sql', '007_qa_ref_id_text.sql', '008_phase2_auth.sql'];
+    ? ['001_init.postgres.sql', '002_storefront.postgres.sql', '003_datetime_normalize.postgres.sql', '004_session.postgres.sql', '005_dept_scope.postgres.sql', '006_backfill_dept_scope.postgres.sql', '007_qa_ref_id_text.postgres.sql', '008_phase2_auth.postgres.sql', '009_order_status_split.postgres.sql']
+    : ['001_init.sql', '002_storefront.sql', '003_datetime_normalize.sql', '004_session.sql', '005_dept_scope.sql', '006_backfill_dept_scope.sql', '007_qa_ref_id_text.sql', '008_phase2_auth.sql', '009_order_status_split.sql'];
 
   if (DIALECT === 'pg') {
     const { Pool } = require('pg');

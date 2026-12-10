@@ -31,7 +31,7 @@ async function readOnhand(c, sku) {
 //   - `created_by` = ID NGUOI (SO) -> cot BIGINT
 //   - `actor`      = USERNAME (TEXT) -> audit_log.actor
 // Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
-async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = null, actor = null, idempotency_key = null }) {
+async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = null, actor = null, idempotency_key = null, reversal_of = null }) {
   return withTx(async (c) => {
     if (!sku || !type || !qty) throw new AppError('VALIDATION', 'moveStock can sku+type+qty', 400);
     if (!['in', 'out', 'adjust'].includes(type)) throw new AppError('VALIDATION', 'type kho khong hop le', 400);
@@ -42,29 +42,140 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
       const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [idempotency_key]);
       if (dup) return { id: dup.id, deduped: true };
     }
-    if (type === 'out') {
-      // TX-02: khoa doc ton kho (FOR UPDATE tren PG) de tranh oversell.
-      // Doc + ghi phai nam trong CUNG transaction, va doc phai co lock
-      // thi moi atomic voi concurrent "out" cua SKU cung.
+    // PHASE 5 (A3): 1 move goc chi bi dao 1 lan (UNIQUE reversal_of).
+    if (reversal_of) {
+      const dupRev = await c.get('SELECT * FROM stock_moves WHERE reversal_of=?', [reversal_of]);
+      if (dupRev) return { id: dupRev.id, deduped: true };
+    }
+    // PHASE 5 (A6): moi move AM ('out' va 'adjust' am) deu phai giu onhand >= 0.
+    // Truoc day chi 'out' duoc kiem tra => adjust am co the day ton kho xuong am.
+    // Khoa dong SKU cho ca 'in'/'adjust' de ton kho doc/ghi atomic.
+    if (type === 'out' || (type === 'adjust' && Number(qty) < 0)) {
       const onhand = await readOnhand(c, sku);
       if (Number(onhand) + Number(qty) < 0) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
+    } else {
+      // khoa dong san pham de dong bo voi cac giao dich tru kho cung SKU.
+      if (typeof c.lock === 'function') await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
     }
     const r = await c.run(
-      'INSERT INTO stock_moves(product_sku,type,qty,ref_code,created_by,idempotency_key) VALUES(?,?,?,?,?,?)',
-      [sku, type, qty, ref_code, created_by, idempotency_key]
+      'INSERT INTO stock_moves(product_sku,type,qty,ref_code,created_by,idempotency_key,reversal_of) VALUES(?,?,?,?,?,?,?)',
+      [sku, type, qty, ref_code, created_by, idempotency_key, reversal_of || null]
     );
     const id = insertedId(r, 'stock_moves');
     // Phase 3: stock_moves thuoc phong ban supply.
     await setBusinessScope(c, 'stock_moves', id, 'supply');
-    await writeAudit(c, actor || 'system', 'create', 'stock_moves', id, null, { sku, type, qty, ref_code });
+    await writeAudit(c, actor || 'system', 'create', 'stock_moves', id, null, { sku, type, qty, ref_code, reversal_of: reversal_of || null });
     return { id };
   }, conn);
 }
+
+/**
+ * PHASE 4/5 (A1/A3): xuat kho cho don hang — DUNG CHUNG cho ERP va storefront
+ * (explode combo o dung MOT noi => het lech kenh).
+ * Gop dong trung SKU truoc khi tru (A5); idempotency theo ref_code+sku+lineNo.
+ */
+async function issueStockForOrder(conn, { order_id, code, created_by = null, actor = null, idempotency_key = null }) {
+  return withTx(async (c) => {
+    const lines = await c.query('SELECT * FROM order_items WHERE order_id=? ORDER BY id', [order_id]);
+    if (!lines.length) throw new AppError('VALIDATION', `Don ${code} khong co dong hang`, 400);
+    // Gop theo SKU (A5) — 2 dong cung SKU 3+4 => tru dung 7.
+    const agg = new Map();
+    for (const ln of lines) {
+      const sku = ln.product_sku;
+      const p = await c.get('SELECT * FROM products WHERE sku=?', [sku]);
+      if (!p) throw new AppError('NOT_FOUND', `Khong tim thay SKU ${sku}`, 404);
+      if (p.is_combo) {
+        const parts = await c.query('SELECT * FROM product_combos WHERE parent_sku=?', [sku]);
+        if (!parts.length) throw new AppError('VALIDATION', `Combo ${sku} chua cau hinh thanh phan`, 400);
+        for (const pt of parts) {
+          const k = pt.child_sku;
+          agg.set(k, Number(agg.get(k) || 0) + Number(pt.qty) * Number(ln.qty));
+        }
+      } else {
+        agg.set(sku, Number(agg.get(sku) || 0) + Number(ln.qty));
+      }
+    }
+    // Sap xep alphabet => thu tu khoa on dinh (tranh deadlock).
+    const sorted = [...agg.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    let lineNo = 0;
+    for (const [sku, qty] of sorted) {
+      lineNo++;
+      if (qty <= 0) continue;
+      const keyBase = idempotency_key || `ord-${order_id}`;
+      await moveStock(c, {
+        sku, type: 'out', qty: -Math.abs(qty), ref_code: code,
+        created_by, actor, idempotency_key: `stk-${keyBase}-${sku}-${lineNo}`,
+      });
+    }
+    return { issued: lineNo };
+  }, conn);
+}
+
+/**
+ * PHASE 4/5 (A3): hoan kho cho don theo LEDGER — dao dung nhung move goc
+ * chua bi dao (KHONG tinh lai tu order_items => khong lech khi don da dao).
+ */
+async function reverseStockForOrder(conn, { order_id, code, actor = null, actor_id = null }) {
+  return withTx(async (c) => {
+    const rows = await c.query(
+      `SELECT m.* FROM stock_moves m
+       WHERE m.ref_code = ?
+         AND m.reversal_of IS NULL
+         AND NOT EXISTS (SELECT 1 FROM stock_moves r WHERE r.reversal_of = m.id)
+       ORDER BY m.id`,
+      [code]
+    );
+    let n = 0;
+    for (const m of rows) {
+      const revQty = -Number(m.qty);
+      if (!revQty) continue;
+      await moveStock(c, {
+        sku: m.product_sku,
+        type: revQty > 0 ? 'in' : 'out',
+        qty: revQty,
+        ref_code: `REV-${code}`,
+        created_by: actor_id, actor,
+        idempotency_key: `rev-${m.id}`,
+        reversal_of: m.id,
+      });
+      n++;
+    }
+    return { reversed: n, order_id };
+  }, conn);
+}
+
+/** PHASE 4 (A4): huy cac van don chua giao cua don hang. */
+async function cancelShipmentsForOrder(conn, { order_id, actor = null, reason = 'order-cancelled' }) {
+  return withTx(async (c) => {
+    const ships = await c.query('SELECT * FROM shipments WHERE order_id=?', [order_id]);
+    let n = 0;
+    for (const s of ships) {
+      if (['done', 'shipping'].includes(String(s.status))) {
+        // Dang giao/da giao => cancel se lam mat hang. Phai di luong tra hang.
+        throw new AppError('VALIDATION',
+          `Don da co van don ${s.status} (id=${s.id}) — khong the huy, hay tao phieu tra hang`, 400);
+      }
+      if (s.status === 'cancelled') continue;
+      const up = await c.run("UPDATE shipments SET status='cancelled' WHERE id=? AND status IN ('pending','failed')", [s.id]);
+      if (Number(up?.changes || 0) === 1) {
+        await writeAudit(c, actor || 'system', 'update', 'shipments', s.id, { status: s.status }, { status: 'cancelled', reason });
+        n++;
+      }
+    }
+    return { cancelled: n };
+  }, conn);
+}
+
 
 async function createShipment(conn, { order_id, carrier = null, created_by = null, actor = null, dept = null }) {
   return withTx(async (c) => {
     const o = await c.get('SELECT * FROM orders WHERE id=?', [order_id]);
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
+    // PHASE 4 (A4): chi tao van don cho don DA DUYET (chua duyet khong duoc giao).
+    const ful = String(o.fulfillment_status || '');
+    if (ful && !['approved', 'in_progress'].includes(ful)) {
+      throw new AppError('VALIDATION', `Don ${o.code} chua duyet (${ful}) — khong tao van don`, 400);
+    }
     const ex = await c.get('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [order_id]);
     if (ex && ['pending', 'shipping'].includes(ex.status)) return { id: ex.id, deduped: true };
     const r = await c.run("INSERT INTO shipments(order_id,carrier,status,ship_fee,attempt) VALUES(?,?,'pending',0,1)", [order_id, carrier]);
@@ -131,4 +242,7 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null }
   }, conn);
 }
 
-module.exports = { moveStock, createShipment, setShipment, createPO, receivePO, SHIP_FLOW };
+module.exports = {
+  moveStock, createShipment, setShipment, createPO, receivePO, SHIP_FLOW,
+  issueStockForOrder, reverseStockForOrder, cancelShipmentsForOrder,
+};

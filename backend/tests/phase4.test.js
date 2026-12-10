@@ -164,7 +164,8 @@ test('p403: ORDER_FLOW state machine chan chuyen trang thai sai', async () => {
     debt_id: debt.id, order_id: o.id, amount: Number(o.amount), method: 'cash', actor: 'test',
   });
   const paid = await db.get('SELECT * FROM orders WHERE id=?', [o.id]);
-  assert.equal(paid.status, 'paid');
+  // PHASE 4: nguon su that la payment_status; `status` chi la cot dan xuat.
+  assert.equal(paid.payment_status, 'paid');
   await assert.rejects(
     () => salesService.cancelOrder(null, o.id, 'test'),
     (err) => err.status === 400
@@ -188,14 +189,16 @@ test('p404: thanh toan day du khi don chua `done` van qua partial truoc paid', a
     debt_id: debt.id, order_id: o.id, amount: Number(o.amount), method: 'cash', actor: 'test',
   });
   const after = await db.get('SELECT * FROM orders WHERE id=?', [o.id]);
-  assert.equal(after.status, 'paid', 'ket qua cuoi la paid');
-  // Audit phai ghi ca 2 buoc (partial -> paid)
+  // PHASE 4 (A2): don tra du TRUOC khi giao => payment_status=paid, giao hang van do dang.
+  assert.equal(after.payment_status, 'paid', 'ket qua cuoi la paid');
+  assert.equal(after.fulfillment_status, 'approved', 'giao hang van chua xong (khong bi thanh toan keo theo)');
+  // Audit phai ghi buoc thanh toan (unpaid -> paid).
   const aud = await db.query(
     "SELECT * FROM audit_log WHERE table_name='orders' AND record_id=? AND action='update' ORDER BY id",
     [o.id]
   );
-  const seen = aud.map((a) => JSON.parse(a.new_json || '{}').status);
-  assert.ok(seen.includes('partial'), 'phai co buoc partial: ' + JSON.stringify(seen));
+  const seen = aud.map((a) => JSON.parse(a.new_json || '{}').payment_status).filter(Boolean);
+  assert.ok(seen.includes('paid'), 'phai co buoc thanh toan paid: ' + JSON.stringify(seen));
   assert.ok(seen.includes('paid'), 'phai co buoc paid');
 });
 

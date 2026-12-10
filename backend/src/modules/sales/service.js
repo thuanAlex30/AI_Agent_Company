@@ -6,6 +6,65 @@ const { insertedId } = require('../../common/db');
 // INV-8 (P1-21): ORDER_FLOW la bang transition (khong phai mang ke).
 // Nguon: docs/contract/state-machines.md. Chuyen sai => VALIDATION 400,
 // KHONG duoc update lech trang thai.
+//
+// PHASE 4 (A1/A2): don hang tach thanh 2 truc DOC LAP.
+//   - fulfillment_status: giao hang
+//   - payment_status: thanh toan
+// "Hoan tat" = delivered ∧ paid. `ORDER_FLOW` + cot `status` cu chi con la
+// COT DAN XUAT CHI-DOC (deprecated) de UI cu chay tiep 1 phien ban.
+const FULFILLMENT_FLOW = {
+  draft:            ['pending_approval', 'approved', 'cancelled'],
+  pending_approval: ['approved', 'cancelled', 'rejected'],
+  approved:         ['in_progress', 'delivered', 'cancelled'],
+  in_progress:      ['delivered', 'cancelled'],
+  delivered:        [],
+  cancelled:        [],
+  rejected:         [],
+};
+
+const PAYMENT_FLOW = {
+  unpaid:   ['partial', 'paid'],
+  partial:  ['paid'],
+  paid:     ['refunded'],
+  refunded: [],
+};
+
+/** PHASE 4: chuyen trang thai GIAO HANG — nem VALIDATION 400 neu khong hop le. */
+function assertFulfillmentTransition(from, to) {
+  const f = String(from || '').trim();
+  const t = String(to || '').trim();
+  if (f === t) return; // idempotent
+  if (!(FULFILLMENT_FLOW[f] || []).includes(t)) {
+    throw new AppError('VALIDATION', `Chuyen trang thai giao hang ${f}->${t} khong hop le`, 400);
+  }
+}
+
+/** PHASE 4: chuyen trang thai THANH TOAN — nem VALIDATION 400 neu khong hop le. */
+function assertPaymentTransition(from, to) {
+  const f = String(from || '').trim();
+  const t = String(to || '').trim();
+  if (f === t) return; // idempotent
+  if (!(PAYMENT_FLOW[f] || []).includes(t)) {
+    throw new AppError('VALIDATION', `Chuyen trang thai thanh toan ${f}->${t} khong hop le`, 400);
+  }
+}
+
+/**
+ * PHASE 4: cot `status` cu = DAN XUAT tu 2 truc moi (chi-doc).
+ * Giu trong tap gia tri CHECK cu de UI/bao cao cu khong vo.
+ */
+function deriveLegacyStatus(fulfillment, payment) {
+  const f = String(fulfillment || '');
+  const p = String(payment || '');
+  if (f === 'cancelled' || f === 'rejected') return 'cancelled';
+  if (p === 'refunded') return 'refunded';
+  if (f === 'draft') return 'draft';
+  if (f === 'pending_approval') return 'pending_approval';
+  if (f === 'delivered') return p === 'paid' ? 'paid' : (p === 'partial' ? 'partial' : 'done');
+  if (p === 'paid' || p === 'partial') return 'partial';
+  return f === 'approved' ? 'pending' : 'in_progress';
+}
+
 const ORDER_FLOW = {
   draft:             ['pending_approval', 'pending', 'cancelled'],
   pending_approval: ['pending', 'cancelled', 'rejected'],
@@ -19,7 +78,7 @@ const ORDER_FLOW = {
   refunded:          [],
 };
 
-/** Chuyen trang thai don — nem VALIDATION 400 neu khong hop le. */
+/** Chuyen trang thai don (COT CU, deprecated) — nem VALIDATION 400 neu khong hop le. */
 function assertOrderTransition(from, to) {
   const f = String(from || '').trim();
   const t = String(to || '').trim();
@@ -30,30 +89,33 @@ function assertOrderTransition(from, to) {
 }
 
 /**
- * INV-8: duong di trang thai hop le tu `from` -> `to`.
+ * INV-8: duong di trang thai hop le tu `from` -> `to` tren COT CU (`status`).
  * Tra null neu khong ton tai duong hop le.
  *
- * Nguon: docs/contract/state-machines.md —
- *   "pending|approved|in_progress -> partial -> paid"
- * => thanh toan day du khi don chua qua `done` van phai di qua `partial`
- *    (KHONG bo qua buoc giao hang bang cach nhay thang in_progress -> paid).
+ * PHASE 4 (A2): BO doan "di vong qua partial". Truoc day ham nay tu chen
+ * ['partial','paid'] de buoc thanh toan di qua buoc giao hang => don tra du
+ * truoc khi giao KHONG BAO GIO den duoc `paid`. Nay giao hang va thanh toan la
+ * 2 truc doc lap (FULFILLMENT_FLOW / PAYMENT_FLOW), khong con can detour.
  */
 function orderTransitionPath(from, to) {
   const f = String(from || '').trim();
   const t = String(to || '').trim();
   if (f === t) return [];
   if ((ORDER_FLOW[f] || []).includes(t)) return [t];
-  if (t === 'paid'
-    && ['pending', 'approved', 'in_progress'].includes(f)
-    && (ORDER_FLOW[f] || []).includes('partial')
-    && (ORDER_FLOW.partial || []).includes('paid')) {
-    return ['partial', 'paid'];
-  }
   return null;
 }
 
 /** Danh sach trang thai hop le (cho UI/verify). */
 const ORDER_STATES = Object.keys(ORDER_FLOW);
+
+/**
+ * PHASE 4 (A10): doanh thu chi tinh don DA DUYET.
+ * Dung chung cho moi bao cao (1 nguon dieu kien, khong moi noi viet 1 kieu).
+ * Fallback theo `status` cho dong cu chua backfill duoc fulfillment_status.
+ */
+const APPROVED_REVENUE_SQL =
+  "(fulfillment_status IN ('approved','in_progress','delivered')"
+  + " OR (fulfillment_status IS NULL AND status NOT IN ('cancelled','refunded','draft','pending_approval')))";
 
 async function withTx(fn, conn) {
   const db = require('../../common/db');
@@ -68,6 +130,18 @@ async function lockOrder(c, orderId) {
     if (row) return row;
   }
   return c.get('SELECT * FROM orders WHERE id=?', [orderId]);
+}
+
+/**
+ * PHASE 4: UPDATE co dieu kien "gia tri cu chua doi" nhung dung duoc voi NULL.
+ * `WHERE col = ?` khong khop khi col IS NULL (dong cu truoc backfill) =>
+ * pha lech giao dich va bao CONFLICT sai. Ham nay chon `IS NULL` khi can.
+ */
+async function updateIfUnchanged(c, table, setSql, setParams, id, col, oldVal) {
+  if (oldVal == null) {
+    return c.run(`UPDATE ${table} SET ${setSql} WHERE id=? AND ${col} IS NULL`, [...setParams, id]);
+  }
+  return c.run(`UPDATE ${table} SET ${setSql} WHERE id=? AND ${col}=?`, [...setParams, id, oldVal]);
 }
 
 // TX-02: doc ton kho co khoa dong hang theo SKU (chi tiet: supply/service.js).
@@ -86,7 +160,7 @@ async function readOnhand(c, sku) {
 //   - `created_by` = ID NGUOI (SO) -> cot BIGINT
 //   - `actor`      = USERNAME (TEXT) -> audit_log.actor
 // Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
-async function createOrder(conn, { code, customer_id, items, employee_id = null, created_by = null, actor = null, idempotency_key = null, contract_id = null }) {
+async function createOrder(conn, { code, customer_id, items, employee_id = null, created_by = null, actor = null, idempotency_key = null, contract_id = null, requester_username = null }) {
   return withTx(async (c) => {
     if (!code || !customer_id || !Array.isArray(items) || items.length === 0) {
       throw new AppError('VALIDATION', 'Don can code + customer + items', 400);
@@ -121,15 +195,19 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
     }
     if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
     // cong duyet: contract >=50tr hoac don >=50tr -> pending_approval
-    let status = 'pending';
+    let needsApproval = false;
     if (contract_id) {
       const ct = await c.get('SELECT * FROM contracts WHERE id=?', [contract_id]);
       if (!ct) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
-      if (ct.status !== 'signed') status = 'pending_approval';
-      else if (amount >= 50000000) status = 'pending_approval';
+      if (ct.status !== 'signed') needsApproval = true;
+      else if (amount >= 50000000) needsApproval = true;
     } else if (amount >= 50000000) {
-      status = 'pending_approval';
+      needsApproval = true;
     }
+    // PHASE 4 (A1): don chua duyet => CHUA tru kho, CHUA tao shipment/cong no.
+    const fulfillment = needsApproval ? 'pending_approval' : 'approved';
+    const payment = 'unpaid';
+    const status = deriveLegacyStatus(fulfillment, payment);
     const { todayVN } = require('../../common/db');
     // PHASE 1C (C1): insert idempotent 1 cau lenh — khong mau "INSERT roi bat UNIQUE roi SELECT".
     // Van giu SELECT-check truoc de tra nhanh deduped (khong tao audit/scope trung).
@@ -137,7 +215,7 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       const pre = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
       if (pre) return { id: pre.id, amount: Number(pre.amount), status: pre.status, deduped: true };
       const ins = await c.insertIdempotent('orders',
-        { code, customer_id, contract_id, employee_id, amount, status, order_date: todayVN(), created_by, idempotency_key },
+        { code, customer_id, contract_id, employee_id, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by, idempotency_key },
         'idempotency_key');
       if (ins.deduped) {
         const dup = ins.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
@@ -146,8 +224,8 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       var r = { changes: 1, lastInsertRowid: ins.id };
     } else {
       var r = await c.run(
-        'INSERT INTO orders(code,customer_id,contract_id,employee_id,amount,status,order_date,created_by,idempotency_key) VALUES(?,?,?,?,?,?,?, ?,?)',
-        [code, customer_id, contract_id, employee_id, amount, status, todayVN(), created_by, idempotency_key]
+        'INSERT INTO orders(code,customer_id,contract_id,employee_id,amount,status,fulfillment_status,payment_status,order_date,created_by,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [code, customer_id, contract_id, employee_id, amount, status, fulfillment, payment, todayVN(), created_by, idempotency_key]
       );
     }
     const orderId = insertedId(r, 'orders');
@@ -158,19 +236,94 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       const p = await c.get('SELECT price, cost FROM products WHERE sku=?', [it.sku]);
       await c.run('INSERT INTO order_items(order_id,product_sku,qty,price,cost) VALUES(?,?,?,?,?)', [orderId, it.sku, it.qty, p.price, p.cost]);
     }
-    await writeAudit(c, actor || 'system', 'create', 'orders', orderId, null, { code, amount, status });
-    // qua module khac bang service (giu bien ownership)
+    await writeAudit(c, actor || 'system', 'create', 'orders', orderId, null, { code, amount, status, fulfillment_status: fulfillment });
+    if (needsApproval) {
+      // A1/A12: tao yeu cau duyet cho don (ref_type='order'). Chua tru kho.
+      const gov = require('../governance/approvals');
+      await gov.requestApproval(c, {
+        ref_type: 'order', ref_id: orderId,
+        requester: created_by, requester_username: requester_username || actor,
+        note: `Don ${code} cho duyet`,
+      });
+      return { id: orderId, amount, status, fulfillment_status: fulfillment, payment_status: payment, awaiting_approval: true };
+    }
+    // Khong can duyet => release ngay (tru kho + shipment + cong no).
+    await releaseOrder(c, orderId, actor, created_by);
+    return { id: orderId, amount, status, fulfillment_status: fulfillment, payment_status: payment };
+  }, conn);
+}
+
+/**
+ * PHASE 4 (A1): "giai phong" don da duyet — tru kho, tao van don, tao cong no.
+ * Dung CHUNG cho ERP va storefront; idempotent bang `orders.released_at`
+ * (khoa dong order nen 2 request song song khong release 2 lan).
+ */
+async function releaseOrder(conn, orderId, actor = null, actor_id = null) {
+  return withTx(async (c) => {
+    const o = await lockOrder(c, orderId);
+    if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
+    if (o.released_at) return { id: orderId, released: false, deduped: true };
+    if (!['approved', 'in_progress'].includes(String(o.fulfillment_status || ''))) {
+      throw new AppError('VALIDATION', `Don ${o.code} chua duoc duyet (${o.fulfillment_status})`, 400);
+    }
     const supplyService = require('../supply/service');
     const financeService = require('../finance/service');
-    for (const it of items) {
-      await supplyService.moveStock(c, { sku: it.sku, type: 'out', qty: -Math.abs(it.qty), ref_code: code, created_by, actor, idempotency_key: idempotency_key ? `stk-${idempotency_key}-${it.sku}` : null });
-    }
-    // Phase 0.5: due_date = ngay VN + 7 (khong di qua Date/UTC).
+    // Tru kho theo ledger (explode combo 1 noi).
+    await supplyService.issueStockForOrder(c, {
+      order_id: orderId, code: o.code, created_by: actor_id, actor,
+      idempotency_key: `rel-${orderId}`,
+    });
+    // Cong no phai thu + van don.
     const { businessDayVN } = require('../../common/db');
-    await financeService.createReceivable(c, { customer_id, order_id: orderId, amount, due_date: businessDayVN(7), created_by, actor, note: `Cong no ${code}` });
-    await supplyService.createShipment(c, { order_id: orderId, created_by, actor, dept: orderDept });
-    return { id: orderId, amount, status };
+    await financeService.createReceivable(c, {
+      customer_id: o.customer_id, order_id: orderId, amount: Number(o.amount),
+      due_date: businessDayVN(7), created_by: actor_id, actor, note: `Cong no ${o.code}`,
+    });
+    await supplyService.createShipment(c, { order_id: orderId, created_by: actor_id, actor });
+    const now = require('../../common/db').nowISO();
+    const up = await c.run('UPDATE orders SET released_at=? WHERE id=? AND released_at IS NULL', [now, orderId]);
+    if (Number(up?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Don vua duoc release boi giao dich khac', 409);
+    await writeAudit(c, actor || 'system', 'update', 'orders', orderId, { released_at: null }, { released_at: now });
+    // A1: phan bo tien da nhan truoc do (webhook luc don con pending_approval).
+    await allocateUnallocated(c, orderId, actor);
+    return { id: orderId, released: true };
   }, conn);
+}
+
+/**
+ * PHASE 4 (A1): phan bo tien "chua phan bo" (webhook den khi don chua duyet)
+ * vao cong no cua don. Chay trong tx cua caller.
+ */
+async function allocateUnallocated(c, orderId, actor = 'system') {
+  const rows = await c.query("SELECT * FROM unallocated_payments WHERE order_id=? AND status='held' ORDER BY id", [orderId]);
+  if (!rows.length) return { allocated: 0 };
+  const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
+  if (!debt) return { allocated: 0 };
+  const financeService = require('../finance/service');
+  let n = 0;
+  for (const u of rows) {
+    const remain = Number(debt.amount) - Number((await c.get('SELECT paid FROM debts WHERE id=?', [debt.id])).paid);
+    if (remain <= 0) break;
+    const amt = Math.min(Number(u.amount), remain);
+    const pay = await financeService.recordPayment(c, {
+      debt_id: debt.id, order_id: orderId, amount: amt, method: u.method,
+      actor, note: `Phan bo ${u.bank_ref}`, idempotency_key: `alloc-${u.id}`,
+    });
+    await c.run("UPDATE unallocated_payments SET status='allocated', payment_id=?, allocated_at=? WHERE id=? AND status='held'",
+      [pay.id, require('../../common/db').nowISO(), u.id]);
+    // I5 (khong double-count): giao dich ngan hang nguon phai duoc danh dau khop
+    // voi don khi tien da phan bo, neu khong se bi coi la "tien khong co giao dich".
+    // Neu chua co dong giao dich (tien ve qua duong khac/webhook cu) => tao ban ghi
+    // matched idempotent theo bank_ref, de moi payment bank deu co giao dich doi ung.
+    const { todayVN } = require('../../common/db');
+    await c.insertIdempotent('transactions',
+      { trans_date: todayVN(), amount: Number(u.amount), content: `Phan bo ${u.bank_ref}`, bank_ref: String(u.bank_ref), matched_order_id: orderId, status: 'matched' },
+      'bank_ref');
+    await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE bank_ref=?",
+      [orderId, String(u.bank_ref)]);
+    n++;
+  }
+  return { allocated: n };
 }
 
 async function setOrderPaid(conn, orderId, actor) {
@@ -179,34 +332,33 @@ async function setOrderPaid(conn, orderId, actor) {
     // cung 1 don se phai cho nhau, khong con "doc status roi ghi lech".
     const o = await lockOrder(c, orderId);
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
-    if (['cancelled', 'refunded', 'draft'].includes(o.status)) return { id: orderId, status: o.status };
+    if (['cancelled', 'rejected'].includes(String(o.fulfillment_status || ''))) {
+      return { id: orderId, payment_status: o.payment_status };
+    }
+    // PHASE 4 (A2): tinh lai TU PAYMENTS (nguon su that) va cap nhat truc
+    // thanh toan DOC LAP voi giao hang. Don da tra du TRUOC khi giao van
+    // phai giao duoc (truoc day bi chan boi ORDER_FLOW cua cot status cu).
     const s = await c.get('SELECT COALESCE(SUM(amount),0) sum FROM payments WHERE order_id=?', [orderId]);
     const paidSum = Number(s?.sum || 0);
-    let ns = o.status;
+    const oldPay = String(o.payment_status || 'unpaid');
+    // Dong cu truoc backfill co the NULL => coi nhu 'unpaid'.
+    const oldPayCol = o.payment_status == null ? null : o.payment_status;
+    let ns = oldPay;
     if (paidSum >= Number(o.amount) && Number(o.amount) > 0) ns = 'paid';
     else if (paidSum > 0) ns = 'partial';
-    if (ns !== o.status) {
-      // INV-8: chi chuyen trang thai khi duong di hop le (nhung don chua
-      // giao xong van di qua `partial` truocc `paid`).
-      const oldStatus = o.status;
-      const path = orderTransitionPath(oldStatus, ns);
-      if (!path) {
-        throw new AppError('VALIDATION', `Chuyen trang thai don ${oldStatus}->${ns} khong hop le`, 400);
-      }
-      let cur = oldStatus;
-      for (const step of path) {
-        const up = await c.run('UPDATE orders SET status=? WHERE id=? AND status=?', [step, orderId, cur]);
-        if (Number(up?.changes || 0) !== 1) {
-          throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
-        }
-        // Audit TUNG BUOC (partial -> paid la 2 buoc rieng) de khong
-        // "nhay" qua trang thai trung gian.
-        await writeAudit(c, actor || 'system', 'update', 'orders', orderId, { status: cur }, { status: step });
-        cur = step;
-      }
-      return { id: orderId, status: ns, paidSum };
+    // Khong ha cap o day: hoan tien do refundOrder/refundPayment quyet dinh
+    // (unpaid -> partial -> paid la tien, khong lui).
+    if (ns === oldPay) return { id: orderId, payment_status: ns, paidSum };
+    assertPaymentTransition(oldPay, ns);
+    const legacy = deriveLegacyStatus(o.fulfillment_status, ns);
+    const up = await updateIfUnchanged(c, 'orders',
+      'payment_status=?, status=?', [ns, legacy], orderId, 'payment_status', oldPayCol);
+    if (Number(up?.changes || 0) !== 1) {
+      throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
     }
-    return { id: orderId, status: ns, paidSum };
+    await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
+      { payment_status: oldPay, status: o.status }, { payment_status: ns, status: legacy });
+    return { id: orderId, payment_status: ns, paidSum };
   }, conn);
 }
 
@@ -217,21 +369,25 @@ async function cancelOrder(conn, orderId, actor, actor_id = null) {
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
     const pay = await c.get('SELECT COUNT(*) c FROM payments WHERE order_id=?', [orderId]);
     if (Number(pay?.c || 0) > 0) throw new AppError('VALIDATION', 'Don da co payment — phai refund, khong duoc cancel', 400);
-    // INV-8: cancel chi hop le tu cac trang thai duoc phep (dang ky trong ORDER_FLOW).
-    assertOrderTransition(o.status, 'cancelled');
-    const items = await c.query('SELECT * FROM order_items WHERE order_id=?', [orderId]);
+    const oldFul = String(o.fulfillment_status || 'draft');
+    assertFulfillmentTransition(oldFul, 'cancelled');
     const supplyService = require('../supply/service');
     const financeService = require('../finance/service');
-    for (const it of items) {
-      await supplyService.moveStock(c, { sku: it.product_sku, type: 'in', qty: Math.abs(it.qty), ref_code: `CANCEL-${o.code}`, created_by: actor_id, actor });
-    }
-    const up = await c.run('UPDATE orders SET status=? WHERE id=? AND status=?', ['cancelled', orderId, o.status]);
+    // PHASE 4/5 (A3/A4): hoan kho theo LEDGER (chi phan chua bi dao) +
+    // huy van don pending. Don pending_approval chua tru kho => khong co gi hoan.
+    await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
+    await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-cancelled' });
+    const legacy = deriveLegacyStatus('cancelled', o.payment_status || 'unpaid');
+    const up = await updateIfUnchanged(c, 'orders',
+      'fulfillment_status=?, status=?', ['cancelled', legacy], orderId, 'fulfillment_status',
+      o.fulfillment_status == null ? null : o.fulfillment_status);
     if (Number(up?.changes || 0) !== 1) {
       throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
     }
     await financeService.markDebtCancelled(c, orderId, actor);
-    await writeAudit(c, actor || 'system', 'update', 'orders', orderId, { status: o.status }, { status: 'cancelled' });
-    return { id: orderId, status: 'cancelled' };
+    await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
+      { fulfillment_status: oldFul, status: o.status }, { fulfillment_status: 'cancelled', status: legacy });
+    return { id: orderId, fulfillment_status: 'cancelled', status: legacy };
   }, conn);
 }
 
@@ -239,9 +395,11 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
   return withTx(async (c) => {
     const o = await lockOrder(c, orderId);
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
-    if (!['paid', 'partial'].includes(o.status)) throw new AppError('VALIDATION', 'Chi refund don paid/partial', 400);
-    // INV-8: refund chi xuat tu paid/partial.
-    assertOrderTransition(o.status, 'refunded');
+    const oldPay = String(o.payment_status || 'unpaid');
+    if (!['paid', 'partial'].includes(oldPay)) {
+      throw new AppError('VALIDATION', 'Chi refund don da thanh toan (paid/partial)', 400);
+    }
+    assertPaymentTransition(oldPay, 'refunded');
     const financeService = require('../finance/service');
     const supplyService = require('../supply/service');
     const debts = await c.query('SELECT * FROM debts WHERE order_id=? AND type=\'receivable\'', [orderId]);
@@ -250,17 +408,55 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
         await financeService.recordPayment(c, { debt_id: d.id, order_id: orderId, amount: -Number(d.paid), method: 'cash', actor, note: `Refund ${o.code}` });
       }
     }
-    const items = await c.query('SELECT * FROM order_items WHERE order_id=?', [orderId]);
-    for (const it of items) {
-      await supplyService.moveStock(c, { sku: it.product_sku, type: 'in', qty: Math.abs(it.qty), ref_code: `REFUND-${o.code}`, created_by: actor_id, actor });
-    }
-    const up = await c.run('UPDATE orders SET status=? WHERE id=? AND status=?', ['refunded', orderId, o.status]);
+    // PHASE 5 (A3): hoan kho theo ledger, doi xung voi luc xuat.
+    await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
+    const legacy = deriveLegacyStatus(o.fulfillment_status, 'refunded');
+    const up = await updateIfUnchanged(c, 'orders',
+      'payment_status=?, status=?', ['refunded', legacy], orderId, 'payment_status',
+      o.payment_status == null ? null : o.payment_status);
     if (Number(up?.changes || 0) !== 1) {
       throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
     }
     await financeService.markDebtCancelled(c, orderId, actor);
-    await writeAudit(c, actor || 'system', 'update', 'orders', orderId, { status: o.status }, { status: 'refunded' });
-    return { id: orderId, status: 'refunded' };
+    await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
+      { payment_status: oldPay, status: o.status }, { payment_status: 'refunded', status: legacy });
+    return { id: orderId, payment_status: 'refunded', status: legacy };
+  }, conn);
+}
+
+/**
+ * PHASE 4 (A1): tu choi duyet don.
+ *   - Don pending_approval CHUA tru kho => chi can huy van don (thuong khong co),
+ *     doi trang thai sang rejected va đua tien da nhan vao hang doi hoan.
+ *   - Idempotent: goi lai khi da rejected => khong lam gi.
+ */
+async function rejectOrder(conn, orderId, actor = null, actor_id = null) {
+  return withTx(async (c) => {
+    const o = await lockOrder(c, orderId);
+    if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
+    const oldFul = String(o.fulfillment_status || 'draft');
+    if (oldFul === 'rejected') return { id: orderId, fulfillment_status: 'rejected', deduped: true };
+    assertFulfillmentTransition(oldFul, 'rejected');
+    const supplyService = require('../supply/service');
+    const financeService = require('../finance/service');
+    // Neu da release (hiem, do duyet bo sung sau) thi phai hoan kho truoc.
+    if (o.released_at) {
+      await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
+      await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-rejected' });
+    }
+    const legacy = deriveLegacyStatus('rejected', o.payment_status);
+    const up = await updateIfUnchanged(c, 'orders',
+      'fulfillment_status=?, status=?', ['rejected', legacy], orderId, 'fulfillment_status',
+      o.fulfillment_status == null ? null : o.fulfillment_status);
+    if (Number(up?.changes || 0) !== 1) {
+      throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
+    }
+    await financeService.markDebtCancelled(c, orderId, actor);
+    // Tien da nhan khi don chua duyet => hang doi hoan (khong nuot).
+    await financeService.queueUnallocatedRefund(c, orderId, actor);
+    await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
+      { fulfillment_status: oldFul }, { fulfillment_status: 'rejected' });
+    return { id: orderId, fulfillment_status: 'rejected', status: legacy };
   }, conn);
 }
 
@@ -288,5 +484,7 @@ async function convertLead(conn, leadId, actor) {
 
 module.exports = {
   createOrder, setOrderPaid, cancelOrder, refundOrder, convertLead,
-  ORDER_FLOW, ORDER_STATES, assertOrderTransition, orderTransitionPath,
+  releaseOrder, rejectOrder, allocateUnallocated, deriveLegacyStatus,
+  ORDER_FLOW, ORDER_STATES, assertOrderTransition, orderTransitionPath, APPROVED_REVENUE_SQL,
+  FULFILLMENT_FLOW, PAYMENT_FLOW, assertFulfillmentTransition, assertPaymentTransition,
 };

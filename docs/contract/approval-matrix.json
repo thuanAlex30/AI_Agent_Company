@@ -105,6 +105,16 @@
         "level": "ceo",
         "gte": 50000000
       }
+    ],
+    "order": [
+      {
+        "level": "manager",
+        "lt": 50000000
+      },
+      {
+        "level": "ceo",
+        "gte": 50000000
+      }
     ]
   },
   "approval_matrix_version": "v6.1",

@@ -59,6 +59,24 @@ async function createPayable(conn, { order_id = null, amount, due_date = null, c
   }, conn);
 }
 
+/**
+ * PHASE 4 (A1): dua tien da nhan nhung chua phan bo cua don vao hang doi hoan.
+ * Goi khi don bi tu choi/huy. Khong xoa ban ghi => con vet doi soat.
+ */
+async function queueUnallocatedRefund(conn, orderId, actor = 'system') {
+  const db = require('../../common/db');
+  const c = dbConn(conn, db);
+  const rows = await c.query("SELECT * FROM unallocated_payments WHERE order_id=? AND status='held'", [orderId]);
+  let n = 0;
+  for (const u of rows) {
+    const up = await c.run("UPDATE unallocated_payments SET status='refund_queued', note=? WHERE id=? AND status='held'",
+      [`Hoan do don ${orderId} bi huy/tu choi`, u.id]);
+    if (Number(up?.changes || 0) === 1) n++;
+  }
+  if (n) await writeAudit(c, actor || 'system', 'update', 'unallocated_payments', orderId, { status: 'held' }, { status: 'refund_queued', count: n });
+  return { queued: n };
+}
+
 async function markDebtCancelled(conn, orderId, actor) {
   const db = require('../../common/db');
   const c = dbConn(conn, db);
@@ -281,7 +299,8 @@ async function financeKpis(conn) {
   const db = require('../../common/db');
   const c = dbConn(conn, db);
   const ar = await c.get("SELECT COALESCE(SUM(amount-paid),0) s FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
-  const rev = await c.get("SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND status NOT IN ('cancelled','refunded','draft')", [sinceVN(30)]);
+  // PHASE 4 (A10): doanh thu chi tinh don DA DUYET.
+  const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
   const rev30 = Number(rev?.s || 0);
   const dso = rev30 > 0 ? Number(ar?.s || 0) / (rev30 / 30) : 0;
   const cash = await c.get('SELECT COALESCE(SUM(CASE WHEN debt_id IS NOT NULL THEN amount ELSE 0 END),0) thu, COALESCE(SUM(CASE WHEN expense_id IS NOT NULL THEN amount ELSE 0 END),0) chi FROM payments');
@@ -308,4 +327,4 @@ async function cashflow(conn) {
   return [...agg.values()].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 30);
 }
 
-module.exports = { createReceivable, createPayable, markDebtCancelled, recordPayment, runReconciliation, classifyDebts, buildReminderMessage, remindDebt, remindAll, markOverdue, financeKpis, cashflow };
+module.exports = { createReceivable, createPayable, markDebtCancelled, queueUnallocatedRefund, recordPayment, runReconciliation, classifyDebts, buildReminderMessage, remindDebt, remindAll, markOverdue, financeKpis, cashflow };

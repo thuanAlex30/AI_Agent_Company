@@ -33,7 +33,8 @@ async function getOverview(conn, user) {
   if (isGlobal || want('ceo')) {
     out.ceo = await safe(async () => {
       const emp = await c.get("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
-      const rev = await c.get("SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND status NOT IN ('cancelled','refunded','draft')", [sinceVN(30)]);
+      // PHASE 4 (A10): doanh thu chi tinh don DA DUYET (khong tinh don cho duyet).
+      const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
       const appr = await c.get("SELECT COUNT(*) c FROM approvals WHERE status='pending'");
       return { headcount: Number(emp?.c || 0), revenue30d: Number(rev?.s || 0), approvals_pending: Number(appr?.c || 0) };
     });
@@ -44,14 +45,17 @@ async function getOverview(conn, user) {
   // --- SALES --------------------------------------------------------------
   if (want('sales')) {
     out.sales = await safe(async () => {
-      const rev = await c.get("SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND status NOT IN ('cancelled','refunded','draft')", [sinceVN(30)]);
+      // PHASE 4 (A10): chi tinh don DA DUYET.
+      const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
       const won = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='won'");
       const lost = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='lost'");
       const w = Number(won?.c || 0), l = Number(lost?.c || 0);
       const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : 0;
       // retention = khach >=2 don / khach >=1 don (glossary v6.1)
-      const r1 = await c.get('SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE status NOT IN (\'cancelled\',\'refunded\',\'draft\')');
-      const r2 = await c.get('SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE status NOT IN (\'cancelled\',\'refunded\',\'draft\') GROUP BY customer_id HAVING COUNT(*) >= 2)');
+      // PHASE 4 (A10): cung dieu kien "da duyet" cho retention.
+      const revSql = require('../sales/service').APPROVED_REVENUE_SQL;
+      const r1 = await c.get(`SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE ${revSql}`);
+      const r2 = await c.get(`SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2)`);
       const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : 0;
       return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
     });

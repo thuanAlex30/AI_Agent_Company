@@ -18,24 +18,43 @@ function normContact(s) {
   return String(s || '').trim().toLowerCase().replace(/\s+/g, '');
 }
 
-async function buildTimeline(orderId, orderStatus) {
+async function buildTimeline(orderId, orderStatus, order = null) {
   const ships = await all('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 3', [orderId]);
   const ship = ships[0] || null;
-  // Map ERP status -> bước web
+  // Map ERP status -> buoc web
   const steps = ['received', 'approved', 'making', 'shipping', 'done'];
+  // PHASE 4 (A2/D10): doc 2 truc MOI (giao hang + thanh toan) neu co, thay vi
+  // chi doc cot `status` cu => khong con bao "hoan tat" khi chua giao hang.
+  const ful = order && order.fulfillment_status ? String(order.fulfillment_status) : null;
+  const pay = order && order.payment_status ? String(order.payment_status) : null;
   let idx = 0;
-  if (['pending_approval', 'pending', 'approved'].includes(orderStatus)) idx = orderStatus === 'pending_approval' ? 0 : 1;
-  else if (orderStatus === 'in_progress') idx = 2;
-  else if (['paid', 'partial', 'done'].includes(orderStatus)) idx = 4;
+  if (ful) {
+    if (ful === 'pending_approval' || ful === 'draft') idx = 0;
+    else if (ful === 'approved') idx = 1;
+    else if (ful === 'in_progress') idx = 2;
+    else if (ful === 'delivered') idx = 4;
+  } else {
+    if (['pending_approval', 'pending', 'approved'].includes(orderStatus)) idx = orderStatus === 'pending_approval' ? 0 : 1;
+    else if (orderStatus === 'in_progress') idx = 2;
+    else if (['paid', 'partial', 'done'].includes(orderStatus)) idx = 4;
+  }
   if (ship) {
     if (ship.status === 'shipping') idx = Math.max(idx, 3);
     else if (ship.status === 'done') idx = 4;
     else if (ship.status === 'failed') idx = 3;
   }
-  if (['cancelled', 'refunded'].includes(orderStatus)) {
-    return { steps: steps.map((s, i) => ({ key: s, done: false })), current: orderStatus, cancelled: true };
+  if ((ful && ['cancelled', 'rejected'].includes(ful)) || (!ful && ['cancelled', 'refunded'].includes(orderStatus))) {
+    return { steps: steps.map((s) => ({ key: s, done: false })), current: ful || orderStatus, cancelled: true };
   }
-  return { steps: steps.map((s, i) => ({ key: s, done: i <= idx })), current: steps[idx], cancelled: false };
+  // A2: "hoan tat" chi khi DA GIAO va DA THANH TOAN.
+  const complete = idx >= 4 && pay === 'paid';
+  return {
+    steps: steps.map((s, i) => ({ key: s, done: i <= idx })),
+    current: complete ? 'done' : steps[idx],
+    cancelled: false,
+    payment_status: pay || undefined,
+    complete,
+  };
 }
 
 router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
@@ -71,10 +90,13 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
     const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);
     const remain = Math.max(0, amount - paid);
     const ships = await all('SELECT id, carrier, tracking_code, status, ship_fee FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [order.id]);
-    const timeline = await buildTimeline(order.id, order.status);
+    const timeline = await buildTimeline(order.id, order.status, order);
     return ok(res, {
       code: order.code,
       status: order.status,
+      // PHASE 4: tra 2 truc moi de FE hien thi dung (khong chi 1 cot gop).
+      fulfillment_status: order.fulfillment_status || null,
+      payment_status: order.payment_status || null,
       amount,
       paid,
       remain,

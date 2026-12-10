@@ -90,3 +90,7 @@ PG-DB-REG,Dialect/data-integrity regression (PG-DB-01/04/06/07/08/09 + TYPE-01 +
 TEST-BOOT-01,SQLite test bootstrap khong race (bootstrap-lock + pre-bootstrap 1 lan + guard DB dev),system,test-bootstrap.test.js,tab-all
 SEC-09,"Khoa tai khoan 15p (UTC, 2 timezone) + reuse detection chi khi rotated + CSRF cho refresh + JWT HS256 + doi role bump auth_version","users,refresh_tokens",gate2-auth.test.js,tab-all
 OPS-02,"Trust proxy CIDR sau nginx + storefront chi mo /api/public + agent phu thuoc mem + TLS/HSTS/CSP",system,gate3-deploy.test.js,tab-all
+US-SAL-03,POST /api/orders/:id/approve,"orders,approvals,stock_moves,shipments,debts,unallocated_payments",gate4-order.test.js,tab-sales
+US-SAL-03,POST /api/orders/:id/reject,"orders,approvals,debts,unallocated_payments",gate4-order.test.js,tab-sales
+US-SAL-02,GET /api/finance/kpis,"orders,debts,payments",gate4-order.test.js,tab-accounting
+US-PAY-01,POST /api/public/payments/webhook,"orders,payments,transactions,unallocated_payments",gate4-order.test.js,storefront

@@ -112,7 +112,8 @@ test('recon3: partial khop remain; KH-only pass; cung tien khac ma khong nham; h
   assert.equal(Number(d1.paid), 500000);
   assert.equal(d1.status, 'done');
   const o1 = await get("SELECT * FROM orders WHERE code='DHR01'");
-  assert.equal(o1.status, 'paid');
+  // PHASE 4: `status` la cot dan xuat tu 2 truc => kiem tra truc thanh toan.
+  assert.equal(o1.payment_status, 'paid');
   const d3 = await get("SELECT * FROM debts WHERE note='RECTEST KHR03'");
   assert.equal(Number(d3.paid), 1000000, 'KH-only (40+40) phai pass');
   const d9 = await get("SELECT * FROM debts WHERE note='RECTEST DHR09'");

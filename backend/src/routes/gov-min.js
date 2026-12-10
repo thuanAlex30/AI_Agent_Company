@@ -26,6 +26,8 @@ router.post('/approvals', requirePerm('approvals.request'), async (req, res) => 
     const REF_TABLE = {
       contract: 'contracts', purchase_order: 'purchase_orders',
       expense: 'expenses', discount: 'quotes', leave: 'employees',
+      // PHASE 4 (A1): don hang can duyet truoc khi tru kho.
+      order: 'orders',
     };
     const tbl = REF_TABLE[refType];
     if (tbl) await assertBusinessScope(null, req.user, tbl, refId);
