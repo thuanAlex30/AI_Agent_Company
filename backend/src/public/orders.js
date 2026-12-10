@@ -106,8 +106,10 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
         lines.push({ sku, qty, price: Number(pr.price), cost: Number(p.cost), rule_id: pr.rule_id });
       }
       if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
-      // PHASE 4 (A1): don >=50tr phai duyet truoc khi tru kho.
-      const needsApproval = amount >= 50000000;
+      // PHASE 4 (A1): don >= nguong phai duyet truoc khi tru kho.
+      // [L2] Nguong doc tu approval-matrix.json (gov.needsApproval), khong hardcode.
+      const gov = require('../modules/governance/approvals');
+      const needsApproval = gov.needsApproval(amount, 'order');
       const fulfillment = needsApproval ? 'pending_approval' : 'approved';
       const payment = 'unpaid';
       const salesService = require('../modules/sales/service');

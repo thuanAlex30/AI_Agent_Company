@@ -159,14 +159,12 @@ router.post('/contracts/:id/submit-approval', requireScoped('quotes.write'), asy
       // (`amount_routing.contract_extra_legal`) — 1 approval rieng biet.
       for (const lv of gov.extraLevelsFor('contract', Number(ct.amount), req.body.note || '')) {
         if (lv === ap.level) continue;
-        const extra = await gov.requestApproval(c, {
+        await gov.requestApproval(c, {
           ref_type: 'contract', ref_id: ct.id,
           requester: req.user.id, requester_username: req.user.username,
           level: lv, note: req.body.note || null,
         });
-        await setBusinessScope(c, 'approvals', extra.id, req.user.dept_code || 'sales');
       }
-      await setBusinessScope(c, 'approvals', ap.id, req.user.dept_code || 'sales');
       await writeAudit(c, req.user.username, 'update', 'contracts', ct.id, { status: ct.status }, { status: 'pending_approval', level: ap.level });
       return ap;
     });

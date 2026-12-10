@@ -40,8 +40,8 @@ router.post('/approvals', requirePerm('approvals.request'), async (req, res) => 
         requester: req.user.id, requester_username: req.user.username,
         note: req.body.note || null,
       });
-      // Phase 3: gan phong ban cho approval (theo chung tu).
-      await setBusinessScope(c, 'approvals', ap.id, req.user.dept_code || 'ceo');
+      // [L2] Scope cua approval do gov.requestApproval tu gan theo chung tu
+      // (khong ghi de bang phong ban cua nguoi de xuat).
       return ap;
     });
     return ok(res, out);

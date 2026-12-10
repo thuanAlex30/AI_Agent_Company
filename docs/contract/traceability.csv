@@ -1,6 +1,7 @@
 story,api,table,test,ui
 US-OWN-01,GET /api/departments/overview,"departments,budgets,debts",overview.test.js,tab-ceo
 US-SAL-01,POST /api/orders,"orders,order_items,debts,stock_moves,shipments",order-stock-debt.test.js,tab-sales
+US-SAL-01,POST /api/approvals/:id/decide,"approvals,orders,contracts",approval-scope-order.test.js,tab-approvals
 US-SAL-01,POST /api/orders/:id/cancel,"orders,order_items,stock_moves,debts,shipments",order-stock-debt.test.js,tab-sales
 US-SAL-01,POST /api/orders/:id/refund,"orders,payments,stock_moves",order-stock-debt.test.js,tab-sales
 US-SAL-02,GET /api/sales/kpi,"orders,leads,employees",order-stock-debt.test.js,tab-sales

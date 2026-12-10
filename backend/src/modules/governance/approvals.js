@@ -35,6 +35,18 @@ function levelForAmount(amount, refType = 'expense_po') {
 }
 
 /**
+ * [L2] Co can duyet khong? = cap tinh ra CAO HON cap thap nhat trong matrix.
+ * Dung chung cho ERP (sales/service.js) va storefront (public/orders.js) de
+ * nguong duyet chi co MOT nguon (approval-matrix.json).
+ */
+function needsApproval(amount, refType = 'expense_po') {
+  const rules = routingFor(refType);
+  if (!rules.length) return true; // khong ro nguong => fail-closed (van duyet)
+  const lowest = rules[0].level;
+  return levelForAmount(amount, refType) !== lowest;
+}
+
+/**
  * INV-6: nguong duyet HOP DONG lay TU approval-matrix.json (khong hardcode).
  * Doc `amount_routing.contract` neu co; fallback `expense_po`.
  */
@@ -156,8 +168,43 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
     [ref_type, ref_id, requester, finalLevel, 'pending', note]
   );
   const id = insertedId(r, 'approvals');
+  // [L2] Gan scope cho approval NGAY TAI DAY (cung transaction), lay theo chung tu.
+  // Truoc day chi route gov-min gan, nen approval tao tu sales/storefront khong
+  // co dong resource_dept => nguoi duyet hop le bi 403 (fail-closed).
+  await assignApprovalScope(c, id, tbl, ref_id);
   await writeAudit(c, String(requester_username || requester || 'system'), 'create', 'approvals', id, null, { ref_type, ref_id, level: finalLevel, note });
   return { id, level: finalLevel };
+}
+
+/**
+ * [L2] Suy ra phong ban cho approval tu chinh chung tu duoc duyet:
+ *   1. resource_dept cua chung tu (orders/contracts/...) neu da gan;
+ *   2. cot dept_code that cua chung tu (neu bang co);
+ *   3. fallback theo DEPT_RULES cua bang chung tu, cuoi cung 'ceo'.
+ * Khong ghi de neu approval da co dong.
+ */
+async function assignApprovalScope(c, approvalId, refTable, refId) {
+  const { setBusinessScope } = require('../../common/scope');
+  const had = await c.get('SELECT 1 AS x FROM resource_dept WHERE table_name=? AND record_id=?', ['approvals', approvalId]);
+  if (had) return;
+  let dept = null;
+  if (refTable && refId) {
+    const rd = await c.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', [refTable, refId]);
+    if (rd && rd.dept_code) dept = rd.dept_code;
+    if (!dept) {
+      const row = await c.get(`SELECT * FROM ${refTable} WHERE id=?`, [refId]);
+      if (row && row.dept_code) dept = row.dept_code;
+      if (!dept && row) {
+        const { resolveResourceDept } = require('../../common/scope');
+        dept = await resolveResourceDept(c, refTable, {
+          ownerEmployeeId: row.employee_id || row.owner_employee_id || null,
+          customerId: row.customer_id || null,
+          orderId: refTable === 'orders' ? row.id : (row.order_id || null),
+        });
+      }
+    }
+  }
+  await setBusinessScope(c, 'approvals', approvalId, dept || 'ceo');
 }
     
 /**
@@ -260,8 +307,24 @@ async function propagateApproval(c, ap, decision, actor) {
       // P1-6: set signed_date khi chuyen sang 'signed'.
       await c.run("UPDATE contracts SET status='signed', signed_date=? WHERE id=?", [nowISO().slice(0, 10), ap.ref_id]);
       await writeAudit(c, actor, 'update', 'contracts', ap.ref_id, { status: ct.status }, { status: 'signed' });
-      // mo khoa orders pending_approval theo contract nay
-      await c.run("UPDATE orders SET status='pending' WHERE contract_id=? AND status='pending_approval'", [ap.ref_id]);
+      // [L9] KHONG UPDATE truc tiep orders.status (cot dan xuat). Don gan hop dong
+      // nam o pending_approval cho toi khi hop dong signed (approval-matrix gate);
+      // sau khi signed, don van phai qua approval CUA CHINH NO (state machine
+      // pending_approval -> approved). => bao dam co yeu cau duyet dang mo.
+      const pendingOrders = await c.query(
+        "SELECT * FROM orders WHERE contract_id=? AND fulfillment_status='pending_approval'", [ap.ref_id]
+      );
+      for (const po of pendingOrders) {
+        const open = await c.get(
+          "SELECT id FROM approvals WHERE ref_type='order' AND ref_id=? AND status='pending' LIMIT 1", [po.id]
+        );
+        if (!open) {
+          await requestApproval(c, {
+            ref_type: 'order', ref_id: po.id, requester: null, requester_username: actor,
+            note: `Don ${po.code} cho duyet sau khi hop dong signed`,
+          });
+        }
+      }
     } else if (ct.status === 'draft' || ct.status === 'pending_approval') {
       await c.run("UPDATE contracts SET status='pending_approval' WHERE id=?", [ap.ref_id]);
     }
@@ -279,6 +342,6 @@ async function propagateApproval(c, ap, decision, actor) {
 }
    
 module.exports = {
-  requestApproval, decideApproval, levelForAmount, levelForContract, needsLegal,
-  userLevel, canDecide, routingFor, extraLevelsFor,
+  requestApproval, decideApproval, levelForAmount, levelForContract, needsLegal, needsApproval,
+  userLevel, canDecide, routingFor, extraLevelsFor, assignApprovalScope,
 };

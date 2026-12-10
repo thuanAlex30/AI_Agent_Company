@@ -123,6 +123,24 @@ async function withTx(fn, conn) {
   return db.tx(fn);
 }
 
+/**
+ * [L2] Don co can duyet khong — nguong lay tu approval-matrix.json
+ * (`amount_routing.order`) qua gov.levelForAmount, KHONG hardcode trong service.
+ *  - Hop dong chua `signed` => luon can duyet (approval-matrix gate:
+ *    "orders theo contract o pending_approval cho toi khi signed").
+ *  - Nguong tien: levelForAmount tra ve cap dau tien khop; chi can duyet khi
+ *    cap do CAO HON cap thap nhat (manager) tuc amount >= nguong order.
+ */
+async function orderNeedsApproval(c, { amount, contract_id = null }) {
+  const gov = require('../governance/approvals');
+  if (contract_id) {
+    const ct = await c.get('SELECT * FROM contracts WHERE id=?', [contract_id]);
+    if (!ct) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
+    if (ct.status !== 'signed') return true;
+  }
+  return gov.needsApproval(Number(amount), 'order');
+}
+
 // TX-03/P1-9: khoa dong order de chong lost-update (FOR UPDATE tren PG).
 async function lockOrder(c, orderId) {
   if (typeof c.lock === 'function') {
@@ -205,16 +223,10 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       amount += Number(p.price) * Number(it.qty);
     }
     if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
-    // cong duyet: contract >=50tr hoac don >=50tr -> pending_approval
-    let needsApproval = false;
-    if (contract_id) {
-      const ct = await c.get('SELECT * FROM contracts WHERE id=?', [contract_id]);
-      if (!ct) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
-      if (ct.status !== 'signed') needsApproval = true;
-      else if (amount >= 50000000) needsApproval = true;
-    } else if (amount >= 50000000) {
-      needsApproval = true;
-    }
+    // cong duyet: contract chua signed hoac so tien >= nguong trong approval-matrix.json
+    // [L2] KHONG hardcode 50tr: nguong la 1 nguon (docs/contract/approval-matrix.json
+    // amount_routing.order) qua gov.levelForAmount.
+    const needsApproval = await orderNeedsApproval(c, { amount, contract_id });
     // PHASE 4 (A1): don chua duyet => CHUA tru kho, CHUA tao shipment/cong no.
     const fulfillment = needsApproval ? 'pending_approval' : 'approved';
     const payment = 'unpaid';
@@ -396,6 +408,10 @@ async function cancelOrder(conn, orderId, actor, actor_id = null) {
       throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
     }
     await financeService.markDebtCancelled(c, orderId, actor);
+    // [L6] Dong cac approval con PENDING cua don trong CUNG transaction.
+    // Truoc day approval pending con treo => nguoi duyet van thay trong danh sach
+    // va co the decide tren don da huy.
+    await closePendingApprovals(c, 'order', orderId, actor, 'Don da huy');
     await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
       { fulfillment_status: oldFul, status: o.status }, { fulfillment_status: 'cancelled', status: legacy });
     return { id: orderId, fulfillment_status: 'cancelled', status: legacy };
@@ -507,6 +523,26 @@ async function rejectOrder(conn, orderId, actor = null, actor_id = null) {
       { fulfillment_status: oldFul }, { fulfillment_status: 'rejected' });
     return { id: orderId, fulfillment_status: 'rejected', status: legacy };
   }, conn);
+}
+
+/**
+ * [L6] Dong moi approval dang `pending` cua 1 chung tu (cung transaction).
+ * Dung state machine cua approvals: `pending -> rejected` (khong xoa dong, de
+ * giu vet audit). Ghi decision_note de biet ly do.
+ */
+async function closePendingApprovals(c, refType, refId, actor, reason) {
+  const { nowISO } = require('../../common/db');
+  const rows = await c.query("SELECT * FROM approvals WHERE ref_type=? AND ref_id=? AND status='pending'", [refType, refId]);
+  for (const ap of rows) {
+    const up = await c.run(
+      "UPDATE approvals SET status='rejected', decided_at=?, decision_note=? WHERE id=? AND status='pending'",
+      [nowISO(), String(reason || 'Chung tu da dong'), ap.id]
+    );
+    if (Number(up?.changes || 0) === 1) {
+      await writeAudit(c, actor || 'system', 'update', 'approvals', ap.id, { status: 'pending' }, { status: 'rejected', reason: String(reason || '') });
+    }
+  }
+  return { closed: rows.length };
 }
 
 async function convertLead(conn, leadId, actor) {
