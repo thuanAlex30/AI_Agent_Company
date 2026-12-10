@@ -111,3 +111,7 @@ US-E2E-01,vong doi O2C (order -> giao -> thu tien),"orders,shipments,debts,payme
 US-E2E-02,vong doi P2P (PO -> receive -> payable),"purchase_orders,stock_moves,debts",gate9-acceptance.test.js,tab-supply
 US-E2E-03,trang thai giao hang theo van don,"orders,shipments",gate9-acceptance.test.js,tab-sales
 US-E2E-04,bat bien I1..I8 sau nghiem thu,"debts,stock_moves,payments,transactions",gate9-acceptance.test.js,tab-ceo
+US-FIN-05,POST /api/public/payments/webhook,"unallocated_payments,transactions,pay_webhook_logs,debts,payments",l3-webhook-unallocated.test.js,storefront-gio-checkout
+US-FIN-06,GET /api/unallocated-payments,"unallocated_payments",l3-webhook-unallocated.test.js,tab-finance
+US-FIN-07,POST /api/unallocated-payments/:id/mark-refunded,"unallocated_payments",l3-webhook-unallocated.test.js,tab-finance
+US-FIN-08,POST /api/unallocated-payments/:id/allocate,"unallocated_payments,payments,debts,transactions",l3-webhook-unallocated.test.js,tab-finance

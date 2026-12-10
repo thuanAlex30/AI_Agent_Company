@@ -104,9 +104,48 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         return { order_code: order.code, status: 'unallocated', order_status: ful };
       }
       const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [order.id]);
-      if (!debt) throw new AppError('NOT_FOUND', 'Don chua co cong no', 404);
-      const remain = Number(debt.amount) - Number(debt.paid);
-      // PAY-01: canh bao khi amount != so con lai (van xu ly neu <= remain; recordPayment chan vuot)
+      // [L3] Tien den khi KHONG the phan bo (khong con no / no da dong / don da
+      // hoan) KHONG phai loi cua ngan hang => khong nem 4xx. Ghi vao
+      // unallocated_payments de ke toan xu ly, log webhook, tra 2xx.
+      const remain = debt ? Math.max(0, Number(debt.amount) - Number(debt.paid)) : 0;
+      const debtClosed = !debt || ['done', 'cancelled'].includes(String(debt.status));
+      const orderRefunded = String(order.payment_status || '') === 'refunded';
+      if (debtClosed || orderRefunded || Number(amount) > remain) {
+        const allocAmount = (debtClosed || orderRefunded) ? 0 : remain;
+        if (Number(amount) !== remain && allocAmount === remain) {
+          logger.warn('webhook amount-mismatch', { bank_ref: String(bank_ref), order: order.code, amount: Number(amount), remain });
+        }
+        await c.run(
+          'INSERT INTO pay_webhook_logs(provider,bank_ref,payload_hash,signature_ok,processed_at,note) VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO NOTHING',
+          [String(provider || 'vietqr').slice(0, 20), String(bank_ref), payloadHash, true, null, `order=${order.code} amount=${amount} remain=${remain} excess`]
+        );
+        let pay = null;
+        if (allocAmount > 0) {
+          const financeService0 = require('../modules/finance/service');
+          pay = await financeService0.recordPayment(c, {
+            debt_id: debt.id, order_id: order.id, amount: allocAmount,
+            method: method0, actor: 'webhook', note: `Webhook ${bank_ref} (phan bo mot phan)`, idempotency_key: `webhook-${bank_ref}-alloc`,
+          });
+        }
+        const excess = Number(amount) - allocAmount;
+        if (excess > 0) {
+          await c.run(
+            "INSERT INTO unallocated_payments(bank_ref,order_id,amount,method,status,note) VALUES(?,?,?,?,'held',?) ON CONFLICT(bank_ref) DO NOTHING",
+            [String(bank_ref), order.id, excess, method0, `Tien du/thua cua don ${order.code}: nhan ${amount}, phan bo ${allocAmount}, du ${excess}`]
+          );
+        }
+        await c.insertIdempotent('transactions',
+          { trans_date: todayVN(), amount: Number(amount), content: `Webhook ${String(bank_ref)} ${order.code}`, bank_ref: String(bank_ref), matched_order_id: allocAmount > 0 ? order.id : null, status: allocAmount > 0 ? 'matched' : 'unmatched' },
+          'bank_ref');
+        await c.run('UPDATE pay_webhook_logs SET processed_at=?, signature_ok=TRUE WHERE bank_ref=?', [nowISO(), String(bank_ref)]);
+        const { writeAudit } = require('../common/audit');
+        await writeAudit(c, 'webhook', 'create', 'unallocated_payments', order.id, null, { bank_ref, order: order.code, amount, allocated: allocAmount, excess });
+        return {
+          order_code: order.code, status: excess > 0 ? 'partially-allocated' : 'unallocated',
+          payment_id: pay && pay.id, allocated: allocAmount, unallocated: excess,
+        };
+      }
+      // PAY-01: canh bao khi amount != so con lai
       if (Number(amount) !== remain) {
         logger.warn('webhook amount-mismatch', { bank_ref: String(bank_ref), order: order.code, amount: Number(amount), remain });
       }
