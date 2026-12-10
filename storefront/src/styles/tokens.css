@@ -1,60 +1,98 @@
-/* tokens.css — B1 nen tang thiet ke (spec §3.1)
-   Mot nguon su that cho mau/bo goc/chu/khoang cach/chuyen dong.
-   Doi nganh = doi file token, khong sua component. */
+/* tokens.css — Design System 2.0 (Enterprise SaaS identity)
+   Mot nguon su that cho mau / bo goc / chu / khoang cach / chuyen dong.
+   Doi nganh = doi file token, khong sua component.
+
+   TEN TOKEN GIU NGUYEN (--brand-*, --accent-*) de 11 trang hien co
+   tu dong nhan nhan dien moi ma khong phai sua tung component. */
 
 :root {
-  /* Mau — giu nhan dien hien tai, mo rong thang do */
-  --brand-900: #3E2A1D;
-  --brand-700: #6F4E37;
-  --brand-500: #8A6A52;
-  --brand-100: #F1E7DD;
-  /* accent-600 dung lam NEN nut + CHU tren nen sang: duong toi thieu 4.5:1 voi #fff
-     (accent-500 chi dung cho trang tri/border, khong dung lam nen chu) */
-  --accent-600: #B25213;
-  --accent-700: #9E4711;
-  --accent-500: #E8762D;
-  --accent-100: #FFEBDD;
-  --bg: #FAF7F2;
-  --surface: #FFFFFF;
-  --surface-2: #F6F1EA;
-  --ink-900: #1A2233;
-  --ink-600: #4B5563;
-  --ink-400: #6B7280;
-  --line: #EADFD3;
+  /* ---------- Brand: Deep Navy / Midnight ---------- */
+  --brand-900: #060E1C;
+  --brand-800: #0A1628;
+  --brand-700: #122036;
+  --brand-500: #2C4368;
+  --brand-100: #E3EAF6;
 
-  --ok: #166534; --ok-bg: #DCFCE7;
-  /* --warn / --accent-700 duoc lam CHU tren nen sang (badge, alert) nen phai
-     >= 4.5:1 theo WCAG AA. --warn cu 4.51:1 (qua mong manh) -> toi lai.
-     --accent-600 chi dung lam NEN nut voi chu #fff (5.11:1) khong dung lam
-     CHU tren nen sang. */
+  /* ---------- Accent: Electric Blue ----------
+     accent-600 dung lam NEN nut + CHU tren nen sang: duong toi thieu 4.5:1 voi #fff
+     (#2563EB tren #fff = 5.17:1). accent-500 chi trang tri/border. */
+  --accent-600: #2563EB;
+  --accent-700: #1D4ED8;
+  --accent-500: #3B82F6;
+  --accent-100: #E4EDFF;
+
+  /* ---------- Secondary: Indigo ---------- */
+  --indigo-600: #4F46E5;
+  --indigo-100: #E9E7FD;
+
+  /* ---------- Surfaces ---------- */
+  --bg: #F5F7FB;
+  --surface: #FFFFFF;
+  --surface-2: #F1F4FA;
+  --surface-3: #E8EDF6;
+
+  /* ---------- Text ---------- */
+  --ink-900: #0F172A;
+  --ink-600: #475569;
+  --ink-400: #64748B;
+  --line: #E2E8F0;
+  --line-strong: #CBD5E1;
+
+  /* ---------- Semantic ---------- */
+  --ok: #15803D; --ok-bg: #DCFCE7;
   --warn: #9A3E07; --warn-bg: #FEF3C7;
   --err: #B91C1C; --err-bg: #FEE2E2;
   --info: #1D4ED8; --info-bg: #DBEAFE;
 
-  /* Kieu chu — thang 1.2 */
-  /* 'BVP Fallback' la font metric-compatible voi Be Vietnam Pro (fonts.css):
-     fallback chiem DUNG bo -> webfont swap khong doi layout -> LCP chi ghi 1 lan. */
+  /* ---------- Typography ----------
+     'BVP Fallback' metric-compatible (fonts.css): webfont swap khong doi layout
+     -> LCP chi ghi 1 lan. */
   --font: "Be Vietnam Pro", "BVP Fallback", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Consolas", monospace;
+
+  /* Thang chu co he thong: display -> caption */
+  --fs-display: clamp(2.35rem, 1.6rem + 3vw, 4rem);
+  --fs-h1: clamp(1.9rem, 1.4rem + 1.9vw, 2.9rem);
+  --fs-h2: clamp(1.5rem, 1.2rem + 1.1vw, 2.05rem);
+  --fs-h3: 1.25rem;
   --fs-xs: .78rem; --fs-sm: .875rem; --fs-md: 1rem;
   --fs-lg: 1.2rem; --fs-xl: 1.5rem; --fs-2xl: 2rem;
   --fs-3xl: clamp(2rem, 4vw + 1rem, 3.25rem);
+  --fs-label: .75rem;
+  --fs-caption: .8125rem;
 
-  /* Khong gian & hinh khoi */
+  --lh-tight: 1.1;
+  --lh-snug: 1.3;
+  --lh-body: 1.6;
+
+  /* ---------- Spacing ---------- */
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px;
-  --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 72px;
-  --r-sm: 10px; --r-md: 16px; --r-lg: 24px; --r-pill: 999px;
+  --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 72px; --s-9: 104px;
 
-  --shadow-1: 0 1px 2px rgba(62, 42, 29, .06), 0 2px 8px rgba(62, 42, 29, .06);
-  --shadow-2: 0 6px 24px rgba(62, 42, 29, .12);
+  /* ---------- Radius ---------- */
+  --r-sm: 8px; --r-md: 12px; --r-lg: 18px; --r-xl: 24px; --r-pill: 999px;
 
-  /* Chuyen dong */
+  /* ---------- Elevation (nhe, khong nang) ---------- */
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, .05), 0 1px 3px rgba(15, 23, 42, .06);
+  --shadow-2: 0 4px 12px -2px rgba(15, 23, 42, .10), 0 2px 6px -2px rgba(15, 23, 42, .06);
+  --shadow-3: 0 18px 40px -16px rgba(15, 23, 42, .28), 0 4px 12px -4px rgba(15, 23, 42, .10);
+  --shadow-pop: 0 24px 60px -24px rgba(6, 14, 28, .45), 0 4px 12px rgba(6, 14, 28, .08);
+
+  /* ---------- Gradients (co kiem soat, chi dung o diem nhan) ---------- */
+  --grad-brand: linear-gradient(135deg, #0A1628 0%, #16294A 55%, #1E3A6B 100%);
+  --grad-accent: linear-gradient(135deg, #2563EB 0%, #4F46E5 100%);
+  --grad-sheen: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,0));
+
+  /* ---------- Motion ---------- */
   --ease: cubic-bezier(.2, .8, .2, 1);
   --t-fast: 150ms; --t-base: 250ms; --t-slow: 500ms;
 
-  --header-h: 64px;
+  /* ---------- Layout ---------- */
+  --header-h: 68px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --nav-h: 60px;
   --container: 1200px;
+  --container-wide: 1320px;
 }
 
 /* Reset + nen tang */
@@ -69,10 +107,11 @@ body {
   margin: 0;
   font-family: var(--font);
   font-size: var(--fs-md);
-  line-height: 1.55;
+  line-height: var(--lh-body);
   color: var(--ink-900);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   overflow-x: hidden;
 }
 
@@ -120,7 +159,7 @@ input, select, textarea { font-size: 16px; }
   }
 }
 
-/* Skip link — dieu huong bang ban phim */
+/* Skip link */
 .skip-link {
   position: absolute;
   left: var(--s-3);
@@ -142,3 +181,7 @@ input, select, textarea { font-size: 16px; }
   padding-inline: var(--s-4);
 }
 @media (min-width: 768px) { .container { padding-inline: var(--s-5); } }
+
+/* Tien ich */
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); }

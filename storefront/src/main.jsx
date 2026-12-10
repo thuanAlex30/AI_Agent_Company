@@ -50,6 +50,8 @@ function preloadRouteChunk() {
   const path = window.location.pathname;
   const MAP = {
     '/': null, // Landing da la import tinh -> da nam trong bundle chinh
+    '/nen-tang': () => import('./pages/NenTang.jsx'),
+    '/ai-agent': () => import('./pages/AiAgent.jsx'),
     '/demo-fb': () => import('./pages/DemoFb.jsx'),
     '/san-pham': () => import('./pages/Catalog.jsx'),
     '/dich-vu': () => import('./pages/Services.jsx'),

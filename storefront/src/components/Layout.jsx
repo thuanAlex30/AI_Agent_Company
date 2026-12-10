@@ -1,148 +1,276 @@
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
-import { OfflineBanner } from './ui/States.jsx';
 
-// Dieu huong chinh: landing BizOps AI + demo F&B tach rieng.
-// Khong dua /san-pham, /gio, /thanh-toan vao nav chinh.
-const TOP_NAV = [
-  { to: '/', label: 'Tổng quan', end: true },
-  { href: '/#tinh-nang', label: 'Tính năng' },
-  { href: '/#quy-trinh', label: 'Quy trình' },
-  { href: '/#ai-agent', label: 'AI Agent' },
-  { to: '/demo-fb', label: 'Demo F&B' },
-  { to: '/ho-tro', label: 'Hỗ trợ' },
+const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://127.0.0.1:5173';
+
+// ---------------------------------------------------------------------------
+// Dieu huong marketing. MOI muc deu tro toi route hoac anchor CO THAT
+// (khong tao link gia, khong hua trang chua ton tai).
+// ---------------------------------------------------------------------------
+const NAV = [
+  {
+    label: 'Sản phẩm',
+    items: [
+      { label: 'Nền tảng tổng quan', desc: 'Một hệ thống vận hành thống nhất', to: '/nen-tang', icon: 'layers' },
+      { label: 'Module nghiệp vụ', desc: 'Bán hàng, tài chính, kho, nhân sự…', href: '/#module', icon: 'grid' },
+      { label: 'Quy trình nghiệp vụ', desc: 'Đơn → kho → công nợ → thanh toán', href: '/#quy-trinh', icon: 'workflow' },
+      { label: 'Quản trị & bảo mật', desc: 'Phân quyền, phiên, audit', href: '/#bao-mat', icon: 'shield' },
+    ],
+  },
+  {
+    label: 'Giải pháp',
+    items: [
+      { label: 'Theo ngành nghề', desc: 'Bán lẻ, F&B, phân phối, sản xuất', href: '/#nganh-nghe', icon: 'building' },
+      { label: 'Doanh nghiệp vừa và nhỏ', desc: 'Vận hành tập trung thay file rời', href: '/#van-de', icon: 'target' },
+      { label: 'Tích hợp & triển khai', desc: 'API công khai, dữ liệu tập trung', href: '/#trien-khai', icon: 'database' },
+    ],
+  },
+  { label: 'AI Agent', to: '/ai-agent' },
+  {
+    label: 'Tài nguyên',
+    items: [
+      { label: 'Hỏi đáp', desc: 'Câu hỏi thường gặp về sản phẩm', href: '/#faq', icon: 'info' },
+      { label: 'Trung tâm hỗ trợ', desc: 'FAQ, liên hệ, chat trợ lý', to: '/ho-tro', icon: 'chat' },
+      { label: 'Demo F&B', desc: 'Thử luồng đặt món → tra cứu', to: '/demo-fb', icon: 'service' },
+    ],
+  },
 ];
 
 const MOBILE_NAV = [
   { to: '/', label: 'Tổng quan', icon: 'home', end: true },
-  { href: '/#tinh-nang', label: 'Tính năng', icon: 'grid' },
-  { href: '/#ai-agent', label: 'AI Agent', icon: 'sparkle' },
+  { to: '/nen-tang', label: 'Nền tảng', icon: 'layers' },
+  { to: '/ai-agent', label: 'AI Agent', icon: 'sparkle' },
   { to: '/demo-fb', label: 'Demo F&B', icon: 'service' },
   { to: '/ho-tro', label: 'Hỗ trợ', icon: 'chat' },
 ];
 
-function NavItems({ mobile = false }) {
-  const list = mobile ? MOBILE_NAV : TOP_NAV;
+const FOOTER = [
+  {
+    h: 'Sản phẩm',
+    links: [
+      { label: 'Nền tảng', to: '/nen-tang' },
+      { label: 'Module nghiệp vụ', href: '/#module' },
+      { label: 'AI Agent', to: '/ai-agent' },
+      { label: 'Quy trình nghiệp vụ', href: '/#quy-trinh' },
+    ],
+  },
+  {
+    h: 'Giải pháp',
+    links: [
+      { label: 'Theo ngành nghề', href: '/#nganh-nghe' },
+      { label: 'Quản trị & bảo mật', href: '/#bao-mat' },
+      { label: 'Tích hợp & triển khai', href: '/#trien-khai' },
+    ],
+  },
+  {
+    h: 'Tài nguyên',
+    links: [
+      { label: 'Demo F&B', to: '/demo-fb' },
+      { label: 'Trung tâm hỗ trợ', to: '/ho-tro' },
+      { label: 'Hỏi đáp', href: '/#faq' },
+    ],
+  },
+];
+
+/**
+ * Menu con: mo bang hover (chuot) va bang click/Enter (ban phim).
+ * Escape + click ngoai deu dong. aria-expanded / aria-controls day du.
+ */
+function NavMenu({ label, items, id, onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
   return (
-    <>
-      {list.map((n) => {
-        if (n.href) {
-          return mobile ? (
-            <a key={n.label} href={n.href}>
-              <span className="mnav-ico"><Icon name={n.icon} size={22} /></span>
-              <span>{n.label}</span>
-            </a>
-          ) : (
-            <a key={n.label} href={n.href}>{n.label}</a>
+    <div
+      className={'nav-menu' + (open ? ' is-open' : '')}
+      ref={wrapRef}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        className="nav-trigger"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {label}
+        <Icon name="chevronDown" size={14} className="nav-caret" />
+      </button>
+      <div className="nav-pop" id={id} hidden={!open}>
+        {items.map((it) => {
+          const inner = (
+            <>
+              <span className="nav-pop-ico" aria-hidden="true"><Icon name={it.icon} size={18} /></span>
+              <span>
+                <strong>{it.label}</strong>
+                <small>{it.desc}</small>
+              </span>
+            </>
           );
-        }
-        return (
-          <NavLink key={n.to} to={n.to} end={n.end}>
-            {mobile ? (
-              <>
-                <span className="mnav-ico"><Icon name={n.icon} size={22} /></span>
-                <span>{n.label}</span>
-              </>
-            ) : (
-              n.label
-            )}
-          </NavLink>
-        );
-      })}
-    </>
+          return it.to ? (
+            <Link key={it.label} to={it.to} className="nav-pop-item" onClick={() => { setOpen(false); onNavigate?.(); }}>{inner}</Link>
+          ) : (
+            <a key={it.label} href={it.href} className="nav-pop-item" onClick={() => { setOpen(false); onNavigate?.(); }}>{inner}</a>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
 export default function Layout({ children }) {
   const [scrolled, setScrolled] = useState(false);
+  const [drawer, setDrawer] = useState(false);
   const loc = useLocation();
-  const isDemo = loc.pathname === '/demo-fb' || ['/san-pham', '/gio', '/thanh-toan', '/xac-nhan', '/tra-cuu', '/tim-kiem', '/khuyen-mai', '/dich-vu'].some((p) => loc.pathname === p || loc.pathname.startsWith(p + '/'));
 
   useEffect(() => {
     let raf = 0;
     const onScroll = () => {
       if (raf) return;
-      raf = requestAnimationFrame(() => {
-        setScrolled(window.scrollY > 8);
-        raf = 0;
-      });
+      raf = requestAnimationFrame(() => { setScrolled(window.scrollY > 8); raf = 0; });
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => { window.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); };
   }, []);
+
+  // Doi route -> dong drawer
+  useEffect(() => { setDrawer(false); }, [loc.pathname]);
 
   // Scroll toi hash khi dieu huong tu trang khac (React Router khong tu scroll)
   useEffect(() => {
     if (loc.hash) {
       const el = document.querySelector(loc.hash);
       if (el) el.scrollIntoView({ behavior: 'smooth' });
-    } else if (loc.pathname === '/') {
-      // ve trang chu khong hash -> len dau (tru khi back/forward giu vi tri)
     }
   }, [loc]);
+
+  // Khoa scroll nen khi drawer mo
+  useEffect(() => {
+    document.body.style.overflow = drawer ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [drawer]);
 
   return (
     <>
       <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
 
-      <div className="topbar">
-        <div className="wrap">
-          <span>BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ</span>
-          <span><Link to="/demo-fb">Demo F&B</Link> · <Link to="/ho-tro">Hỗ trợ</Link> · <a href="/#demo">Đăng ký demo</a></span>
-        </div>
-      </div>
+      <header className={'site-header' + (scrolled ? ' is-scrolled' : '')}>
+        <div className="container site-header-inner">
+          <Link className="brand" to="/" aria-label="BizOps AI — trang chủ">
+            <span className="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 19V9l7-5 7 5v10" />
+                <path d="M9.5 19v-5h5v5" />
+              </svg>
+            </span>
+            BizOps<span className="brand-ai">AI</span>
+          </Link>
 
-      <OfflineBanner />
+          <nav className="site-nav" aria-label="Danh mục chính">
+            {NAV.map((n, i) => (n.items
+              ? <NavMenu key={n.label} label={n.label} items={n.items} id={'nav-pop-' + i} />
+              : <NavLink key={n.label} to={n.to} className="nav-link">{n.label}</NavLink>))}
+          </nav>
 
-      <header className={'header' + (scrolled ? ' is-scrolled' : '')}>
-        <div className="wrap">
-          <Link className="logo" to="/" aria-label="BizOps AI — trang chủ">BizOps <span>AI</span></Link>
-          <span style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-xs)', flex: 1 }}>ERP + AI Agent · bản demo giới thiệu sản phẩm</span>
-          <a className="ui-btn btn-primary" href="/#demo">Đăng ký demo</a>
+          <div className="site-actions">
+            <a className="ui-btn btn-ghost ui-btn-sm hide-sm" href={ERP_URL} target="_blank" rel="noreferrer">Đăng nhập</a>
+            <Link className="ui-btn btn-primary ui-btn-sm" to="/#demo">Đăng ký tư vấn</Link>
+            <button
+              type="button"
+              className="icon-btn menu-toggle"
+              aria-label={drawer ? 'Đóng menu' : 'Mở menu'}
+              aria-expanded={drawer}
+              onClick={() => setDrawer((d) => !d)}
+            >
+              <Icon name={drawer ? 'close' : 'menu'} size={22} />
+            </button>
+          </div>
         </div>
       </header>
 
-      <nav className="nav" aria-label="Danh mục chính">
-        <div className="wrap">
-          <NavItems />
-        </div>
-      </nav>
-
-      {isDemo ? (
-        <div className="wrap" style={{ marginTop: 'var(--s-3)' }}>
-          <div className="alert" role="note" style={{ margin: 0 }}>
-            <Icon name="info" size={18} />
-            <span><strong>Khu demo F&B</strong> — dữ liệu minh họa, không phải cửa hàng thật. <Link to="/" style={{ fontWeight: 700 }}>Về trang BizOps AI →</Link></span>
+      {drawer ? (
+        <>
+          <div className="site-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
+          <div className="site-drawer" role="dialog" aria-label="Menu">
+            <div className="site-drawer-head">
+              <span className="brand brand-dark">BizOps<span className="brand-ai">AI</span></span>
+              <button type="button" className="icon-btn" aria-label="Đóng menu" onClick={() => setDrawer(false)}>
+                <Icon name="close" size={20} />
+              </button>
+            </div>
+            <nav className="site-drawer-nav" aria-label="Menu di động">
+              {MOBILE_NAV.map((n) => (
+                <NavLink key={n.to} to={n.to} end={n.end} className="drawer-link">
+                  <Icon name={n.icon} size={18} /> {n.label}
+                </NavLink>
+              ))}
+              <div className="drawer-sep" />
+              <a className="drawer-link" href={ERP_URL} target="_blank" rel="noreferrer">
+                <Icon name="user" size={18} /> Đăng nhập ERP
+              </a>
+              <Link className="ui-btn btn-primary ui-btn-full" to="/#demo" style={{ marginTop: 'var(--s-3)' }}>
+                Đăng ký tư vấn
+              </Link>
+            </nav>
           </div>
-        </div>
+        </>
       ) : null}
 
-      <main className="wrap" id="main">{children}</main>
+      <main id="main">{children}</main>
 
-      <footer className="footer">
-        <div className="wrap">
-          <div>
-            <h2 className="footer-h">BizOps AI</h2>
-            <p>ERP và AI Agent hỗ trợ doanh nghiệp quản lý vận hành trên một nền tảng.<br />Trang này là website giới thiệu sản phẩm (bản demo).</p>
+      <footer className="site-footer">
+        <div className="container site-footer-inner">
+          <div className="site-footer-brand">
+            <span className="brand brand-dark">BizOps<span className="brand-ai">AI</span></span>
+            <p>Enterprise Operations Platform powered by AI Agents. Quản lý vận hành doanh nghiệp trên một nền tảng thống nhất.</p>
+            <span className="ui-badge bd-neutral">Website giới thiệu sản phẩm · bản demo</span>
           </div>
-          <div>
-            <h2 className="footer-h">Sản phẩm</h2>
-            <p><a href="/#tinh-nang">Module đã triển khai</a><br /><a href="/#quy-trinh">Luồng mẫu</a><br /><a href="/#ai-agent">AI Agent</a><br /><a href="/#quan-tri">Quản trị &amp; phân quyền</a></p>
-          </div>
-          <div>
-            <h2 className="footer-h">Demo</h2>
-            <p><Link to="/demo-fb">Demo ngành F&B (dữ liệu minh họa)</Link><br /><Link to="/ho-tro">Hỗ trợ &amp; FAQ</Link><br /><a href="/#demo">Đăng ký demo</a></p>
-          </div>
-          <div>
+          {FOOTER.map((col) => (
+            <div key={col.h} className="site-footer-col">
+              <h2 className="footer-h">{col.h}</h2>
+              {col.links.map((l) => (l.to
+                ? <Link key={l.label} to={l.to}>{l.label}</Link>
+                : <a key={l.label} href={l.href}>{l.label}</a>))}
+            </div>
+          ))}
+          <div className="site-footer-col">
             <h2 className="footer-h">Liên hệ</h2>
-            <p>Website chưa có form nhận lead public.<br />Cấu hình <code>VITE_CONTACT_EMAIL</code> để bật nút gửi email.<br /><small>© BizOps AI — bản demo</small></p>
+            <Link to="/ho-tro">Trung tâm hỗ trợ</Link>
+            <a href={ERP_URL} target="_blank" rel="noreferrer">Đăng nhập ERP</a>
+            <Link to="/#demo">Đăng ký tư vấn</Link>
           </div>
+        </div>
+        <div className="container site-footer-legal">
+          <span>© {new Date().getFullYear()} BizOps AI. Bản demo giới thiệu sản phẩm.</span>
+          <span className="site-footer-legal-links">
+            <Link to="/ho-tro">Điều khoản &amp; quyền riêng tư</Link>
+            <span aria-hidden="true">·</span>
+            <Link to="/ho-tro">Hỗ trợ</Link>
+          </span>
         </div>
       </footer>
 
       <nav className="mobile-nav" aria-label="Điều hướng nhanh">
-        <NavItems mobile />
+        {MOBILE_NAV.map((n) => (
+          <NavLink key={n.to} to={n.to} end={n.end}>
+            <span className="mnav-ico"><Icon name={n.icon} size={22} /></span>
+            <span>{n.label}</span>
+          </NavLink>
+        ))}
       </nav>
     </>
   );

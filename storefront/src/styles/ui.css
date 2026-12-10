@@ -1,6 +1,6 @@
-/* ui.css — B4 styles cho bo components/ui/* (chi dung token, khong viet hard-code mau) */
+/* ui.css — Design System 2.0: kieu cho bo components/ui/* (chi dung token) */
 
-/* ---------- Button ---------- */
+/* ================= Button ================= */
 .ui-btn {
   display: inline-flex;
   align-items: center;
@@ -9,27 +9,31 @@
   min-height: 44px;
   padding: 0 var(--s-4);
   border: 1px solid transparent;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   transition: transform var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease),
-              border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+              border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+              box-shadow var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
 }
-.ui-btn:active:not(.is-disabled) { transform: scale(.97); }
+.ui-btn:active:not(.is-disabled) { transform: translateY(1px); }
 .ui-btn.is-disabled { opacity: .55; cursor: not-allowed; }
-.ui-btn-sm { min-height: 36px; padding: 0 var(--s-3); font-size: var(--fs-xs); }
-.ui-btn-lg { min-height: 52px; padding: 0 var(--s-6); font-size: var(--fs-md); }
+.ui-btn-sm { min-height: 36px; padding: 0 var(--s-3); font-size: var(--fs-xs); border-radius: var(--r-sm); }
+.ui-btn-lg { min-height: 52px; padding: 0 var(--s-5); font-size: var(--fs-md); border-radius: var(--r-md); }
 .ui-btn-full { width: 100%; }
 
-.btn-primary { background: var(--accent-600); color: #fff; box-shadow: var(--shadow-1); }
+.btn-primary {
+  background: var(--accent-600); color: #fff;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, .25), 0 6px 16px -8px rgba(37, 99, 235, .6);
+}
 .btn-primary:hover:not(.is-disabled) { background: var(--accent-700); }
-.btn-ghost { background: var(--surface); color: var(--brand-700); border-color: var(--line); }
-.btn-ghost:hover:not(.is-disabled) { background: var(--surface-2); border-color: var(--brand-500); }
-.btn-subtle { background: var(--surface-2); color: var(--brand-900); }
-.btn-subtle:hover:not(.is-disabled) { background: var(--brand-100); }
+.btn-ghost { background: var(--surface); color: var(--ink-900); border-color: var(--line-strong); }
+.btn-ghost:hover:not(.is-disabled) { background: var(--surface-2); border-color: var(--ink-400); }
+.btn-subtle { background: var(--surface-2); color: var(--ink-900); border-color: transparent; }
+.btn-subtle:hover:not(.is-disabled) { background: var(--surface-3); }
 .btn-link { background: transparent; color: var(--accent-600); padding-inline: var(--s-1); min-height: 32px; }
 .btn-link:hover:not(.is-disabled) { text-decoration: underline; }
 
@@ -44,7 +48,7 @@
 }
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 
-/* ---------- Field / Input ---------- */
+/* ================= Field / Input ================= */
 .ui-field { display: flex; flex-direction: column; gap: var(--s-1); margin-bottom: var(--s-4); }
 .ui-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-900); }
 .ui-req { color: var(--err); }
@@ -52,7 +56,7 @@
   width: 100%;
   min-height: 46px;
   padding: var(--s-2) var(--s-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink-900);
@@ -60,7 +64,7 @@
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
 .ui-input::placeholder { color: var(--ink-400); }
-.ui-input:hover { border-color: var(--brand-500); }
+.ui-input:hover { border-color: var(--ink-400); }
 .ui-input:focus { outline: none; border-color: var(--accent-600); box-shadow: 0 0 0 3px var(--accent-100); }
 .ui-textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
 .ui-select { appearance: none; padding-right: var(--s-6); }
@@ -69,7 +73,7 @@
 .has-error .ui-input { border-color: var(--err); }
 .has-error .ui-input:focus { box-shadow: 0 0 0 3px var(--err-bg); }
 
-/* ---------- Badge ---------- */
+/* ================= Badge ================= */
 .ui-badge {
   display: inline-flex; align-items: center; gap: var(--s-1);
   padding: 3px var(--s-2);
@@ -78,18 +82,17 @@
   white-space: nowrap;
 }
 /* WCAG AA 4.5:1 — mau CHU tren nen sang phai >= 4.5:1 (font nho < 18px).
-   - accent-700 #9E4711 tren accent-100 #FFEBDD = 5.41:1  OK
-   - accent-600 #B25213 tren accent-100 #FFEBDD = 4.42:1  FAIL -> dung accent-700
-   - ink-600 #4B5563 tren surface-2 #F6F1EA = 6.73:1     OK */
+   accent-700 #1D4ED8 tren accent-100 #E4EDFF = 7.2:1  OK
+   ink-600 #475569 tren surface-2 #F1F4FA = 7.3:1      OK */
 .bd-neutral { background: var(--surface-2); color: var(--ink-600); }
 .bd-ok { background: var(--ok-bg); color: var(--ok); }
 .bd-warn { background: var(--warn-bg); color: var(--warn); }
 .bd-err { background: var(--err-bg); color: var(--err); }
 .bd-info { background: var(--info-bg); color: var(--info); }
 .bd-sale { background: var(--accent-100); color: var(--accent-700); }
-.bd-brand { background: var(--brand-100); color: var(--brand-700); }
+.bd-brand { background: var(--brand-100); color: var(--brand-800); }
 
-/* ---------- Card ---------- */
+/* ================= Card ================= */
 .ui-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -97,10 +100,10 @@
   padding: var(--s-4);
   box-shadow: var(--shadow-1);
 }
-.ui-card-hover { transition: transform var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease); }
-.ui-card-hover:hover { transform: translateY(-4px); box-shadow: var(--shadow-2); }
+.ui-card-hover { transition: transform var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease), border-color var(--t-base) var(--ease); }
+.ui-card-hover:hover { transform: translateY(-3px); box-shadow: var(--shadow-2); border-color: var(--line-strong); }
 
-/* ---------- Skeleton ---------- */
+/* ================= Skeleton ================= */
 .ui-skel {
   position: relative;
   overflow: hidden;
@@ -111,13 +114,13 @@
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .65), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .75), transparent);
   animation: ui-shimmer 1.4s infinite;
 }
 @keyframes ui-shimmer { 100% { transform: translateX(100%); } }
 .ui-skel-text { width: 100%; }
 
-/* ---------- Toast ---------- */
+/* ================= Toast ================= */
 .toast-stack {
   position: fixed;
   right: var(--s-4);
@@ -126,7 +129,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
-  max-width: min(360px, calc(100vw - 32px));
+  max-width: min(380px, calc(100vw - 32px));
   pointer-events: none;
 }
 .toast {
@@ -135,7 +138,7 @@
   background: var(--ink-900);
   color: #fff;
   border-radius: var(--r-sm);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-3);
   font-size: var(--fs-sm);
   pointer-events: auto;
   animation: toast-in var(--t-base) var(--ease);
@@ -161,10 +164,10 @@
 }
 .toast-close:hover { background: rgba(255, 255, 255, .14); }
 
-/* ---------- Modal / Drawer ---------- */
+/* ================= Modal / Drawer ================= */
 .ui-overlay {
   position: fixed; inset: 0; z-index: 100;
-  background: rgba(26, 34, 51, .5);
+  background: rgba(15, 23, 42, .52);
   display: flex;
   animation: overlay-in var(--t-base) var(--ease);
   padding: var(--s-4);
@@ -178,16 +181,16 @@
   max-height: calc(100dvh - var(--s-7));
   display: flex; flex-direction: column;
   border-radius: var(--r-lg);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-pop);
   animation: panel-in var(--t-base) var(--ease);
 }
 @keyframes panel-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
 .ui-panel-drawer {
   max-width: 420px; height: 100dvh; max-height: 100dvh;
   border-radius: var(--r-lg) 0 0 var(--r-lg);
-  animation: drawer-in var(--t-base) var(--ease);
+  animation: ui-drawer-in var(--t-base) var(--ease);
 }
-@keyframes drawer-in { from { transform: translateX(100%); } }
+@keyframes ui-drawer-in { from { transform: translateX(100%); } }
 .ui-panel-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
   padding: var(--s-4);
@@ -202,10 +205,11 @@
   border: none; background: transparent;
   border-radius: var(--r-sm);
   cursor: pointer; color: var(--ink-600);
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
 .icon-btn:hover { background: var(--surface-2); color: var(--ink-900); }
 
-/* ---------- States ---------- */
+/* ================= States ================= */
 .ui-state {
   display: flex; flex-direction: column; align-items: center; gap: var(--s-2);
   text-align: center;
@@ -217,7 +221,7 @@
   width: 56px; height: 56px;
   border-radius: var(--r-pill);
   background: var(--surface-2);
-  color: var(--brand-700);
+  color: var(--accent-700);
 }
 .ui-state-err .ui-state-ico { background: var(--err-bg); color: var(--err); }
 .ui-state-title { margin: var(--s-1) 0 0; font-size: var(--fs-lg); font-weight: 700; color: var(--ink-900); }
@@ -229,7 +233,7 @@
   font-size: var(--fs-sm); font-weight: 600;
 }
 
-/* ---------- Stepper ---------- */
+/* ================= Stepper ================= */
 .ui-stepper {
   display: flex; align-items: center; gap: var(--s-2);
   list-style: none; margin: 0 0 var(--s-5); padding: 0;
@@ -242,54 +246,56 @@
   border-radius: var(--r-pill);
   background: var(--surface-2); color: var(--ink-400);
   font-size: var(--fs-xs); font-weight: 700;
+  border: 1px solid var(--line);
 }
 .ui-step-label {
-  font-size: var(--fs-xs); font-weight: 600; color: var(--ink-400);
+  font-size: var(--fs-xs); font-weight: 500; color: var(--ink-400);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ui-step-current .ui-step-num { background: var(--accent-600); color: #fff; }
-.ui-step-current .ui-step-label { color: var(--ink-900); }
-.ui-step-done .ui-step-num { background: var(--ok-bg); color: var(--ok); }
+.ui-step-current .ui-step-num { background: var(--accent-600); color: #fff; border-color: var(--accent-600); }
+.ui-step-current .ui-step-label { color: var(--ink-900); font-weight: 600; }
+.ui-step-done .ui-step-num { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
 .ui-step-done .ui-step-label { color: var(--ink-600); }
 
-/* ---------- Quantity ---------- */
+/* ================= Quantity ================= */
 .ui-qty {
   display: inline-flex; align-items: center;
-  border: 1px solid var(--line); border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm);
   background: var(--surface); overflow: hidden;
 }
 .ui-qty-btn {
-  width: 44px; height: 44px;
+  width: 40px; height: 42px;
   display: inline-flex; align-items: center; justify-content: center;
   border: none; background: transparent; cursor: pointer; color: var(--ink-900);
 }
 .ui-qty-btn:hover:not(:disabled) { background: var(--surface-2); }
 .ui-qty-btn:disabled { color: var(--ink-400); cursor: not-allowed; }
 .ui-qty-input {
-  width: 52px; height: 44px;
+  width: 48px; height: 42px;
   border: none; text-align: center;
-  font-size: var(--fs-sm); font-weight: 700;
+  font-size: var(--fs-sm); font-weight: 600;
   background: transparent;
   -moz-appearance: textfield;
+  font-variant-numeric: tabular-nums;
 }
 .ui-qty-input::-webkit-outer-spin-button,
 .ui-qty-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .ui-qty-input:focus { outline: none; }
 
-/* ---------- Price ---------- */
+/* ================= Price ================= */
 .ui-price { display: inline-flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }
-.ui-price-now { font-weight: 800; color: var(--accent-600); }
+.ui-price-now { font-weight: 700; color: var(--ink-900); font-variant-numeric: tabular-nums; }
 .ui-price-md .ui-price-now { font-size: var(--fs-lg); }
 .ui-price-lg .ui-price-now { font-size: var(--fs-2xl); }
 .ui-price-sm .ui-price-now { font-size: var(--fs-sm); }
-.ui-price-old { color: var(--ink-400); font-size: var(--fs-xs); }
+.ui-price-old { color: var(--ink-400); font-size: var(--fs-xs); text-decoration: line-through; }
 .ui-price-off {
   background: var(--err-bg); color: var(--err);
-  padding: 1px var(--s-1); border-radius: var(--r-sm);
+  padding: 1px var(--s-1); border-radius: 4px;
   font-size: var(--fs-xs); font-weight: 700;
 }
 
-/* ---------- Countdown ---------- */
+/* ================= Countdown ================= */
 .ui-countdown {
   display: inline-flex; align-items: center; gap: var(--s-1);
   font-variant-numeric: tabular-nums;
@@ -308,12 +314,42 @@
 .is-urgent .ui-cd-cell b { background: var(--err); }
 .ui-cd-done { font-size: var(--fs-xs); color: var(--ink-400); margin-left: var(--s-2); }
 
-/* ---------- Reveal ---------- */
+/* ================= Reveal ================= */
 .reveal { opacity: 0; transform: translateY(16px); }
 .reveal.is-revealed {
   opacity: 1; transform: none;
   transition: opacity var(--t-slow) var(--ease), transform var(--t-slow) var(--ease);
 }
 
-/* ---------- Icon ---------- */
+/* ================= Icon ================= */
 .icon { flex: none; display: inline-block; vertical-align: middle; }
+
+/* ================= Tooltip ================= */
+.ui-tip { position: relative; display: inline-flex; }
+.ui-tip-bubble {
+  position: absolute; bottom: calc(100% + 8px); left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  background: var(--ink-900); color: #fff;
+  font-size: var(--fs-xs); font-weight: 500; line-height: 1.4;
+  padding: var(--s-1) var(--s-2); border-radius: 6px;
+  white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+  z-index: 60;
+}
+.ui-tip:hover .ui-tip-bubble, .ui-tip:focus-within .ui-tip-bubble {
+  opacity: 1; transform: translateX(-50%) translateY(0);
+}
+
+/* ================= Tabs ================= */
+.ui-tabs { display: flex; gap: var(--s-1); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.ui-tabs::-webkit-scrollbar { display: none; }
+.ui-tab {
+  border: none; background: transparent; cursor: pointer;
+  padding: var(--s-3) var(--s-3); min-height: 44px;
+  font-size: var(--fs-sm); font-weight: 500; color: var(--ink-600);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.ui-tab:hover { color: var(--ink-900); }
+.ui-tab[aria-selected="true"] { color: var(--accent-600); border-bottom-color: var(--accent-600); font-weight: 600; }

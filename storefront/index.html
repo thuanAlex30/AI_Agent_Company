@@ -4,14 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ</title>
-  <meta name="description" content="BizOps AI — ERP và AI Agent hỗ trợ doanh nghiệp quản lý bán hàng, tài chính, kho, nhân sự, CSKH và phê duyệt trên một nền tảng. Xem luồng mẫu và demo F&B." />
-  <meta name="theme-color" content="#3E2A1D" />
+  <meta name="description" content="BizOps AI — nền tảng vận hành doanh nghiệp (ERP) kết hợp AI Agent: bán hàng, tài chính, kho, nhân sự, CSKH, phê duyệt trên một hệ thống." />
+  <meta name="theme-color" content="#0A1628" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="canonical" href="/" />
   <meta property="og:site_name" content="BizOps AI" />
-  <meta property="og:title" content="BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ" />
-  <meta property="og:description" content="Một nền tảng quản lý vận hành: bán hàng, tài chính, kho, nhân sự, CSKH và phê duyệt — kèm trợ lý chat rule engine + RAG." />
+  <meta property="og:title" content="BizOps AI — Enterprise Operations Platform powered by AI Agents" />
+  <meta property="og:description" content="Kết nối toàn bộ hoạt động doanh nghiệp trên một nền tảng: bán hàng, tài chính, nhân sự, vận hành, hỗ trợ bởi AI Agent có kiểm soát." />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="vi_VN" />
+  <meta name="twitter:card" content="summary_large_image" />
   <!--
     PRELOAD FONT (spec §7.1): CHI preload 2 file dung o tren-fold.
     H1 hero + tieu de dung weight 700 (vietnamese subset ~12KB).
@@ -34,41 +36,43 @@
   <!--
     STATIC SHELL: H1 co mat san trong HTML de LCP paint ngay,
     khong phai doi JS tai + phan tich + render React.
-    React se thay the #root khi mount — hinh anh giong het.
+    React se thay the #root khi mount — hinh anh giong het Landing.jsx.
     Shell la ROUTE-AWARE: doc duong dan hien tai va chi hien H1 phu hop.
   -->
   <div id="root">
     <a class="skip-link" href="#main">Bỏ qua tới nội dung</a>
-    <div class="topbar">
-      <div class="wrap">
-        <span>BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ</span>
-        <span>Demo F&B · Hỗ trợ · Đăng ký demo</span>
-      </div>
-    </div>
-    <header class="header">
-      <div class="wrap">
-        <span class="logo">BizOps <span>AI</span></span>
-        <span style="flex:1;color:#6B7280;font-size:.78rem">ERP + AI Agent · bản demo giới thiệu sản phẩm</span>
-        <a class="ui-btn btn-primary" href="/#demo">Đăng ký demo</a>
+    <header class="site-header">
+      <div class="container site-header-inner">
+        <span class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V9l7-5 7 5v10" /><path d="M9.5 19v-5h5v5" /></svg>
+          </span>
+          BizOps<span class="brand-ai">AI</span>
+        </span>
+        <nav class="site-nav" aria-label="Danh mục chính">
+          <a class="nav-link" href="/nen-tang">Sản phẩm</a>
+          <a class="nav-link" href="/#nganh-nghe">Giải pháp</a>
+          <a class="nav-link" href="/ai-agent">AI Agent</a>
+          <a class="nav-link" href="/ho-tro">Tài nguyên</a>
+        </nav>
+        <div class="site-actions">
+          <a class="ui-btn btn-primary ui-btn-sm" href="/#demo">Đăng ký tư vấn</a>
+        </div>
       </div>
     </header>
-    <nav class="nav" aria-label="Danh mục chính">
-      <div class="wrap">
-        <a href="/">Tổng quan</a><a href="/#tinh-nang">Tính năng</a><a href="/#quy-trinh">Quy trình</a><a href="/#ai-agent">AI Agent</a><a href="/demo-fb">Demo F&B</a><a href="/ho-tro">Hỗ trợ</a>
-      </div>
-    </nav>
-    <main class="wrap" id="main">
+    <main id="main">
       <section class="lz-hero" data-shell="home">
-        <div>
-          <span class="ui-badge bd-brand">Website giới thiệu sản phẩm · khác với ứng dụng ERP nội bộ</span>
-          <h1>BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ</h1>
-          <p>Một nền tảng quản lý vận hành: bán hàng, tài chính, kho, nhân sự, CSKH và phê duyệt — kèm trợ lý chat.</p>
-          <div class="cta">
-            <a class="ui-btn btn-primary ui-btn-lg" href="/#demo">Đăng ký demo</a>
-            <a class="ui-btn btn-ghost ui-btn-lg" href="/#tinh-nang">Khám phá tính năng</a>
+        <div class="container lz-hero-inner">
+          <div class="lz-hero-copy">
+            <span class="m-eyebrow">Enterprise Operations Platform</span>
+            <h1 class="lz-hero-h">Điều hành doanh nghiệp.<br /><em>Không phải chạy theo giấy tờ.</em></h1>
+            <p class="lz-hero-lead">BizOps AI kết nối toàn bộ hoạt động doanh nghiệp trên một nền tảng duy nhất — từ bán hàng, tài chính, nhân sự đến vận hành thông minh bằng AI Agents.</p>
+            <div class="lz-hero-cta">
+              <a class="ui-btn btn-primary ui-btn-lg" href="/nen-tang">Khám phá nền tảng</a>
+              <a class="ui-btn btn-ghost ui-btn-lg" href="#demo">Đăng ký trải nghiệm</a>
+            </div>
           </div>
         </div>
-        <div class="lz-mock" aria-hidden="true" />
       </section>
     </main>
   </div>
@@ -80,6 +84,8 @@
     (function () {
       var path = location.pathname;
       var map = {
+        '/nen-tang': ['Nền tảng BizOps AI', 'Kiến trúc, module nghiệp vụ, quy trình và nguyên tắc kỹ thuật của nền tảng vận hành BizOps AI.'],
+        '/ai-agent': ['AI Agent của BizOps AI', 'AI Agent trong BizOps AI: rule engine, RAG có nguồn, 12 skill theo phòng ban, brief sáng và giới hạn rõ ràng.'],
         '/demo-fb': ['Demo F&B — dữ liệu minh họa', 'Khu demo ERP cho mô hình F&B: thực đơn mẫu, giỏ, thanh toán, tra cứu.'],
         '/san-pham': ['Demo F&B — Thực đơn (minh họa)', 'Khu demo: cà phê, trà, bánh & combo mẫu.'],
         '/dich-vu': ['Demo F&B — Dịch vụ (minh họa)', 'Khu demo: gói dịch vụ mẫu.'],
@@ -93,18 +99,22 @@
       };
       var key = path.indexOf('/san-pham/') === 0 ? '/san-pham' : path;
       var hit = map[key];
-      var main = document.querySelector('main.wrap');
+      var main = document.querySelector('main');
       if (!hit || !main) return;
       var hero = main.querySelector('.lz-hero');
       if (hero) hero.parentNode.removeChild(hero);
+      var wrap = document.createElement('div');
+      wrap.className = 'page-shell';
+      wrap.style.paddingTop = 'var(--s-5)';
       var h1 = document.createElement('h1');
       h1.className = 'page-h1';
       h1.textContent = hit[0];
       var desc = document.createElement('p');
       desc.className = 'shell-page-desc';
       desc.textContent = hit[1];
-      main.appendChild(h1);
-      main.appendChild(desc);
+      wrap.appendChild(h1);
+      wrap.appendChild(desc);
+      main.appendChild(wrap);
     })();
   </script>
   <script type="module" src="/src/main.jsx"></script>

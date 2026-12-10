@@ -1,5 +1,5 @@
 {
-  "base": "http://127.0.0.1:5174",
+  "base": "http://localhost:5174",
   "routes": [
     {
       "name": "Landing",
@@ -7,7 +7,7 @@
       "title": "BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 4858,
+      "text": 8295,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -18,7 +18,7 @@
       "title": "Demo ngành F&B (dữ liệu minh họa) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 2042,
+      "text": 1974,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -29,7 +29,7 @@
       "title": "Thực đơn (demo F&B) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 1509,
+      "text": 1272,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -40,7 +40,7 @@
       "title": "Tra cứu đơn (demo F&B) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 831,
+      "text": 786,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -51,7 +51,7 @@
       "title": "Giỏ hàng (demo F&B) · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 706,
+      "text": 661,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -62,7 +62,7 @@
       "title": "Hỗ trợ & FAQ · BizOps AI",
       "hasMain": true,
       "h1": 1,
-      "text": 1111,
+      "text": 1146,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -73,7 +73,7 @@
       "title": "BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ",
       "hasMain": true,
       "h1": 1,
-      "text": 586,
+      "text": 621,
       "imgsNoAlt": 0,
       "btnNoLabel": 0,
       "inputNoLabel": 0
@@ -178,7 +178,7 @@
       "clientW": 360,
       "hOverflow": false,
       "offenders": [
-        "chip r=421"
+        "chip r=382"
       ]
     },
     {
@@ -188,9 +188,7 @@
       "scrollW": 390,
       "clientW": 390,
       "hOverflow": false,
-      "offenders": [
-        "chip r=421"
-      ]
+      "offenders": []
     },
     {
       "route": "Catalog",

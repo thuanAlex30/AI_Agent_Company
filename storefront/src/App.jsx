@@ -10,6 +10,8 @@ import { SkeletonCard } from './components/ui/Skeleton.jsx';
 import Landing from './pages/Landing.jsx';
 
 const DemoFb = lazy(() => import('./pages/DemoFb.jsx'));
+const NenTang = lazy(() => import('./pages/NenTang.jsx'));
+const AiAgent = lazy(() => import('./pages/AiAgent.jsx'));
 
 const Catalog = lazy(() => import('./pages/Catalog.jsx'));
 const Detail = lazy(() => import('./pages/Detail.jsx'));
@@ -51,6 +53,8 @@ function Shell() {
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<Landing toast={toast} />} />
+              <Route path="/nen-tang" element={<NenTang toast={toast} />} />
+              <Route path="/ai-agent" element={<AiAgent toast={toast} />} />
               <Route path="/demo-fb" element={<DemoFb toast={toast} />} />
               <Route path="/san-pham" element={<Catalog toast={toast} />} />
               <Route path="/san-pham/:slug" element={<Detail toast={toast} />} />
