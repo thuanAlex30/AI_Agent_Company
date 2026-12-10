@@ -122,7 +122,15 @@ test('l9b: hop dong duoc duyet khi don pending_approval gan contract van theo st
   await gov.decideApproval(null, ap.id, { decider: admin.id, decision: 'approved' });
   // >=50tr => can them buoc legal (contract_extra_legal).
   const legalAp = await gov.requestApproval(null, { ref_type: 'contract', ref_id: ct.id, requester: (await get("SELECT * FROM users WHERE username='ketoan'")).id, level: 'legal' });
-  const legalUser = await get("SELECT * FROM users WHERE username='legal_test'");
+  // [test-iso] Tu tao user legal cua RIENG file nay (truoc day phu thuoc user do
+  // tests/approval.test.js tao => chay song song thi flaky "null.id").
+  let legalUser = await get("SELECT * FROM users WHERE username='legal_test'");
+  if (!legalUser) {
+    const bcrypt = require('bcryptjs');
+    const h = await bcrypt.hash('User@123', 10);
+    await run("INSERT INTO users(employee_code,username,password_hash,role) VALUES('LGAL01','legal_test',?,'legal') ON CONFLICT(username) DO NOTHING", [h]);
+    legalUser = await get("SELECT * FROM users WHERE username='legal_test'");
+  }
   await gov.decideApproval(null, legalAp.id, { decider: legalUser.id, decision: 'approved' });
   const ctAfter = await get('SELECT * FROM contracts WHERE id=?', [ct.id]);
   assert.equal(ctAfter.status, 'signed');

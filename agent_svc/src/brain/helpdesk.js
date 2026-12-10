@@ -37,7 +37,17 @@ async function createTicket(conn, { customer_id = null, category = 'easy', subje
       id = (await txc.get('SELECT id FROM tickets WHERE code=?', [code]))?.id || null;
     }
     if (!id) throw new AppError('INTERNAL', 'Khong lay duoc id ticket vua tao', 500);
-    await writeAudit(txc, actor || 'system', 'create', 'tickets', id, null, { code, priority });
+    // [L1 parity] Ban ghi tao tu agent cung phai co `resource_dept` trong CUNG tx,
+    // neu khong assertBusinessScope se fail-closed 403 va invariant I9 bao dong.
+    const cd = customer_id
+      ? await txc.get("SELECT dept_code FROM resource_dept WHERE table_name='customers' AND record_id=?", [customer_id])
+      : null;
+    const dept = cd?.dept_code || 'cskh';
+    await txc.run(
+      'INSERT INTO resource_dept(table_name,record_id,dept_code,owner_employee_id) VALUES(?,?,?,?) ON CONFLICT(table_name,record_id) DO NOTHING',
+      ['tickets', id, dept, null]
+    );
+    await writeAudit(txc, actor || 'system', 'create', 'tickets', id, null, { code, priority, dept });
     return { id, code, sla_due: due };
   };
   // Da o trong tx (caller truyen conn co `lock`) -> dung thang de audit cung tx (INV-2).
