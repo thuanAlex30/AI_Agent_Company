@@ -43,8 +43,11 @@ const migPg6 = read(path.join(ROOT, 'src/db/migrations/006_backfill_dept_scope.p
 // Migration 007: qa_checks.ref_id -> TEXT (de tham chieu san pham theo SKU).
 const mig7 = read(path.join(ROOT, 'src/db/migrations/007_qa_ref_id_text.sql'));
 const migPg7 = read(path.join(ROOT, 'src/db/migrations/007_qa_ref_id_text.postgres.sql'));
-const migAll = mig + '\n' + mig2 + '\n' + mig3 + '\n' + mig4 + '\n' + mig5 + '\n' + mig6 + '\n' + mig7;
-const migPgAll = migPg + '\n' + migPg2 + '\n' + migPg3 + '\n' + migPg4 + '\n' + migPg5 + '\n' + migPg6 + '\n' + migPg7;
+// [U6] Migration 012: orders.pay_method + delivery_type (delivery|pickup).
+const mig12 = read(path.join(ROOT, 'src/db/migrations/012_storefront_delivery.sql'));
+const migPg12 = read(path.join(ROOT, 'src/db/migrations/012_storefront_delivery.postgres.sql'));
+const migAll = mig + '\n' + mig2 + '\n' + mig3 + '\n' + mig4 + '\n' + mig5 + '\n' + mig6 + '\n' + mig7 + '\n' + mig12;
+const migPgAll = migPg + '\n' + migPg2 + '\n' + migPg3 + '\n' + migPg4 + '\n' + migPg5 + '\n' + migPg6 + '\n' + migPg7 + '\n' + migPg12;
 if (!mig) ok(false, 'thieu 001_init.sql');
 else {
   for (const t of manifest.tables) ok(new RegExp('CREATE TABLE[^;]*\\b' + t + '\\b', 'i').test(migAll), 'migration co bang ' + t);

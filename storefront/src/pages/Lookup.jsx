@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { lookupByToken, lookupOrder } from '../services/api.js';
-import { fmtVND } from '../utils/format.js';
+import { fmtVND, statusVN, payMethodVN, deliveryTypeVN, normalizePhoneVN } from '../utils/format.js';
 import Field, { Input } from '../components/ui/Field.jsx';
 import Button from '../components/ui/Button.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import Icon from '../components/ui/Icon.jsx';
+import VietQrBox from '../components/VietQrBox.jsx';
 import { ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
@@ -18,9 +19,9 @@ const STEPS = [
 ];
 
 const STATUS_VN = {
-  pending: 'Chờ duyệt', pending_approval: 'Chờ duyệt', approved: 'Đã duyệt',
-  in_progress: 'Đang làm', paid: 'Đã thanh toán', partial: 'Thanh toán 1 phần',
-  done: 'Hoàn tất', cancelled: 'Đã hủy', refunded: 'Đã hoàn tiền',
+  pending: 'Chờ duyệt', pending_approval: 'Đang chờ duyệt', approved: 'Đã duyệt',
+  in_progress: 'Đang chuẩn bị', paid: 'Đã thanh toán', partial: 'Đã thanh toán một phần',
+  done: 'Hoàn tất', cancelled: 'Đã hủy', rejected: 'Đã bị từ chối', refunded: 'Đã hoàn tiền',
 };
 
 export default function Lookup({ toast }) {
@@ -56,7 +57,7 @@ export default function Lookup({ toast }) {
     }
     setBusy(true); setData(null); setNotFound(false);
     try {
-      setData(await lookupOrder(code.trim(), contact.trim()));
+      setData(await lookupOrder(code.trim(), normalizePhoneVN(contact.trim())));
     } catch (ex) {
       // Khong tiet lo don ton tai hay khong — thong bao chung
       setNotFound(true);
@@ -115,16 +116,23 @@ export default function Lookup({ toast }) {
             {data.order_date ? <> · đặt ngày {data.order_date}</> : null}
           </p>
 
-          {data.remain > 0 ? (
-            <div className="alert">
-              Còn {fmtVND(data.remain)} — VietQR nội dung = {data.code} để webhook tự gạch nợ.
-            </div>
+          {(data.pay_method || data.delivery_type) ? (
+            <p>{data.pay_method ? <>Thanh toán: <strong>{payMethodVN(data.pay_method)}</strong></> : null}{data.pay_method && data.delivery_type ? ' · ' : ''}{data.delivery_type ? <>Nhận hàng: <strong>{deliveryTypeVN(data.delivery_type)}</strong></> : null}</p>
+          ) : null}
+          {data.awaiting_approval ? (
+            <div className="alert" role="status">Đơn hàng đang chờ duyệt, chưa cần thanh toán. Shop sẽ thông báo khi đơn được duyệt.</div>
+          ) : data.remain > 0 ? (
+            <>
+              <div className="alert">Còn {fmtVND(data.remain)} cần thanh toán.</div>
+              {data.pay_method === 'bank' ? <VietQrBox vietqr={data.vietqr} code={data.code} amount={data.remain} /> : null}
+              {data.pay_method === 'cash' ? <div className="alert">COD: shipper thu tiền mặt khi giao.</div> : null}
+            </>
           ) : (
             <div className="alert ok">Đã thanh toán đủ. Đơn đi làm/giao ngay.</div>
           )}
 
           {data.timeline?.cancelled ? (
-            <div className="alert">Đơn {STATUS_VN[data.timeline.current] || data.timeline.current}.</div>
+            <div className="alert">Đơn {STATUS_VN[data.timeline.current] || statusVN(data.timeline.current)}.</div>
           ) : (
             <div className="timeline" role="list">
               {STEPS.map((s, i) => (
@@ -137,7 +145,7 @@ export default function Lookup({ toast }) {
           )}
 
           {data.shipment ? (
-            <p>Vận chuyển: {data.shipment.carrier || 'shop tự giao'} · {data.shipment.status} · phí {fmtVND(data.shipment.ship_fee)}</p>
+            <p>Vận chuyển: {data.shipment.carrier || 'shop tự giao'} · {statusVN(data.shipment.status)} · phí {fmtVND(data.shipment.ship_fee)}</p>
           ) : null}
 
           <Link className="ui-btn btn-ghost" to="/ho-tro">Cần hỗ trợ đơn này?</Link>

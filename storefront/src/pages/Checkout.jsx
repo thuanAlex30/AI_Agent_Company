@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getProductsBySkus, postOrder } from '../services/api.js';
-import { fmtVND, uuid } from '../utils/format.js';
+import { fmtVND, uuid, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
 import { getCart, clearCart } from '../store/cart.js';
 import Stepper from '../components/ui/Stepper.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -11,7 +11,6 @@ import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
-const PHONE_RE = /^0\d{9,10}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const STEPS = [
@@ -21,7 +20,7 @@ const STEPS = [
 ];
 
 const PAY_METHODS = [
-  { value: 'bank', label: 'VietQR', desc: 'Quét mã, tự gạch nợ trong giây lát' },
+  { value: 'bank', label: 'VietQR', desc: 'Quét mã chuyển khoản, shop tự ghi nhận' },
   { value: 'cash', label: 'COD', desc: 'Shipper thu tiền mặt khi giao' },
   { value: 'ewallet', label: 'Ví điện tử', desc: 'CSKH hướng dẫn qua chat' },
 ];
@@ -35,7 +34,7 @@ export default function Checkout({ toast }) {
   const [reloadTick, setReloadTick] = useState(0);
   const [total, setTotal] = useState(0);
   const [step, setStep] = useState(0);
-  const [f, setF] = useState({ name: '', phone: '', email: '', address: '', note: '', pay_method: 'bank' });
+  const [f, setF] = useState({ name: '', phone: '', email: '', address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
@@ -85,12 +84,16 @@ export default function Checkout({ toast }) {
     const e = {};
     if (s === 0) {
       if (!f.name.trim()) e.name = 'Nhập họ tên';
-      if (!PHONE_RE.test(f.phone.trim()) && !EMAIL_RE.test(f.email.trim())) e.phone = 'Cần SĐT VN (09xxxxxxxx) hoặc email';
-      else if (f.phone.trim() && !PHONE_RE.test(f.phone.trim())) e.phone = 'SĐT VN chưa đúng';
+      const ph = normalizePhoneVN(f.phone);
+      if (!isPhoneVN(ph) && !EMAIL_RE.test(f.email.trim())) e.phone = 'Cần SĐT VN hoặc email';
+      else if (f.phone.trim() && !isPhoneVN(ph)) e.phone = 'SĐT chưa đúng. Ví dụ: 0901234567';
       if (f.email.trim() && !EMAIL_RE.test(f.email.trim())) e.email = 'Email chưa đúng';
+      if (f.delivery_type === 'delivery' && f.address.trim().length < 10) e.address = 'Nhập địa chỉ giao hàng đầy đủ (số nhà, đường, quận/huyện)';
     }
     if (s === 1) {
-      if (!['cash', 'bank', 'ewallet'].includes(f.pay_method)) e.pay_method = 'Chọn phương thức';
+      if (!['cash', 'bank', 'ewallet'].includes(f.pay_method)) e.pay_method = 'Chọn phương thức thanh toán';
+      if (!['delivery', 'pickup'].includes(f.delivery_type)) e.delivery_type = 'Chọn giao hàng hoặc nhận tại quán';
+      if (f.delivery_type === 'delivery' && f.address.trim().length < 10) e.address = 'Nhập địa chỉ giao hàng đầy đủ';
     }
     setErrs(e);
     return Object.keys(e).length === 0;
@@ -124,8 +127,8 @@ export default function Checkout({ toast }) {
       const d = await postOrder({
         ...f,
         name: f.name.trim(),
-        phone: f.phone.trim(),
-        email: f.email.trim(),
+        phone: normalizePhoneVN(f.phone),
+        email: f.email.trim().toLowerCase(),
         items: rows.map((r) => ({ sku: r.sku, qty: Number(r.qty) })),
       }, idemKey.current);
       clearCart();
@@ -133,10 +136,14 @@ export default function Checkout({ toast }) {
       // va KHONG log ra console.
       try {
         if (d.lookup_token) sessionStorage.setItem('bizops-lookup:' + d.code, d.lookup_token);
+        if (d.vietqr) sessionStorage.setItem('bizops-vietqr:' + d.code, JSON.stringify(d.vietqr));
       } catch {}
-      nav('/xac-nhan?code=' + encodeURIComponent(d.code) + '&amount=' + encodeURIComponent(d.amount || total));
+      nav('/xac-nhan?code=' + encodeURIComponent(d.code) + '&amount=' + encodeURIComponent(d.amount || total)
+        + '&pay=' + encodeURIComponent(d.pay_method || f.pay_method)
+        + '&delivery=' + encodeURIComponent(d.delivery_type || f.delivery_type)
+        + (d.awaiting_approval ? '&awaiting=1' : ''));
     } catch (ex) {
-      setSubmitErr(ex.message || 'Không gửi được đơn. Kiểm tra mạng rồi thử lại.');
+      setSubmitErr(friendlyOrderError(ex));
       if (toast) toast.error('Đặt hàng chưa thành công — bạn có thể bấm lại, đơn sẽ không bị trùng.');
     } finally {
       submitLock.current = false;
@@ -202,9 +209,19 @@ export default function Checkout({ toast }) {
               <Field label="Email" error={errs.email} hint="Không bắt buộc nếu đã có SĐT">
                 <Input value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} inputMode="email" autoComplete="email" />
               </Field>
-              <Field label="Địa chỉ giao" hint="Bắt buộc nếu bạn chọn giao hàng">
-                <Input value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="số nhà, đường, quận/huyện" autoComplete="street-address" />
+              <Field label="Hình thức nhận hàng" required error={errs.delivery_type}>
+                <div className="pay-methods" role="radiogroup" aria-label="Hình thức nhận hàng">
+                  {[{value:'delivery',label:'Giao hàng',desc:'Shop giao tận nơi theo địa chỉ bên dưới'},{value:'pickup',label:'Nhận tại quán',desc:'Không cần địa chỉ giao'}].map(m=>(
+                    <label key={m.value} className={'pay-method'+(f.delivery_type===m.value?' is-active':'')}>
+                      <input type="radio" name="delivery_type" value={m.value} checked={f.delivery_type===m.value} onChange={e=>setF({...f,delivery_type:e.target.value})} />
+                      <span><strong>{m.label}</strong><small style={{display:'block',color:'var(--ink-400)'}}>{m.desc}</small></span>
+                    </label>))}
+                </div>
               </Field>
+              {f.delivery_type==='delivery' ? (
+              <Field label="Địa chỉ giao" required error={errs.address} hint="Số nhà, đường, quận/huyện">
+                <Input value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="số nhà, đường, quận/huyện" autoComplete="street-address" />
+              </Field>) : null}
               <Field label="Ghi chú">
                 <Textarea value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="ít đá, giao giờ hành chính…" maxLength={500} rows={3} />
               </Field>
@@ -235,7 +252,7 @@ export default function Checkout({ toast }) {
                 </div>
               </Field>
 
-              {f.pay_method === 'bank' ? <div className="alert">Sau khi đặt: quét VietQR với nội dung = mã đơn DHW. Webhook HMAC tự gạch nợ trong giây lát.</div> : null}
+              {f.pay_method === 'bank' ? <div className="alert">Sau khi đặt hàng, bạn sẽ thấy mã VietQR kèm ngân hàng, số tài khoản, số tiền và nội dung chuyển khoản là mã đơn.</div> : null}
               {f.pay_method === 'cash' ? <div className="alert">Shipper thu tiền mặt khi giao. Chuẩn bị tiền lẻ giúp shop nhé.</div> : null}
 
               <div className="row" style={{ marginTop: 'var(--s-3)' }}>
@@ -249,8 +266,9 @@ export default function Checkout({ toast }) {
             <>
               <h2 className="ck-h">Xác nhận đặt hàng</h2>
               <div className="line"><span>Họ tên</span><strong>{f.name}</strong></div>
-              <div className="line"><span>Liên hệ</span><strong>{f.phone || f.email}</strong></div>
-              {f.address ? <div className="line"><span>Địa chỉ</span><strong>{f.address}</strong></div> : null}
+              <div className="line"><span>Liên hệ</span><strong>{normalizePhoneVN(f.phone) || f.email}</strong></div>
+              <div className="line"><span>Nhận hàng</span><strong>{DELIVERY_TYPE_VN[f.delivery_type]}</strong></div>
+              {f.delivery_type==='delivery' ? <div className="line"><span>Địa chỉ</span><strong>{f.address}</strong></div> : null}
               {f.note ? <div className="line"><span>Ghi chú</span><strong>{f.note}</strong></div> : null}
               <div className="line">
                 <span>Thanh toán</span>

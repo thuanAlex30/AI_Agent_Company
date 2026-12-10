@@ -31,7 +31,7 @@ const FLOW = [
   { t: '1. Tạo đơn', d: 'Đơn hàng tạo ở trạng thái pending (≥50 triệu lên pending_approval). Giá do server tính, combo tách thành phần.' },
   { t: '2. Trừ kho', d: 'Trừ tồn trong cùng transaction, khóa dòng theo SKU. Thiếu hàng → 409, toàn bộ đơn rollback.' },
   { t: '3. Công nợ & giao', d: 'Sinh công nợ phải thu, tạo vận đơn. Trạng thái đơn đi theo ORDER_FLOW, không nhảy bước.' },
-  { t: '4. Thanh toán', d: 'Thanh toán đủ khi chưa giao xong phải qua partial trước paid. Webhook VietQR ký HMAC, tự gạch nợ.' },
+  { t: '4. Thanh toán', d: 'Trả trước một phần hay toàn bộ đều được ghi nhận đúng. Chuyển khoản VietQR được đối chiếu tự động, không cần gửi biên lai.' },
 ];
 
 const FAQS = [

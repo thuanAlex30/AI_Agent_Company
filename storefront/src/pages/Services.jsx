@@ -8,9 +8,7 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-import { fmtNumber } from '../utils/format.js';
-
-const PHONE_RE = /^0\d{9,10}$/;
+import { fmtNumber, normalizePhoneVN, isPhoneVN, friendlyOrderError } from '../utils/format.js';
 const MST_RE = /^\d{10}(-\d{3})?$/;
 
 // Khung gio (chip) — chi kiem tra o client, server van la nguon quyet dinh
@@ -45,7 +43,7 @@ export default function Services({ toast }) {
     const e = {};
     if (!f.service_id) e.service_id = 'Chọn dịch vụ';
     if (!f.name.trim()) e.name = 'Nhập tên người đặt';
-    if (!PHONE_RE.test(f.phone.trim())) e.phone = 'SĐT VN 09xxxxxxxx';
+    if (!isPhoneVN(f.phone)) e.phone = 'SĐT chưa đúng. Ví dụ: 0901234567';
     if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Email chưa đúng';
     if (f.slot_date && f.slot_time) {
       const t = new Date(f.slot_date + 'T' + f.slot_time);
@@ -69,13 +67,13 @@ export default function Services({ toast }) {
         ...f,
         slot_time: slot,
         name: f.name.trim(),
-        phone: f.phone.trim(),
+        phone: normalizePhoneVN(f.phone),
         party_size: Number(f.party_size) || undefined,
       });
       setDone(d);
       toast && toast('Đã nhận yêu cầu ' + d.code);
     } catch (ex) {
-      toast && toast('Lỗi: ' + ex.message);
+      toast && toast(friendlyOrderError(ex));
     } finally {
       setBusy(false);
     }

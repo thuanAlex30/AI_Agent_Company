@@ -15,7 +15,24 @@ router.use(express.json({ limit: '100kb' }));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function normContact(s) {
-  return String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+  const raw = String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+  // [U6] SĐT nhập bằng +84/84/dấu chấm-gạch phải khớp SĐT đã lưu dạng 0...
+  let v = raw.replace(/[\.\-()]/g, '');
+  if (v.startsWith('+84')) v = '0' + v.slice(3);
+  else if (/^84\d{9,10}$/.test(v)) v = '0' + v.slice(2);
+  return v;
+}
+function vietQrFor(code, amount) {
+  const bank = String(process.env.VIETQR_BANK_BIN || '').trim();
+  const accountNo = String(process.env.VIETQR_ACCOUNT_NO || '').trim();
+  const accountName = String(process.env.VIETQR_ACCOUNT_NAME || '').trim();
+  const amt = Math.round(Number(amount) || 0);
+  const configured = Boolean(bank && accountNo);
+  return {
+    configured, bank_bin: bank || null, account_no: accountNo || null,
+    account_name: accountName || null, amount: amt, content: code,
+    qr_url: configured ? `https://img.vietqr.io/image/${encodeURIComponent(bank)}-${encodeURIComponent(accountNo)}-compact2.png?amount=${amt}&addInfo=${encodeURIComponent(code)}${accountName ? '&accountName=' + encodeURIComponent(accountName) : ''}` : null,
+  };
 }
 
 async function buildTimeline(orderId, orderStatus, order = null) {
@@ -107,6 +124,12 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
     const timeline = await buildTimeline(order.id, order.status, order);
     return ok(res, {
       code: order.code,
+      pay_method: order.pay_method || null,
+      delivery_type: order.delivery_type || null,
+      awaiting_approval: ful === 'pending_approval',
+      vietqr: (order.pay_method === 'bank' && ful !== 'pending_approval' && !isClosed && remain > 0)
+        ? vietQrFor(order.code, remain)
+        : null,
       status: order.status,
       // PHASE 4: tra 2 truc moi de FE hien thi dung (khong chi 1 cot gop).
       fulfillment_status: order.fulfillment_status || null,

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { lookupByToken } from '../services/api.js';
-import { fmtVND } from '../utils/format.js';
+import { fmtVND, statusVN, payMethodVN, deliveryTypeVN } from '../utils/format.js';
 import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
+import VietQrBox from '../components/VietQrBox.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 /** Tick SVG ve bang stroke-dashoffset (600ms, mot lan) */
@@ -37,10 +38,14 @@ export default function Confirm({ toast }) {
   const [sp] = useSearchParams();
   const code = sp.get('code') || '';
   const amount = Number(sp.get('amount') || 0);
+  const pay = sp.get('pay') || '';
+  const delivery = sp.get('delivery') || '';
+  const awaiting = sp.get('awaiting') === '1';
   const [copied, setCopied] = useState('');
   const [checking, setChecking] = useState('');
-  // Lookup token chi doc tu sessionStorage (khong nam trong URL, khong log console)
   const [token, setToken] = useState('');
+  const [vietqr, setVietqr] = useState(null);
+  const [liveAwaiting, setLiveAwaiting] = useState(awaiting);
 
   usePageMeta('Đặt hàng thành công', 'Đơn hàng của bạn đã được tiếp nhận.');
 
@@ -48,6 +53,8 @@ export default function Confirm({ toast }) {
     if (!code) return;
     try {
       setToken(sessionStorage.getItem('bizops-lookup:' + code) || '');
+      const raw = sessionStorage.getItem('bizops-vietqr:' + code);
+      if (raw) setVietqr(JSON.parse(raw));
     } catch { setToken(''); }
   }, [code]);
 
@@ -66,11 +73,14 @@ export default function Confirm({ toast }) {
     setChecking('Đang kiểm tra…');
     try {
       const d = await lookupByToken(code, token);
-      setChecking(d.remain === 0
-        ? `Đã thanh toán đủ ${fmtVND(d.paid)} — đơn ${d.status}.`
-        : `Còn lại ${fmtVND(d.remain)} (đã trả ${fmtVND(d.paid)}). Quét VietQR nội dung = ${code}.`);
+      if (d.vietqr) setVietqr(d.vietqr);
+      if (typeof d.awaiting_approval === 'boolean') setLiveAwaiting(d.awaiting_approval);
+      if (d.awaiting_approval) setChecking('Đơn hàng đang chờ duyệt. Bạn chưa cần thanh toán lúc này — shop sẽ thông báo khi đơn được duyệt.');
+      else setChecking(d.remain === 0
+        ? `Đã thanh toán đủ ${fmtVND(d.paid)} — đơn đang được xử lý.`
+        : `Còn lại ${fmtVND(d.remain)} (đã trả ${fmtVND(d.paid)}). Quét VietQR ở trên với nội dung = ${code} để thanh toán.`);
     } catch {
-      setChecking('Chưa thấy gạch nợ — VietQR cần ~1 phút, bấm lại sau nhé.');
+      setChecking('Chưa ghi nhận thanh toán — hệ thống có thể mất ~1 phút, bấm lại sau nhé.');
     }
   }
 
@@ -89,28 +99,38 @@ export default function Confirm({ toast }) {
         </Button>
       </div>
 
-      {amount ? <p>Tạm tính: <strong>{fmtVND(amount)}</strong> (giá server lúc checkout)</p> : null}
+      {amount ? <p>Tổng đơn: <strong>{fmtVND(amount)}</strong> (giá server lúc checkout)</p> : null}
+      {pay || delivery ? <p>{pay ? <>Thanh toán: <strong>{payMethodVN(pay)}</strong></> : null}{pay && delivery ? ' · ' : ''}{delivery ? <>Nhận hàng: <strong>{deliveryTypeVN(delivery)}</strong></> : null}</p> : null}
 
-      <div className="paybox">
-        <p>
-          <strong>VietQR:</strong> quét mã với nội dung = <strong>{code}</strong>{' '}
-          <Button size="sm" variant="ghost" icon="copy" onClick={() => copy(code, 'qr')}>
-            {copied === 'qr' ? 'Đã sao chép' : 'Sao chép nội dung'}
-          </Button>
-        </p>
-        <p><strong>COD:</strong> shipper thu khi giao · <strong>Ví:</strong> làm theo hướng dẫn CSKH.</p>
-        <div className="row">
-          <Button size="sm" icon="refresh" onClick={checkPaid}>Kiểm tra đã gạch nợ chưa</Button>
+      {liveAwaiting ? (
+        <div className="alert" role="status">
+          <strong>Đơn hàng đang chờ duyệt, chưa cần thanh toán.</strong> Shop sẽ liên hệ khi đơn được duyệt; lúc đó bạn mới cần chuyển khoản/COD theo phương thức đã chọn.
         </div>
-        {checking ? <div className="alert" role="status">{checking}</div> : null}
-      </div>
-
-      {token ? (
-        <div className="alert">
-          <Icon name="shield" size={18} />
-          Link tra cứu riêng (30 ngày, không cần SĐT) đã lưu trong phiên này — đừng chia sẻ công khai.
-        </div>
+      ) : pay === 'bank' ? (
+        <VietQrBox vietqr={vietqr} code={code} amount={amount} copied={copied === 'qr'} onCopy={(t) => copy(t, 'qr')} />
+      ) : pay === 'cash' ? (
+        <div className="paybox"><p><strong>COD:</strong> shipper thu tiền mặt khi giao — chuẩn bị giúp shop tổng đơn {amount ? fmtVND(amount) : ''} nhé.</p></div>
+      ) : pay === 'ewallet' ? (
+        <div className="paybox"><p><strong>Ví điện tử:</strong> bộ phận CSKH sẽ hướng dẫn cụ thể cho đơn {code}.</p></div>
       ) : null}
+
+      {pay === 'bank' && !liveAwaiting ? (
+      <div className="row">
+        <Button size="sm" icon="refresh" onClick={checkPaid}>Kiểm tra thanh toán</Button>
+      </div>) : null}
+      {checking ? <div className="alert" role="status">{checking}</div> : null}
+
+      <div className="alert">
+        <Icon name="shield" size={18} />
+        {token
+          ? 'Trong phiên này bạn tra cứu được đơn mà không cần nhập SĐT/email (mã riêng chỉ lưu trên thiết bị này). Đừng chia sẻ công khai.'
+          : 'Muốn xem lại đơn? Vào mục Tra cứu đơn và nhập mã đơn kèm SĐT/email đã dùng khi đặt.'}
+      </div>
+      <div className="row">
+        <Button size="sm" variant="ghost" icon="copy" onClick={() => copy(window.location.origin + '/tra-cuu?code=' + encodeURIComponent(code), 'link')}>
+          {copied === 'link' ? 'Đã sao chép link' : 'Sao chép link tra cứu'}
+        </Button>
+      </div>
 
       <div className="row">
         <Link className="ui-btn btn-primary" to={`/tra-cuu?code=${encodeURIComponent(code)}`}>Tra cứu đơn</Link>

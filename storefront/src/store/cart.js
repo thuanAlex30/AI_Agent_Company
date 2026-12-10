@@ -1,15 +1,17 @@
 // cart store: localStorage + cross-tab sync (storage event) + bizops-cart event
 const KEY = 'bizops-cart-v1';
 const MAX_QTY = 100;
+export const MAX_LINES = 20;
 function load() {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || '[]');
-    return Array.isArray(v) ? v.filter((i) => i && i.sku) : [];
+    return Array.isArray(v) ? v.filter((i) => i && i.sku).slice(0, MAX_LINES) : [];
   } catch { return []; }
 }
 function save(items) {
-  localStorage.setItem(KEY, JSON.stringify(items));
-  window.dispatchEvent(new Event('bizops-cart'));
+  const capped = (items || []).slice(0, MAX_LINES);
+  try { localStorage.setItem(KEY, JSON.stringify(capped)); } catch { /* [U6] privacy/incognito/quota: giỏ sống trong bộ nhớ phiên này */ }
+  try { window.dispatchEvent(new Event('bizops-cart')); } catch {}
 }
 export function getCart() { return load(); }
 export function cartCount() { return load().reduce((s, i) => s + Number(i.qty || 0), 0); }
@@ -21,8 +23,10 @@ export function addToCart(sku, qty = 1) {
   const items = load();
   const ex = items.find((i) => i.sku === sku);
   if (ex) ex.qty = Math.min(MAX_QTY, Number(ex.qty || 0) + qty);
-  else items.push({ sku, qty });
+  else if (items.length < MAX_LINES) items.push({ sku, qty });
+  else return false;
   save(items);
+  return true;
 }
 export function setQty(sku, qty) {
   qty = Number(qty) || 0;

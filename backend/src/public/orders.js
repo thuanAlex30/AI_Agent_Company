@@ -15,8 +15,34 @@ const router = express.Router();
 // SEC-03/PAY-01 FIX v7: limiter GAN THEO ROUTE — router.use o day se dem ca webhook/lookup/chat
 router.use(express.json({ limit: '100kb' }));
 
+// [U6] Chuan hoa SDT VN: bo space/cham/gach, +84|84 -> 0.
+function normalizePhoneVN(s) {
+  let v = String(s || '').trim().replace(/[\s.\-()]/g, '');
+  if (v.startsWith('+84')) v = '0' + v.slice(3);
+  else if (/^84\d{9,10}$/.test(v)) v = '0' + v.slice(2);
+  return v;
+}
 function isPhoneVN(s) {
-  return /^0\d{9,10}$/.test(String(s || '').trim());
+  return /^0\d{9,10}$/.test(normalizePhoneVN(s));
+}
+// [U6] VietQR that tu cau hinh moi truong (khong hardcode so tai khoan).
+// Thieu cau hinh => configured=false (FE an anh QR, chi hien noi dung CK).
+function vietQrConfig() {
+  const bank = String(process.env.VIETQR_BANK_BIN || '').trim();
+  const accountNo = String(process.env.VIETQR_ACCOUNT_NO || '').trim();
+  const accountName = String(process.env.VIETQR_ACCOUNT_NAME || '').trim();
+  return { bank, accountNo, accountName, configured: Boolean(bank && accountNo) };
+}
+function vietQrFor(code, amount) {
+  const c = vietQrConfig();
+  const amt = Math.round(Number(amount) || 0);
+  const qrUrl = c.configured
+    ? `https://img.vietqr.io/image/${encodeURIComponent(c.bank)}-${encodeURIComponent(c.accountNo)}-compact2.png?amount=${amt}&addInfo=${encodeURIComponent(code)}${c.accountName ? '&accountName=' + encodeURIComponent(c.accountName) : ''}`
+    : null;
+  return {
+    configured: c.configured, bank_bin: c.bank || null, account_no: c.accountNo || null,
+    account_name: c.accountName || null, amount: amt, content: code, qr_url: qrUrl,
+  };
 }
 function isEmail(s) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '').trim());
@@ -47,7 +73,14 @@ async function dedupeOrderResponse(c, dup, idemHash) {
   const tokHash = crypto.createHash('sha256').update(rawTok).digest('hex');
   await c.run('INSERT INTO order_lookup_tokens(order_id,token_hash,expires_at) VALUES(?,?,?)',
     [dup.id, tokHash, toSqlDateTime(new Date(Date.now() + 30 * 86400000))]);
-  return { id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status, lookup_token: rawTok, deduped: true };
+  const awaiting = String(dup.fulfillment_status || '') === 'pending_approval';
+  return {
+    id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status,
+    fulfillment_status: dup.fulfillment_status || null, payment_status: dup.payment_status || null,
+    awaiting_approval: awaiting, pay_method: dup.pay_method || null, delivery_type: dup.delivery_type || null,
+    vietqr: (dup.pay_method === 'bank' && !awaiting) ? vietQrFor(dup.code, dup.amount) : null,
+    lookup_token: rawTok, deduped: true,
+  };
 }
 
 async function findOrCreateCustomer(c, { name, phone, email, address }) {
@@ -86,22 +119,30 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     const name = sanitize(reqStr(body, 'name', { max: 120 }));
-    const phone = String(body.phone || '').trim();
-    const email = String(body.email || '').trim();
-    if (!isPhoneVN(phone) && !isEmail(email)) throw new AppError('VALIDATION', 'Can SDT VN (0xxxxxxxxx) hoac email hop le', 400);
-    if (phone && !isPhoneVN(phone)) throw new AppError('VALIDATION', 'SDT VN khong hop le', 400);
-    if (email && !isEmail(email)) throw new AppError('VALIDATION', 'Email khong hop le', 400);
+    const phone = normalizePhoneVN(body.phone || '');
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!isPhoneVN(phone) && !isEmail(email)) throw new AppError('VALIDATION', 'B\u1ea1n c\u1ea7n nh\u1eadp s\u1ed1 \u0111i\u1ec7n tho\u1ea1i Vi\u1ec7t Nam (0xxxxxxxxx) ho\u1eb7c email h\u1ee3p l\u1ec7', 400);
+    if (phone && !isPhoneVN(phone)) throw new AppError('VALIDATION', 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ch\u01b0a \u0111\u00fang. V\u00ed d\u1ee5: 0901234567', 400);
+    if (email && !isEmail(email)) throw new AppError('VALIDATION', 'Email ch\u01b0a \u0111\u00fang', 400);
     const address = sanitize(body.address || '', 300);
     const note = sanitize(body.note || '', 500);
     const payMethod = reqStr(body, 'pay_method', { max: 20 });
-    if (!['cash', 'bank', 'ewallet'].includes(payMethod)) throw new AppError('VALIDATION', 'pay_method chi cash/bank/ewallet (COD/VietQR/vi)', 400);
+    if (!['cash', 'bank', 'ewallet'].includes(payMethod)) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn ph\u01b0\u01a1ng th\u1ee9c thanh to\u00e1n', 400);
+    // [U6] Giao h\u00e0ng vs nh\u1eadn t\u1ea1i qu\u00e1n; m\u1eb7c \u0111\u1ecbnh theo payload c\u0169 (kh\u00f4ng g\u1eedi => delivery n\u1ebfu c\u00f3 \u0111\u1ecba ch\u1ec9).
+    const rawDelivery = String(body.delivery_type || (address ? 'delivery' : 'pickup')).trim().toLowerCase();
+    const deliveryType = ['delivery', 'pickup'].includes(rawDelivery) ? rawDelivery : null;
+    if (!deliveryType) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn giao h\u00e0ng ho\u1eb7c nh\u1eadn t\u1ea1i qu\u00e1n', 400);
+    // [U6] Tuong thich nguoc: payload cu khong gui delivery_type (address ngan nhu 'HCM') van dat duoc;
+    // client moi gui delivery_type='delivery' => bat buoc dia chi day du >=10 ky tu.
+    if (body.delivery_type !== undefined && deliveryType === 'delivery' && address.length < 10) throw new AppError('VALIDATION', 'Vui l\u00f2ng nh\u1eadp \u0111\u1ecba ch\u1ec9 giao h\u00e0ng \u0111\u1ea7y \u0111\u1ee7 (s\u1ed1 nh\u00e0, \u0111\u01b0\u1eddng, qu\u1eadn/huy\u1ec7n)', 400);
+    if (body.delivery_type !== undefined && deliveryType === 'delivery' && !address) throw new AppError('VALIDATION', 'Vui l\u00f2ng nh\u1eadp \u0111\u1ecba ch\u1ec9 giao h\u00e0ng \u0111\u1ea7y \u0111\u1ee7 (s\u1ed1 nh\u00e0, \u0111\u01b0\u1eddng, qu\u1eadn/huy\u1ec7n)', 400);
     const items = body.items;
-    if (!Array.isArray(items) || !items.length || items.length > 20) throw new AppError('VALIDATION', 'items 1-20 mon', 400);
+    if (!Array.isArray(items) || !items.length || items.length > 20) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn t\u1eeb 1 \u0111\u1ebfn 20 m\u00f3n', 400);
     const idemKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').slice(0, 64) || null;
     // [L17] Key phai gan voi PAYLOAD: cung key nhung doi mon/doi so tien khong
     // duoc tra ve don cu. Hash duoc luu cung don va so sanh khi dedupe.
     const idemHash = idemKey ? crypto.createHash('sha256')
-      .update(JSON.stringify({ name, phone, email, address, note, payMethod, items }))
+      .update(JSON.stringify({ name, phone, email, address, note, payMethod, deliveryType, items }))
       .digest('hex') : null;
 
     const out = await tx(async (c) => {
@@ -119,14 +160,14 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       for (const it of items) {
         const sku = String(it.sku || '').slice(0, 32);
         const qty = Number(it.qty);
-        if (!sku || !Number.isInteger(qty) || qty <= 0 || qty > 100) throw new AppError('VALIDATION', `Item ${sku} qty 1-100`, 400);
+        if (!sku || !Number.isInteger(qty) || qty <= 0 || qty > 100) throw new AppError('VALIDATION', 'S\u1ed1 l\u01b0\u1ee3ng m\u1ed7i m\u00f3n ph\u1ea3i t\u1eeb 1 \u0111\u1ebfn 100', 400);
         const p = await c.get('SELECT * FROM products WHERE sku=? AND COALESCE(is_published, TRUE) IS TRUE', [sku]);
-        if (!p) throw new AppError('NOT_FOUND', `Khong tim thay SKU ${sku}`, 404);
+        if (!p) throw new AppError('NOT_FOUND', 'M\u00f3n b\u1ea1n ch\u1ecdn \u0111\u00e3 ng\u1eebng b\u00e1n. Vui l\u00f2ng ch\u1ecdn m\u00f3n kh\u00e1c.', 404);
         const pr = await resolvePrice(sku, p.price, 'web', c);
         amount += Number(pr.price) * qty;
         lines.push({ sku, qty, price: Number(pr.price), cost: Number(p.cost), rule_id: pr.rule_id });
       }
-      if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
+      if (amount <= 0) throw new AppError('VALIDATION', 'T\u1ed5ng ti\u1ec1n \u0111\u01a1n h\u00e0ng c\u1ea7n l\u1edbn h\u01a1n 0', 400);
       // PHASE 4 (A1): don >= nguong phai duyet truoc khi tru kho.
       // [L2] Nguong doc tu approval-matrix.json (gov.needsApproval), khong hardcode.
       const gov = require('../modules/governance/approvals');
@@ -143,7 +184,7 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       const lookupCode = newLookupCode();
       // PHASE 1C (C1): don web dung insertIdempotent — 20 request cung Idempotency-Key => 1 ban ghi.
       const insO = await c.insertIdempotent('orders',
-        { code, customer_id: cust.id, employee_id: null, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by: null, idempotency_key: idemKey, idempotency_hash: idemHash, source: 'storefront', lookup_code: lookupCode },
+        { code, customer_id: cust.id, employee_id: null, amount, status, fulfillment_status: fulfillment, payment_status: payment, pay_method: payMethod, delivery_type: deliveryType, order_date: todayVN(), created_by: null, idempotency_key: idemKey, idempotency_hash: idemHash, source: 'storefront', lookup_code: lookupCode },
         'idempotency_key');
       if (insO.deduped) {
         const dup = insO.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
@@ -175,12 +216,17 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       // PHASE 1 (Gate 1): lien ket ticket-don loi => rollback thay vi nuot loi.
       await c.run('UPDATE tickets SET order_id=? WHERE id=?', [orderId, tck.id]);
       const { writeAudit } = require('../common/audit');
-      await writeAudit(c, 'storefront', 'create', 'orders', orderId, null, { code, amount, status, source: 'storefront' });
+      await writeAudit(c, 'storefront', 'create', 'orders', orderId, null, { code, amount, status, pay_method: payMethod, delivery_type: deliveryType, source: 'storefront' });
       // Lookup token phụ (30 ngày) — Phase 0.6: dinh dang timestamp thong nhat.
       const rawTok = lookupToken();
       const tokHash = crypto.createHash('sha256').update(rawTok).digest('hex');
       await c.run('INSERT INTO order_lookup_tokens(order_id,token_hash,expires_at) VALUES(?,?,?)', [orderId, tokHash, toSqlDateTime(new Date(Date.now() + 30 * 86400000))]);
-      return { id: orderId, code, amount, status, lookup_token: rawTok, ticket: tck.code, customer_id: cust.id };
+      return {
+        id: orderId, code, amount, status, fulfillment_status: fulfillment, payment_status: payment,
+        awaiting_approval: needsApproval, pay_method: payMethod, delivery_type: deliveryType,
+        vietqr: (payMethod === 'bank' && !needsApproval) ? vietQrFor(code, amount) : null,
+        lookup_token: rawTok, ticket: tck.code, customer_id: cust.id,
+      };
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }
@@ -192,8 +238,8 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
     const body = req.body || {};
     const serviceCode = reqStr(body, 'service_id', { max: 32 });
     const name = sanitize(reqStr(body, 'name', { max: 120 }));
-    const phone = String(body.phone || '').trim();
-    if (!isPhoneVN(phone)) throw new AppError('VALIDATION', 'SDT VN khong hop le', 400);
+    const phone = normalizePhoneVN(body.phone || '');
+    if (!isPhoneVN(phone)) throw new AppError('VALIDATION', 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ch\u01b0a \u0111\u00fang. V\u00ed d\u1ee5: 0901234567', 400);
     const email = body.email ? String(body.email).trim() : null;
     if (email && !isEmail(email)) throw new AppError('VALIDATION', 'Email khong hop le', 400);
     const slotTime = body.slot_time ? String(body.slot_time).slice(0, 32) : null;

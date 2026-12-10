@@ -19,6 +19,34 @@ export function fmtVND(n) {
   return fmtNumber(n) + 'đ';
 }
 
+// [U6] Chuẩn hoá SĐT VN: bỏ space/chấm/gạch/ngoặc, +84|84 -> 0
+export function normalizePhoneVN(s = '') {
+  let v = String(s || '').trim().replace(/[\s.\-()]/g, '');
+  if (v.startsWith('+84')) v = '0' + v.slice(3);
+  else if (/^84\d{9,10}$/.test(v)) v = '0' + v.slice(2);
+  return v;
+}
+export function isPhoneVN(s = '') {
+  return /^0\d{9,10}$/.test(normalizePhoneVN(s));
+}
+// [U6] Lỗi thân thiện cho khách: không lộ SKU/tồn kho/jargon kỹ thuật
+export function friendlyOrderError(e) {
+  const code = (e && e.code) || '';
+  const msg = (e && e.message) || '';
+  if (code === 'NOT_FOUND' || /SKU|ngừng bán/i.test(msg)) return 'Món bạn chọn đã ngừng bán. Vui lòng chọn món khác rồi đặt lại.';
+  if (code === 'VALIDATION') return /địa chỉ/i.test(msg) ? 'Vui lòng nhập địa chỉ giao hàng đầy đủ (số nhà, đường, quận/huyện).' : (/số điện thoại|SDT/i.test(msg) ? 'Số điện thoại chưa đúng. Ví dụ: 0901234567' : (msg || 'Thông tin chưa đầy đủ, vui lòng kiểm tra lại.'));
+  if (code === 'RATE_LIMIT' || /nhanh/i.test(msg)) return 'Bạn thao tác hơi nhanh, vui lòng thử lại sau ít phút.';
+  if ((e && e.status >= 500) || /mạng|kết nối|máy chủ/i.test(msg)) return 'Mạng chậm hoặc hệ thống đang bận. Vui lòng thử lại sau ít phút — đơn sẽ không bị trùng.';
+  return msg && !/\bSKU\b|webhook|HMAC|pending_approval|unpaid/i.test(msg) ? msg : 'Đặt hàng chưa thành công. Vui lòng kiểm tra lại thông tin rồi thử lại — đơn sẽ không bị trùng.';
+}
+export const ORDER_STATUS_VN = {
+  pending: 'Chờ duyệt', pending_approval: 'Đang chờ duyệt', draft: 'Đang chờ duyệt',
+  approved: 'Đã duyệt', in_progress: 'Đang chuẩn bị', delivered: 'Đã giao',
+  paid: 'Đã thanh toán', partial: 'Đã thanh toán một phần', unpaid: 'Chưa thanh toán',
+  done: 'Hoàn tất', cancelled: 'Đã hủy', rejected: 'Đã bị từ chối', refunded: 'Đã hoàn tiền',
+};
+export function statusVN(s) { return ORDER_STATUS_VN[String(s || '')] || 'Đang xử lý'; }
+
 export function norm(s = '') {
   return String(s).toLowerCase().normalize('NFD')
     .replace(/[đ]/g, 'd').replace(/[Đ]/g, 'd')
@@ -28,6 +56,12 @@ export function norm(s = '') {
 export function uuid() {
   return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(16).slice(2));
 }
+// [U6] VietQR helpers: chi dung khi backend da cau hinh tai khoan that
+export const PAY_METHOD_VN = { bank: 'Chuyển khoản VietQR', cash: 'COD (tiền mặt khi nhận)', ewallet: 'Ví điện tử' };
+export const DELIVERY_TYPE_VN = { delivery: 'Giao hàng', pickup: 'Nhận tại quán' };
+export function payMethodVN(v) { return PAY_METHOD_VN[v] || 'Thanh toán'; }
+export function deliveryTypeVN(v) { return DELIVERY_TYPE_VN[v] || 'Nhận tại quán'; }
+
 // dem nguoc den 9h sang hom nay (flash-sale combo)
 export function flashLeft() {
   const now = new Date();
