@@ -25,30 +25,22 @@ ok(manifest.conventions && manifest.conventions.sla_hours && manifest.convention
 ok(manifest.conventions && manifest.conventions.timezone && manifest.conventions.timezone.includes('Ho_Chi_Minh'), 'co timezone VN trong conventions');
 ok(!(' timezone' in manifest) && !(' Conventions' in manifest), 'khong con key thua co dau cach');
 
-// 2. migration (001 goc + 002 storefront P1)
-const mig = read(path.join(ROOT, 'src/db/migrations/001_init.sql'));
-const mig2 = read(path.join(ROOT, 'src/db/migrations/002_storefront.sql'));
-const migPg = read(path.join(ROOT, 'src/db/migrations/001_init.postgres.sql'));
-const migPg2 = read(path.join(ROOT, 'src/db/migrations/002_storefront.postgres.sql'));
-const mig3 = read(path.join(ROOT, 'src/db/migrations/003_datetime_normalize.sql'));
-const migPg3 = read(path.join(ROOT, 'src/db/migrations/003_datetime_normalize.postgres.sql'));
-// Phase 3/6: migration 004 (session/auth_version), 005 (resource_dept),
-// 006 (backfill dept scope) — phai kem vao tong hop de verify thay THAT.
-const mig4 = read(path.join(ROOT, 'src/db/migrations/004_session.sql'));
-const migPg4 = read(path.join(ROOT, 'src/db/migrations/004_session.postgres.sql'));
-const mig5 = read(path.join(ROOT, 'src/db/migrations/005_dept_scope.sql'));
-const migPg5 = read(path.join(ROOT, 'src/db/migrations/005_dept_scope.postgres.sql'));
-const mig6 = read(path.join(ROOT, 'src/db/migrations/006_backfill_dept_scope.sql'));
-const migPg6 = read(path.join(ROOT, 'src/db/migrations/006_backfill_dept_scope.postgres.sql'));
-// Migration 007: qa_checks.ref_id -> TEXT (de tham chieu san pham theo SKU).
-const mig7 = read(path.join(ROOT, 'src/db/migrations/007_qa_ref_id_text.sql'));
-const migPg7 = read(path.join(ROOT, 'src/db/migrations/007_qa_ref_id_text.postgres.sql'));
-// [U6] Migration 012: orders.pay_method + delivery_type (delivery|pickup).
-const mig12 = read(path.join(ROOT, 'src/db/migrations/012_storefront_delivery.sql'));
-const migPg12 = read(path.join(ROOT, 'src/db/migrations/012_storefront_delivery.postgres.sql'));
-const migAll = mig + '\n' + mig2 + '\n' + mig3 + '\n' + mig4 + '\n' + mig5 + '\n' + mig6 + '\n' + mig7 + '\n' + mig12;
-const migPgAll = migPg + '\n' + migPg2 + '\n' + migPg3 + '\n' + migPg4 + '\n' + migPg5 + '\n' + migPg6 + '\n' + migPg7 + '\n' + migPg12;
-if (!mig) ok(false, 'thieu 001_init.sql');
+// 2. migration PostgreSQL (PostgreSQL-only: ban SQLite da chuyen sang
+//    migrations/legacy-sqlite/ va KHONG con chay)
+const MIG_DIR = path.join(ROOT, 'src/db/migrations');
+const migPg = read(path.join(MIG_DIR, '001_init.postgres.sql'));
+const migPg2 = read(path.join(MIG_DIR, '002_storefront.postgres.sql'));
+const migPg3 = read(path.join(MIG_DIR, '003_datetime_normalize.postgres.sql'));
+const migPg4 = read(path.join(MIG_DIR, '004_session.postgres.sql'));
+const migPg5 = read(path.join(MIG_DIR, '005_dept_scope.postgres.sql'));
+const migPg6 = read(path.join(MIG_DIR, '006_backfill_dept_scope.postgres.sql'));
+const migPg7 = read(path.join(MIG_DIR, '007_qa_ref_id_text.postgres.sql'));
+const migPg12 = read(path.join(MIG_DIR, '012_storefront_delivery.postgres.sql'));
+// migAll: toan bo migration dang chay (chi PostgreSQL).
+const migAll = [migPg, migPg2, migPg3, migPg4, migPg5, migPg6, migPg7, migPg12].join('\n');
+const migPgAll = migAll;
+const mig = migPg;
+if (!mig) ok(false, 'thieu 001_init.postgres.sql');
 else {
   for (const t of manifest.tables) ok(new RegExp('CREATE TABLE[^;]*\\b' + t + '\\b', 'i').test(migAll), 'migration co bang ' + t);
   ok(/BIGINT/i.test(migAll), 'dung BIGINT');
@@ -211,6 +203,7 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
 //     khi contract vi pham).
 (function stabilizationGates() {
   const dbSrc = read(path.join(ROOT, 'src/common/db.js'));
+  const connSrc = read(path.join(ROOT, 'src/db/database.js'));
   const authSrc = read(path.join(ROOT, 'src/common/auth.js'));
   const auditSrc = read(path.join(ROOT, 'src/common/audit.js'));
   const routesAuthSrc = read(path.join(ROOT, 'src/routes/auth.js'));
@@ -220,8 +213,9 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   const supplySrc = read(path.join(ROOT, 'src/modules/supply/service.js'));
   const financeSrc = read(path.join(ROOT, 'src/modules/finance/service.js'));
 
-  // TX-01: transaction phai serialize tren SQLite (khoa + AsyncLocalStorage).
-  ok(/AsyncLocalStorage/.test(dbSrc) && /sqliteQueue/.test(dbSrc), 'TX-01: SQLite transaction serialize (queue + AsyncLocalStorage)');
+  // TX-01: transaction dung CUNG mot client tu BEGIN den COMMIT (AsyncLocalStorage
+  // cho cac ham module-level di qua tx dang chay, khong lay connection khac).
+  ok(/txStore\.run/.test(dbSrc) && /txStore/.test(connSrc), 'TX-01: transaction dung 1 client (txStore, khong connection khac)');
   // TX-02: stock guard phai khoa dong hang (FOR UPDATE) truoc khi ghi.
   ok(/FOR UPDATE/i.test(dbSrc), 'TX-02/TX-03: DB adapter ho tro khoa dong hang (FOR UPDATE)');
   ok(/readOnhand|lock\(/i.test(salesSrc) && /lock\(/i.test(supplySrc), 'TX-02: sales + supply khoa ton kho truoc khi ghi');
@@ -452,8 +446,8 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
 (function migrateAndSeedCheck() {
   const migSrc = read(path.join(ROOT, 'src/db/migrate.js'));
   ok(/function splitStatements/.test(migSrc), 'Phase 0.4: migrate.js tach SQL thanh statement');
-  ok(/SELECT version FROM schema_migrations/.test(migSrc), 'Phase 0.4: migrate.js DOC schema_migrations de skip file da apply');
-  ok(/duplicate column name/i.test(migSrc), 'Phase 0.4: migrate.js chi bo qua loi "duplicate column name"');
+  ok(/SELECT version.*FROM schema_migrations/.test(migSrc), 'Phase 0.4: migrate.js DOC schema_migrations de skip file da apply');
+  ok(/IGNORABLE_PG/.test(migSrc), 'Phase 0.4: migrate.js chi bo qua loi "da ton tai" cua PostgreSQL');
   const seedSrc = read(path.join(ROOT, 'seed-storefront.cjs'));
   const seedCode = seedSrc.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
   ok(/common\/db/.test(seedSrc), 'Phase 0.3: seed-storefront.cjs dung adapter common/db.js (2 dialect)');
@@ -461,32 +455,20 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   ok(!/date\s*\(\s*'now'/i.test(seedCode), 'Phase 0.3: seed-storefront.cjs khong dung date(\'now\') (SQLite-only)');
 })();
 
-// 12.7 — Phase 0.1: test phai chay tren DB rieng, khong trong DB dev.
+// 12.7 — Test chay tren PostgreSQL (khong con file database).
 (function testDbIsolationCheck() {
   const setupSrc = read(path.join(ROOT, 'tests/setup.js'));
-  ok(/bizops-test\.db/.test(setupSrc), 'Phase 0.1: tests/setup.js dung DB test rieng (bizops-test.db)');
-  ok(/path\.resolve/.test(setupSrc), 'Phase 0.1: tests/setup.js resolve DATABASE_PATH tuyet doi');
+  ok(!/DATABASE_PATH/.test(setupSrc), 'Phase 0.1: tests/setup.js khong con DATABASE_PATH (PostgreSQL-only)');
+  ok(!/better-sqlite3|bootstrap-lock/.test(setupSrc), 'Phase 0.1: tests/setup.js khong con SQLite/file lock');
   ok(/migrate/.test(setupSrc), 'Phase 0.1: tests/setup.js tu chay migrate + seed');
 })();
 
-// 12.8 — TEST-BOOT-01 (CI run 42388510812: `MIGRATE FAIL: database is locked`):
-//   toan bo bootstrap SQLite (migrate + demo seed + storefront seed) phai chay
-//   trong bootstrap-lock cross-process; stale chi duoc don khi lock CU + PID
-//   chu DA CHET; khong tu y xoa lock cua process song; run-tests pre-bootstrap
-//   1 lan; loi that fail (khong nuot); PG khong dung file lock.
+// 12.8 — TEST-BOOT-01: bootstrap test tren PostgreSQL khong race, khong nuot loi.
 (function testBootstrapRaceCheck() {
-  const lockSrc = read(path.join(ROOT, 'tests/bootstrap-lock.js'));
-  ok(/withBootstrapLock/.test(lockSrc), 'TEST-BOOT-01: co module tests/bootstrap-lock.js (withBootstrapLock)');
-  ok(/flag:\s*['"]wx['"]/.test(lockSrc), 'TEST-BOOT-01: acquire bang create-exclusive (wx) — chi 1 owner');
-  ok(/isAlive/.test(lockSrc) && /ESRCH/.test(lockSrc), 'TEST-BOOT-01: stale chi duoc don khi PID chu da chet (kill ESRCH)');
-  ok(/STALE_MS/.test(lockSrc), 'TEST-BOOT-01: stale yeu cau lock QUA CU (khong xoa lock moi cua process song)');
-  ok(/nonce/.test(lockSrc), 'TEST-BOOT-01: release chi xoa khi nonce khop (dung owner moi duoc xoa)');
-  ok(!/\|\|\s*true/.test(lockSrc), 'TEST-BOOT-01: bootstrap-lock khong che exit code');
   const setupSrc = read(path.join(ROOT, 'tests/setup.js'));
-  ok(/withBootstrapLock/.test(setupSrc), 'TEST-BOOT-01: setup.js chay TOAN BO bootstrap trong lock (khong bo lot migrate/seed)');
-  ok(!/\.bizops-test-seed\.lock/.test(setupSrc), 'TEST-BOOT-01: setup.js khong con lock cu rieng cho seed (bo lot migrate)');
   ok(/seed-storefront FAIL/.test(setupSrc), 'TEST-BOOT-01: loi seed that phai THROW (khong console.error roi di tiep)');
-  ok(/PG_HOST/.test(setupSrc), 'TEST-BOOT-01: duong PG khong dung file lock SQLite');
+  ok(!fs.existsSync(path.join(ROOT, 'tests', 'bootstrap-lock.js')),
+    'TEST-BOOT-01: da bo file lock SQLite (bootstrap-lock.js)');
   const runnerSrc = read(path.join(ROOT, 'scripts/run-tests.cjs'));
   ok(/pre-bootstrap/.test(runnerSrc), 'TEST-BOOT-01: run-tests.cjs pre-bootstrap 1 lan truoc suite');
   const runnerCode = runnerSrc.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
@@ -502,30 +484,25 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
 // ===========================================================================
 
 // 13.1 — Migration 005 tao bang `resource_dept`; 006 backfill du lieu cu.
+//     PostgreSQL-only: ban SQLite da la legacy, chi kiem tra ban dang chay.
 (function deptScopeMigrationCheck() {
-  const mig5 = read(path.join(ROOT, 'src/db/migrations/005_dept_scope.sql'));
   const mig5pg = read(path.join(ROOT, 'src/db/migrations/005_dept_scope.postgres.sql'));
-  const mig6 = read(path.join(ROOT, 'src/db/migrations/006_backfill_dept_scope.sql'));
   const mig6pg = read(path.join(ROOT, 'src/db/migrations/006_backfill_dept_scope.postgres.sql'));
-  for (const [tag, src] of [['sqlite', mig5], ['postgres', mig5pg]]) {
-    ok(/CREATE TABLE IF NOT EXISTS resource_dept/i.test(src), 'Phase 3: migration 005 tao bang resource_dept (' + tag + ')');
-    ok(/PRIMARY KEY\s*\(\s*table_name\s*,\s*record_id\s*\)/i.test(src), 'Phase 3: resource_dept co PK (table_name, record_id) (' + tag + ')');
-    ok(/idx_resource_dept_dept/i.test(src), 'Phase 3: resource_dept co index theo dept (' + tag + ')');
-  }
-  ok(mig6.length > 0 && mig6pg.length > 0, 'Phase 3: co migration 006 backfill resource_dept (2 dialect)');
-  ok(/ON CONFLICT\s*\(\s*table_name\s*,\s*record_id\s*\)\s*DO NOTHING/i.test(mig6), 'Phase 3: backfill idempotent (ON CONFLICT DO NOTHING)');
-  // [L1] migration 010 lap cac dong THIEU resource_dept phat sinh sau 006, ca 2 dialect.
-  const mig10 = read(path.join(ROOT, 'src/db/migrations/010_backfill_scope_gaps.sql'));
+  const src5 = mig5pg;
+  ok(/CREATE TABLE IF NOT EXISTS resource_dept/i.test(src5), 'Phase 3: migration 005 tao bang resource_dept');
+  ok(/PRIMARY KEY\s*\(\s*table_name\s*,\s*record_id\s*\)/i.test(src5), 'Phase 3: resource_dept co PK (table_name, record_id)');
+  ok(/idx_resource_dept_dept/i.test(src5), 'Phase 3: resource_dept co index theo dept');
+  ok(mig6pg.length > 0, 'Phase 3: co migration 006 backfill resource_dept');
+  ok(/ON CONFLICT\s*\(\s*table_name\s*,\s*record_id\s*\)\s*DO NOTHING/i.test(mig6pg), 'Phase 3: backfill idempotent (ON CONFLICT DO NOTHING)');
+  // [L1] migration 010 lap cac dong THIEU resource_dept phat sinh sau 006.
   const mig10pg = read(path.join(ROOT, 'src/db/migrations/010_backfill_scope_gaps.postgres.sql'));
-  for (const [tag, src] of [['sqlite', mig10], ['postgres', mig10pg]]) {
-    ok(src.length > 0, '[L1] migration 010 backfill scope gaps ton tai (' + tag + ')');
-    ok(/service_requests/i.test(src) && /order_items/i.test(src), '[L1] migration 010 phu service_requests + order_items (' + tag + ')');
-    ok(/WHERE NOT EXISTS\s*\(\s*SELECT 1 FROM resource_dept/i.test(src), '[L1] migration 010 chi chen dong CON THIEU (idempotent, khong ghi de) (' + tag + ')');
-  }
+  const src10 = mig10pg;
+  ok(src10.length > 0, '[L1] migration 010 backfill scope gaps ton tai');
+  ok(/service_requests/i.test(src10) && /order_items/i.test(src10), '[L1] migration 010 phu service_requests + order_items');
+  ok(/WHERE NOT EXISTS\s*\(\s*SELECT 1 FROM resource_dept/i.test(src10), '[L1] migration 010 chi chen dong CON THIEU (idempotent, khong ghi de)');
   // [L17] Idempotency-Key gan voi payload: migration 011 + so sanh hash khi dedupe.
-  const mig11 = read(path.join(ROOT, 'src/db/migrations/011_order_idempotency_hash.sql'));
   const mig11pg = read(path.join(ROOT, 'src/db/migrations/011_order_idempotency_hash.postgres.sql'));
-  for (const [tag, src] of [['sqlite', mig11], ['postgres', mig11pg]]) {
+  for (const [tag, src] of [['postgres', mig11pg]]) {
     ok(/idempotency_hash/i.test(src), '[L17] migration 011 them cot idempotency_hash (' + tag + ')');
   }
   const pubOrdersSrc = read(path.join(ROOT, 'src/public/orders.js'));
@@ -548,7 +525,7 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   }
   // Backfill phai phu du cac bang nghiep vu chinh.
   for (const t of ['customers', 'leads', 'orders', 'debts', 'payments', 'shipments', 'tickets', 'approvals', 'campaigns']) {
-    ok(new RegExp("'" + t + "'", 'i').test(mig6), 'Phase 3: backfill phu bang ' + t);
+    ok(new RegExp("'" + t + "'", 'i').test(mig6pg), 'Phase 3: backfill phu bang ' + t);
   }
 
   // 3 ban contract roles-permissions.json phai GIONG HET nhau (tranh drift).
@@ -1486,9 +1463,8 @@ function mutationRoutes(src) {
   ok(!/code=\?\s+OR\s+id=\?/i.test(orders), 'PG-DB-07: public/orders.js KHONG con so sanh "code OR id" truc tiep');
 
   // (e) PG-DB-08 / DATA-08: `qa_checks.ref_id` phai la TEXT (chua ca so va ma).
-  const mig7 = read(path.join(ROOT, 'src/db/migrations/007_qa_ref_id_text.sql'));
+  // Ban SQLite da la legacy (migrations/legacy-sqlite/), chi kiem tra ban dang chay.
   const migPg7 = read(path.join(ROOT, 'src/db/migrations/007_qa_ref_id_text.postgres.sql'));
-  ok(/ref_id\s+TEXT\s+NOT\s+NULL/i.test(mig7), 'PG-DB-08: migration 007 SQLite doi qa_checks.ref_id sang TEXT');
   ok(/ALTER\s+COLUMN\s+ref_id\s+TYPE\s+TEXT/i.test(migPg7), 'PG-DB-08: migration 007 PG doi qa_checks.ref_id sang TEXT');
   const qaSvcRaw = read(path.join(ROOT, 'src/modules/qa/service.js'));
   // Loai comment (//, *, --) truoc khi kiem tra — tranh bat nham SQL trong comment giai thich bug.
@@ -1496,8 +1472,9 @@ function mutationRoutes(src) {
   ok(!/SELECT id FROM products WHERE id=/i.test(qaSvc), 'PG-DB-08: qa/service.js KHONG truy van products.id (bang products khoa SKU)');
   ok(/sku/.test(qaSvc), 'PG-DB-08: qa/service.js kiem tra ton tai san pham theo sku');
 
-  // (f) PG-TYPE-01: BIGINT phai tra Number (dong nhat 2 dialect).
-  ok(/getTypeParser/.test(dbSrc), 'PG-TYPE-01: db.js gan type parser cho PG (BIGINT -> Number)');
+  // (f) PG-TYPE-01: BIGINT/NUMERIC phai tra Number (cac module so sanh bang so).
+  const dbConnSrc = read(path.join(ROOT, 'src/db/database.js'));
+  ok(/getTypeParser/.test(dbConnSrc), 'PG-TYPE-01: database.js gan type parser cho PG (BIGINT -> Number)');
 
   // (g) PG-DB-06: khong dung SQL trigger SQLite-only trong TEST.
   const testDir = path.join(ROOT, 'tests');
