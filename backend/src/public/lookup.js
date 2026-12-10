@@ -88,7 +88,21 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
     const debts = await all("SELECT * FROM debts WHERE order_id=? AND type='receivable'", [order.id]);
     const amount = Number(order.amount);
     const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);
-    const remain = Math.max(0, amount - paid);
+    // [L5] remain phai theo 2 truc trang thai, khong chi cong no:
+    //  - da huy / bi tu choi  => khong con phai thu (hien ly do)
+    //  - da hoan tien        => remain 0
+    const ful = String(order.fulfillment_status || '');
+    const pay = String(order.payment_status || '');
+    const closedStatus = ['cancelled', 'rejected'];
+    const isClosed = closedStatus.includes(ful) || (!ful && closedStatus.includes(String(order.status)));
+    const isRefunded = pay === 'refunded' || (!pay && String(order.status) === 'refunded');
+    // [L5] Tien da nhan nhung chua phan bo (dang cho duyet) => khong bao khach tra lai.
+    const heldRow = await get("SELECT COALESCE(SUM(amount),0) s FROM unallocated_payments WHERE order_id=? AND status IN ('held','refund_queued')", [order.id]);
+    const held = Number(heldRow?.s || 0);
+    let remain = Math.max(0, amount - paid - held);
+    let remainReason = null;
+    if (isClosed) { remain = 0; remainReason = 'Don da huy hoac bi tu choi'; }
+    else if (isRefunded) { remain = 0; remainReason = 'Don da duoc hoan tien'; }
     const ships = await all('SELECT id, carrier, tracking_code, status, ship_fee FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [order.id]);
     const timeline = await buildTimeline(order.id, order.status, order);
     return ok(res, {
@@ -100,6 +114,8 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
       amount,
       paid,
       remain,
+      remain_reason: remainReason,
+      held_amount: held,
       order_date: order.order_date,
       shipment: ships[0] ? { carrier: ships[0].carrier, status: ships[0].status, ship_fee: Number(ships[0].ship_fee || 0) } : null,
       timeline,
