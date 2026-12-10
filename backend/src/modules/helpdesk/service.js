@@ -14,15 +14,14 @@ function slaDue(priority, base = new Date()) {
   return new Date(base.getTime() + h * 3600000).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-let tckSeq = 0;
 async function createTicket(conn, { customer_id = null, category = 'easy', subject = null, content, priority = 'normal', actor = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
   if (!content) throw new AppError('VALIDATION', 'Ticket can content', 400);
   if (!['easy', 'technical', 'legal', 'complaint', 'policy_inquiry'].includes(category)) throw new AppError('VALIDATION', 'category khong hop le', 400);
   if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw new AppError('VALIDATION', 'priority khong hop le', 400);
-  tckSeq += 1;
-  const code = `TCK-${String(Date.now()).slice(-6)}${tckSeq}`;
+  // PHASE 6 (A11): ma ticket khong dua vao dong ho (truoc day lap theo ms+seq).
+  const code = require('../../common/codes').newBusinessCode('TCK', 6);
   const due = slaDue(priority);
   const r = await c.run(
     'INSERT INTO tickets(code,customer_id,category,subject,content,status,priority,sla_due) VALUES(?,?,?,?,?,?,?,?)',

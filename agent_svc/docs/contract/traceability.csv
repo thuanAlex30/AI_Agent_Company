@@ -97,3 +97,7 @@ US-PAY-01,POST /api/public/payments/webhook,"orders,payments,transactions,unallo
 US-SAL-04,POST /api/purchase-orders/:id/receive,"purchase_orders,stock_moves,debts",gate5-inventory.test.js,tab-supply
 US-SAL-04,POST /api/orders/:id/cancel (combo+ledger),"orders,stock_moves,shipments",gate5-inventory.test.js,tab-sales
 US-SAL-04,POST /api/stock/moves (adjust),"stock_moves",gate5-inventory.test.js,tab-supply
+US-ACC-02,POST /api/payments,"payments,debts",gate6-money.test.js,tab-accounting
+US-ACC-03,POST /api/reconcile/run,"transactions,payments,debts",gate6-money.test.js,tab-accounting
+US-ACC-04,GET /api/debts/aging,"debts",gate6-money.test.js,tab-accounting
+US-WEB-01,POST /api/public/orders (ma don),"orders,customers",gate6-money.test.js,storefront

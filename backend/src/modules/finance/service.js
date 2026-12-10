@@ -93,7 +93,14 @@ async function markDebtCancelled(conn, orderId, actor) {
     const cur = typeof c.lock === 'function'
       ? (await c.lock('SELECT * FROM debts WHERE id=?', [d.id])) || d
       : d;
-    await c.run("UPDATE debts SET status='cancelled' WHERE id=?", [d.id]);
+    // PHASE 6 (A8): chi huy cong no PHAI THU con no (chua tra du), khong ghi
+    // de cong no 'done' (da tra du) va khong dung toi cong no 'payable'.
+    // Truoc day: moi debt cua don -> 'cancelled', ke ca da tra du va payable
+    // => bao cao lech (ar loai cancelled nhung `thu` tu payments van tinh).
+    if (String(cur.type) === 'payable') continue;
+    if (['cancelled', 'done'].includes(String(cur.status))) continue;
+    if (Number(cur.paid) >= Number(cur.amount)) continue;
+    await c.run("UPDATE debts SET status='cancelled' WHERE id=? AND status NOT IN ('cancelled','done')", [d.id]);
     await writeAudit(c, actor || 'system', 'update', 'debts', d.id, { status: cur.status }, { status: 'cancelled' });
   }
 }
@@ -117,6 +124,14 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
       // cung 1 debt se phai cho nhau -> khong con "doc paid=0 roi ghi 140".
       const d = await lockDebt(c, debt_id);
       if (!d) throw new AppError('NOT_FOUND', 'Khong tim thay cong no', 404);
+      // PHASE 6 (A8): khong thu tien tren cong no da huy; cong no da tra du
+      // chi nhan duoc buct hoan tien (amount am). Truoc day thu duoc ca 2.
+      if (String(d.status) === 'cancelled' && Number(amount) > 0) {
+        throw new AppError('VALIDATION', 'Cong no da huy — khong thu tien', 400);
+      }
+      if (String(d.status) === 'done' && Number(amount) > 0) {
+        throw new AppError('VALIDATION', 'Cong no da tra du — khong thu them', 400);
+      }
       const newPaid = Number(d.paid) + Number(amount);
       if (newPaid < 0 || newPaid > Number(d.amount)) throw new AppError('VALIDATION', `Vuot remain (remain=${Number(d.amount) - Number(d.paid)})`, 400);
       // PHASE 1C (C1): insert idempotent 1 cau lenh — khong mau "INSERT roi bat UNIQUE roi SELECT".
@@ -127,7 +142,13 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
       const pid = ins.id != null ? Number(ins.id) : insertedId({ lastInsertRowid: ins.id }, 'payments');
     // Phase 3: payment thuoc phong ban finance.
     await setBusinessScope(c, 'payments', pid, 'finance');
-    const status = newPaid >= Number(d.amount) ? 'done' : d.status;
+    // PHASE 6 (A8): trang thai phai MO LAI khi hoan tien.
+    // Truoc day: status chi doi khi newPaid >= amount => cong no 'done' hoan 1
+    // phan van la 'done'; cong no 'cancelled' thu tien van 'cancelled'.
+    let status;
+    if (newPaid >= Number(d.amount)) status = 'done';
+    else if (newPaid <= 0) status = 'open';
+    else status = 'open';
     // TX-03: UPDATE co dieu kien (WHERE paid=? cu) -> neu row dang bi doi
     // boi giao dich khac thi changes=0 va ta rollback thay vi ghi de.
     const up = await c.run('UPDATE debts SET paid=?, status=? WHERE id=? AND paid=?', [newPaid, status, debt_id, Number(d.paid)]);
@@ -240,12 +261,33 @@ async function runReconciliation(conn) {
   return { matched, total: txs.length, details, unmatched };
 }
 
-function classifyDebts(rows) {
-  const today = todayVN();
+/**
+ * Phan loai cong no theo tuoi no (aging).
+ *
+ * PHASE 6 (A10) fix:
+ *   - `cancelled` KHONG con bi coi la `overdue` (da huy thi khong con doi tien).
+ *   - Bo nhanh else chet (`bucket = due_date < today ? 'overdue' : bucket`
+ *     nam TRONG if cung dieu kien => nhanh else khong bao gio chay).
+ *   - Co aging bucket 30/60/90 ngay qua han.
+ */
+function classifyDebts(rows, today = todayVN()) {
   return rows.map((d) => {
     const remain = Number(d.amount) - Number(d.paid);
-    let bucket = 'current';
-    if (d.due_date && d.due_date < today && d.status !== 'done') bucket = d.due_date < today ? 'overdue' : bucket;
+    const st = String(d.status || '');
+    let bucket;
+    if (st === 'cancelled') bucket = 'cancelled';
+    else if (remain <= 0 || st === 'done') bucket = 'paid';
+    else if (!d.due_date || String(d.due_date).slice(0, 10) >= today) bucket = 'current';
+    else {
+      const days = Math.floor(
+        (new Date(String(today).slice(0, 10)) - new Date(String(d.due_date).slice(0, 10))) / 86400000
+      );
+      const n = Number.isFinite(days) ? days : 0;
+      if (n > 90) bucket = 'overdue_90';
+      else if (n > 60) bucket = 'overdue_60';
+      else if (n > 30) bucket = 'overdue_30';
+      else bucket = 'overdue';
+    }
     return { ...d, remain, bucket };
   });
 }

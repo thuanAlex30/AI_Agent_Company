@@ -476,7 +476,8 @@ async function convertLead(conn, leadId, actor) {
     const lead = await c.get('SELECT * FROM leads WHERE id=?', [leadId]);
     if (!lead) throw new AppError('NOT_FOUND', 'Khong tim thay lead', 404);
     if (lead.stage === 'won' || lead.stage === 'lost') throw new AppError('VALIDATION', 'Lead da chot', 400);
-    const code = `KH-${String(Date.now()).slice(-6)}-${leadId}`;
+    // PHASE 6 (A11): ma khach khong dua vao dong ho.
+    const code = require('../../common/codes').newBusinessCode('KH', 6);
     let customerId;
     const exist = await c.get('SELECT * FROM customers WHERE phone=?', [lead.phone]);
     if (exist) customerId = exist.id;

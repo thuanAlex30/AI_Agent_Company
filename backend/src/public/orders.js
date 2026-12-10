@@ -40,7 +40,8 @@ async function findOrCreateCustomer(c, { name, phone, email, address }) {
     await c.run('UPDATE customers SET contact_hash=?, email=COALESCE(email,?), address=COALESCE(address,?) WHERE id=?', [hash, email || null, address || null, cust.id]);
     return (await c.get('SELECT * FROM customers WHERE id=?', [cust.id]));
   }
-  const code = 'KH-WEB-' + String(Date.now()).slice(-6) + Math.floor(Math.random() * 90 + 10);
+  // PHASE 6 (A11): ma khach khong dua vao dong ho (truoc day lap sau ~16,7 phut).
+  const code = require('../common/codes').newBusinessCode('KHW', 6);
   const r = await c.run(
     'INSERT INTO customers(code,name,phone,email,address,type,contact_hash) VALUES(?,?,?,?,?,?,?)',
     [code, sanitize(name, 120), ph || null, em || null, sanitize(address, 300), 'retail', hash]
@@ -100,8 +101,11 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       const salesService = require('../modules/sales/service');
       const status = salesService.deriveLegacyStatus(fulfillment, payment);
       const { todayVN, businessDayVN, toSqlDateTime } = require('../common/db');
-      const code = 'DHW-' + String(Date.now()).slice(-8);
-      const lookupCode = code;
+      // PHASE 6 (A11): ma KHONG dua vao dong ho (truoc day lap sau ~27,8 gio va
+      // doan duoc theo thoi diem). lookup_code TACH RIENG khoi ma don.
+      const { newBusinessCode, newLookupCode } = require('../common/codes');
+      const code = newBusinessCode('DHW', 8);
+      const lookupCode = newLookupCode();
       // PHASE 1C (C1): don web dung insertIdempotent — 20 request cung Idempotency-Key => 1 ban ghi.
       const insO = await c.insertIdempotent('orders',
         { code, customer_id: cust.id, employee_id: null, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by: null, idempotency_key: idemKey, source: 'storefront', lookup_code: lookupCode },
@@ -179,12 +183,14 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
       }
       let cust = await c.get('SELECT * FROM customers WHERE phone=?', [phone]);
       if (!cust) {
-        const code = 'KH-WEB-' + String(Date.now()).slice(-6) + Math.floor(Math.random() * 90 + 10);
+        // PHASE 6 (A11): ma khach khong dua vao dong ho (truoc day lap sau ~16,7 phut).
+  const code = require('../common/codes').newBusinessCode('KHW', 6);
         const r = await c.run('INSERT INTO customers(code,name,phone,email,type,contact_hash) VALUES(?,?,?,?,?,?)', [code, name, phone, email, 'retail', contactHash(phone, email)]);
         const id = insertedId(r, 'customers');
         cust = await c.get('SELECT * FROM customers WHERE id=?', [id]);
       }
-      const reqCode = 'SRV-' + String(Date.now()).slice(-8);
+      // PHASE 6 (A11): ma yeu cau dich vu khong dua vao dong ho.
+      const reqCode = require('../common/codes').newBusinessCode('SRV', 8);
       const r = await c.run(
         'INSERT INTO service_requests(code,service_id,customer_id,name,phone,email,slot_time,party_size,location,tax_code,note,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
         [reqCode, svc.id, cust.id, name, phone, email, slotTime, partySize, location || null, taxCode, note || null, 'new']
