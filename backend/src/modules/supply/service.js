@@ -250,6 +250,14 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1", [id]);
       if (!appr) throw new AppError('APPROVAL_REQUIRED', 'PO chua duyet (can approval approved)', 403);
     }
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new AppError('VALIDATION', 'receivePO can items (khong rong)', 400);
+    }
+    for (const it of items) {
+      if (!it || !it.sku) throw new AppError('VALIDATION', 'items can sku', 400);
+      const q = Number(it.qty);
+      if (!Number.isInteger(q) || q <= 0) throw new AppError('VALIDATION', `qty cua ${it.sku} phai > 0 (nhan so nguyen)`, 400);
+    }
     for (const [i, it] of (items || []).entries()) {
       await moveStock(c, {
         sku: it.sku, type: 'in', qty: Math.abs(it.qty), ref_code: po.code,

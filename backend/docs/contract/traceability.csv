@@ -118,3 +118,5 @@ US-FIN-08,POST /api/unallocated-payments/:id/allocate,"unallocated_payments,paym
 US-FIN-09,POST /api/orders/:id/refund,"orders,shipments,debts,payments,stock_moves",l4-refund-shipment.test.js,tab-sales
 US-FIN-10,GET /api/finance/kpis + /api/finance/cashflow,"payments,debts,orders",l7-cashflow-classify.test.js,tab-finance
 US-FIN-11,GET /api/sales/kpi + agent overview,"orders",l8-revenue-single-source.test.js,tab-ceo
+US-SUP-05,POST /api/purchase-orders/:id/receive,"purchase_orders,stock_moves,debts",l11-receive-po-items.test.js,tab-supply
+US-SUP-06,POST /api/purchase-orders/:id/receive (idempotent),"purchase_orders,stock_moves,debts",l12-receive-po-idempotent.test.js,tab-supply
