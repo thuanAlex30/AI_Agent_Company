@@ -39,12 +39,16 @@ Không phụ thuộc Zalo/FB, tự host bằng Docker Compose.
 | Contract docs | `docs/contract/` | — | manifest, RBAC matrix, ownership, openapi, traceability, invariants |
 | ADR | `docs/adr/` | — | Quyết định thiết kế lớn (0012–0015) |
 
-## 2. Chạy nhanh (dev, SQLite)
+## 2. Chạy nhanh (dev, PostgreSQL)
+
+Yêu cầu: PostgreSQL 15+ đang chạy, cấu hình `DATABASE_URL` hoặc `PG_*`
+(xem `backend/.env.example`).
 
 ```powershell
 cd backend
 npm install
 npm run migrate        # tao schema + schema_migrations (idempotent)
+npm run seed:demo      # du lieu demo (chi dev/test)
 npm run seed:storefront
 npm start              # http://localhost:3000
 ```
@@ -53,8 +57,8 @@ Kiểm tra chất lượng trước khi commit:
 
 ```powershell
 cd backend
-npm run verify         # 844 assertion: schema, RBAC, scope, dialect, tx/audit, contract-sync
-npm test               # 163 test (SQLite), concurrency=1
+npm run verify         # assertion: schema, RBAC, scope, tx/audit, contract-sync
+npm test               # test suite tren PostgreSQL, concurrency=1
 ```
 
 ## 3. Chạy production (Docker Compose + PostgreSQL 15)
@@ -70,7 +74,7 @@ Compose dựng: `postgres` (volume `bizops-pgdata`), release job `migrate`,
 
 | Mục | Chi tiết |
 |---|---|
-| DB | PostgreSQL 15, persistent volume `bizops-pgdata` — **không** dùng file SQLite ở production |
+| DB | PostgreSQL 15, persistent volume `bizops-pgdata` — PostgreSQL là database duy nhất |
 | Migration | job `migrate` chạy 1 lần / release (`docker compose run --rm migrate`) |
 | Readiness | `GET /api/ready` kiểm tra DB thật (503 khi DB lỗi) **+ agent** (`checks.agent`, `degraded` khi agent offline); liveness `GET /api/health` |
 | Proxy | Nginx của `frontend` + `storefront` reverse proxy `/api` → `backend:3000` |
@@ -100,7 +104,7 @@ Compose dựng: `postgres` (volume `bizops-pgdata`), release job `migrate`,
 | Stock | Khoá theo SKU (`SELECT … FOR UPDATE` trên PG) + SKU alphabet ⇒ không oversell, không deadlock |
 | Payment | Khoá dòng công nợ + `UPDATE … WHERE paid = ?` ⇒ không overpayment / double-credit |
 | Idempotency | `UNIQUE(idempotency_key)` + bắt lỗi UNIQUE ⇒ retry cùng key trả về đúng bản ghi cũ |
-| Transaction | SQLite serialize bằng mutex + `AsyncLocalStorage`; `BEGIN IMMEDIATE` tránh `SQLITE_BUSY` |
+| Transaction | Một client từ `BEGIN` đến `COMMIT/ROLLBACK` + `AsyncLocalStorage` cho hàm module-level; retry có giới hạn khi deadlock/serialization |
 | Insert ID | `insertedId()` — **cấm** `ORDER BY id DESC LIMIT 1` sau INSERT (có thể trả ID của giao dịch khác) |
 | State machine | `ORDER_FLOW` / `TICKET_FLOW` / `SHIP_FLOW` / `IT_FLOW` — chuyển sai ⇒ 400, không update lệch; thanh toán đủ khi chưa giao xong **phải qua `partial` trước `paid`** — ADR-0015 |
 | Cấp duyệt | `approval-matrix.json` là nguồn sự thật; client **không được ép cấp** (400) |
@@ -125,7 +129,7 @@ cd backend  ; npm test
 cd agent_svc; npm test
 ```
 
-CI (`.github/workflows/ci.yml`): backend SQLite + backend PostgreSQL + agent +
+CI (`.github/workflows/ci.yml`): backend PostgreSQL + agent +
 frontend build + storefront build/bundle-budget + E2E idempotency + browser E2E +
 race/security suite riêng + pg-integration + docker-smoke + **contract-sync**.
 
@@ -187,7 +191,7 @@ docker compose exec backup bash scripts/restore-drill.sh
 
 | Biến | Bắt buộc | Ý nghĩa |
 |---|---|---|
-| `PG_HOST` `PG_USER` `PG_PASSWORD` `PG_DB` | production | Khi có `PG_HOST` → dùng PostgreSQL, ngược lại SQLite |
+| `DATABASE_URL` hoặc `PG_HOST` `PG_USER` `PG_PASSWORD` `PG_DB` | mọi môi trường | Kết nối PostgreSQL (database duy nhất); thiếu cấu hình → báo lỗi rõ ràng |
 | `JWT_SECRET` | production | ≥ 32 ký tự, fail-fast nếu thiếu |
 | `AGENT_INTERNAL_KEY` `AGENT_PUBLIC_KEY` | production | Khoá nội bộ giữa backend ↔ agent (2 key phải khác nhau) |
 | `WEBHOOK_SECRET` | production | HMAC webhook thanh toán |
@@ -206,7 +210,7 @@ docker compose exec backup bash scripts/restore-drill.sh
 1. `cd backend && npm run verify && npm test` — phải xanh toàn bộ.
 2. `cd agent_svc && npm test` — phải xanh.
 3. `npm run build` ở `frontend/` + `storefront/` (storefront còn phải qua `check:bundle`).
-4. Commit — CI chạy 12 job (SQLite, PostgreSQL, agent, FE, SF, E2E, browser E2E, race,
+4. Commit — CI chạy các job (PostgreSQL backend, agent, FE, SF, E2E, browser E2E, race,
    security, pg-integration, docker-smoke, contract-sync).
 5. `docker compose run --rm migrate` (migrate idempotent — chạy lại 2 lần vẫn an toàn).
 6. `docker compose up -d --build` — kiểm tra `GET /api/ready` = 200.

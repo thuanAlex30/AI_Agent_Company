@@ -50,8 +50,8 @@ app.use('/api/', csrfGuard);
 const { APP_VERSION } = require('./config');
 app.get('/api/health', (req, res) => ok(res, { status: 'up', service: 'backend', version: APP_VERSION, time: new Date().toISOString() }));
 app.get('/api/ready', async (req, res) => {
-  const { get, DIALECT } = require('./common/db');
-  const checks = { db: false, dialect: DIALECT };
+  const { get } = require('./common/db');
+  const checks = { db: false };
   try {
     await get('SELECT 1 AS ok');
     checks.db = true;

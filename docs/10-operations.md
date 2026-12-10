@@ -22,8 +22,7 @@ npm ci && npm run migrate && npm run seed:storefront && npm run verify && npm te
 
 | Môi trường | Cơ chế | Tần suất |
 |---|---|---|
-| SQLite (dev) | `.backup` (đúng WAL) | 2h sáng |
-| PostgreSQL (prod) | `pg_dump` → volume `bizops-backups` | `BACKUP_CRON` (mặc định `0 3 * * *`) |
+| PostgreSQL (mọi môi trường) | `pg_dump` → volume `bizops-backups` | `BACKUP_CRON` (mặc định `0 3 * * *`) |
 | Retention | `BACKUP_RETENTION_DAYS` (mặc định 14 ngày) | — |
 
 - **Restore drill** tự động: `backend/scripts/restore-drill.sh` — restore vào DB
@@ -64,7 +63,7 @@ npm ci && npm run migrate && npm run seed:storefront && npm run verify && npm te
 
 - [ ] `JWT_SECRET`, `AGENT_INTERNAL_KEY`, `AGENT_PUBLIC_KEY`, `WEBHOOK_SECRET`
       ≥ 32 ký tự, **fail-fast** nếu thiếu; 2 key agent **khác nhau**.
-- [ ] `PG_PASSWORD` đặt trong `.env`; **không** dùng SQLite ở production.
+- [ ] `PG_PASSWORD` đặt trong `.env`; PostgreSQL là database duy nhất ở mọi môi trường.
 - [ ] Cấm seed tự động (`ALLOW_AUTO_SEED` không bật); cấm `x-user-code`.
 - [ ] `TRUST_PROXY` đúng topology: `loopback` (nginx cùng host) · `1` · `2`.
       **Không** đặt `true` khi có nhiều proxy (sẽ vô hiệu rate-limit).

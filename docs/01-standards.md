@@ -22,4 +22,4 @@ BIGINT đồng, TIMESTAMP UTC + Asia/Ho_Chi_Minh hiển thị, ON CONFLICT DO NO
 REST {ok:true,data}, JWT (access 8h + refresh xoay vòng trong refresh_tokens) + RBAC từ roles-permissions.json + lọc field backend, helmet + trust proxy + rate-limit, Idempotency-Key cho POST orders/payments, state-machine mọi chuyển trạng thái, tx + writeAudit(conn,...) mọi write tiền/kho/duyệt.
 
 ## 5. Chất lượng
-`npm run verify` ALL PASS + test xanh mới được merge. P0 ≥6 test (không đòi 15). Mỗi module: happy + edge + invariant liên quan. CI chạy SQLite + Postgres.
+`npm run verify` ALL PASS + test xanh mới được merge. P0 ≥6 test (không đòi 15). Mỗi module: happy + edge + invariant liên quan. CI chạy PostgreSQL.

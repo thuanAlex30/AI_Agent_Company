@@ -2,7 +2,7 @@
 
 ## P0 — Nền (01 + 02a) — DoD
 - `npm run migrate` + `node scripts/verify.js` ALL PASS + `npm test` ≥6 (auth 4 + audit 2).
-- Migration per-dialect + seed chỉ dev (`npm run seed:demo`), CI matrix sqlite+postgres.
+- Một hệ migration PostgreSQL duy nhất + seed chỉ dev (`npm run seed:demo`), CI chạy PostgreSQL.
 - DoD: clone mới → `npm ci && npm run migrate && npm run verify && npm test && npm start` xanh.
 
 ## P1 — Core tiền-hàng (02b + 02d-1 + 03a)

@@ -11,7 +11,7 @@
 1. Data trước AI sau — P1 cấm AI, chỉ rule/log.
 2. Mọi write tiền/kho/duyệt bọc `tx + writeAudit(conn,...)` cùng transaction.
 3. Biên module thực thi bởi `verify.js` + `table-ownership.json` (sales/finance/supply/auth đúng biên).
-4. Async từ đầu; migration per-dialect (`001_init.sql` SQLite + `001_init.postgres.sql`); CI chạy cả 2 DB.
+4. Async từ đầu; một hệ migration PostgreSQL duy nhất (`001_init.postgres.sql`); CI chạy PostgreSQL.
 5. Bảo mật P1: JWT access 8h + refresh xoay vòng + lock + RBAC + lọc field backend (roles-permissions.json).
 6. Mọi con số/enum/SLA/role chỉ sống trong `docs/contract/`; docs và prompt khác chỉ trỏ vào.
 

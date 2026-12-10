@@ -18,58 +18,20 @@ const logger = require('./logger');
  */
 const CRON_LOCK_KEY = 918273645;
 
-/**
- * PID con song khong? `process.kill(pid, 0)` chi kiem tra su ton tai.
- * - ESRCH: khong con process do.
- * - EPERM: process ton tai nhung khac user => COI NHU CON SONG (an toan hon).
- */
-function isAlive(pid) {
-  try { process.kill(pid, 0); return true; }
-  catch (e) { return e.code === 'EPERM'; }
-}
-
 async function withLeader(fn) {
   const db = require('./db');
-  if (process.env.PG_HOST) {
-    // FAIL-CLOSED: khong giu duoc advisory lock thi KHONG chay (khong duoc chay
-    // khong khoa, vi se lap lai dung loi "cron chay 2 lan" ma ham nay sinh ra de sua).
-    const client = await db.getPool().connect();
-    try {
-      const r = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [CRON_LOCK_KEY]);
-      if (!r.rows[0] || !r.rows[0].ok) return null; // instance khac dang chay
-      try {
-        return await fn();
-      } finally {
-        await client.query('SELECT pg_advisory_unlock($1)', [CRON_LOCK_KEY]).catch(() => {});
-      }
-    } finally { client.release(); }
-  }
-  // SQLite: 1 process duy nhat theo file lock.
-  const fs = require('fs');
-  const lockPath = path.join(path.dirname(path.resolve(process.env.DATABASE_PATH || './data/bizops.db')), '.cron.lock');
+  // FAIL-CLOSED: khong giu duoc advisory lock thi KHONG chay (khong duoc chay
+  // khong khoa, vi se lap lai dung loi "cron chay 2 lan" ma ham nay sinh ra de sua).
+  const client = await db.getPool().connect();
   try {
-    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-    const fd = fs.openSync(lockPath, 'wx');
-    try { fs.writeSync(fd, String(process.pid)); } finally { fs.closeSync(fd); }
-  } catch (e) {
-    if (e.code !== 'EEXIST') throw e;
-    // Lock da ton tai: chu lock con song hay da chet?
-    let holder = 0;
-    try { holder = Number(fs.readFileSync(lockPath, 'utf8') || 0); } catch (e2) { holder = 0; }    // Dang chay trong CHINH process nay (goi long nhau) => khong chay tiep.
-    if (holder === process.pid) return null;
-    if (holder && isAlive(holder)) return null; // instance khac dang chay
-    // Lock cu cua process DA CHET (hoac file rong) => don roi gianh lai.
-    try { fs.unlinkSync(lockPath); } catch (e2) { if (e2.code !== 'ENOENT') return null; }
+    const r = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [CRON_LOCK_KEY]);
+    if (!r.rows[0] || !r.rows[0].ok) return null; // instance khac dang chay
     try {
-      const fd = fs.openSync(lockPath, 'wx');
-      try { fs.writeSync(fd, String(process.pid)); } finally { fs.closeSync(fd); }
-    } catch (e2) { return null; } // instance khac gianh truoc
-  }
-  try {
-    return await fn();
-  } finally {
-    try { fs.unlinkSync(lockPath); } catch (e) { void e; }
-  }
+      return await fn();
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [CRON_LOCK_KEY]).catch(() => {});
+    }
+  } finally { client.release(); }
 }
 
 /**
