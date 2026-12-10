@@ -222,22 +222,48 @@ async function createPO(conn, { code, supplier_id = null, amount, need_date = nu
   }, conn);
 }
 
-async function receivePO(conn, id, { items = [], actor = null, actor_id = null }) {
+async function receivePO(conn, id, { items = [], actor = null, actor_id = null, idempotency_key = null }) {
   return withTx(async (c) => {
-    const po = await c.get('SELECT * FROM purchase_orders WHERE id=?', [id]);
+    // PHASE 5 (A7): khoa dong PO => 2 lan goi song song khong cung "thay approved".
+    const po = typeof c.lock === 'function'
+      ? await c.lock('SELECT * FROM purchase_orders WHERE id=?', [id])
+      : await c.get('SELECT * FROM purchase_orders WHERE id=?', [id]);
     if (!po) throw new AppError('NOT_FOUND', 'Khong tim thay PO', 404);
+    // A7: PO da nhan roi thi KHONG duoc nhan lai (truoc day chi kiem approval row
+    // nen goi lan 2 van qua => ton kho + cong no nhan doi).
+    if (String(po.status) === 'received') {
+      return { id, status: 'received', deduped: true };
+    }
+    if (idempotency_key) {
+      // A7: neu lan goi truoc da ghi kho (nhung chua kip doi trang thai) thi
+      // khong ghi lai. Kiem tra theo ref_code + key duoc sinh ra o duoi.
+      const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [`po-${idempotency_key}-1`]);
+      if (dup) return { id, status: po.status, deduped: true };
+    }
     if (po.status !== 'approved' && po.status !== 'sent') {
       const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1", [id]);
       if (!appr) throw new AppError('APPROVAL_REQUIRED', 'PO chua duyet (can approval approved)', 403);
     }
-    for (const it of (items || [])) {
-      await moveStock(c, { sku: it.sku, type: 'in', qty: Math.abs(it.qty), ref_code: po.code, created_by: actor_id, actor });
+    for (const [i, it] of (items || []).entries()) {
+      await moveStock(c, {
+        sku: it.sku, type: 'in', qty: Math.abs(it.qty), ref_code: po.code,
+        created_by: actor_id, actor,
+        // A7: khoa idempotency theo PO => khong the ghi 2 lan cung 1 dong.
+        idempotency_key: `po-${idempotency_key || po.code}-${it.sku}-${i + 1}`,
+      });
     }
-    await c.run("UPDATE purchase_orders SET status='received' WHERE id=?", [id]);
+    // A7: chi chuyen received khi con dung trang thai da doc (CAS, khong ghi de).
+    const up = await c.run("UPDATE purchase_orders SET status='received' WHERE id=? AND status<>'received'", [id]);
+    if (Number(up?.changes || 0) !== 1) {
+      throw new AppError('CONFLICT', 'PO vua duoc nhan boi giao dich khac', 409);
+    }
     await writeAudit(c, actor || 'system', 'update', 'purchase_orders', id, { status: po.status }, { status: 'received' });
     // payable qua module finance (giu bien ownership)
     const financeService = require('../finance/service');
-    await financeService.createPayable(c, { order_id: null, amount: Number(po.amount), created_by: actor_id, actor, note: `Payable ${po.code}` });
+    await financeService.createPayable(c, {
+      order_id: null, amount: Number(po.amount), created_by: actor_id, actor,
+      note: `Payable ${po.code} [payable-po-${id}]`,
+    });
     return { id, status: 'received' };
   }, conn);
 }

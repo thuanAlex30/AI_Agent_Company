@@ -185,12 +185,23 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       // TX-02: ton kho phai duoc kiem tra + ghi trong cung transaction,
       // kem khoa dong hang theo SKU de tranh oversell khi 2 don cung chay
       // song song (ca 2 deu thay ton du truoc khi ghi).
-      const onhand = await readOnhand(c, it.sku);
-      const already = Number(reserved.get(it.sku) || 0);
-      if (Number(onhand) - already < Number(it.qty)) {
-        throw new AppError('STOCK_SHORTAGE', `Kho khong du ${it.sku} (ton ${onhand})`, 409);
+      // PHASE 5 (A3): combo khong co ton rieng — kiem tra tung THANH PHAN
+      // (truoc day kiem SKU cha => "Kho khong du COMBO-SANG (ton 0)").
+      const needs = p.is_combo
+        ? (await c.query('SELECT * FROM product_combos WHERE parent_sku=?', [it.sku]))
+          .map((pt) => ({ sku: pt.child_sku, qty: Number(pt.qty) * Number(it.qty) }))
+        : [{ sku: it.sku, qty: Number(it.qty) }];
+      if (p.is_combo && !needs.length) {
+        throw new AppError('VALIDATION', `Combo ${it.sku} chua cau hinh thanh phan`, 400);
       }
-      reserved.set(it.sku, already + Number(it.qty));
+      for (const nd of needs) {
+        const onhand = await readOnhand(c, nd.sku);
+        const already = Number(reserved.get(nd.sku) || 0);
+        if (Number(onhand) - already < nd.qty) {
+          throw new AppError('STOCK_SHORTAGE', `Kho khong du ${nd.sku} (ton ${onhand})`, 409);
+        }
+        reserved.set(nd.sku, already + nd.qty);
+      }
       amount += Number(p.price) * Number(it.qty);
     }
     if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);

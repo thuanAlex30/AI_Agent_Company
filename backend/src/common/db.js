@@ -264,7 +264,22 @@ function qmarksToPg(sql) {
       let k = out.length - 1;
       while (k >= 0 && (out[k] === ' ' || out[k] === '\t' || out[k] === '\n' || out[k] === '\r')) k--;
       const prev = k >= 0 ? out[k] : '';
-      if (/[A-Za-z0-9_)\]"']/.test(prev)) {
+      // PHASE 5: `LIKE ?`, `IN ?`, `LIMIT ?`... co ky tu truoc la CHU CAI cua
+      // tu khoa SQL (khong phai toan hang) => van la placeholder. Truoc day
+      // `note LIKE ?` bi coi la toan tu JSONB => SQL thanh `note LIKE` (syntax error).
+      let word = '';
+      if (k >= 0) {
+        let j = k;
+        while (j >= 0 && /[A-Za-z0-9_]/.test(out[j])) j--;
+        word = out.slice(j + 1, k + 1).toUpperCase();
+      }
+      const PLACEHOLDER_KEYWORDS = new Set([
+        'LIKE', 'ILIKE', 'IN', 'AND', 'OR', 'NOT', 'IS', 'BETWEEN', 'VALUES', 'VALUE',
+        'SET', 'WHERE', 'HAVING', 'LIMIT', 'OFFSET', 'THEN', 'ELSE', 'WHEN', 'CASE',
+        'ON', 'USING', 'TO', 'SELECT', 'BY', 'INTERVAL', 'SIMILAR', 'ESCAPE',
+        'RETURNING', 'AGAINST', 'OVER', 'FILTER', 'PARTITION', 'DISTINCT',
+      ]);
+      if (/[A-Za-z0-9_)\]"']/.test(prev) && !PLACEHOLDER_KEYWORDS.has(word)) {
         // Tieu thu ca chuoi `?`, `??`, `?|`, `?&`, `??|`, `??&`.
         out += ch;
         i++;

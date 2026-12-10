@@ -44,9 +44,16 @@ async function createReceivable(conn, { customer_id, order_id = null, amount, du
   }, conn);
 }
 
-async function createPayable(conn, { order_id = null, amount, due_date = null, created_by = null, actor = null, note = null }) {
+async function createPayable(conn, { order_id = null, amount, due_date = null, created_by = null, actor = null, note = null, idempotency_key = null }) {
   return withTx(async (c) => {
     if (!amount || amount <= 0) throw new AppError('VALIDATION', 'Payable can amount>0', 400);
+    // PHASE 5 (A7): 1 PO chi duoc sinh 1 cong no phai tra (goi lap => deduped).
+    // `debts` khong co cot idempotency => dung marker on dinh trong `note`.
+    const marker = idempotency_key ? `[${idempotency_key}]` : null;
+    if (marker) {
+      const dup = await c.get("SELECT * FROM debts WHERE type='payable' AND note LIKE ? ORDER BY id LIMIT 1", [`%${marker}%`]);
+      if (dup) return { id: dup.id, deduped: true };
+    }
     const r = await c.run(
       'INSERT INTO debts(customer_id,order_id,type,amount,paid,due_date,status,note,created_by) VALUES(NULL,?,\'payable\',?,0,?,\'open\',?,?)',
       [order_id, amount, due_date || due7(), note, created_by]
