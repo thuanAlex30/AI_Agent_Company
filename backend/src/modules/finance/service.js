@@ -352,7 +352,10 @@ async function financeKpis(conn) {
   const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
   const rev30 = Number(rev?.s || 0);
   const dso = rev30 > 0 ? Number(ar?.s || 0) / (rev30 / 30) : 0;
-  const cash = await c.get('SELECT COALESCE(SUM(CASE WHEN debt_id IS NOT NULL THEN amount ELSE 0 END),0) thu, COALESCE(SUM(CASE WHEN expense_id IS NOT NULL THEN amount ELSE 0 END),0) chi FROM payments');
+  const cash = await c.get(`SELECT
+    COALESCE(SUM(CASE WHEN p.debt_id IS NOT NULL AND d.type='receivable' THEN p.amount ELSE 0 END),0) thu,
+    COALESCE(SUM(CASE WHEN p.expense_id IS NOT NULL OR d.type='payable' THEN p.amount ELSE 0 END),0) chi
+    FROM payments p LEFT JOIN debts d ON d.id = p.debt_id`);
   return { ar: Number(ar?.s || 0), revenue30d: rev30, dso: Math.round(dso * 10) / 10, thu: Number(cash?.thu || 0), chi: Number(cash?.chi || 0) };
 }
 
@@ -364,13 +367,14 @@ async function cashflow(conn) {
   // Ly do: paid_at la TIMESTAMPTZ tren PG (driver tra Date) nhung TEXT 'YYYY-MM-DD HH:mm:ss'
   // tren SQLite — GROUP BY substr(...) lech ngay VN (02:00 VN van tinh ngay hom truoc UTC).
   // Time.businessDayVN hieu ca 2 dang qua Time.toDate => dong nhat 2 dialect.
-  const rows = await c.query('SELECT paid_at, debt_id, expense_id, amount FROM payments ORDER BY paid_at DESC LIMIT 5000');
+  const rows = await c.query('SELECT p.paid_at, p.debt_id, p.expense_id, p.amount, d.type AS debt_type FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC LIMIT 5000');
   const agg = new Map();
   for (const r of rows) {
     const day = Time.businessDayVN(r.paid_at || new Date(), 0);
     const cur = agg.get(day) || { d: day, thu: 0, chi: 0 };
-    if (r.debt_id != null) cur.thu += Number(r.amount) || 0;
-    if (r.expense_id != null) cur.chi += Number(r.amount) || 0;
+    // [L7] thu = tien vao tu cong no PHAI THU; chi = chi phi hoac cong no PHAI TRA.
+    if (r.debt_id != null && String(r.debt_type) === 'receivable') cur.thu += Number(r.amount) || 0;
+    if (r.expense_id != null || (r.debt_id != null && String(r.debt_type) === 'payable')) cur.chi += Number(r.amount) || 0;
     agg.set(day, cur);
   }
   return [...agg.values()].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 30);
