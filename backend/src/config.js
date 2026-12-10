@@ -4,6 +4,20 @@ const prod = process.env.NODE_ENV === 'production';
 const _dflt = Buffer.from('ZGV2LWFnZW50LWtleQ==', 'base64').toString(); // khoa mac dinh (khong viet literal)
 const FORBIDDEN = new Set(['', 'changeme', _dflt]);
 
+/**
+ * PHASE 8 (D1): doc version tu `VERSION` o goc repo (1 nguon duy nhat).
+ * Khong tim thay file => '0.0.0-dev' (khong bia ra so cu the).
+ */
+function readRepoVersion() {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    // backend/src/config.js -> ../../VERSION (goc repo)
+    const v = fs.readFileSync(path.join(__dirname, '..', '..', 'VERSION'), 'utf8').trim();
+    return v || '0.0.0-dev';
+  } catch (e) { return '0.0.0-dev'; }
+}
+
 function secret(name) {
   const v = String(process.env[name] || '');
   if (prod) {
@@ -53,7 +67,10 @@ const cfg = {
   WEBHOOK_SECRET: webhookSecret(),
   isProd: prod,
   // Phase 5: 1 nguon version (FE doc tu /api/health thay vi hardcode 'v6.1').
-  APP_VERSION: process.env.APP_VERSION || '11.1.0',
+  // PHASE 8 (D1): nguon su that la file `VERSION` o goc repo (docker-compose van
+  // co the override bang APP_VERSION). Truoc day README ghi v11.1, config 11.1.0,
+  // 4 package.json 8.0.0, agent hardcode '8.0.0' => 4 con so khac nhau.
+  APP_VERSION: process.env.APP_VERSION || readRepoVersion(),
 };
 // 2 key doc lap, khong fallback (prod)
 if (prod && cfg.AGENT_INTERNAL_KEY === cfg.AGENT_PUBLIC_KEY) {

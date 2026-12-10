@@ -7,6 +7,15 @@ const { ok } = require('./src/errors');
 const chatRoutes = require('./src/routes/chat');
 const agent = require('./src/agent');
 
+// PHASE 8 (D1): 1 nguon version o goc repo (file VERSION), khong hardcode.
+const APP_VERSION = (() => {
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || '0.0.0-dev';
+  } catch (e) { return '0.0.0-dev'; }
+})();
+
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 app.use(helmet());
@@ -31,7 +40,7 @@ const internalLimiter = rateLimit({
   keyGenerator: (req) => String(req.headers['x-agent-key'] || 'unknown').slice(0, 64),
 });
 
-app.get('/health', (req, res) => ok(res, { status: 'up', service: 'agent_svc', version: '8.0.0', time: new Date().toISOString() }));
+app.get('/health', (req, res) => ok(res, { status: 'up', service: 'agent_svc', version: APP_VERSION, time: new Date().toISOString() }));
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
 app.get('/ready', async (req, res) => {
   const { get, DIALECT } = require('./src/db');
@@ -48,7 +57,7 @@ app.get('/ready', async (req, res) => {
     ok: ready,
     status: ready ? 'ready' : 'not_ready',
     service: 'agent_svc',
-    version: '8.0.0',
+    version: APP_VERSION,
     checks,
     time: new Date().toISOString(),
   });

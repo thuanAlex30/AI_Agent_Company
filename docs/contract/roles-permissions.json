@@ -250,6 +250,58 @@
     "GET /api/employees loc salary_base: chi owner,ceo,hr,cfo thay",
     "attendance.checkin '*' = moi role dang nhap"
   ],
+  "dept_subtree": {
+    "ceo": [
+      "ceo",
+      "sales",
+      "marketing",
+      "cskh",
+      "ops",
+      "supply",
+      "finance",
+      "hr",
+      "it",
+      "legal",
+      "qa",
+      "product"
+    ],
+    "sales": [
+      "sales",
+      "cskh",
+      "marketing"
+    ],
+    "marketing": [
+      "marketing"
+    ],
+    "cskh": [
+      "cskh"
+    ],
+    "supply": [
+      "supply",
+      "ops"
+    ],
+    "ops": [
+      "ops"
+    ],
+    "finance": [
+      "finance"
+    ],
+    "hr": [
+      "hr"
+    ],
+    "it": [
+      "it"
+    ],
+    "legal": [
+      "legal"
+    ],
+    "qa": [
+      "qa"
+    ],
+    "product": [
+      "product"
+    ]
+  },
   "role_scopes": {
     "accountant": {
       "dept": "finance",

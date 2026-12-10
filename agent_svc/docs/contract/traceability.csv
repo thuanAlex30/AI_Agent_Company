@@ -101,3 +101,8 @@ US-ACC-02,POST /api/payments,"payments,debts",gate6-money.test.js,tab-accounting
 US-ACC-03,POST /api/reconcile/run,"transactions,payments,debts",gate6-money.test.js,tab-accounting
 US-ACC-04,GET /api/debts/aging,"debts",gate6-money.test.js,tab-accounting
 US-WEB-01,POST /api/public/orders (ma don),"orders,customers",gate6-money.test.js,storefront
+US-OPS-01,cron leader election (withLeader),"refresh_tokens",gate8-ops.test.js,tab-ceo
+US-OPS-02,docker-compose up (health version),"config",gate8-ops.test.js,tab-ceo
+US-OPS-03,GET /api/health (version),config,gate8-ops.test.js,tab-ceo
+US-OPS-04,GET /api/hr/* (scope dept),"resource_dept",gate8-ops.test.js,tab-hr
+US-OPS-05,cron don refresh_tokens,"refresh_tokens",gate8-ops.test.js,tab-ceo

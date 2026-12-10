@@ -775,4 +775,6 @@ module.exports = {
   NUMERIC_ID_COLUMNS, NO_ID_TABLES,
   // PHASE 1C (C3): expose bo chuyen placeholder de test truc tiep.
   qmarksToPg,
+  // PHASE 8 (C6): scheduler can pool de giu advisory lock (leader election).
+  getPool,
 };

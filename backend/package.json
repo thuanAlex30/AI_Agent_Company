@@ -28,7 +28,7 @@
     "test:regression": "node scripts/run-tests.cjs --regression"
   },
   "type": "commonjs",
-  "version": "8.0.0",
+  "version": "11.1.0",
   "devDependencies": {
     "supertest": "^7.3.1"
   }

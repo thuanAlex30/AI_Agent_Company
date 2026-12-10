@@ -38,20 +38,34 @@ function loadRoles() {
 }
 
 // Phong ban con truc tiep — dung de mo rong scope cho truong phong/giam doc khoi.
-const SCOPE_DEPT_SUBTREE = {
-  ceo: ['ceo', 'sales', 'marketing', 'cskh', 'ops', 'supply', 'finance', 'hr', 'it', 'legal', 'qa', 'product'],
-  sales: ['sales', 'cskh', 'marketing'],
-  marketing: ['marketing'],
-  cskh: ['cskh'],
-  supply: ['supply', 'ops'],
-  ops: ['ops'],
-  finance: ['finance'],
-  hr: ['hr'],
-  it: ['it'],
-  legal: ['legal'],
-  qa: ['qa'],
-  product: ['product'],
-};
+// PHASE 8 (D11): doc tu CONTRACT (docs/contract/roles-permissions.json::dept_subtree)
+// thay vi hardcode trong JS. Contract la nguon su that; JS chi giu fallback toi thieu
+// de he thong van chay neu contract thieu khoa (nhung luc do verify se bao).
+const SCOPE_DEPT_SUBTREE = (() => {
+  const fallback = {
+    ceo: ['ceo', 'sales', 'marketing', 'cskh', 'ops', 'supply', 'finance', 'hr', 'it', 'legal', 'qa', 'product'],
+    sales: ['sales', 'cskh', 'marketing'],
+    marketing: ['marketing'],
+    cskh: ['cskh'],
+    supply: ['supply', 'ops'],
+    ops: ['ops'],
+    finance: ['finance'],
+    hr: ['hr'],
+    it: ['it'],
+    legal: ['legal'],
+    qa: ['qa'],
+    product: ['product'],
+  };
+  try {
+    const fromContract = JSON.parse(
+      fs.readFileSync(path.join(__dirname, '..', '..', 'docs/contract/roles-permissions.json'), 'utf8')
+    ).dept_subtree;
+    if (fromContract && typeof fromContract === 'object' && Object.keys(fromContract).length) return fromContract;
+  } catch (e) {
+    // Contract khong doc duoc => dung fallback (khong im lang: verify bat buoc contract phai co).
+  }
+  return fallback;
+})();
 
 const ALL_DEPTS = Array.from(new Set(Object.values(SCOPE_DEPT_SUBTREE).flat()));
 
@@ -113,9 +127,15 @@ function canAccessDept(user, deptCode) {
   return s.depts.includes(String(deptCode));
 }
 
-/** Nem AppError 403 neu phong ban khong thuoc scope. */
+/**
+ * Nem AppError 403 neu phong ban khong thuoc scope.
+ *
+ * PHASE 8 (D11) FAIL-CLOSED: truoc day `if (!deptCode) return true` (fail-OPEN)
+ * trong khi `canAccessDept(user, null)` tra `false` => 2 ham bat dong.
+ * Resource khong ro phong ban thi KHONG duoc coi la "ai cung doc duoc".
+ * Caller that su muon bo qua phai kiem tra `deptCode` truoc khi goi.
+ */
 function enforceDept(user, deptCode, what = 'du lieu') {
-  if (!deptCode) return true;
   if (canAccessDept(user, deptCode)) return true;
   throw new AppError('FORBIDDEN', `Ban khong co quyen truy cap ${what} cua phong ban ${deptCode}`, 403);
 }

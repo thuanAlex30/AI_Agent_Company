@@ -4,7 +4,7 @@ Nền tảng vận hành doanh nghiệp: **ERP nhiều phòng ban** (Backend API
 Frontend + Storefront) và **Agent service** (rule engine + RAG + 12 skills).
 Không phụ thuộc Zalo/FB, tự host bằng Docker Compose.
 
-> **Trạng thái:** `v11.1` — *Enterprise Hardening* (đóng toàn bộ P0 → P2 của
+> **Trạng thái:** `v11.1` (nguồn duy nhất: file [`VERSION`](VERSION)) — *Enterprise Hardening* (đóng toàn bộ P0 → P2 của
 > audit v8.1: Phase 0–7). Xem `newpromt/AI_Agent_Company_v8.1_Enterprise_Hardening_Prompt.md`,
 > `docs/contract/` và `docs/adr/` cho hợp đồng nghiệp vụ + quyết định thiết kế.
 
@@ -53,8 +53,8 @@ Kiểm tra chất lượng trước khi commit:
 
 ```powershell
 cd backend
-npm run verify         # 688 assertion: schema, RBAC, scope, dialect, tx/audit, contract-sync
-npm test               # 110 test (SQLite), concurrency=1
+npm run verify         # 844 assertion: schema, RBAC, scope, dialect, tx/audit, contract-sync
+npm test               # 163 test (SQLite), concurrency=1
 ```
 
 ## 3. Chạy production (Docker Compose + PostgreSQL 15)
@@ -163,8 +163,8 @@ cd backend
 npm run migrate        # migrate (idempotent)
 npm run seed:demo      # seed demo (explicit, KHÔNG auto-seed ở production)
 npm run seed:storefront
-npm run verify         # quality gate (688 assert)
-npm test               # test suite (110 test)
+npm run verify         # quality gate (844 assert)
+npm test               # test suite (163 test)
 
 # Agent
 cd agent_svc
@@ -212,3 +212,4 @@ docker compose exec backup bash scripts/restore-drill.sh
 6. `docker compose up -d --build` — kiểm tra `GET /api/ready` = 200.
 7. Smoke: đăng nhập, tạo đơn, ghi công nợ, duyệt, thanh toán, đối soát.
 8. Nếu cần rollback dữ liệu: `docker compose exec backup bash scripts/restore-drill.sh`.
+

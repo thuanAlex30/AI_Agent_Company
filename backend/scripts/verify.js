@@ -1301,6 +1301,85 @@ function mutationRoutes(src) {
 })();
 
 // ===========================================================================
+// 20. PHASE 8 (Gate 8) — OPS & CONSISTENCY: C6, D1-D4, D7-D9, D11
+// ===========================================================================
+(function phase8OpsConsistency() {
+  const fsx = require('fs');
+  const readX = (p) => fsx.readFileSync(path.join(ROOT, p), 'utf8');
+
+  // --- D1: 1 nguon version -------------------------------------------------
+  const ver = readX('../VERSION').trim();
+  ok(/^\d+\.\d+\.\d+/.test(ver), 'D1: VERSION o goc repo hop le (' + ver + ')');
+  ok(!/APP_VERSION: process\.env\.APP_VERSION \|\| '\d/.test(readX('src/config.js')),
+    'D1: config.js KHONG hardcode version (doc tu VERSION)');
+  for (const p of ['package.json', '../frontend/package.json', '../storefront/package.json', '../agent_svc/package.json']) {
+    const j = JSON.parse(readX(p));
+    ok(j.version === ver, 'D1: ' + p + ' version khop VERSION (' + j.version + ' vs ' + ver + ')');
+  }
+  ok(!/version: '8\.0\.0'/.test(readX('../agent_svc/server.js')),
+    'D1: agent_svc/server.js khong hardcode version');
+
+  // --- D2: so lieu test trong README phai duoc cap nhat ---------------------
+  // (khong assert con so tuyet doi o day vi no doi moi khi them test; chi bat
+  //  con so CU da tung sai: "110 test" / "688 assertion")
+  const readme = readX('../README.md');
+  ok(!/110 test/.test(readme), 'D2: README khong con so lieu cu "110 test"');
+  ok(!/688 assert/.test(readme), 'D2: README khong con so lieu cu "688 assertion"');
+
+  // --- D3: clone moi phai co thu muc data/ --------------------------------
+  ok(fsx.existsSync(path.join(ROOT, '..', 'data', '.gitkeep')),
+    'D3: co data/.gitkeep de clone moi khong ENOENT bootstrap lock');
+
+  // --- D4: .env.example chi chua bien DUOC DUNG ---------------------------
+  const envEx = readX('.env.example');
+  for (const dead of ['OPENAI_API_KEY', 'OPENAI_MODEL', 'REMINDER_CRON', 'COMPANY_NAME']) {
+    ok(!new RegExp('^' + dead + '=', 'm').test(envEx),
+      'D4: .env.example khong con bien khong dung ' + dead);
+  }
+
+  // --- D7: khong commit rac build ----------------------------------------
+  const gi = readX('../.gitignore');
+  ok(/dist-\*\//.test(gi), 'D7: .gitignore chan dist-*/ (thu muc build bien the)');
+  ok(/tmp-?\*?\.cjs|lighthouse-report\.json/.test(gi), 'D7: .gitignore chan file tam/bao cao');
+
+  // --- D8: contract copies phai GIONG nhau (1 nguon) ----------------------
+  const crypto = require('crypto');
+  const h = (p) => crypto.createHash('sha256').update(fsx.readFileSync(p)).digest('hex');
+  for (const f of ['approval-matrix.json', 'traceability.csv', 'state-machines.md']) {
+    const a = h(path.join(ROOT, 'docs/contract', f));
+    const b = h(path.join(ROOT, '..', 'docs/contract', f));
+    const d = h(path.join(ROOT, '..', 'agent_svc/docs/contract', f));
+    ok(a === b && b === d, 'D8: contract ' + f + ' dong bo 3 noi');
+  }
+
+  // --- D9: Dockerfile dung lockfile (tai lap duoc) ------------------------
+  for (const p of ['Dockerfile', '../frontend/Dockerfile', '../storefront/Dockerfile']) {
+    ok(!/RUN npm install(?![\w-])/.test(readX(p)), 'D9: ' + p + ' dung npm ci (khong npm install)');
+  }
+
+  // --- D11: enforceDept FAIL-CLOSED --------------------------------------
+  const scope = readX('src/common/scope.js');
+  // Bo dong comment truoc khi kiem tra (comment co the trich lai ma cu).
+  const scopeCode = scope.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  ok(!/if \(!deptCode\) return true/.test(scopeCode),
+    'D11: enforceDept khong con fail-OPEN khi thieu dept');
+  ok(/function enforceDept[\s\S]{0,300}?canAccessDept\(user, deptCode\)/.test(scopeCode),
+    'D11: enforceDept dung chung canAccessDept (khong bat dong 2 ham)');
+  ok(/dept_subtree/.test(scope), 'D11: SCOPE_DEPT_SUBTREE doc tu contract');
+  const rp = JSON.parse(readX('docs/contract/roles-permissions.json'));
+  ok(rp.dept_subtree && Object.keys(rp.dept_subtree).length >= 10,
+    'D11: roles-permissions.json co dept_subtree');
+
+  // --- C6: cron co leader election + dieu kien don token dung chieu ------
+  const sch = readX('src/common/scheduler.js');
+  ok(/withLeader/.test(sch), 'C6: cron co leader election');
+  ok(/pg_try_advisory_lock/.test(sch), 'C6: PG dung advisory lock');
+  ok(!/revoked IS NOT TRUE AND created_at/.test(sch),
+    'C6: cron don refresh_tokens khong xoa token dang song (dieu kien cu bi dao)');
+  ok(/revoked IS TRUE AND created_at/.test(sch), 'C6: chi xoa token DA THU HOI qua 30 ngay');
+})();
+
+// ===========================================================================
 // 19. DIALECT / DATA-INTEGRITY REGRESSION (v11.2)
 //     Verify phai bat loi da XAC NHAN tren CI run 42340162280 (job
 //     `backend-postgres`) va loi phai sinh tu cac fix v11.2.

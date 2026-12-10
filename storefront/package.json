@@ -1,6 +1,6 @@
 {
   "name": "bizops-storefront",
-  "version": "8.0.0",
+  "version": "11.1.0",
   "private": true,
   "type": "module",
   "description": "BizOps Storefront — React + Vite public web :5174 (khach hang, khong auth NV)",

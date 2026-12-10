@@ -13,7 +13,7 @@ RUN apk add --no-cache \
       coreutils
 
 COPY package*.json ./
-RUN npm install --omit=dev
+RUN npm ci --omit=dev
 COPY . .
 
 # OPS-04 FIX: working tree Windows checkout CRLF (w/crlf) lam bash trong

@@ -13,6 +13,13 @@ logs/
 backups/
 coverage/
 dist/
+# PHASE 8 (D7): cac thu muc build bien the + bao cao sinh ra, da tung bi commit.
+dist-*/
+tmp_lh*.cjs
+tmp-*.cjs
+lighthouse-report.json
+ui-check-report.json
+css-dead.json
 *.log
 .DS_Store
 
