@@ -223,8 +223,10 @@ router.get('/sales/kpi', requireScoped('orders.read'), async (req, res) => {
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
     // Phase 3: KPI tinh TRONG scope (khong lo du lieu toan cong ty).
+    // [L8] Doanh thu: dung CHUNG dinh nghia APPROVED_REVENUE_SQL (khong tu viet
+    // dieu kien rieng) => don pending_approval khong vao KPI.
     const rows = await scopedList(null, req.user, 'orders',
-      `SELECT o.amount, o.status, o.order_date FROM orders o WHERE o.order_date >= ? AND o.status NOT IN ('cancelled','refunded','draft')`,
+      `SELECT o.amount, o.status, o.order_date FROM orders o WHERE o.order_date >= ? AND ${salesService.APPROVED_REVENUE_SQL}`,
       [sinceVN(30)]);
     const rev = rows.reduce((a, r) => a + Number(r.amount || 0), 0);
     const won = await scopedList(null, req.user, 'leads', "SELECT l.id FROM leads l WHERE l.stage='won'");

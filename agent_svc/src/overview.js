@@ -1,6 +1,8 @@
 // overview read-only cho agent_svc — tong hop 12 khoi tu DB chung (khong ghi, khong cron).
 // Moi khoi try/catch rieng — 1 khoi loi khong sap overview.
 const { todayVN, sinceVN } = require('./db');
+// [L8] Doanh thu: 1 nguon dinh nghia (giong backend APPROVED_REVENUE_SQL).
+const { APPROVED_REVENUE_SQL } = require('./revenue');
 
 async function safe(fn) {
   try { return await fn(); }
@@ -14,19 +16,19 @@ async function getOverview(conn) {
 
   out.ceo = await safe(async () => {
     const emp = await c.get("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
-    const rev = await c.get("SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND status NOT IN ('cancelled','refunded','draft')", [sinceVN(30)]);
+    const rev = await c.get('SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
     const appr = await c.get("SELECT COUNT(*) c FROM approvals WHERE status='pending'");
     return { headcount: Number(emp?.c || 0), revenue30d: Number(rev?.s || 0), approvals_pending: Number(appr?.c || 0) };
   });
 
   out.sales = await safe(async () => {
-    const rev = await c.get("SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND status NOT IN ('cancelled','refunded','draft')", [sinceVN(30)]);
+    const rev = await c.get('SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
     const won = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='won'");
     const lost = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='lost'");
     const w = Number(won?.c || 0), l = Number(lost?.c || 0);
     const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : 0;
-    const r1 = await c.get('SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE status NOT IN (\'cancelled\',\'refunded\',\'draft\')');
-    const r2 = await c.get('SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE status NOT IN (\'cancelled\',\'refunded\',\'draft\') GROUP BY customer_id HAVING COUNT(*) >= 2)');
+    const r1 = await c.get('SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE ' + APPROVED_REVENUE_SQL);
+    const r2 = await c.get('SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ' + APPROVED_REVENUE_SQL + ' GROUP BY customer_id HAVING COUNT(*) >= 2)');
     const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : 0;
     return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
   });
@@ -65,7 +67,7 @@ async function getOverview(conn) {
 
   out.finance = await safe(async () => {
     const ar = await c.get("SELECT COALESCE(SUM(amount-paid),0) s FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
-    const rev = await c.get("SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND status NOT IN ('cancelled','refunded','draft')", [sinceVN(30)]);
+    const rev = await c.get('SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
     const rev30 = Number(rev?.s || 0);
     const dso = rev30 > 0 ? Number(ar?.s || 0) / (rev30 / 30) : 0;
     const cash = await c.get('SELECT COALESCE(SUM(CASE WHEN debt_id IS NOT NULL THEN amount ELSE 0 END),0) thu, COALESCE(SUM(CASE WHEN expense_id IS NOT NULL THEN amount ELSE 0 END),0) chi FROM payments');

@@ -117,3 +117,4 @@ US-FIN-07,POST /api/unallocated-payments/:id/mark-refunded,"unallocated_payments
 US-FIN-08,POST /api/unallocated-payments/:id/allocate,"unallocated_payments,payments,debts,transactions",l3-webhook-unallocated.test.js,tab-finance
 US-FIN-09,POST /api/orders/:id/refund,"orders,shipments,debts,payments,stock_moves",l4-refund-shipment.test.js,tab-sales
 US-FIN-10,GET /api/finance/kpis + /api/finance/cashflow,"payments,debts,orders",l7-cashflow-classify.test.js,tab-finance
+US-FIN-11,GET /api/sales/kpi + agent overview,"orders",l8-revenue-single-source.test.js,tab-ceo
