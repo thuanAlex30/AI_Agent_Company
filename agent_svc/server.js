@@ -85,6 +85,25 @@ app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUN
 
 const PORT = process.env.AGENT_PORT || 3100;
 if (require.main === module) {
-  app.listen(PORT, () => console.log(`Agent svc chay tai http://localhost:${PORT}`));
+  const server = app.listen(PORT, () => console.log(`Agent svc chay tai http://localhost:${PORT}`));
+  // Phase 3 (OPS): graceful shutdown giong backend - ngung nhan request moi,
+  // cho request dang chay xong (toi da GRACE_MS), dong pool roi thoat.
+  const GRACE_MS = Number(process.env.SHUTDOWN_GRACE_MS || 15000);
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[shutdown] ${signal} - ngung nhan request moi`);
+    const force = setTimeout(() => { console.error('[shutdown] qua han - thoat'); process.exit(1); }, GRACE_MS);
+    force.unref();
+    server.close(async () => {
+      try { await require('./src/db').closePool(); } catch (e) { console.error('closePool fail', e.message); }
+      clearTimeout(force);
+      console.log('[shutdown] da dong server + pool');
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 module.exports = app;

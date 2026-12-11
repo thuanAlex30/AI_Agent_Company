@@ -1,6 +1,6 @@
+const { AppError } = require('../../common/errors');
 const fs = require('fs');
 const path = require('path');
-const { AppError } = require('../../common/errors');
 const { writeAudit } = require('../../common/audit');
 const { insertedId, nowISO } = require('../../common/db');
 
@@ -300,8 +300,7 @@ async function propagateApproval(c, ap, decision, actor) {
     const mainOk = levels.some((l) => ((matrix.levels[l] || {}).covers || []).includes(needMain));
     // P1-6: note THAT cua approval (khong phai ma chung tu) quyet dinh legal.
     const allNotes = rows.map((r) => r.note || '').join(' ');
-       const riskInNote = /rui ro|phap ly|kien/i.test(allNotes);
-    const legalNeeded = needsLegal('contract', Number(ct.amount), allNotes);
+     const legalNeeded = needsLegal('contract', Number(ct.amount), allNotes);
     const legalOk = legalNeeded ? levels.includes('legal') : true;
     if (mainOk && legalOk && ct.status !== 'signed') {
       // P1-6: set signed_date khi chuyen sang 'signed'.

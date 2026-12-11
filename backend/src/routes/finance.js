@@ -1,12 +1,12 @@
 const express = require('express');
 const { authenticate, requirePerm, actorId } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { get, all, run, tx, norm, insertedId } = require('../common/db');
+const { all, tx, insertedId } = require('../common/db');
 const { reqStr, reqIntPos, reqCode } = require('../common/validate');
 const { uploadCsv } = require('../common/upload');
 const {
   requireScoped, scopedList, assertBusinessScope, enforceDept,
-  setBusinessScope, resolveResourceDept, scopeFilter, resolveScope,
+  setBusinessScope, scopeFilter, resolveScope,
   parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const financeService = require('../modules/finance/service');
@@ -167,8 +167,13 @@ router.post('/debts/remind-all', requirePerm('debts.write'), async (req, res) =>
   catch (e) { return fail(res, e); }
 });
 router.post('/debts/:id/remind', requirePerm('debts.write'), async (req, res) => {
-  try { return ok(res, await financeService.remindDebt(null, req.params.id, req.user.username)); }
-  catch (e) { return fail(res, e); }
+  try {
+    // SEC-2 (Phase 2 IDOR): debts.write duoc cap cho accountant/cfo (theo phong
+    // ban) => phai kiem tra cong no thuoc scope TRUOC khi nhac/no + ghi nhac.
+    // Dong nhat voi /approvals/:id/decide, /cskh/tickets/:id, /purchase-orders/:id/receive.
+    await assertBusinessScope(null, req.user, 'debts', req.params.id);
+    return ok(res, await financeService.remindDebt(null, req.params.id, req.user.username));
+  } catch (e) { return fail(res, e); }
 });
 
 // payments (ghi that, co Idempotency-Key)

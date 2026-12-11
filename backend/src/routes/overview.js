@@ -1,12 +1,11 @@
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
-const { get, all, run, tx } = require('../common/db');
+const { tx } = require('../common/db');
 const { requireScoped, scopedList, setBusinessScope } = require('../common/scope');
 const ov = require('../modules/governance/overview');
 const riskService = require('../modules/risk/service');
 const itService = require('../modules/it/service');
-const qaService = require('../modules/qa/service');
 const productService = require('../modules/product/service');
 
 const router = express.Router();

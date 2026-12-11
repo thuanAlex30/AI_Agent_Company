@@ -1,5 +1,3 @@
-const fs = require('fs');
-const path = require('path');
 const { AppError } = require('../../common/errors');
 const { writeAudit } = require('../../common/audit');
 const { todayVN, insertedId } = require('../../common/db');

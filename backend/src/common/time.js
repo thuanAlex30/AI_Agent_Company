@@ -11,7 +11,6 @@
 const VN_TZ = 'Asia/Ho_Chi_Minh';
 const VN_OFFSET_MS = 7 * 3600 * 1000;
 
-function pad2(n) { return String(n).padStart(2, '0'); }
 
 /** Trich Y/M/D/H/M/S theo gio VN, khong qua Date/UTC cho phan "ngay". */
 function vnParts(d = new Date()) {

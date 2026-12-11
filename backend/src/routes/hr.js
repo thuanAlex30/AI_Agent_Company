@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate, requirePerm, filterEmployeeRow } = require('../common/auth');
-const { ok, fail, AppError } = require('../common/errors');
-const { get, all, run, tx, insertedId } = require('../common/db');
+const { ok, fail } = require('../common/errors');
+const { all, tx, insertedId } = require('../common/db');
 const { scopeFilter, enforceDept, assertResourceScope, canReadAllDepts, requireScoped } = require('../common/scope');
 const hr = require('../modules/hr/service');
 

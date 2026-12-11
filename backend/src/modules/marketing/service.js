@@ -8,7 +8,6 @@ async function roi(conn) {
   const c = (conn && conn.run) ? conn : db;
   const rows = await c.query('SELECT * FROM v_campaign_roi ORDER BY campaign_id');
   return rows.map((r) => {
-    const leads = Number(r.leads || 0);
     const orders = Number(r.orders || 0);
     const cost = Number(r.cost || 0);
     const cpo = orders > 0 ? Math.round(cost / orders) : null;

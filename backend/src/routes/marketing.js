@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
-const { all, tx, insertedId } = require('../common/db');
+const { tx, insertedId } = require('../common/db');
 const { requireScoped, scopedList, setBusinessScope } = require('../common/scope');
 const mkt = require('../modules/marketing/service');
 

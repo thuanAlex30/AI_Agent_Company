@@ -11,5 +11,10 @@ export default defineConfig({
     include: ['src/**/*.test.{js,jsx}'],
     css: false,
     restoreMocks: true,
+    // Vitest mac dinh 5000ms/test. Cac test form ERP (userEvent cho tung ky tu
+    // + render nhieu dong bang) vuot 5s khi ca suite chay song song tren may
+    // yeu/CI => timeout gia (flake), khong phai loi nghiep vu. Diem PASS rieng
+    // le ~700ms, duoi nguong moi. Chi noi timeout, KHONG bo qua test nao.
+    testTimeout: 15000,
   },
 });

@@ -3,7 +3,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { get, run, all, tx, nowISO, toSqlDateTime, insertedId } = require('./db');
+const { get, run, all, nowISO, toSqlDateTime, insertedId } = require('./db');
 const Time = require('./time');
 const { AppError } = require('./errors');
 const logger = require('./logger');
@@ -11,10 +11,9 @@ const logger = require('./logger');
 // PHASE 2 (B9): mot nguon JWT secret duy nhat = config.JWT_SECRET.
 // KHONG fallback ngoai NODE_ENV=test (config.js da fail-fast).
 function jwtSecret() {
-  try {
-    const cfg = require('../config');
-    if (cfg && cfg.JWT_SECRET) return cfg.JWT_SECRET;
-  } catch (e) { /* config throw fail-fast -> nem tiep */ throw e; }
+  // config.js fail-fast khi thieu/yeu secret -> loi tu day nem tiep ra ngoai.
+  const cfg = require('../config');
+  if (cfg && cfg.JWT_SECRET) return cfg.JWT_SECRET;
   if (process.env.NODE_ENV === 'test') return 'test-secret-32-ky-tu-cho-ci-du-dai';
   throw new Error('[config] JWT_SECRET thieu (fail-fast)');
 }

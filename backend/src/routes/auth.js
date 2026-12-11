@@ -3,7 +3,7 @@ const {
   login, refresh, logout, logoutAll, authenticate, userPermissions,
   listSessions, revokeSession, changePassword, setUserRole, lockUser, adminResetPassword,
 } = require('../common/auth');
-const { ok, fail, AppError } = require('../common/errors');
+const { ok, fail } = require('../common/errors');
 const { loginLimiter, loginUserLimiter, refreshLimiter, changePasswordLimiter, newCsrfToken } = require('../common/security');
 const { requirePerm } = require('../common/auth');
 
@@ -194,3 +194,4 @@ router.post('/users/:id/reset-password', authenticate, requirePerm('users.write'
 });
 
 module.exports = router;
+

@@ -17,7 +17,6 @@ require('dotenv').config();
 // ---------------------------------------------------------------------------
 // Thoi gian nghiep vu: mot nguon duy nhat (common/time.js, Asia/Ho_Chi_Minh).
 // ---------------------------------------------------------------------------
-function tzParts(d = new Date()) { return Time.vnParts(d); }
 function todayVN() { return Time.businessDayVN(new Date(), 0); }
 function nowVN() {
   const t = Time.vnParts();

@@ -16,7 +16,6 @@ function slaDue(priority, base = new Date()) {
 let tckSeq = 0;
 async function createTicket(conn, { customer_id = null, category = 'easy', subject = null, content, priority = 'normal', actor = null }) {
   const db = require('../db');
-  const c = (conn && conn.run) ? conn : db;
   if (!content) throw new AppError('VALIDATION', 'Ticket can content', 400);
   if (!['easy', 'technical', 'legal', 'complaint', 'policy_inquiry'].includes(category)) throw new AppError('VALIDATION', 'category khong hop le', 400);
   if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw new AppError('VALIDATION', 'priority khong hop le', 400);

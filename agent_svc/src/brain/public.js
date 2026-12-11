@@ -22,15 +22,47 @@ function loadPublicChunks() {
   }
   return pubCache;
 }
+// PHASE 4 (AI-1): stopword tieng Viet SAU khi da bo dau. Ly do that:
+// norm() bo dau nen "tôi" va "tới" deu thanh "toi" => cau hoi "Don cua toi toi
+// dau roi" khop nham chunk nao co chu "toi". Cac tu chuc nang nay khong mang
+// thong tin chu de, loai bo thi ranking sach hon.
+const STOP = new Set((
+  'cua toi minh em a nhe nha voi va thi la ma o dau roi gi the nao khong duoc co ' +
+  'bao nhieu cho muon hoi xin can giup lam sao de khi nay do nay ra vao'
+).split(' ').filter(Boolean));
+
 function ragPublic(query, topK = 3) {
   const chunks = loadPublicChunks();
   const qn = norm(query);
-  const qw = new Set(qn.split(' ').filter((w) => w.length > 1));
+  const allW = [...new Set(qn.split(' ').filter((w) => w.length > 1))];
+  const qw = allW.filter((w) => !STOP.has(w));
+  // Neu cau hoi toan stopword ("gio the nao") thi giu lai tu goc de khong mat het tin hieu.
+  const terms = qw.length ? qw : allW;
+  if (!terms.length) return [];
+  // PHASE 4 (AI-1): truoc day score = so tu trung, KHONG trong so => tu pho bien
+  // ("don", "gia", "cua") ap dao tu dac thu ("vat", "teabreak", "combo") va thu tu
+  // thang phu thuoc vao thu tu file. Nay:
+  //  - IDF: tu xuat hien o nhieu chunk thi it gia tri (log(1 + N/df)).
+  //  - Tieu de chunk duoc dem gap 2 lan (nguoi dung hoi dung chu de).
+  //  - Thuong them khi ca cum tu xuat hien (khop cum chinh xac hon khop roi).
+  const N = chunks.length || 1;
+  const df = new Map();
+  for (const w of terms) {
+    let d = 0;
+    for (const c of chunks) if (c.norm.split(' ').includes(w) || norm(c.source).split(' ').includes(w)) d++;
+    df.set(w, d || 0);
+  }
+  const idf = (w) => Math.log(1 + N / (1 + (df.get(w) || 0)));
   const scored = chunks.map((c) => {
     const cw = new Set(c.norm.split(' ').filter((w) => w.length > 1));
-    let overlap = 0;
-    for (const w of qw) if (cw.has(w)) overlap++;
-    return { ...c, score: overlap };
+    const titleW = new Set(norm(c.source).split(' ').filter((w) => w.length > 1));
+    let score = 0;
+    for (const w of terms) {
+      if (cw.has(w)) score += idf(w);
+      if (titleW.has(w)) score += idf(w); // tieu de = tin hieu manh
+    }
+    if (score > 0 && c.norm.includes(qn)) score += 2; // khop ca cum
+    return { ...c, score };
   }).sort((a, b) => b.score - a.score);
   return scored.slice(0, topK).filter((c) => c.score > 0);
 }
@@ -155,14 +187,6 @@ async function publicMenu(c) {
     }
     return labels;
   } catch { return []; }
-}
-
-async function findCustomerByContact(c, contact) {
-  if (!contact) return null;
-  const cc = String(contact).trim().toLowerCase();
-  let cust = await c.get('SELECT * FROM customers WHERE phone=?', [contact]);
-  if (!cust) cust = await c.get('SELECT * FROM customers WHERE lower(email)=?', [cc]);
-  return cust;
 }
 
 // publicChatReply — chữ ký giống cskh.chatReply nhưng nguồn public
@@ -294,7 +318,6 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   }
 
   // 3b. Khiếu nại / kỹ thuật / pháp lý → tạo ticket (public vẫn tạo phiếu CSKH)
-  const lower = String(message || '').toLowerCase();
   const isComplaint = /(doi tra|khieu nai|bi loi|bi hong|hong khi nhan|vo hang|giao thieu|giao loi|that lac)/.test(n) && !isPolicyQ && !/(chinh sach)/.test(n);
   const isTechnical = /(dang nhap|quen mat khau|app loi|ket noi|khong vao duoc|loi thanh toan)/.test(n);
   const isLegal = /(hop dong|khoi kien|tranh chap|luat su|phap ly)/.test(n);

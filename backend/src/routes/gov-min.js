@@ -1,9 +1,9 @@
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { get, all, run, tx } = require('../common/db');
+const { get, all, tx } = require('../common/db');
 const {
-  requireScoped, scopedList, assertBusinessScope, enforceDept, setBusinessScope,
+  requireScoped, scopedList, assertBusinessScope,
   parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const gov = require('../modules/governance/approvals');
@@ -140,3 +140,4 @@ router.post('/users/:id/unlock', requirePerm('users.unlock'), async (req, res) =
 });
 
 module.exports = router;
+

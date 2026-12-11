@@ -5,7 +5,6 @@ const crypto = require('crypto');
 const { ok, fail } = require('../common/errors');
 const { get, all } = require('../common/db');
 const { nowISO } = require('../common/db');
-const { businessDayVN } = require('../common/db');
 const { publicLookupLimiter } = require('./limiters');
 
 const router = express.Router();
@@ -147,3 +146,4 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
 });
 
 module.exports = router;
+

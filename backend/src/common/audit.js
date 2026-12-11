@@ -1,5 +1,4 @@
 const { AppError } = require('./errors');
-const logger = require('./logger');
 
 /**
  * INV-2 / GOV-01: audit PHẢI ghi trong CÙNG transaction với dữ liệu nghiệp vụ.

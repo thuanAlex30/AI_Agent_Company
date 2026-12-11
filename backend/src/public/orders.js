@@ -4,8 +4,8 @@
 const express = require('express');
 const crypto = require('crypto');
 const { ok, fail, AppError } = require('../common/errors');
-const { all, get, tx, insertedId, findByIdOrCode } = require('../common/db');
-const { reqStr, reqIntPos } = require('../common/validate');
+const { tx, insertedId, findByIdOrCode } = require('../common/db');
+const { reqStr } = require('../common/validate');
 const { publicOrderLimiter } = require('./limiters');
 const { resolvePrice } = require('./price');
 // [L1] Moi ban ghi tao tu nguon ngoai ERP phai gan scope TRONG cung transaction.
@@ -176,7 +176,7 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       const payment = 'unpaid';
       const salesService = require('../modules/sales/service');
       const status = salesService.deriveLegacyStatus(fulfillment, payment);
-      const { todayVN, businessDayVN, toSqlDateTime } = require('../common/db');
+      const { todayVN, toSqlDateTime } = require('../common/db');
       // PHASE 6 (A11): ma KHONG dua vao dong ho (truoc day lap sau ~27,8 gio va
       // doan duoc theo thoi diem). lookup_code TACH RIENG khoi ma don.
       const { newBusinessCode, newLookupCode } = require('../common/codes');
@@ -305,3 +305,6 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
 });
 
 module.exports = router;
+
+
+

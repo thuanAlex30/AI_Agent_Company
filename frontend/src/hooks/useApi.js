@@ -75,7 +75,6 @@ export function useQuery(loader, deps = []) {
     aliveRef.current = true;
     reload();
     return () => { aliveRef.current = false; reqIdRef.current += 1; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload]);
 
   return { data, loading, refreshing, error, reload, setData };

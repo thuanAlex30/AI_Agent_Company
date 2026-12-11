@@ -65,7 +65,10 @@ function fail(res, err) {
     return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Loi he thong' } });
   }
 }
-function errorHandler(err, req, res, next) { // eslint-disable-line
+// Express error handler: PHAI du 4 tham so (err, req, res, next) thi Express moi
+// nhan dien la error middleware -> `next` khong dung la co y, khong phai dead code.
+// (config eslint da dat args:none nen khong bi bao unused.)
+function errorHandler(err, req, res, next) {
   return fail(res, err);
 }
 function ok(res, data) { return res.json({ ok: true, data }); }

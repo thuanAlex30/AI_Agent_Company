@@ -3,16 +3,15 @@
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
-    "csv-parse": "^5.5.3",
+    "csv-parse": "^7.0.3",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "express-rate-limit": "^7.2.0",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
-    "multer": "^1.4.5-lts.1",
-    "node-cron": "^3.0.3",
-    "pg": "^8.12.0",
-    "uuid": "^14.0.3"
+    "multer": "^2.5.0",
+    "node-cron": "^4.6.0",
+    "pg": "^8.12.0"
   },
   "description": "BizOps Backend API — ERP 100 nhan su (auth, O2C, P2P, finance, HR, helpdesk, overview)",
   "name": "bizops-backend",
@@ -24,11 +23,15 @@
     "test": "node scripts/run-tests.cjs",
     "verify": "node scripts/verify.js",
     "test:pg": "node scripts/run-tests.cjs",
-    "test:regression": "node scripts/run-tests.cjs --regression"
+    "test:regression": "node scripts/run-tests.cjs --regression",
+    "lint": "eslint src scripts tests"
   },
   "type": "commonjs",
   "version": "11.1.0",
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0",
     "supertest": "^7.3.1"
   }
 }

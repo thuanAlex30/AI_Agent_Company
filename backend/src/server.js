@@ -108,6 +108,33 @@ if (require.main === module) {
   if (process.env.DISABLE_CRON !== '1') {
     try { require('./common/scheduler').initScheduler(); } catch (e) { console.error('scheduler fail', e.message); }
   }
-  app.listen(PORT, () => console.log(`Backend chay tai http://localhost:${PORT}`));
+  const server = app.listen(PORT, () => console.log(`Backend chay tai http://localhost:${PORT}`));
+  // OPS (Phase 3): graceful shutdown. Docker/Compose gui SIGTERM khi redeploy;
+  // khong bat SIGTERM => process bi kill ngay => request dang chay bi cat giua
+  // transaction VA pool khong dong ket noi sach.
+  //  1. Ngung nhan request moi (server.close)
+  //  2. Cho request dang chay xong (toi da GRACE_MS)
+  //  3. Dong pool PostgreSQL
+  //  4. Thoat 0 (hoac 1 neu qua han)
+  const GRACE_MS = Number(process.env.SHUTDOWN_GRACE_MS || 15000);
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[shutdown] ${signal} — ngung nhan request moi, cho toi da ${GRACE_MS}ms`);
+    const force = setTimeout(() => {
+      console.error('[shutdown] qua han cho request dang chay — thoat');
+      process.exit(1);
+    }, GRACE_MS);
+    force.unref();
+    server.close(async () => {
+      try { await require('./db/database').closePool(); } catch (e) { console.error('closePool fail', e.message); }
+      clearTimeout(force);
+      console.log('[shutdown] da dong server + pool');
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 module.exports = app;

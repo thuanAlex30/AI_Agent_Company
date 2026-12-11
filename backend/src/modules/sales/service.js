@@ -239,6 +239,7 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
     const { todayVN } = require('../../common/db');
     // PHASE 1C (C1): insert idempotent 1 cau lenh — khong mau "INSERT roi bat UNIQUE roi SELECT".
     // Van giu SELECT-check truoc de tra nhanh deduped (khong tao audit/scope trung).
+    let r; // khai bao 1 lan: 2 nhanh if/else gan cho CUNG bien (no-redeclare)
     if (idempotency_key) {
       const pre = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
       if (pre) return { id: pre.id, amount: Number(pre.amount), status: pre.status, deduped: true };
@@ -249,9 +250,9 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
         const dup = ins.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
         return { id: Number(dup.id), amount: Number(dup.amount), status: dup.status, deduped: true };
       }
-      var r = { changes: 1, lastInsertRowid: ins.id };
+      r = { changes: 1, lastInsertRowid: ins.id };
     } else {
-      var r = await c.run(
+      r = await c.run(
         'INSERT INTO orders(code,customer_id,contract_id,employee_id,amount,status,fulfillment_status,payment_status,order_date,created_by,idempotency_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
         [code, customer_id, contract_id, employee_id, amount, status, fulfillment, payment, todayVN(), created_by, idempotency_key]
       );

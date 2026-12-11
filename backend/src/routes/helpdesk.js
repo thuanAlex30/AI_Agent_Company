@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
-const { all, tx } = require('../common/db');
+const { tx } = require('../common/db');
 const { requireScoped, scopedList, assertBusinessScope, setBusinessScope, resolveResourceDept } = require('../common/scope');
 const { chatLimiter } = require('../common/security');
 const hd = require('../modules/helpdesk/service');
@@ -51,7 +51,6 @@ router.get('/cskh/tickets', requireScoped('orders.read'), async (req, res) => {
 router.post('/cskh/tickets', requirePerm('tickets.write'), async (req, res) => {
   try {
     // Phase 3 + GOV-01: ghi resource_dept + audit trong CUNG transaction.
-    const { writeAudit } = require('../common/audit');
     const out = await tx(async (c) => {
       const t = await hd.createTicket(c, {
         customer_id: req.body.customer_id || null, category: req.body.category || 'easy',
@@ -95,7 +94,6 @@ router.post('/ratings', requirePerm('tickets.write'), async (req, res) => {
     // Phase 3 (P0-4): rating chi gan voi don/ticket TRONG scope.
     if (req.body.order_id) await assertBusinessScope(null, req.user, 'orders', req.body.order_id);
     if (req.body.ticket_id) await assertBusinessScope(null, req.user, 'tickets', req.body.ticket_id);
-    const { writeAudit } = require('../common/audit');
     const out = await tx(async (c) => {
       const r = await hd.addRating(c, {
         customer_id: req.body.customer_id, order_id: req.body.order_id || null,
@@ -110,3 +108,4 @@ router.post('/ratings', requirePerm('tickets.write'), async (req, res) => {
 });
 
 module.exports = router;
+

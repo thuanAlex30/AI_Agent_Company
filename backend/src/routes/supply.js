@@ -1,11 +1,11 @@
 const express = require('express');
 const { authenticate, requirePerm, actorId } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { get, all, run, tx, insertedId } = require('../common/db');
+const { all, tx, insertedId } = require('../common/db');
 const { reqStr, reqIntPos, reqCode } = require('../common/validate');
 const {
   requireScoped, scopedList, assertBusinessScope, enforceDept,
-  setBusinessScope, scopeFilter, resolveResourceDept,
+  setBusinessScope, scopeFilter,
 } = require('../common/scope');
 const supplyService = require('../modules/supply/service');
 
