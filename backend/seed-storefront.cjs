@@ -91,6 +91,16 @@ async function main() {
         `INSERT INTO stock_moves(product_sku,type,qty,ref_code,idempotency_key) VALUES(?,'in',100,'TON-DAU',?) ON CONFLICT(idempotency_key) DO NOTHING`,
         [sku, `seed-storefront-open-${sku}`]
       );
+      // I4 (moi write kho PHAI co audit) + INV-2 (audit cung transaction).
+      // Chi ghi audit khi dong vua tao (chay lai khong sinh audit trung).
+      const mv = await c.get('SELECT id FROM stock_moves WHERE idempotency_key=?', [`seed-storefront-open-${sku}`]);
+      if (mv) {
+        const has = await c.get("SELECT 1 AS x FROM audit_log WHERE table_name='stock_moves' AND record_id=?", [mv.id]);
+        if (!has) {
+          const { writeAudit } = require('./src/common/audit');
+          await writeAudit(c, 'seed', 'create', 'stock_moves', mv.id, null, { sku, qty: 100, ref: 'TON-DAU' });
+        }
+      }
     }
 
     // 2. combo thanh phan: 1 COMBO = 1 CF + 1 BANH
