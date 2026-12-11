@@ -25,3 +25,7 @@ css-dead.json
 
 # Download cu (Chrome chua hoan tat) — khong commit file .crdownload
 *.crdownload
+
+# Playwright E2E artifacts
+frontend/test-results/
+frontend/playwright-report/
