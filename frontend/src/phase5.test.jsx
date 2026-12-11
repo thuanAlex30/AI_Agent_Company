@@ -25,8 +25,8 @@ describe('[U1] tab visibility theo quyen DOC (.some)', () => {
     expect(defaultTabFor(['orders.read'], 'warehouse')).toBe('ops');
     // Sales -> module Sales.
     expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
-    // Khong co quyen gi -> null (trang 403), khong fallback CEO.
-    expect(defaultTabFor([], 'warehouse')).toBeNull();
+    // Khong co quyen gi -> dashboard theo vai (khong fallback CEO).
+    expect(defaultTabFor([], 'warehouse')).toBe('role');
   });
 });
 

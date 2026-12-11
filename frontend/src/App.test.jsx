@@ -32,8 +32,9 @@ describe('canSeeTab (phan quyen giao dien)', () => {
   });
   // RBAC-02: khong fallback ve Dashboard CEO.
   it('defaultTabFor khong fallback ve ceo khi khong co quyen', () => {
-    expect(defaultTabFor([], 'staff')).toBeNull();
-    expect(defaultTabFor(['orders.read'], 'staff')).toBe('sales');
+    // Khong co quyen module nao -> vao dashboard theo vai (need rong), KHONG phai 'ceo'.
+    expect(defaultTabFor([], 'staff')).toBe('role');
+    expect(defaultTabFor(['orders.read'], 'staff')).toBe('role');
   });
   // RBAC-07: moi role uu tien module "nha" cua minh.
   it('defaultTabFor uu tien module chinh cua role', () => {
@@ -42,8 +43,8 @@ describe('canSeeTab (phan quyen giao dien)', () => {
     expect(defaultTabFor(all, 'accountant')).toBe('finance');
     expect(defaultTabFor(all, 'warehouse')).toBe('ops');
     expect(defaultTabFor(all, 'it')).toBe('it');
-    // Role khong co module nha -> roi ve tab dau tien co quyen (CEO dung finance.read).
-    expect(defaultTabFor(['finance.read'], 'sales')).toBe('ceo');
+    // Role khong co module nha -> dashboard theo vai (khong phai tab dau menu).
+    expect(defaultTabFor(['finance.read'], 'sales')).toBe('role');
     // Role sales co quyen orders.read -> dung module nha cua minh.
     expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
   });

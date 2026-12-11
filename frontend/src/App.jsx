@@ -28,7 +28,11 @@ const ApprovalsTab = lazy(() => import('./tabs/ApprovalsTab.jsx'));
 export const GROUPS = [
   {
     name: 'Tổng quan',
-    items: [{ id: 'ceo', label: 'CEO', need: ['finance.read'] }],
+    items: [
+      // RBAC-09: dashboard theo vai, chi can dang nhap (khong doi quyen doc module cu the).
+      { id: 'role', label: 'Tổng quan', need: [] },
+      { id: 'ceo', label: 'CEO', need: ['finance.read'] },
+    ],
   },
   {
     name: 'Kinh doanh',
@@ -60,6 +64,7 @@ export const GROUPS = [
 ];
 
 export const TITLES = {
+  role: 'Tổng quan',
   ceo: 'Tổng quan CEO', sales: 'Kinh doanh', finance: 'Tài chính', ops: 'Kho & Vận hành',
   cskh: 'Chăm sóc khách hàng', marketing: 'Marketing', hr: 'Nhân sự', it: 'Công nghệ',
   legal: 'Pháp chế & Kiểm soát', qa: 'Chất lượng', product: 'Sản phẩm', approvals: 'Phê duyệt',
@@ -90,14 +95,21 @@ export function defaultTabFor(perms, role) {
   const can = (t) => t && canSeeTab(perms, role, t.need);
   const home = all.find((t) => t.id === ROLE_HOME_TAB[role]);
   if (can(home)) return home.id;
+  // Khong co module nha => dung dashboard theo vai (need rong, chi can dang nhap).
+  const roleTab = all.find((t) => t.id === 'role');
+  if (can(roleTab)) return roleTab.id;
   const first = all.find(can);
   return first ? first.id : null;
 }
+
+const RoleDashboard = lazy(() => import('./tabs/RoleDashboard.jsx'));
 
 const TAB_VIEW = {
   ceo: CeoTab, sales: SalesTab, finance: FinanceTab, ops: OpsTab, cskh: CskhTab,
   marketing: MarketingTab, hr: HrTab, it: ItTab, legal: LegalTab, qa: QaTab,
   product: ProductTab, approvals: ApprovalsTab,
+  // RBAC-09: dashboard rieng theo vai cho cac role chua co tab phong ban.
+  role: RoleDashboard,
 };
 
 export default function App() {
