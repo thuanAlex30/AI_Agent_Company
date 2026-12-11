@@ -215,6 +215,8 @@ export default function App() {
       setUser(null);
       setPerms([]);
       setScope(null);
+      setTab(null);
+      setSearch('');
       toast('Phiên đăng nhập đã hết, vui lòng đăng nhập lại', 'err');
     }
     window.addEventListener('auth:expired', onExpired);
@@ -245,9 +247,16 @@ export default function App() {
 
   async function logout() {
     try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* logout luôn clear FE */ }
+    // RBAC-08 (cross-account isolation): xoa TOAN BO state cua tai khoan truoc,
+    // ke ca tab dang mo va du lieu cache cua cac tab. Neu khong, tab cua tai khoan
+    // truoc con nguyen khi dang nhap tai khoan khac.
     setUser(null);
     setPerms([]);
     setScope(null);
+    setTab(null);
+    setSearch('');
+    setNavOpen(false);
+    setToasts([]);
   }
 
   function goto(id) {

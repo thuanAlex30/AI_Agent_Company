@@ -104,6 +104,33 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'CEO' })).toBeNull();
   });
 
+  it('cross-account: sau logout+login tai khoan khac khong con du lieu tai khoan truoc', async () => {
+    let who = 'owner';
+    const fetchFn = mockFetch({
+      '/api/auth/me': () => ({ body: okBody(who === 'owner'
+        ? { user: { username: 'boss', role: 'owner' }, permissions: ['finance.read', 'hr.read'], scope: { all_depts: true, dept_code: 'ceo' } }
+        : { user: { username: 'nv1', role: 'staff' }, permissions: ['qa.checks.read'], scope: { dept_code: 'qa', depts: ['qa'] } }) }),
+      '/api/auth/logout': () => ({ body: okBody({}) }),
+      '/api/auth/login': () => ({ body: okBody({ csrf_token: 'csrf-test' }) }),
+      ...healthRoute(),
+    });
+    render(<App />);
+    // Tai khoan owner: thay HR + Finance.
+    expect(await screen.findByRole('button', { name: 'HR' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Finance' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
+    // Doi tai khoan roi dang nhap lai.
+    who = 'staff';
+    await userEvent.type(await screen.findByLabelText(/Tên đăng nhập/i), 'nv1');
+    await userEvent.type(screen.getByLabelText(/Mật khẩu/i), 'User@12345');
+    await userEvent.click(screen.getByRole('button', { name: /Đăng nhập/i }));
+    // STAFF khong duoc thay module cua owner.
+    expect(await screen.findByRole('button', { name: 'QA' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'HR' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finance' })).toBeNull();
+    expect(fetchFn).toBeTruthy();
+  });
+
   it('dang xuat: goi /api/auth/logout roi quay ve form dang nhap', async () => {
     const fetchFn = mockFetch({
       '/api/auth/me': () => ({ body: okBody(ME_STAFF) }),
