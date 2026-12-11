@@ -22,7 +22,7 @@ describe('[U1] tab visibility theo quyen DOC (.some)', () => {
   });
   it('defaultTabFor uu tien module chinh cua role (RBAC-07)', () => {
     // Warehouse co quyen kho -> vao tab Ops/Kho, KHONG roi vao Sales.
-    expect(defaultTabFor(['orders.read'], 'warehouse')).toBe('ops');
+    expect(defaultTabFor(['products.read'], 'warehouse')).toBe('ops');
     // Sales -> module Sales.
     expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
     // Khong co quyen gi -> dashboard theo vai (khong fallback CEO).

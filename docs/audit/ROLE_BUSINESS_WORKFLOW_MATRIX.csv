@@ -1,0 +1,71 @@
+business_process,action,permission,api_route,frontend_module,api_exists_in_code,roles_with_permission,account_assignable_roles,scope_of_assignable_roles,implementation_status
+Order-to-Cash,Lead,sales.leads.read,/api/leads (GET),tab-sales,YES,ceo coo director manager marketing owner sales,owner ceo coo director manager sales,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Tao lead,leads.write,/api/leads (POST),tab-sales,YES,manager sales director ceo owner,owner ceo director manager sales,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Chuyen lead -> khach hang,leads.write,/api/leads/:id/convert (POST),tab-sales,YES,manager sales director ceo owner,owner ceo director manager sales,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Khach hang,sales.customers.read,/api/customers (GET),tab-sales,YES,accountant ceo coo cskh director manager owner sales,owner ceo coo director manager accountant sales cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Tao khach hang,customers.write,/api/customers (POST),tab-sales,YES,manager sales director coo ceo owner,owner ceo coo director manager sales,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Bao gia,sales.quotes.read,/api/quotes (GET),(khong co UI goi API),YES,ceo coo director manager owner sales,owner ceo coo director manager sales,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+Order-to-Cash,Tao bao gia,quotes.write,/api/quotes (POST),(khong co UI goi API),YES,manager sales director ceo owner,owner ceo director manager sales,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+Order-to-Cash,Hop dong,sales.contracts.read,/api/contracts (GET),(khong co UI goi API),YES,accountant ceo coo director legal manager owner sales,owner ceo coo director manager legal accountant sales,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+Order-to-Cash,Gui hop dong duyet,quotes.write,/api/contracts/:id/submit-approval (POST),(khong co UI goi API),YES,manager sales director ceo owner,owner ceo director manager sales,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+Order-to-Cash,Duyet hop dong,approvals.decide,/api/approvals/:id/decide (POST),tab-approvals,YES,leader manager director cfo ceo owner legal,owner ceo cfo director manager leader legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Tao don,orders.write,/api/orders (POST),tab-sales,YES,sales manager director coo ceo owner,owner ceo coo director manager sales,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Duyet don (>=50tr),approvals.decide,/api/approvals/:id/decide (POST),tab-approvals,YES,leader manager director cfo ceo owner legal,owner ceo cfo director manager leader legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Van don,shipments.write,/api/shipments (POST),tab-ops,YES,warehouse manager director coo owner,owner coo director manager warehouse,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Cong no phai thu,debts.write,/api/debts (POST),tab-finance,YES,accountant cfo ceo owner,owner ceo cfo accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Ghi nhan thanh toan,payments.write,/api/payments (POST),tab-finance,YES,accountant cfo ceo owner,owner ceo cfo accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Doi soat,payments.write,/api/reconcile/run (POST),tab-finance,YES,accountant cfo ceo owner,owner ceo cfo accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Order-to-Cash,Phan bo tien cho,payments.write,/api/unallocated-payments/:id/allocate (POST),tab-finance,YES,accountant cfo ceo owner,owner ceo cfo accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Procure-to-Pay,Tao PO,po.write,/api/purchase-orders (POST),tab-ops,YES,manager director coo cfo ceo owner,owner ceo coo cfo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Procure-to-Pay,Duyet PO,approvals.decide,/api/approvals/:id/decide (POST),tab-approvals,YES,leader manager director cfo ceo owner legal,owner ceo cfo director manager leader legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Procure-to-Pay,Nhan hang (goods receipt),po.write,/api/purchase-orders/:id/receive (POST),tab-ops,YES,manager director coo cfo ceo owner,owner ceo coo cfo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Procure-to-Pay,Cong no phai tra,debts.write,/api/debts (POST),tab-finance,YES,accountant cfo ceo owner,owner ceo cfo accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Procure-to-Pay,Thanh toan NCC,payments.write,/api/payments (POST),tab-finance,YES,accountant cfo ceo owner,owner ceo cfo accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Inventory,Nhap kho,stock.write,/api/stock/in (POST),tab-ops,YES,warehouse manager director coo owner,owner coo director manager warehouse,all/dept,IMPLEMENTED_AND_VERIFIED
+Inventory,Xuat kho,stock.write,/api/stock/out (POST),tab-ops,YES,warehouse manager director coo owner,owner coo director manager warehouse,all/dept,IMPLEMENTED_AND_VERIFIED
+Inventory,Canh bao ton kho,ops.alerts.read,/api/ops/alerts (GET),tab-ops,YES,ceo coo director manager owner warehouse,owner ceo coo director manager warehouse,all/dept,IMPLEMENTED_AND_VERIFIED
+Inventory,Danh muc san pham,products.read,/api/products (GET),tab-ops,YES,ceo coo cskh director manager owner sales warehouse,owner ceo coo director manager warehouse sales cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Inventory,Tao san pham,products.write,/api/products (POST),tab-ops,YES,warehouse manager director coo owner,owner coo director manager warehouse,all/dept,IMPLEMENTED_AND_VERIFIED
+Inventory,QA kiem hang,qa.write,/api/qa-checks (POST),tab-qa,YES,manager director ceo owner cfo coo staff warehouse,owner ceo coo cfo director manager warehouse staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+Customer Support,Tao ticket,tickets.write,/api/cskh/tickets (POST),tab-cskh,YES,cskh manager director ceo owner,owner ceo director manager cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Customer Support,Xu ly ticket,tickets.write,/api/cskh/tickets/:id (PATCH),tab-cskh,YES,cskh manager director ceo owner,owner ceo director manager cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Customer Support,Theo doi SLA,cskh.sla.read,/api/cskh/sla (GET),tab-cskh,YES,ceo coo cskh director leader manager owner,owner ceo coo director manager leader cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Customer Support,Danh gia CSAT,cskh.csat.read,/api/cskh/csat (GET),tab-cskh,YES,ceo coo cskh director leader manager owner,owner ceo coo director manager leader cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Customer Support,Khach danh gia,tickets.write,/api/ratings (POST),tab-cskh,YES,cskh manager director ceo owner,owner ceo director manager cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+Customer Support,Chat ho tro,chat.write,/api/cskh/chat (POST),tab-cskh,YES,cskh sales manager director ceo owner,owner ceo director manager sales cskh,all/dept,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Doc nhan su,hr.read,/api/employees (GET),tab-hr,YES,hr manager director ceo owner cfo,owner ceo cfo director manager hr,all/dept,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Tao nhan su,employees.write,/api/employees (POST),tab-hr,YES,hr manager director ceo owner,owner ceo director manager hr,all/dept,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Cham cong vao,attendance.checkin,/api/attendance/checkin (POST),tab-hr,YES,*,owner ceo coo cfo director manager leader legal hr accountant warehouse sales cskh staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Cham cong ra,attendance.checkin,/api/attendance/checkout (POST),tab-hr,YES,*,owner ceo coo cfo director manager leader legal hr accountant warehouse sales cskh staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Cham cong hom nay,hr.read,/api/hr/today (GET),tab-hr,YES,hr manager director ceo owner cfo,owner ceo cfo director manager hr,all/dept,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Xem truoc luong,hr.read,/api/hr/payroll-preview (GET),tab-hr,YES,hr manager director ceo owner cfo,owner ceo cfo director manager hr,all/dept,IMPLEMENTED_AND_VERIFIED
+HR Lifecycle,Tuyen dung,employees.write,/api/recruitments (POST),(khong co UI goi API),YES,hr manager director ceo owner,owner ceo director manager hr,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+HR Lifecycle,Dao tao,employees.write,/api/trainings (POST),(khong co UI goi API),YES,hr manager director ceo owner,owner ceo director manager hr,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+IT Incident,Ghi nhan su co,it.write,/api/it-incidents (POST),tab-it,YES,manager staff director ceo owner,owner ceo director manager staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+IT Incident,Xu ly su co,it.write,/api/it-incidents/:id (PATCH),tab-it,YES,manager staff director ceo owner,owner ceo director manager staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+IT Incident,Suc khoe he thong,it.health.read,/api/it/health (GET),tab-it,YES,ceo coo director it manager owner,owner ceo coo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+QA,Doc kiem QA,qa.checks.read,/api/qa-checks (GET),tab-qa,YES,ceo coo director manager owner qa,owner ceo coo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+QA,Ghi kiem QA,qa.write,/api/qa-checks (POST),tab-qa,YES,manager director ceo owner cfo coo staff warehouse,owner ceo coo cfo director manager warehouse staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+Legal,Rui ro phap ly,risks.read,/api/risks (GET),tab-legal,YES,ceo cfo coo director legal manager owner,owner ceo coo cfo director manager legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Legal,Tao rui ro,risks.write,/api/risks (POST),tab-legal,YES,manager director ceo owner,owner ceo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Legal,Kiem toan,audit.read,/api/audit (GET),tab-legal,YES,cfo ceo legal owner,owner ceo cfo legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Marketing,Chien dich,marketing.campaigns.read,/api/campaigns (GET),tab-marketing,YES,ceo coo director manager marketing owner,owner ceo coo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Marketing,Tao chien dich,campaigns.write,/api/campaigns (POST),tab-marketing,YES,ceo director manager owner,owner ceo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Marketing,ROI,marketing.reports.read,/api/marketing/roi (GET),tab-marketing,YES,ceo coo director manager marketing owner,owner ceo coo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Product,Tinh nang,product.features.read,/api/product-features (GET),tab-product,YES,ceo coo director manager owner product qa,owner ceo coo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Product,Tao tinh nang,productfeat.write,/api/product-features (POST),tab-product,YES,manager director ceo owner,owner ceo director manager,all/dept,IMPLEMENTED_AND_VERIFIED
+Governance,Tao de xuat duyet,approvals.request,/api/approvals (POST),tab-approvals,YES,accountant cskh hr leader manager director sales staff warehouse cfo ceo owner legal,owner ceo cfo director manager leader legal hr accountant warehouse sales cskh staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+Governance,Doc hang cho,approvals.read,/api/approvals (GET),tab-approvals,YES,leader manager director cfo ceo owner legal hr accountant,owner ceo cfo director manager leader legal hr accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Governance,Doc de xuat cua toi,approvals.request,/api/approvals/mine (GET),tab-role,YES,accountant cskh hr leader manager director sales staff warehouse cfo ceo owner legal,owner ceo cfo director manager leader legal hr accountant warehouse sales cskh staff,all/dept/own,IMPLEMENTED_AND_VERIFIED
+Governance,Quyet dinh duyet,approvals.decide,/api/approvals/:id/decide (POST),tab-approvals,YES,leader manager director cfo ceo owner legal,owner ceo cfo director manager leader legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Governance,Kiem toan,audit.read,/api/audit (GET),tab-legal,YES,cfo ceo legal owner,owner ceo cfo legal,all/dept,IMPLEMENTED_AND_VERIFIED
+Governance,Mo khoa tai khoan,users.unlock,/api/users/:id/unlock (POST),(khong co UI goi API),YES,hr ceo owner,owner ceo hr,all,PARTIALLY_IMPLEMENTED_NO_UI
+IAM,Doi vai tro,users.write,/api/auth/users/:id/role (POST),(khong co UI goi API),YES,ceo owner,owner ceo,all,PARTIALLY_IMPLEMENTED_NO_UI
+IAM,Khoa tai khoan,users.write,/api/auth/users/:id/lock (POST),(khong co UI goi API),YES,ceo owner,owner ceo,all,PARTIALLY_IMPLEMENTED_NO_UI
+IAM,Dat lai mat khau,users.write,/api/auth/users/:id/reset-password (POST),(khong co UI goi API),YES,ceo owner,owner ceo,all,PARTIALLY_IMPLEMENTED_NO_UI
+Dashboard,Tong quan phong ban,departments.overview.read,/api/departments/overview (GET),tab-role,YES,ceo cfo coo director hr leader manager owner warehouse,owner ceo coo cfo director manager leader hr warehouse,all/dept,IMPLEMENTED_AND_VERIFIED
+Dashboard,Dashboard dieu hanh,executive.dashboard.read,/api/agent/brief (GET),(khong co UI goi API),YES,ceo owner,owner ceo,all,PARTIALLY_IMPLEMENTED_NO_UI
+Dashboard,Bao cao dieu hanh,executive.reports.read,/api/agent/brief (GET),(khong co UI goi API),YES,ceo cfo coo director owner,owner ceo coo cfo director,all/dept,PARTIALLY_IMPLEMENTED_NO_UI
+Dashboard,KPI kinh doanh,sales.kpi.read,/api/sales/kpi (GET),tab-sales,YES,ceo cfo coo director manager owner sales,owner ceo coo cfo director manager sales,all/dept,IMPLEMENTED_AND_VERIFIED
+Dashboard,KPI tai chinh,finance.read,/api/finance/kpis (GET),tab-finance,YES,accountant cfo ceo owner coo director,owner ceo coo cfo director accountant,all/dept,IMPLEMENTED_AND_VERIFIED
+Dashboard,Dong tien,finance.read,/api/finance/cashflow (GET),(khong co UI goi API),YES,accountant cfo ceo owner coo director,owner ceo coo cfo director accountant,all/dept,PARTIALLY_IMPLEMENTED_NO_UI

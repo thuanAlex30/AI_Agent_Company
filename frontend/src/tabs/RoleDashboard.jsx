@@ -37,29 +37,60 @@ const ROLE_BLOCKS = {
     ['ov', 'Phòng ban', '/api/departments/overview', 'dept'],
     ['ap', 'Chờ duyệt', '/api/approvals?limit=200', 'appr'],
   ],
-  leader: [
-    ['ap', 'Chờ duyệt', '/api/approvals?limit=200', 'appr'],
-    ['ov', 'Phòng ban', '/api/departments/overview', 'dept'],
-  ],
-  warehouse: [
-    ['ops', 'Cảnh báo kho', '/api/ops/alerts', 'alerts'],
-    ['prod', 'Sản phẩm', '/api/products', 'prod'],
-  ],
   accountant: [
     ['fin', 'Tài chính', '/api/finance/kpis', 'kpi'],
     ['ap', 'Chờ duyệt', '/api/approvals?limit=200', 'appr'],
   ],
   staff: [
-    ['ap', 'Đề xuất của tôi', '/api/approvals?limit=50', 'appr'],
+    // /approvals/mine: chi de xuat cua chinh minh. /approvals can approvals.read
+    // (staff khong co) => truoc day khoi nay bi 403 va bien mat khoi dashboard.
+    ['ap', 'Đề xuất của tôi', '/api/approvals/mine?limit=50', 'appr'],
   ],
-  hr: [['ov', 'Phòng ban', '/api/departments/overview', 'dept']],
-  it: [['inc', 'Sự cố IT', '/api/it-incidents', 'inc']],
-  legal: [['risks', 'Rủi ro', '/api/risks', 'risks']],
-  qa: [['qa', 'Kiểm QA', '/api/qa-checks', 'prod']],
+  hr: [
+    ['today', 'Hôm nay (nhân sự)', '/api/hr/today', 'list'],
+    ['ov', 'Phòng ban', '/api/departments/overview', 'dept'],
+    ['ap', 'Chờ duyệt', '/api/approvals?limit=200', 'appr'],
+  ],
+  it: [
+    ['inc', 'Sự cố IT', '/api/it-incidents', 'inc'],
+    ['health', 'Sức khỏe hệ thống', '/api/it/health', 'kv'],
+  ],
+  legal: [
+    ['risks', 'Rủi ro', '/api/risks', 'risks'],
+    ['contracts', 'Hợp đồng', '/api/contracts', 'list'],
+    ['audit', 'Nhật ký kiểm toán', '/api/audit', 'list'],
+  ],
+  qa: [
+    ['qa', 'Kiểm QA', '/api/qa-checks', 'prod'],
+    ['pf', 'Tính năng', '/api/product-features', 'prod'],
+  ],
   product: [['pf', 'Tính năng', '/api/product-features', 'prod']],
-  marketing: [['mk', 'Chiến dịch', '/api/campaigns', 'prod']],
-  cskh: [['t', 'Ticket', '/api/cskh/tickets', 'prod']],
-  sales: [['sales', 'Kinh doanh', '/api/sales/kpi', 'kpi']],
+  marketing: [
+    ['mk', 'Chiến dịch', '/api/campaigns', 'prod'],
+    ['leads', 'Khách tiềm năng', '/api/leads', 'list'],
+  ],
+  cskh: [
+    ['t', 'Ticket', '/api/cskh/tickets', 'prod'],
+    ['sla', 'Quá hạn SLA', '/api/cskh/sla', 'list'],
+    ['csat', 'Hài lòng (CSAT)', '/api/cskh/csat', 'kv'],
+  ],
+  sales: [
+    ['sales', 'Kinh doanh', '/api/sales/kpi', 'kpi'],
+    ['quotes', 'Báo giá', '/api/quotes', 'list'],
+    ['contracts', 'Hợp đồng', '/api/contracts', 'list'],
+  ],
+  leader: [
+    ['ap', 'Chờ duyệt', '/api/approvals?limit=200', 'appr'],
+    ['ov', 'Phòng ban', '/api/departments/overview', 'dept'],
+    ['sla', 'Quá hạn SLA', '/api/cskh/sla', 'list'],
+    ['csat', 'Hài lòng (CSAT)', '/api/cskh/csat', 'kv'],
+  ],
+  warehouse: [
+    ['ops', 'Cảnh báo kho', '/api/ops/alerts', 'alerts'],
+    ['prod', 'Sản phẩm', '/api/products', 'prod'],
+    ['po', 'Đơn mua hàng', '/api/purchase-orders', 'list'],
+    ['shp', 'Vận chuyển', '/api/shipments', 'list'],
+  ],
 };
 
 function blocksFor(role) {
@@ -87,11 +118,47 @@ function kvRows(obj, limit = 8) {
     .map(([k, v]) => ({ metric: k, value: v }));
 }
 
+// API tra ve MANG (danh sach) chứ không phải object tổng hợp -> dựng bảng từ
+// chính các khoá có trong dữ liệu, không bịa cột.
+function listRows(arr, limit = 12) {
+  if (!Array.isArray(arr)) return [];
+  return arr.slice(0, limit).map((r, i) => (r && typeof r === 'object'
+    ? r
+    : { index: i + 1, value: r }));
+}
+
+function cell(v) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'number') return String(v);
+  if (typeof v === 'boolean') return v ? 'Có' : 'Không';
+  if (typeof v === 'object') return '…';
+  const s = String(v);
+  return s.length > 60 ? s.slice(0, 57) + '…' : s;
+}
+
+function listColumns(rows) {
+  if (!rows.length) return [];
+  const keys = Object.keys(rows[0])
+    .filter((k) => typeof rows[0][k] !== 'object' || rows[0][k] === null)
+    .slice(0, 5);
+  const cols = keys.map((k) => ({
+    key: k,
+    head: label(k),
+    render: (r) => (k === 'status' ? <StatusBadge value={r[k]} /> : cell(r[k])),
+  }));
+  // Khong co cot phang nao -> hien thi bang cach khac de khong ra bang rong.
+  return cols.length ? cols : [{ key: 'value', head: 'Giá trị', render: (r) => cell(r) }];
+}
+
 // Ten truong API -> nhan tieng Viet (chi nhan da biet; khac giu nguyen).
 const LABEL = {
   revenue: 'Doanh thu', profit: 'Lợi nhuận', orders: 'Đơn hàng', pending: 'Chờ duyệt',
   receivable: 'Phải thu', payable: 'Phải trả', cash: 'Tiền mặt', expense: 'Chi phí',
   headcount: 'Nhân sự', stock_low: 'SKU tồn thấp', open: 'Đang mở', win_rate: 'Tỉ lệ thắng',
+  // Truong danh sach (dung cho bang sinh tu du lieu that).
+  id: 'ID', code: 'Mã', status: 'Trạng thái', sku: 'SKU', name: 'Tên', title: 'Tiêu đề',
+  qty: 'SL', amount: 'Số tiền', priority: 'Ưu tiên', stars: 'Sao', dept_code: 'Phòng ban',
+  created_at: 'Tạo lúc', sla_due: 'Hạn SLA', stock: 'Tồn', severity: 'Mức độ',
 };
 const label = (k) => LABEL[k] || k;
 
@@ -152,10 +219,10 @@ export default function RoleDashboard({ user, toast }) {
                   caption={title}
                   keyOf={(r) => String(r.id)}
                   columns={[
-                    { key: 'ref_code', label: 'Chứng từ' },
-                    { key: 'ref_type', label: 'Loại' },
-                    { key: 'ref_amount', label: 'Số tiền', render: (r) => (r.ref_amount != null ? fmtVND(r.ref_amount) : '—') },
-                    { key: 'status', label: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
+                    { key: 'ref_code', head: 'Chứng từ' },
+                    { key: 'ref_type', head: 'Loại' },
+                    { key: 'ref_amount', head: 'Số tiền', render: (r) => (r.ref_amount != null ? fmtVND(r.ref_amount) : '—') },
+                    { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
                   ]}
                   rows={list.slice(0, 20)}
                   empty={<EmptyState title="Không có chứng từ" />}
@@ -175,10 +242,10 @@ export default function RoleDashboard({ user, toast }) {
                   caption={title}
                   keyOf={(r) => r.dept}
                   columns={[
-                    { key: 'dept', label: 'Phòng ban' },
-                    { key: 'headcount', label: 'Nhân sự' },
-                    { key: 'revenue', label: 'Doanh thu 30d', render: (r) => (r.revenue != null ? fmtVND(r.revenue) : '—') },
-                    { key: 'pending', label: 'Chờ duyệt' },
+                    { key: 'dept', head: 'Phòng ban' },
+                    { key: 'headcount', head: 'Nhân sự' },
+                    { key: 'revenue', head: 'Doanh thu 30d', render: (r) => (r.revenue != null ? fmtVND(r.revenue) : '—') },
+                    { key: 'pending', head: 'Chờ duyệt' },
                   ]}
                   rows={rows}
                   empty={<EmptyState title="Không có dữ liệu phòng ban" />}
@@ -197,7 +264,23 @@ export default function RoleDashboard({ user, toast }) {
             </SectionCard>
           );
         }
-        // kind khac: bang key/value don gian.
+        // kind khac: object tong hop -> the KPI; mang danh sach -> bang.
+        if (Array.isArray(v)) {
+          const rows = listRows(v);
+          return (
+            <SectionCard key={id} title={title} desc={`${v.length} bản ghi`}>
+              {rows.length ? (
+                <DataTable
+                  caption={title}
+                  keyOf={(r, i) => String(r.id ?? r.code ?? r.sku ?? i)}
+                  columns={listColumns(rows)}
+                  rows={rows}
+                  empty={<EmptyState title="Chưa có dữ liệu" />}
+                />
+              ) : <EmptyState title="Chưa có dữ liệu" />}
+            </SectionCard>
+          );
+        }
         const rows = kvRows(v, 12);
         return (
           <SectionCard key={id} title={title}>
@@ -205,7 +288,7 @@ export default function RoleDashboard({ user, toast }) {
               <DataTable
                 caption={title}
                 keyOf={(r) => r.metric}
-                columns={[{ key: 'metric', label: 'Chỉ số', render: (r) => label(r.metric) }, { key: 'value', label: 'Giá trị' }]}
+                columns={[{ key: 'metric', head: 'Chỉ số', render: (r) => label(r.metric) }, { key: 'value', head: 'Giá trị' }]}
                 rows={rows}
                 empty={<EmptyState title="Chưa có dữ liệu" />}
               />
@@ -216,3 +299,4 @@ export default function RoleDashboard({ user, toast }) {
     </>
   );
 }
+

@@ -18,7 +18,7 @@ router.use(authenticate);
 // doc toan bo du lieu cong ty rồi loc o JS.
 //
 // customers
-router.get('/customers', requireScoped('orders.read'), async (req, res) => {
+router.get('/customers', requireScoped('sales.customers.read'), async (req, res) => {
   try {
     const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'customers',
@@ -46,7 +46,7 @@ router.post('/customers', requireScoped('customers.write'), async (req, res) => 
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
-router.get('/customers/:id', requireScoped('orders.read'), async (req, res) => {
+router.get('/customers/:id', requireScoped('sales.customers.read'), async (req, res) => {
   try {
     // Phase 3 (P0-4): assertBusinessScope chong IDOR (doi URL id).
     await assertBusinessScope(null, req.user, 'customers', req.params.id);
@@ -57,7 +57,7 @@ router.get('/customers/:id', requireScoped('orders.read'), async (req, res) => {
 });
 
 // leads
-router.get('/leads', requireScoped('orders.read'), async (req, res) => {
+router.get('/leads', requireScoped('sales.leads.read'), async (req, res) => {
   try {
     const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'leads',
@@ -92,7 +92,7 @@ router.post('/leads/:id/convert', requireScoped('leads.write'), async (req, res)
 });
 
 // quotes
-router.get('/quotes', requireScoped('orders.read'), async (req, res) => {
+router.get('/quotes', requireScoped('sales.quotes.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'quotes',
       'SELECT q.* FROM quotes q ORDER BY q.id DESC LIMIT 200');
@@ -117,7 +117,7 @@ router.post('/quotes', requireScoped('quotes.write'), async (req, res) => {
 });
 
 // contracts
-router.get('/contracts', requireScoped('orders.read'), async (req, res) => {
+router.get('/contracts', requireScoped('sales.contracts.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'contracts',
       'SELECT ct.* FROM contracts ct ORDER BY ct.id DESC LIMIT 200');
@@ -221,7 +221,7 @@ router.post('/orders/:id/refund', requireScoped('orders.write'), async (req, res
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/sales/kpi', requireScoped('orders.read'), async (req, res) => {
+router.get('/sales/kpi', requireScoped('sales.kpi.read'), async (req, res) => {
   try {
     const { sinceVN } = require('../common/db');
     const { resolveScope } = require('../common/scope');

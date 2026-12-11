@@ -31,7 +31,7 @@ router.post('/campaigns', requirePerm('campaigns.write'), async (req, res) => {
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
-router.get('/marketing/roi', requireScoped('orders.read'), async (req, res) => {
+router.get('/marketing/roi', requireScoped('marketing.reports.read'), async (req, res) => {
   try {
     // ROI chi tinh tren campaign TRONG scope (fail-closed).
     const ids = (await scopedList(null, req.user, 'campaigns', 'SELECT c.id FROM campaigns c')).map((r) => r.id);

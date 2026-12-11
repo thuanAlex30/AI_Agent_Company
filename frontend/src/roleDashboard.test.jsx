@@ -1,0 +1,56 @@
+import { describe, it, expect } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import RoleDashboard from './tabs/RoleDashboard.jsx';
+import { mockFetch, okBody, errBody } from './test/mockFetch.js';
+
+const noop = () => {};
+
+// Render trong act de cac promise fetch (useQuery) resolve truoc khi assert,
+// tranh warning "state update not wrapped in act".
+const renderDash = (role) => act(async () => { render(<RoleDashboard user={{ role }} toast={noop} />); });
+
+// Dashboard theo vai: khoi nao API tra MANG thi phai hien BANG, khong duoc
+// hien "Chua co du lieu" (loi that: renderer chi hieu object tong hop).
+
+describe('[RBAC-09] RoleDashboard hien du lieu dang danh sach', () => {
+  it('qa: /api/qa-checks tra mang -> hien bang co gia tri that', async () => {
+    mockFetch({
+      '/api/qa-checks': () => ({ body: okBody([{ id: 1, code: 'QC-1', status: 'pass', note: 'dat' }]) }),
+      '/api/product-features': () => ({ body: okBody([]) }),
+    });
+    await renderDash('qa');
+    expect(await screen.findByText('QC-1')).toBeInTheDocument();
+    // Tieu de cot phai hien (DataTable doc prop `head`, khong phai `label`).
+    expect(screen.getByText('Mã')).toBeInTheDocument();
+    // Cot status dung StatusBadge (nhan tieng Viet), khong in raw enum.
+    expect(screen.queryByText('Chưa có dữ liệu')).toBeInTheDocument(); // khoi features rong
+  });
+
+  it('khoi 403 bi AN, khong lam sap ca dashboard', async () => {
+    mockFetch({
+      '/api/qa-checks': () => ({ status: 403, body: errBody('FORBIDDEN', 'khong co quyen') }),
+      '/api/product-features': () => ({ body: okBody([{ id: 2, title: 'In hoa don' }]) }),
+    });
+    await renderDash('qa');
+    expect(await screen.findByText('In hoa don')).toBeInTheDocument();
+    // Tieu de khoi bi 403 khong duoc xuat hien.
+    expect(screen.queryByText('Kiểm QA')).not.toBeInTheDocument();
+  });
+
+  it('vai chua co khoi -> empty state ro rang', async () => {
+    await renderDash('khong_ton_tai');
+    expect(screen.getByText('Chưa có dashboard cho vai này')).toBeInTheDocument();
+  });
+
+  it('cskh: CSAT dang object -> the KPI, SLA dang mang -> bang', async () => {
+    mockFetch({
+      '/api/cskh/tickets': () => ({ body: okBody([{ id: 1, code: 'TK-1', status: 'open' }]) }),
+      '/api/cskh/sla': () => ({ body: okBody([{ id: 9, code: 'TK-9', priority: 'high' }]) }),
+      '/api/cskh/csat': () => ({ body: okBody({ avg: 4.5, count: 12 }) }),
+    });
+    await renderDash('cskh');
+    expect(await screen.findByText('TK-9')).toBeInTheDocument(); // mang -> bang
+    expect(await screen.findByText('4.5')).toBeInTheDocument();  // object -> KPI
+  });
+});
+

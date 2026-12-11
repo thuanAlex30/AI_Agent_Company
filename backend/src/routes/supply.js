@@ -13,7 +13,7 @@ const router = express.Router();
 router.use(authenticate);
 
 // GET /products — catalog noi bo: doc TOAN BO la OK (chinh sach).
-router.get('/products', requirePerm('orders.read'), async (req, res) => {
+router.get('/products', requireScoped('products.read'), async (req, res) => {
   try {
     const rows = await all('SELECT p.*, COALESCE((SELECT SUM(qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock FROM products p ORDER BY p.sku');
     return ok(res, rows);
@@ -71,7 +71,7 @@ router.post('/stock/out', requirePerm('stock.write'), async (req, res) => {
 // Phase 3: ops/alerts — ton kho thuoc phong ban supply/ops => loc theo scope.
 // `products` khong co `id` => khong JOIN resource_dept truc tiep; tach phan ton
 // kho (stock_moves, co resource_dept) roi ghep voi danh muc products.
-router.get('/ops/alerts', requireScoped('orders.read'), async (req, res) => {
+router.get('/ops/alerts', requireScoped('ops.alerts.read'), async (req, res) => {
   try {
     const moves = await scopedList(null, req.user, 'stock_moves',
       'SELECT s.product_sku AS sku, s.qty AS qty FROM stock_moves s');
@@ -88,7 +88,7 @@ router.get('/ops/alerts', requireScoped('orders.read'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/suppliers', requireScoped('orders.read'), async (req, res) => {
+router.get('/suppliers', requireScoped('suppliers.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'suppliers',
       'SELECT s.* FROM suppliers s ORDER BY s.id DESC LIMIT 200');
@@ -113,7 +113,7 @@ router.post('/suppliers', requirePerm('po.write'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/purchase-orders', requireScoped('orders.read'), async (req, res) => {
+router.get('/purchase-orders', requireScoped('purchase_orders.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'purchase_orders',
       'SELECT p.* FROM purchase_orders p ORDER BY p.id DESC LIMIT 200');
@@ -138,7 +138,7 @@ router.post('/purchase-orders/:id/receive', requirePerm('po.write'), async (req,
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/shipments', requireScoped('orders.read'), async (req, res) => {
+router.get('/shipments', requireScoped('shipments.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'shipments',
       'SELECT s.* FROM shipments s ORDER BY s.id DESC LIMIT 200');
@@ -195,7 +195,7 @@ router.post('/qa-checks', requireScoped('qa.write'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/sop-tasks', requireScoped('orders.read'), async (req, res) => {
+router.get('/sop-tasks', requireScoped('sop.read'), async (req, res) => {
   try {
     // sop_tasks co cot dept_code that -> scopeFilter (fail-closed).
     const rows = scopeFilter(req.user, await all('SELECT * FROM sop_tasks ORDER BY id DESC LIMIT 200'), 'dept_code');

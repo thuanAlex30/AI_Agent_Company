@@ -74,14 +74,14 @@ router.patch('/cskh/tickets/:id', requirePerm('tickets.write'), async (req, res)
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
-router.get('/cskh/sla', requireScoped('orders.read'), async (req, res) => {
+router.get('/cskh/sla', requireScoped('cskh.sla.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'tickets',
       'SELECT t.id, t.code, t.priority, t.sla_due FROM tickets t WHERE t.status IN (\'open\',\'processing\') AND t.sla_due IS NOT NULL AND t.sla_due < CURRENT_TIMESTAMP ORDER BY t.sla_due');
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
-router.get('/cskh/csat', requireScoped('orders.read'), async (req, res) => {
+router.get('/cskh/csat', requireScoped('cskh.csat.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'ratings',
       'SELECT r.stars FROM ratings r');

@@ -31,7 +31,7 @@ export const GROUPS = [
     items: [
       // RBAC-09: dashboard theo vai, chi can dang nhap (khong doi quyen doc module cu the).
       { id: 'role', label: 'Tổng quan', need: [] },
-      { id: 'ceo', label: 'CEO', need: ['finance.read'] },
+      { id: 'ceo', label: 'CEO', need: ['executive.dashboard.read'] },
     ],
   },
   {
@@ -46,7 +46,7 @@ export const GROUPS = [
   {
     name: 'Vận hành',
     items: [
-      { id: 'ops', label: 'Ops / Kho', need: ['orders.read'] },
+      { id: 'ops', label: 'Ops / Kho', need: ['products.read'] },
       { id: 'finance', label: 'Finance', need: ['finance.read'] },
       { id: 'product', label: 'Product', need: ['product.features.read'] },
       { id: 'qa', label: 'QA', need: ['qa.checks.read'] },
@@ -399,6 +399,7 @@ export default function App() {
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
           canDecide={canDecide}
+          canReadApprovals={perms.includes('approvals.read')}
           onGoApprovals={() => goto('approvals')}
           scopePill={scope && (
             <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">

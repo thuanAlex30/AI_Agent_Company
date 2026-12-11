@@ -84,6 +84,7 @@ paths:
   /api/departments/overview: {get: {tags: [scope], summary: "KPI tong hop theo vai + phong ban; tra header X-Scope-Depts", responses: {'200': {description: overview}}}}
   /api/agent/brief: {get: {tags: [scope], summary: "Brief dang markdown cho AI agent; tra header X-Scope-Depts", responses: {'200': {description: markdown}}}}
   /api/approvals: {get: {}, post: {summary: "Cap duyet LUON tinh tu matrix; client KHONG duoc ep cap (400)"}}
+  /api/approvals/mine: {get: {summary: "De xuat CUA CHINH TOI (requester=user), khong mo rong quyen doc phong ban; dung cho vai chi co approvals.request"}}
   /api/approvals/{id}/decide: {post: {summary: "Khoa dong + conditional update chong double-decide"}}
   /api/audit: {get: {summary: "Chi tra audit cua ban ghi TRONG phong ban minh"}}
   /api/risks: {get: {}, post: {}}

@@ -64,7 +64,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, onGoApprovals }) {
+export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifs, setNotifs] = useState(null); // null = chưa tải; [] = không có
@@ -72,13 +72,15 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role
   const notifRef = useRef(null);
 
   // Thông báo lấy từ dữ liệu thật: phê duyệt đang chờ (chỉ khi có quyền đọc).
+  // Không có approvals.read (vd staff) thì dùng /approvals/mine: chỉ đề xuất của
+  // chính mình, thay vì gọi endpoint sẽ trả 403.
   useEffect(() => {
     let alive = true;
-    api('/api/approvals?limit=50')
+    api(canReadApprovals ? '/api/approvals?limit=50' : '/api/approvals/mine?limit=50')
       .then((rows) => { if (alive) setNotifs((rows || []).filter((a) => a.status === 'pending')); })
       .catch(() => { if (alive) setNotifs([]); });
     return () => { alive = false; };
-  }, [notifOpen]);
+  }, [notifOpen, canReadApprovals]);
 
   useEffect(() => {
     function onDoc(e) {

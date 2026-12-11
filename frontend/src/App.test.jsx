@@ -38,7 +38,7 @@ describe('canSeeTab (phan quyen giao dien)', () => {
   });
   // RBAC-07: moi role uu tien module "nha" cua minh.
   it('defaultTabFor uu tien module chinh cua role', () => {
-    const all = ['orders.read', 'finance.read', 'hr.read', 'it.incidents.read', 'qa.checks.read'];
+    const all = ['orders.read', 'finance.read', 'hr.read', 'it.incidents.read', 'qa.checks.read', 'products.read'];
     expect(defaultTabFor(all, 'hr')).toBe('hr');
     expect(defaultTabFor(all, 'accountant')).toBe('finance');
     expect(defaultTabFor(all, 'warehouse')).toBe('ops');
@@ -47,6 +47,15 @@ describe('canSeeTab (phan quyen giao dien)', () => {
     expect(defaultTabFor(['finance.read'], 'sales')).toBe('role');
     // Role sales co quyen orders.read -> dung module nha cua minh.
     expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
+  });
+  // FINAL HARDENING: tab CEO chi dua tren executive.dashboard.read, KHONG phai finance.read.
+  it('co finance.read nhung khong co executive.dashboard.read thi KHONG thay tab CEO', () => {
+    expect(canSeeTab(['finance.read'], 'accountant', ['executive.dashboard.read'])).toBe(false);
+    expect(canSeeTab(['finance.read'], 'cfo', ['executive.dashboard.read'])).toBe(false);
+    expect(canSeeTab(['finance.read'], 'coo', ['executive.dashboard.read'])).toBe(false);
+    expect(canSeeTab(['finance.read'], 'director', ['executive.dashboard.read'])).toBe(false);
+    // Chi khi duoc cap executive that.
+    expect(canSeeTab(['executive.dashboard.read'], 'ceo', ['executive.dashboard.read'])).toBe(true);
   });
   // RBAC-10: menu sap theo vai, nhung KHONG them quyen.
   it('orderGroupsForRole chi sap xep, khong them tab ngoai quyen', () => {
@@ -89,7 +98,7 @@ describe('App', () => {
     mockFetch({
       // RBAC-01: owner phai co quyen THAT (khong con bypass rong quyen).
       '/api/auth/me': () => ({ body: okBody({ user: { username: 'boss', role: 'owner' },
-        permissions: ['finance.read', 'orders.read', 'approvals.read', 'hr.read', 'audit.read',
+        permissions: ['executive.dashboard.read', 'finance.read', 'orders.read', 'products.read', 'approvals.read', 'hr.read', 'audit.read',
           'marketing.campaigns.read', 'cskh.tickets.read', 'it.incidents.read',
           'product.features.read', 'qa.checks.read'],
         scope: { all_depts: true, dept_code: 'ceo' } }) }),

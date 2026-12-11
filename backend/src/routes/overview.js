@@ -12,7 +12,7 @@ const router = express.Router();
 router.use(authenticate);
 
 // Phase 3 (P0-5): overview phan quyen theo vai + header X-Scope-Depts de audit.
-router.get('/departments/overview', requireScoped('orders.read'), async (req, res) => {
+router.get('/departments/overview', requireScoped('departments.overview.read'), async (req, res) => {
   try {
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
@@ -21,7 +21,7 @@ router.get('/departments/overview', requireScoped('orders.read'), async (req, re
     return ok(res, data);
   } catch (e) { return fail(res, e); }
 });
-router.get('/agent/brief', requireScoped('orders.read'), async (req, res) => {
+router.get('/agent/brief', requireScoped('executive.reports.read'), async (req, res) => {
   try {
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
@@ -31,7 +31,7 @@ router.get('/agent/brief', requireScoped('orders.read'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/risks', requireScoped('orders.read'), async (req, res) => {
+router.get('/risks', requireScoped('risks.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'risks',
       'SELECT r.* FROM risks r ORDER BY r.id DESC LIMIT 200');
@@ -79,7 +79,7 @@ router.patch('/it-incidents/:id', requirePerm('it.write'), async (req, res) => {
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
-router.get('/it/health', requireScoped('orders.read'), async (req, res) => {
+router.get('/it/health', requireScoped('it.health.read'), async (req, res) => {
   try {
     return ok(res, await itService.health(null));
   } catch (e) { return fail(res, e); }

@@ -80,6 +80,24 @@
       "ceo",
       "owner"
     ],
+    "cskh.csat.read": [
+      "ceo",
+      "coo",
+      "cskh",
+      "director",
+      "leader",
+      "manager",
+      "owner"
+    ],
+    "cskh.sla.read": [
+      "ceo",
+      "coo",
+      "cskh",
+      "director",
+      "leader",
+      "manager",
+      "owner"
+    ],
     "cskh.tickets.read": [
       "ceo",
       "coo",
@@ -103,11 +121,33 @@
       "ceo",
       "owner"
     ],
+    "departments.overview.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "hr",
+      "leader",
+      "manager",
+      "owner",
+      "warehouse"
+    ],
     "employees.write": [
       "hr",
       "manager",
       "director",
       "ceo",
+      "owner"
+    ],
+    "executive.dashboard.read": [
+      "ceo",
+      "owner"
+    ],
+    "executive.reports.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
       "owner"
     ],
     "expenses.write": [
@@ -131,6 +171,14 @@
       "ceo",
       "owner",
       "cfo"
+    ],
+    "it.health.read": [
+      "ceo",
+      "coo",
+      "director",
+      "it",
+      "manager",
+      "owner"
     ],
     "it.incidents.read": [
       "ceo",
@@ -161,6 +209,22 @@
       "manager",
       "marketing",
       "owner"
+    ],
+    "marketing.reports.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "marketing",
+      "owner"
+    ],
+    "ops.alerts.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "warehouse"
     ],
     "orders.read": [
       "accountant",
@@ -210,12 +274,31 @@
       "ceo",
       "owner"
     ],
+    "products.read": [
+      "ceo",
+      "coo",
+      "cskh",
+      "director",
+      "manager",
+      "owner",
+      "sales",
+      "warehouse"
+    ],
     "products.write": [
       "warehouse",
       "manager",
       "director",
       "coo",
       "owner"
+    ],
+    "purchase_orders.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "warehouse"
     ],
     "qa.checks.read": [
       "ceo",
@@ -242,11 +325,75 @@
       "ceo",
       "owner"
     ],
+    "risks.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "legal",
+      "manager",
+      "owner"
+    ],
     "risks.write": [
       "manager",
       "director",
       "ceo",
       "owner"
+    ],
+    "sales.contracts.read": [
+      "accountant",
+      "ceo",
+      "coo",
+      "director",
+      "legal",
+      "manager",
+      "owner",
+      "sales"
+    ],
+    "sales.customers.read": [
+      "accountant",
+      "ceo",
+      "coo",
+      "cskh",
+      "director",
+      "manager",
+      "owner",
+      "sales"
+    ],
+    "sales.kpi.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "sales"
+    ],
+    "sales.leads.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "marketing",
+      "owner",
+      "sales"
+    ],
+    "sales.quotes.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "sales"
+    ],
+    "shipments.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "sales",
+      "warehouse"
     ],
     "shipments.write": [
       "warehouse",
@@ -254,6 +401,15 @@
       "director",
       "coo",
       "owner"
+    ],
+    "sop.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "staff",
+      "warehouse"
     ],
     "sop.write": [
       "manager",
@@ -268,6 +424,15 @@
       "director",
       "coo",
       "owner"
+    ],
+    "suppliers.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "warehouse"
     ],
     "tickets.write": [
       "cskh",
@@ -551,6 +716,26 @@
         "Xem luong/audit"
       ],
       "scope_read": "dept"
+    }
+  },
+  "deprecated": {
+    "orders.read": {
+      "replaced_by": [
+        "executive.dashboard.read",
+        "departments.overview.read",
+        "risks.read",
+        "ops.alerts.read",
+        "products.read",
+        "suppliers.read",
+        "purchase_orders.read",
+        "shipments.read",
+        "sop.read",
+        "it.health.read",
+        "marketing.reports.read",
+        "cskh.sla.read",
+        "cskh.csat.read"
+      ],
+      "note": "Van giu de tuong thich; route da chuyen sang permission moi."
     }
   }
 }

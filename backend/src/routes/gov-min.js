@@ -17,37 +17,58 @@ const REF_CODE_TABLES = {
   order: 'orders', purchase_order: 'purchase_orders', expense: 'expenses',
   contract: 'contracts', discount: 'quotes',
 };
+// Bo sung ma chung tu + so tien + username nguoi de xuat (dung chung cho
+// /approvals va /approvals/mine — khong lap logic).
+async function enrichApprovals(rows) {
+  const byType = {};
+  const requesterIds = [...new Set(rows.map((r) => r.requester).filter((v) => v != null))];
+  for (const r of rows) {
+    if (r.ref_type === 'leave') continue;
+    (byType[r.ref_type] = byType[r.ref_type] || new Set()).add(r.ref_id);
+  }
+  const refInfo = {};
+  for (const [type, ids] of Object.entries(byType)) {
+    const tbl = REF_CODE_TABLES[type];
+    if (!tbl || !ids.size) continue;
+    const list = [...ids];
+    const ph = list.map(() => '?').join(',');
+    const found = await all(`SELECT id, code, amount FROM ${tbl} WHERE id IN (${ph})`, list);
+    for (const f of found) refInfo[type + ':' + f.id] = f;
+  }
+  const usernames = {};
+  if (requesterIds.length) {
+    const ph = requesterIds.map(() => '?').join(',');
+    const us = await all(`SELECT id, username FROM users WHERE id IN (${ph})`, requesterIds);
+    for (const u of us) usernames[u.id] = u.username;
+  }
+  return rows.map((r) => {
+    const info = refInfo[r.ref_type + ':' + r.ref_id] || {};
+    return { ...r, ref_code: info.code || null, ref_amount: info.amount != null ? Number(info.amount) : null, requester_username: usernames[r.requester] || null };
+  });
+}
+
+// GET /approvals/mine — hang cho CUA CHINH TOI (nguoi de xuat xem lai de xuat cua minh).
+// Vi sao can: `staff` co approvals.request nhung KHONG co approvals.read (khong duoc
+// xem phe duyet cua phong ban khac) => /approvals tra 403 va khoi dashboard bi an.
+// Route nay cap quyen TOI THIEU: chi ban ghi requester = chinh user, khong dung scope
+// phong ban (khong mo rong quyen doc).
+router.get('/approvals/mine', requirePerm('approvals.request'), async (req, res) => {
+  try {
+    const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
+    const rows = await all(
+      paginateSql('SELECT a.* FROM approvals a WHERE a.requester=? ORDER BY a.id DESC', pg),
+      [req.user.id]
+    );
+    return ok(res, await enrichApprovals(rows));
+  } catch (e) { return fail(res, e); }
+});
+
 router.get('/approvals', requireScoped('approvals.read'), async (req, res) => {
   try {
     const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'approvals',
       paginateSql('SELECT a.* FROM approvals a ORDER BY a.id DESC', pg));
-    const byType = {};
-    const requesterIds = [...new Set(rows.map((r) => r.requester).filter((v) => v != null))];
-    for (const r of rows) {
-      if (r.ref_type === 'leave') continue;
-      (byType[r.ref_type] = byType[r.ref_type] || new Set()).add(r.ref_id);
-    }
-    const refInfo = {};
-    for (const [type, ids] of Object.entries(byType)) {
-      const tbl = REF_CODE_TABLES[type];
-      if (!tbl || !ids.size) continue;
-      const list = [...ids];
-      const ph = list.map(() => '?').join(',');
-      const found = await all(`SELECT id, code, amount FROM ${tbl} WHERE id IN (${ph})`, list);
-      for (const f of found) refInfo[type + ':' + f.id] = f;
-    }
-    const usernames = {};
-    if (requesterIds.length) {
-      const ph = requesterIds.map(() => '?').join(',');
-      const us = await all(`SELECT id, username FROM users WHERE id IN (${ph})`, requesterIds);
-      for (const u of us) usernames[u.id] = u.username;
-    }
-    const enriched = rows.map((r) => {
-      const info = refInfo[r.ref_type + ':' + r.ref_id] || {};
-      return { ...r, ref_code: info.code || null, ref_amount: info.amount != null ? Number(info.amount) : null, requester_username: usernames[r.requester] || null };
-    });
-    return ok(res, enriched);
+    return ok(res, await enrichApprovals(rows));
   } catch (e) { return fail(res, e); }
 });
 router.post('/approvals', requirePerm('approvals.request'), async (req, res) => {

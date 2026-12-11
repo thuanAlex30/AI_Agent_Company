@@ -1507,5 +1507,53 @@ function mutationRoutes(src) {
     'REGRESSION: ton tai tests/dialect-regression.test.js (bat loi dialect quay lai)');
 })();
 
+// 21. ROLE-AUDIT: tai lieu phan tich vai phai khop CONTRACT va CODE dang song,
+//     khong phai so lieu chep tay da cu.
+(function roleAuditDocsCheck() {
+  const auditDir = path.join(ROOT, '..', 'docs', 'audit');
+  const REQUIRED = [
+    'ROLE_BUSINESS_ANALYSIS.md', 'ROLE_PERMISSION_MATRIX.csv', 'ROLE_BUSINESS_WORKFLOW_MATRIX.csv',
+    'ROLE_API_COVERAGE.csv', 'ROLE_DASHBOARD_COVERAGE.csv', 'ROLE_SECURITY_TEST_MATRIX.csv',
+    'BUSINESS_PROCESS_GAP_REPORT.md', 'ROLE_IMPLEMENTATION_FINAL_REPORT.md',
+  ];
+  for (const f of REQUIRED) ok(fs.existsSync(path.join(auditDir, f)), 'ROLE-AUDIT: co ' + f);
+
+  const csv = (f) => fs.readFileSync(path.join(auditDir, f), 'utf8').trim().split('\n').map((l) => l.split(','));
+  // (a) ROLE_PERMISSION_MATRIX phai phu DUNG tap permission trong contract.
+  const pm = csv('ROLE_PERMISSION_MATRIX.csv').slice(1).map((r) => r[0]);
+  const contractPerms = Object.keys(roles.matrix).sort();
+  ok(pm.length === contractPerms.length && contractPerms.every((p) => pm.includes(p)),
+    'ROLE-AUDIT: ROLE_PERMISSION_MATRIX phu dung ' + contractPerms.length + ' permission cua contract');
+
+  // (b) ROLE_API_COVERAGE phai co du moi route that trong src/routes.
+  const apiRows = csv('ROLE_API_COVERAGE.csv').slice(1).map((r) => r[0] + ' ' + r[1]);
+  const routeDir = path.join(ROOT, 'src', 'routes');
+  let missing = [];
+  for (const f of fs.readdirSync(routeDir).filter((x) => x.endsWith('.js'))) {
+    const src = read(path.join(routeDir, f));
+    for (const m of src.matchAll(/router\.(get|post|patch|put|delete)\('([^']+)'/g)) {
+      const full = m[2];
+      const hit = apiRows.some((row) => row.endsWith(full));
+      if (!hit) missing.push(f + ' ' + m[1].toUpperCase() + ' ' + full);
+    }
+  }
+  ok(missing.length === 0, 'ROLE-AUDIT: ROLE_API_COVERAGE phu moi route that' + (missing.length ? ' (thieu: ' + missing.slice(0, 3).join(' | ') + ')' : ''));
+
+  // (c) ROLE_DASHBOARD_COVERAGE phai co du 14 role gan duoc cho tai khoan
+  //     (doc tu nguon that: VALID_ROLES trong src/common/auth.js).
+  const validRoles = (read(path.join(ROOT, 'src/common/auth.js')).match(/const VALID_ROLES = \[([^\]]+)\]/) || [])[1]
+    .split(',').map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
+  ok(validRoles.length === 14, 'ROLE-AUDIT: VALID_ROLES co 14 role (hien tai ' + validRoles.length + ')');
+  const dashRoles = csv('ROLE_DASHBOARD_COVERAGE.csv').slice(1).map((r) => r[0]);
+  const missingRoles = validRoles.filter((r) => !dashRoles.includes(r));
+  ok(missingRoles.length === 0, 'ROLE-AUDIT: ROLE_DASHBOARD_COVERAGE co du 14 role' + (missingRoles.length ? ' (thieu: ' + missingRoles.join(', ') + ')' : ''));
+
+  // (d) Khong duoc ghi "staff khong co dashboard" khi code co khoi staff.
+  const dashSrc = read(path.join(ROOT, '..', 'frontend', 'src', 'tabs', 'RoleDashboard.jsx'));
+  const staffRow = csv('ROLE_DASHBOARD_COVERAGE.csv').find((r) => r[0] === 'staff') || [];
+  ok(!/staff:\s*\[\s*\]/.test(dashSrc) && staffRow.length > 0 && staffRow[2] !== '',
+    'ROLE-AUDIT: staff co khoi dashboard that va duoc ghi trong tai lieu');
+})();
+
 console.log(fail === 0 ? '\nVERIFY: ALL PASS (' + assertCount + ' asserts)' : '\nVERIFY: ' + fail + ' FAIL (' + assertCount + ' asserts)');
 process.exit(fail === 0 ? 0 : 1);
