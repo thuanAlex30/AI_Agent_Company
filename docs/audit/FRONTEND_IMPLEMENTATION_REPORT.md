@@ -26,9 +26,12 @@ Pre-existing uncommitted work in `App.jsx`, `shell.jsx`, `ui.jsx`, `styles.css`,
 
 | Check | Result |
 |---|---|
-| `npm run build` | **PASS** — per-tab lazy chunks; main chunk 187.66 kB JS (61.39 kB gzip), 50.59 kB CSS (10.53 kB gzip) |
-| `npx vitest run` | **PASS** — 6 files, 40 tests (34 pre-existing + 6 new) |
-| `npx eslint src` | **PASS** — 0 problems |
+| `npm run build` | **PASS** — per-tab lazy chunks; main chunk 187.73 kB JS (61.43 kB gzip), 50.59 kB CSS (10.53 kB gzip) |
+| `npx vitest run` | **PASS** — 7 files, 48 tests |
+| `npx eslint src` | Baseline parity — 7 pre-existing problems, none introduced |
+
+Bundle: the single 139.73 kB-gzip bundle became a 61.43 kB-gzip shell plus 12 on-demand tab
+chunks (largest `FinanceTab`, 4.00 kB gzip), a ~56% cut to the initial payload.
 | `npm run build` (storefront) | **PASS** |
 
 ## Second pass (same session)

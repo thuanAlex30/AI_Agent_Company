@@ -13,20 +13,39 @@ It must not be read as a claim of visual completion.
 | Check | Method | Result |
 |---|---|---|
 | Production build | `npm run build` | PASS |
-| Component/unit behaviour | `npx vitest run` | PASS — 40/40 |
-| Data-table paging, tab keyboard, drawer focus | `src/components/ui.test.jsx` (new) | PASS — 6/6 |
+| Component/unit behaviour | `npx vitest run` | PASS — 48/48 (7 files) |
+| Data-table paging, tab keyboard, drawer focus | `src/components/ui.test.tsx` | PASS |
+| Quick-search filter, table sort, column visibility, command palette | `src/components/workspace.test.jsx` (new) | PASS — 8/8 |
 | RBAC tab visibility + scope pill | `src/App.test.jsx` | PASS |
 | Error/empty/loading states per tab | `src/tabs/tabs.test.jsx`, `phase5.test.jsx` | PASS |
-| Lint on changed primitive file | `npx eslint src/components/ui.jsx` | PASS |
+| Lint on changed files | `npx eslint src` | Baseline parity (7 problems, all pre-existing `react-hooks` rules) |
 
-## Not verified (requires a running app)
+## Responsive sweep (browser-verified this pass)
 
-1. Visual appearance at 1920 / 1440 / 1280 / 1024 / 768 / 390 / 360 px.
-2. Real-data rendering of each of the 12 ERP tabs against a live backend.
-3. Storefront pages (`storefront/`) end-to-end, including checkout/VietQR confirmation.
-4. Screen-reader behaviour (NVDA/VoiceOver) on the shell, dialogs, palette.
-5. Colour contrast measurements for every badge/tone combination.
-6. Console errors and network failures per route.
+Live app at `http://localhost:5173` (real backend on :3000, logged in as admin), 12 ERP tabs
+measured via CDP device emulation. For each tab the navigation was clicked and
+`document.documentElement.scrollWidth` compared to `innerWidth`.
+
+| Viewport | Tabs checked | Horizontal overflow |
+|---|---|---|
+| 1920 px | 12 | 0 |
+| 1440 px | 12 | 0 |
+| 1280 px | 12 | 0 |
+| 1024 px | 12 | 0 |
+| 768 px | 12 | 0 |
+| 390 px | 12 | 0 |
+| 360 px | 12 | 0 |
+
+**84 / 84 combinations clean.** Interaction evidence from the same session: `Ctrl+K` opens the
+command palette; typing `phe duyet` (no diacritics) matches “Phê duyệt”; `Enter` navigates to the
+approvals tab; the notification bell shows a real count (13 pending approvals).
+
+## Not verified (requires additional tooling)
+
+1. Screen-reader behaviour (NVDA/VoiceOver) on the shell, dialogs, palette.
+2. Colour contrast measurements for every badge/tone combination.
+3. Console errors and network failures per route (not captured systematically).
+4. Storefront pages (`storefront/`) end-to-end, including checkout/VietQR confirmation.
 
 ## How to complete this checklist
 

@@ -2,7 +2,9 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
 
-const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://127.0.0.1:5173';
+// Dung `localhost` (khong phai 127.0.0.1): Vite co the chi lang nghe IPv6 (::1),
+// khi do 127.0.0.1 bi tu choi ket noi con localhost van phan giai dung.
+const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://localhost:5173';
 
 // ---------------------------------------------------------------------------
 // Dieu huong marketing. MOI muc deu tro toi route hoac anchor CO THAT

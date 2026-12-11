@@ -22,7 +22,10 @@ Status legend: **Open** · **Fixed (uncommitted)** · **Won't fix (documented)**
 | K5 | Medium | Testing | No E2E (Playwright) suite and no axe accessibility automation for the ERP frontend. |
 | K7 | Low | Theming | No dark theme tokens; the ERP is light-only. |
 | K8 | Low | Tables | No virtualisation; paging is client-side over the loaded dataset. |
-| K9 | Medium | QA | No browser-verified visual pass or screenshots (see `FRONTEND_VISUAL_QA.md`). |
+| K10 | Low | Testing | `commandbar` search input at 768 px and below is hidden by the responsive rule (`display:none`); search is reachable via the command palette instead. Documented, not hidden silently. |
+| K11 | Low | Lint | `npx eslint src` reports 7 problems from the newer `react-hooks` rules (setState-in-effect, refs-in-render) in pre-existing code (`App.jsx` boot effect, `SalesTab`, `useApi.js`, `ui.jsx` dialog refs). These are baseline, not introduced this pass; fixing them means restructuring working code and is deferred with tests as the safety net. |
+
+K9 (no browser-verified visual pass) is **resolved** this pass: 84 tab × viewport combinations were measured in a live browser (see `FRONTEND_VISUAL_QA.md`).
 
 ## Fixed in the second pass (uncommitted)
 
@@ -34,7 +37,9 @@ Status legend: **Open** · **Fixed (uncommitted)** · **Won't fix (documented)**
 | K4 | `tabs/OpsTab.jsx` | `stock` recomputed each render, invalidating a `useMemo`. | Wrapped in `useMemo` keyed on `data`. |
 | K6 | Performance | Single bundle. | Resolved concurrently by per-tab `React.lazy` chunks. |
 
-`npx eslint src` now reports **0 problems**.
+`npx eslint src` reports **7 problems (5 errors, 2 warnings)** from the newer `react-hooks`
+rules, all in pre-existing code. This equals the baseline (measured by stashing this pass's
+changes: same 7 problems) — no new lint issues were introduced.
 
 ## Constraints respected
 
