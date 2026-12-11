@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { canSeeTab } from './App.jsx';
+import App, { canSeeTab, defaultTabFor } from './App.jsx';
 import { mockFetch, okBody } from './test/mockFetch.js';
 
 const ME_STAFF = {
   user: { username: 'nv1', role: 'staff', employee_code: 'NV001' },
-  permissions: ['orders.read', 'qa.write', 'sop.write', 'it.write'], // [U1] staff co orders.read -> thay tab doc orders.read
+  // Moi module can quyen DOC rieng (khong con dung chung orders.read).
+  permissions: ['orders.read', 'qa.checks.read', 'it.incidents.read', 'sop.write'],
   scope: { dept_code: 'qa', depts: ['qa'] },
 };
 
@@ -15,9 +16,12 @@ function healthRoute() {
 }
 
 describe('canSeeTab (phan quyen giao dien)', () => {
-  it('owner/ceo thay moi tab', () => {
-    expect(canSeeTab([], 'owner', ['finance.read', 'hr.read'])).toBe(true);
-    expect(canSeeTab([], 'ceo', ['finance.read'])).toBe(true);
+  // RBAC-01: KHONG con bypass theo role. Quyen do server/contract quyet dinh.
+  it('owner/ceo KHONG duoc bypass permission', () => {
+    expect(canSeeTab([], 'owner', ['finance.read', 'hr.read'])).toBe(false);
+    expect(canSeeTab([], 'ceo', ['finance.read'])).toBe(false);
+    // Co du quyen thi moi thay.
+    expect(canSeeTab(['finance.read', 'hr.read'], 'owner', ['finance.read', 'hr.read'])).toBe(true);
   });
   it('role thuong can DU quyen cua tab (khong phai chi 1)', () => {
     expect(canSeeTab(['orders.write'], 'sales', ['orders.write', 'leads.write'])).toBe(false);
@@ -25,6 +29,23 @@ describe('canSeeTab (phan quyen giao dien)', () => {
   });
   it('khong co quyen nao -> an tab', () => {
     expect(canSeeTab([], 'staff', ['finance.read'])).toBe(false);
+  });
+  // RBAC-02: khong fallback ve Dashboard CEO.
+  it('defaultTabFor khong fallback ve ceo khi khong co quyen', () => {
+    expect(defaultTabFor([], 'staff')).toBeNull();
+    expect(defaultTabFor(['orders.read'], 'staff')).toBe('sales');
+  });
+  // RBAC-07: moi role uu tien module "nha" cua minh.
+  it('defaultTabFor uu tien module chinh cua role', () => {
+    const all = ['orders.read', 'finance.read', 'hr.read', 'it.incidents.read', 'qa.checks.read'];
+    expect(defaultTabFor(all, 'hr')).toBe('hr');
+    expect(defaultTabFor(all, 'accountant')).toBe('finance');
+    expect(defaultTabFor(all, 'warehouse')).toBe('ops');
+    expect(defaultTabFor(all, 'it')).toBe('it');
+    // Role khong co module nha -> roi ve tab dau tien co quyen (CEO dung finance.read).
+    expect(defaultTabFor(['finance.read'], 'sales')).toBe('ceo');
+    // Role sales co quyen orders.read -> dung module nha cua minh.
+    expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
   });
 });
 
@@ -56,9 +77,14 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByText('11.1.0')).toBeInTheDocument());
   });
 
-  it('owner thay toan bo 11 tab nghiep vu', async () => {
+  it('owner co du quyen thay toan bo 11 tab nghiep vu', async () => {
     mockFetch({
-      '/api/auth/me': () => ({ body: okBody({ user: { username: 'boss', role: 'owner' }, permissions: [], scope: { all_depts: true, dept_code: 'ceo' } }) }),
+      // RBAC-01: owner phai co quyen THAT (khong con bypass rong quyen).
+      '/api/auth/me': () => ({ body: okBody({ user: { username: 'boss', role: 'owner' },
+        permissions: ['finance.read', 'orders.read', 'approvals.read', 'hr.read', 'audit.read',
+          'marketing.campaigns.read', 'cskh.tickets.read', 'it.incidents.read',
+          'product.features.read', 'qa.checks.read'],
+        scope: { all_depts: true, dept_code: 'ceo' } }) }),
       ...healthRoute(),
     });
     render(<App />);
@@ -66,6 +92,16 @@ describe('App', () => {
       expect(await screen.findByRole('button', { name: label })).toBeInTheDocument();
     }
     expect(screen.getByText(/toàn công ty/)).toBeInTheDocument();
+  });
+
+  it('owner KHONG co quyen -> khong thay tab, hien 403 (khong fallback CEO)', async () => {
+    mockFetch({
+      '/api/auth/me': () => ({ body: okBody({ user: { username: 'boss', role: 'owner' }, permissions: [], scope: {} }) }),
+      ...healthRoute(),
+    });
+    render(<App />);
+    expect(await screen.findByText('Không có quyền truy cập')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'CEO' })).toBeNull();
   });
 
   it('dang xuat: goi /api/auth/logout roi quay ve form dang nhap', async () => {

@@ -51,7 +51,7 @@ router.post('/risks', requirePerm('risks.write'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/it-incidents', requireScoped('orders.read'), async (req, res) => {
+router.get('/it-incidents', requireScoped('it.incidents.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'it_incidents',
       'SELECT i.* FROM it_incidents i ORDER BY i.id DESC LIMIT 200');
@@ -85,7 +85,7 @@ router.get('/it/health', requireScoped('orders.read'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/product-features', requireScoped('orders.read'), async (req, res) => {
+router.get('/product-features', requireScoped('product.features.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'product_features',
       'SELECT p.* FROM product_features p ORDER BY p.id DESC LIMIT 200');

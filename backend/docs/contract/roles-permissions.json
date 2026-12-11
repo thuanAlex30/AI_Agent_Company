@@ -80,6 +80,15 @@
       "ceo",
       "owner"
     ],
+    "cskh.tickets.read": [
+      "ceo",
+      "coo",
+      "cskh",
+      "director",
+      "leader",
+      "manager",
+      "owner"
+    ],
     "customers.write": [
       "manager",
       "sales",
@@ -123,6 +132,14 @@
       "owner",
       "cfo"
     ],
+    "it.incidents.read": [
+      "ceo",
+      "coo",
+      "director",
+      "it",
+      "manager",
+      "owner"
+    ],
     "it.write": [
       "manager",
       "staff",
@@ -135,6 +152,14 @@
       "sales",
       "director",
       "ceo",
+      "owner"
+    ],
+    "marketing.campaigns.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "marketing",
       "owner"
     ],
     "orders.read": [
@@ -170,6 +195,15 @@
       "ceo",
       "owner"
     ],
+    "product.features.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "product",
+      "qa"
+    ],
     "productfeat.write": [
       "manager",
       "director",
@@ -182,6 +216,14 @@
       "director",
       "coo",
       "owner"
+    ],
+    "qa.checks.read": [
+      "ceo",
+      "coo",
+      "director",
+      "manager",
+      "owner",
+      "qa"
     ],
     "qa.write": [
       "manager",

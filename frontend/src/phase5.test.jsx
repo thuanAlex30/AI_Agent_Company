@@ -20,8 +20,13 @@ describe('[U1] tab visibility theo quyen DOC (.some)', () => {
   it('cfo chi co approvals.read thay tab Phe duyet rieng, khong can audit.read/risks.write', () => {
     expect(canSeeTab(['approvals.read'], 'cfo', ['approvals.read'])).toBe(true);
   });
-  it('defaultTabFor la tab dau tien role co quyen doc', () => {
-    expect(defaultTabFor(['orders.read'], 'warehouse')).toBe('sales'); // Sales dung orders.read, xuat hien truoc Ops? neu khong thi bat ky tab doc nao co that
+  it('defaultTabFor uu tien module chinh cua role (RBAC-07)', () => {
+    // Warehouse co quyen kho -> vao tab Ops/Kho, KHONG roi vao Sales.
+    expect(defaultTabFor(['orders.read'], 'warehouse')).toBe('ops');
+    // Sales -> module Sales.
+    expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
+    // Khong co quyen gi -> null (trang 403), khong fallback CEO.
+    expect(defaultTabFor([], 'warehouse')).toBeNull();
   });
 });
 

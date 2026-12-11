@@ -163,7 +163,7 @@ router.patch('/shipments/:id', requireScoped('shipments.write'), async (req, res
   } catch (e) { return fail(res, e); }
 });
 
-router.get('/qa-checks', requireScoped('orders.read'), async (req, res) => {
+router.get('/qa-checks', requireScoped('qa.checks.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'qa_checks',
       'SELECT q.* FROM qa_checks q ORDER BY q.id DESC LIMIT 200');

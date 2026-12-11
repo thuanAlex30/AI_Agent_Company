@@ -5,7 +5,7 @@ import { AppSidebar, CommandBar } from './components/shell.jsx';
 import { Icon, NAV_ICON } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
-import { ConfirmDialog, LoadingState } from './components/ui.jsx';
+import { ConfirmDialog, LoadingState, EmptyState } from './components/ui.jsx';
 import { SearchContext } from './hooks/useSearch.js';
 
 // Tab nghiệp vụ được tách theo route (lazy) để giữ bundle khởi đầu nhỏ:
@@ -34,8 +34,9 @@ export const GROUPS = [
     name: 'Kinh doanh',
     items: [
       { id: 'sales', label: 'Sales', need: ['orders.read'] },
-      { id: 'marketing', label: 'Marketing', need: ['orders.read'] },
-      { id: 'cskh', label: 'CSKH', need: ['orders.read'] },
+      // RBAC-06: moi module dung quyen DOC rieng, khong dung chung 'orders.read'.
+      { id: 'marketing', label: 'Marketing', need: ['marketing.campaigns.read'] },
+      { id: 'cskh', label: 'CSKH', need: ['cskh.tickets.read'] },
     ],
   },
   {
@@ -43,8 +44,8 @@ export const GROUPS = [
     items: [
       { id: 'ops', label: 'Ops / Kho', need: ['orders.read'] },
       { id: 'finance', label: 'Finance', need: ['finance.read'] },
-      { id: 'product', label: 'Product', need: ['orders.read'] },
-      { id: 'qa', label: 'QA', need: ['orders.read'] },
+      { id: 'product', label: 'Product', need: ['product.features.read'] },
+      { id: 'qa', label: 'QA', need: ['qa.checks.read'] },
     ],
   },
   {
@@ -52,7 +53,7 @@ export const GROUPS = [
     items: [
       { id: 'approvals', label: 'Phê duyệt', need: ['approvals.read'] },
       { id: 'hr', label: 'HR', need: ['hr.read'] },
-      { id: 'it', label: 'IT', need: ['orders.read'] },
+      { id: 'it', label: 'IT', need: ['it.incidents.read'] },
       { id: 'legal', label: 'Legal', need: ['audit.read'] },
     ],
   },
@@ -65,16 +66,32 @@ export const TITLES = {
 };
 
 // canSeeTab: can DU cac quyen trong `need` (moi tab U1 chi khai 1 quyen doc).
+// RBAC-01: KHONG con bypass theo role. Truoc day owner/ceo luon true => tai khoan
+// thay moi module ke ca khi contract khong cap quyen. Quyen phai do server quyet dinh.
 export function canSeeTab(perms, role, need) {
-  if (role === 'owner' || role === 'ceo') return true;
   return (need || []).every((p) => (perms || []).includes(p));
 }
 
-// [U1] Tab mac dinh: tab dau tien (theo thu tu menu) role co du quyen doc.
+// [U1] Tab mac dinh: uu tien module "nha" cua role, sau do moi tab dau tien
+// role co du quyen doc.
+// RBAC-02: khong con fallback 'ceo' (truoc day user khong co quyen van vao Dashboard CEO).
+// Khong co tab hop le => null (render trang 403).
+// RBAC-07: moi role co module chinh rieng thay vi roi vao tab dau tien cua menu.
+export const ROLE_HOME_TAB = {
+  owner: 'ceo', ceo: 'ceo', coo: 'ops', cfo: 'finance', director: 'ceo',
+  manager: 'ceo', leader: 'ceo',
+  sales: 'sales', marketing: 'marketing', cskh: 'cskh',
+  warehouse: 'ops', accountant: 'finance', hr: 'hr', it: 'it', legal: 'legal',
+  staff: 'qa', qa: 'qa', product: 'product',
+};
+
 export function defaultTabFor(perms, role) {
   const all = GROUPS.flatMap((g) => g.items);
-  const first = all.find((t) => canSeeTab(perms, role, t.need));
-  return first ? first.id : 'ceo';
+  const can = (t) => t && canSeeTab(perms, role, t.need);
+  const home = all.find((t) => t.id === ROLE_HOME_TAB[role]);
+  if (can(home)) return home.id;
+  const first = all.find(can);
+  return first ? first.id : null;
 }
 
 const TAB_VIEW = {
@@ -87,7 +104,10 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [perms, setPerms] = useState([]);
   const [scope, setScope] = useState(null);
-  const [tab, setTab] = useState('ceo');
+  // RBAC-03: 'ceo' chi duoc chon SAU khi server tra quyen. Truoc do tab = null.
+  const [tab, setTab] = useState(null);
+  // RBAC-04: chua biet phien dang nhap => hien loading, khong render dashboard nao.
+  const [booting, setBooting] = useState(true);
   const [toasts, setToasts] = useState([]);
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
@@ -129,13 +149,18 @@ export default function App() {
       setPerms(data.permissions || []);
       setScope(data.scope || null);
       const role = data.user && data.user.role;
-      if (!canSeeTab(data.permissions || [], role, (GROUPS.flatMap((g) => g.items).find((t) => t.id === tab) || {}).need)) {
-        setTab(defaultTabFor(data.permissions || [], role));
-      }
+      const permsIn = data.permissions || [];
+      setTab((cur) => {
+        const need = (GROUPS.flatMap((g) => g.items).find((t) => t.id === cur) || {}).need;
+        return canSeeTab(permsIn, role, need) ? cur : defaultTabFor(permsIn, role);
+      });
     } catch {
       setUser(null);
       setPerms([]);
       setScope(null);
+      setTab(null);
+    } finally {
+      setBooting(false);
     }
   }
 
@@ -155,12 +180,15 @@ export default function App() {
           const need = (GROUPS.flatMap((g) => g.items).find((t) => t.id === cur) || {}).need;
           return canSeeTab(permsIn, roleIn, need) ? cur : defaultTabFor(permsIn, roleIn);
         });
+        setBooting(false);
       })
       .catch(() => {
         if (!alive) return;
         setUser(null);
         setPerms([]);
         setScope(null);
+        setTab(null);
+        setBooting(false);
       });
     return () => { alive = false; };
   }, []);
@@ -236,6 +264,15 @@ export default function App() {
     [perms, role],
   );
 
+  if (booting) {
+    // RBAC-04: chua xac dinh duoc phien/quyen => khong render dashboard nao.
+    return (
+      <div className="auth-shell">
+        <main id="main" className="auth-main"><LoadingState label="Đang xác định quyền truy cập…" /></main>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <div className="auth-shell">
@@ -267,11 +304,11 @@ export default function App() {
     );
   }
 
-  const canDecide = role === 'owner' || role === 'ceo' || perms.includes('approvals.decide');
+  const canDecide = perms.includes('approvals.decide');
   const scopeText = scope
     ? (scope.all_depts ? 'toàn công ty' : (scope.depts === 'ALL' ? 'toàn công ty' : (scope.depts || []).join(', ')))
     : '';
-  const View = TAB_VIEW[tab] || CeoTab;
+  const View = TAB_VIEW[tab] || null;
   const activeLabel = (GROUPS.flatMap((g) => g.items).find((t) => t.id === tab) || {}).label || '';
 
   return (
@@ -322,15 +359,25 @@ export default function App() {
           )}
         />
         <main id="main" className="erp-content" tabIndex={-1}>
-          <div className="workspace" key={tab + ':' + reloadKey}>
-            <ErrorBoundary resetKey={tab + ':' + reloadKey}>
-              <SearchContext.Provider value={search}>
-                <Suspense fallback={<LoadingState label="Đang tải module…" />}>
-                  <View toast={toast} canDecide={canDecide} search={search} user={user} />
-                </Suspense>
-              </SearchContext.Provider>
-            </ErrorBoundary>
-          </div>
+          {View ? (
+            <div className="workspace" key={tab + ':' + reloadKey}>
+              <ErrorBoundary resetKey={tab + ':' + reloadKey}>
+                <SearchContext.Provider value={search}>
+                  <Suspense fallback={<LoadingState label="Đang tải module…" />}>
+                    <View toast={toast} canDecide={canDecide} search={search} user={user} />
+                  </Suspense>
+                </SearchContext.Provider>
+              </ErrorBoundary>
+            </div>
+          ) : (
+            // RBAC-05: khong co module nao duoc cap => 403, khong fallback ve CEO/Admin.
+            <div className="workspace">
+              <EmptyState
+                title="Không có quyền truy cập"
+                hint={'Tài khoản này chưa được cấp quyền cho module nào. Liên hệ quản trị viên (IAM) để được cấp quyền.'}
+              />
+            </div>
+          )}
         </main>
       </div>
 

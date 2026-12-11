@@ -1,0 +1,205 @@
+role,module,required_permission,expected_visible,actual_visible,test_status,note
+owner,ceo,finance.read,true,true,PASS,co quyen
+owner,sales,orders.read,true,true,PASS,co quyen
+owner,marketing,marketing.campaigns.read,true,true,PASS,co quyen
+owner,cskh,cskh.tickets.read,true,true,PASS,co quyen
+owner,ops,orders.read,true,true,PASS,co quyen
+owner,finance,finance.read,true,true,PASS,co quyen
+owner,product,product.features.read,true,true,PASS,co quyen
+owner,qa,qa.checks.read,true,true,PASS,co quyen
+owner,approvals,approvals.read,true,true,PASS,co quyen
+owner,hr,hr.read,true,true,PASS,co quyen
+owner,it,it.incidents.read,true,true,PASS,co quyen
+owner,legal,audit.read,true,true,PASS,co quyen
+ceo,ceo,finance.read,true,true,PASS,co quyen
+ceo,sales,orders.read,true,true,PASS,co quyen
+ceo,marketing,marketing.campaigns.read,true,true,PASS,co quyen
+ceo,cskh,cskh.tickets.read,true,true,PASS,co quyen
+ceo,ops,orders.read,true,true,PASS,co quyen
+ceo,finance,finance.read,true,true,PASS,co quyen
+ceo,product,product.features.read,true,true,PASS,co quyen
+ceo,qa,qa.checks.read,true,true,PASS,co quyen
+ceo,approvals,approvals.read,true,true,PASS,co quyen
+ceo,hr,hr.read,true,true,PASS,co quyen
+ceo,it,it.incidents.read,true,true,PASS,co quyen
+ceo,legal,audit.read,true,true,PASS,co quyen
+coo,ceo,finance.read,true,true,PASS,co quyen
+coo,sales,orders.read,true,true,PASS,co quyen
+coo,marketing,marketing.campaigns.read,true,true,PASS,co quyen
+coo,cskh,cskh.tickets.read,true,true,PASS,co quyen
+coo,ops,orders.read,true,true,PASS,co quyen
+coo,finance,finance.read,true,true,PASS,co quyen
+coo,product,product.features.read,true,true,PASS,co quyen
+coo,qa,qa.checks.read,true,true,PASS,co quyen
+coo,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+coo,hr,hr.read,false,false,PASS,khong quyen -> tab an
+coo,it,it.incidents.read,true,true,PASS,co quyen
+coo,legal,audit.read,false,false,PASS,khong quyen -> tab an
+cfo,ceo,finance.read,true,true,PASS,co quyen
+cfo,sales,orders.read,false,false,PASS,khong quyen -> tab an
+cfo,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+cfo,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+cfo,ops,orders.read,false,false,PASS,khong quyen -> tab an
+cfo,finance,finance.read,true,true,PASS,co quyen
+cfo,product,product.features.read,false,false,PASS,khong quyen -> tab an
+cfo,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+cfo,approvals,approvals.read,true,true,PASS,co quyen
+cfo,hr,hr.read,true,true,PASS,co quyen
+cfo,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+cfo,legal,audit.read,true,true,PASS,co quyen
+director,ceo,finance.read,true,true,PASS,co quyen
+director,sales,orders.read,true,true,PASS,co quyen
+director,marketing,marketing.campaigns.read,true,true,PASS,co quyen
+director,cskh,cskh.tickets.read,true,true,PASS,co quyen
+director,ops,orders.read,true,true,PASS,co quyen
+director,finance,finance.read,true,true,PASS,co quyen
+director,product,product.features.read,true,true,PASS,co quyen
+director,qa,qa.checks.read,true,true,PASS,co quyen
+director,approvals,approvals.read,true,true,PASS,co quyen
+director,hr,hr.read,true,true,PASS,co quyen
+director,it,it.incidents.read,true,true,PASS,co quyen
+director,legal,audit.read,false,false,PASS,khong quyen -> tab an
+manager,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+manager,sales,orders.read,true,true,PASS,co quyen
+manager,marketing,marketing.campaigns.read,true,true,PASS,co quyen
+manager,cskh,cskh.tickets.read,true,true,PASS,co quyen
+manager,ops,orders.read,true,true,PASS,co quyen
+manager,finance,finance.read,false,false,PASS,khong quyen -> tab an
+manager,product,product.features.read,true,true,PASS,co quyen
+manager,qa,qa.checks.read,true,true,PASS,co quyen
+manager,approvals,approvals.read,true,true,PASS,co quyen
+manager,hr,hr.read,true,true,PASS,co quyen
+manager,it,it.incidents.read,true,true,PASS,co quyen
+manager,legal,audit.read,false,false,PASS,khong quyen -> tab an
+leader,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+leader,sales,orders.read,false,false,PASS,khong quyen -> tab an
+leader,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+leader,cskh,cskh.tickets.read,true,true,PASS,co quyen
+leader,ops,orders.read,false,false,PASS,khong quyen -> tab an
+leader,finance,finance.read,false,false,PASS,khong quyen -> tab an
+leader,product,product.features.read,false,false,PASS,khong quyen -> tab an
+leader,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+leader,approvals,approvals.read,true,true,PASS,co quyen
+leader,hr,hr.read,false,false,PASS,khong quyen -> tab an
+leader,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+leader,legal,audit.read,false,false,PASS,khong quyen -> tab an
+sales,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+sales,sales,orders.read,true,true,PASS,co quyen
+sales,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+sales,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+sales,ops,orders.read,true,true,PASS,co quyen
+sales,finance,finance.read,false,false,PASS,khong quyen -> tab an
+sales,product,product.features.read,false,false,PASS,khong quyen -> tab an
+sales,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+sales,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+sales,hr,hr.read,false,false,PASS,khong quyen -> tab an
+sales,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+sales,legal,audit.read,false,false,PASS,khong quyen -> tab an
+cskh,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+cskh,sales,orders.read,true,true,PASS,co quyen
+cskh,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+cskh,cskh,cskh.tickets.read,true,true,PASS,co quyen
+cskh,ops,orders.read,true,true,PASS,co quyen
+cskh,finance,finance.read,false,false,PASS,khong quyen -> tab an
+cskh,product,product.features.read,false,false,PASS,khong quyen -> tab an
+cskh,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+cskh,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+cskh,hr,hr.read,false,false,PASS,khong quyen -> tab an
+cskh,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+cskh,legal,audit.read,false,false,PASS,khong quyen -> tab an
+warehouse,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+warehouse,sales,orders.read,true,true,PASS,co quyen
+warehouse,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+warehouse,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+warehouse,ops,orders.read,true,true,PASS,co quyen
+warehouse,finance,finance.read,false,false,PASS,khong quyen -> tab an
+warehouse,product,product.features.read,false,false,PASS,khong quyen -> tab an
+warehouse,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+warehouse,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+warehouse,hr,hr.read,false,false,PASS,khong quyen -> tab an
+warehouse,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+warehouse,legal,audit.read,false,false,PASS,khong quyen -> tab an
+accountant,ceo,finance.read,true,true,PASS,co quyen
+accountant,sales,orders.read,true,true,PASS,co quyen
+accountant,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+accountant,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+accountant,ops,orders.read,true,true,PASS,co quyen
+accountant,finance,finance.read,true,true,PASS,co quyen
+accountant,product,product.features.read,false,false,PASS,khong quyen -> tab an
+accountant,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+accountant,approvals,approvals.read,true,true,PASS,co quyen
+accountant,hr,hr.read,false,false,PASS,khong quyen -> tab an
+accountant,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+accountant,legal,audit.read,false,false,PASS,khong quyen -> tab an
+hr,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+hr,sales,orders.read,false,false,PASS,khong quyen -> tab an
+hr,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+hr,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+hr,ops,orders.read,false,false,PASS,khong quyen -> tab an
+hr,finance,finance.read,false,false,PASS,khong quyen -> tab an
+hr,product,product.features.read,false,false,PASS,khong quyen -> tab an
+hr,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+hr,approvals,approvals.read,true,true,PASS,co quyen
+hr,hr,hr.read,true,true,PASS,co quyen
+hr,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+hr,legal,audit.read,false,false,PASS,khong quyen -> tab an
+it,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+it,sales,orders.read,false,false,PASS,khong quyen -> tab an
+it,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+it,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+it,ops,orders.read,false,false,PASS,khong quyen -> tab an
+it,finance,finance.read,false,false,PASS,khong quyen -> tab an
+it,product,product.features.read,false,false,PASS,khong quyen -> tab an
+it,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+it,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+it,hr,hr.read,false,false,PASS,khong quyen -> tab an
+it,it,it.incidents.read,true,true,PASS,co quyen
+it,legal,audit.read,false,false,PASS,khong quyen -> tab an
+legal,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+legal,sales,orders.read,false,false,PASS,khong quyen -> tab an
+legal,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+legal,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+legal,ops,orders.read,false,false,PASS,khong quyen -> tab an
+legal,finance,finance.read,false,false,PASS,khong quyen -> tab an
+legal,product,product.features.read,false,false,PASS,khong quyen -> tab an
+legal,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+legal,approvals,approvals.read,true,true,PASS,co quyen
+legal,hr,hr.read,false,false,PASS,khong quyen -> tab an
+legal,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+legal,legal,audit.read,true,true,PASS,co quyen
+staff,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+staff,sales,orders.read,false,false,PASS,khong quyen -> tab an
+staff,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+staff,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+staff,ops,orders.read,false,false,PASS,khong quyen -> tab an
+staff,finance,finance.read,false,false,PASS,khong quyen -> tab an
+staff,product,product.features.read,false,false,PASS,khong quyen -> tab an
+staff,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+staff,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+staff,hr,hr.read,false,false,PASS,khong quyen -> tab an
+staff,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+staff,legal,audit.read,false,false,PASS,khong quyen -> tab an
+qa,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+qa,sales,orders.read,false,false,PASS,khong quyen -> tab an
+qa,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+qa,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+qa,ops,orders.read,false,false,PASS,khong quyen -> tab an
+qa,finance,finance.read,false,false,PASS,khong quyen -> tab an
+qa,product,product.features.read,true,true,PASS,co quyen
+qa,qa,qa.checks.read,true,true,PASS,co quyen
+qa,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+qa,hr,hr.read,false,false,PASS,khong quyen -> tab an
+qa,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+qa,legal,audit.read,false,false,PASS,khong quyen -> tab an
+product,ceo,finance.read,false,false,PASS,khong quyen -> tab an
+product,sales,orders.read,false,false,PASS,khong quyen -> tab an
+product,marketing,marketing.campaigns.read,false,false,PASS,khong quyen -> tab an
+product,cskh,cskh.tickets.read,false,false,PASS,khong quyen -> tab an
+product,ops,orders.read,false,false,PASS,khong quyen -> tab an
+product,finance,finance.read,false,false,PASS,khong quyen -> tab an
+product,product,product.features.read,true,true,PASS,co quyen
+product,qa,qa.checks.read,false,false,PASS,khong quyen -> tab an
+product,approvals,approvals.read,false,false,PASS,khong quyen -> tab an
+product,hr,hr.read,false,false,PASS,khong quyen -> tab an
+product,it,it.incidents.read,false,false,PASS,khong quyen -> tab an
+product,legal,audit.read,false,false,PASS,khong quyen -> tab an

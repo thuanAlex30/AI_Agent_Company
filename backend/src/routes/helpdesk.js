@@ -41,7 +41,7 @@ router.post('/cskh/chat', requirePerm('chat.write'), chatLimiter, async (req, re
 
 // Phase 3: tickets theo resource_dept (cskh xem het ticket; sales chi thay
 // ticket cua khach minh).
-router.get('/cskh/tickets', requireScoped('orders.read'), async (req, res) => {
+router.get('/cskh/tickets', requireScoped('cskh.tickets.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'tickets',
       'SELECT t.* FROM tickets t ORDER BY t.id DESC LIMIT 200');

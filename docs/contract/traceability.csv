@@ -133,3 +133,4 @@ US-PAG-01,GET /api/orders|customers|leads|debts|transactions|approvals|audit (li
 US-STOREFRONT-05,POST /api/public/orders + GET /api/public/orders/:code (U6 VietQR/delivery/SDT),"orders,customers,order_lookup_tokens",u6-storefront.test.js,storefront-thanh-toan
 US-STAB-SEC-13,POST /api/debts/:id/remind kiem tra phong ban cong no (chong IDOR) + fail-closed khi khong xac dinh duoc phong ban,"debts,reminder_log,resource_dept",sec-debt-remind-scope.test.js,tab-finance
 US-IAM-01,"Provisioning tai khoan nhan su (tao/lien ket, khong trung, activation token mot lan) + anh xa vai tro theo phong ban/chu vu (fail-closed ve staff) + bao cao TXT khong lo secret","users,user_activation_tokens,provisioning_batches,provisioning_results",iam.test.js,tab-hr
+US-SEC-14,"Field-level permission: salary_base + payroll_preview (luong dan xuat) chi cfo/ceo/hr/owner duoc xem, con lai bi xoa truoc khi tra response","employees,attendance",field-level-salary.test.js,tab-hr

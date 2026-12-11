@@ -639,10 +639,14 @@ function requirePerm(perm) {
 }
 function filterEmployeeRow(row, role) {
   const allow = (loadRoles().field_filter || {})['employees.salary_base'];
-  if (allow && allow.allow.includes(role)) return row;
   if (!row) return row;
+  if (allow && allow.allow.includes(role)) return row;
   const copy = { ...row };
+  // SEC-FIELDS: payroll_preview duoc TINH TU salary_base nen cung la du lieu luong
+  // -> phai xoa cung, neu khong se ro ri so tien qua field dan xuat.
   delete copy.salary_base;
+  delete copy.payroll_preview;
+  delete copy.gross;
   return copy;
 }
 function userPermissions(role) {

@@ -9,7 +9,7 @@ const router = express.Router();
 router.use(authenticate);
 
 // Phase 3: campaigns thuoc phong ban marketing => loc theo scope.
-router.get('/campaigns', requireScoped('orders.read'), async (req, res) => {
+router.get('/campaigns', requireScoped('marketing.campaigns.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'campaigns',
       'SELECT c.* FROM campaigns c ORDER BY c.id DESC LIMIT 100');
