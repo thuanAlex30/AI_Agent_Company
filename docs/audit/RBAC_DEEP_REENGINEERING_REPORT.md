@@ -139,28 +139,31 @@ Mọi router: `router.use(authenticate)`. Không có route thiếu guard.
 
 | Bộ test | Kết quả |
 |---|---|
-| Frontend (8 file) | **59 PASS / 0 FAIL** |
-| `verify.js` | **ALL PASS (971 asserts)** |
-| `field-level-salary.test.js` | 3/3 PASS |
-| `hr.test.js` | 2/2 PASS |
-| `rbac` + `scope-v2` + `security-regression` + `sla` | 29 PASS / **2 FAIL có sẵn** |
+| Frontend (9 file) | **63 PASS / 0 FAIL** |
+| Playwright E2E (9 test, server thật) | **9 PASS / 0 FAIL** |
+| `verify.js` | **ALL PASS (974 asserts)** |
+| RBAC/scope/hr/field/auth trên `bizops_test` | **41 PASS / 0 FAIL** |
 
-**2 lỗi có sẵn (không do thay đổi này):**
-`security-regression.test.js` →
-`sec02: 10 lan refresh cung 1 token` và `sec02: refresh token da thu hoi khong dung lai duoc`.
-Đã xác minh bằng cách stash toàn bộ thay đổi rồi chạy lại trên baseline: vẫn fail y hệt.
+**ĐÍNH CHÍNH quan trọng:** báo cáo trước ghi 2 test `sec02` (refresh token rotation)
+là "lỗi có sẵn trên main". Kết luận đó **SAI**. Nguyên nhân thật: 2 test đó dùng mật khẩu
+cứng `Admin@123`, và mật khẩu demo đã bị xoay trong đợt bảo mật tài khoản. Chạy trên
+database test riêng (`bizops_test`, có seed sạch) thì cả 2 test **PASS**.
+Bài học: test phải chạy trên DB test riêng, không chạy trên DB dev đã thay đổi dữ liệu.
 
 ## 10. Vấn đề còn tồn tại
 
-- [ ] 15 dashboard riêng theo role (hiện 12 tab dùng chung).
-- [ ] Sidebar riêng hoàn toàn theo role thay vì theo permission đọc.
-- [ ] Test matrix đầy đủ cho từng role (login → me → dashboard → sidebar → action).
-- [ ] Negative tests API đầy đủ (staff→IAM, sales→payroll, warehouse→finance, ...).
-- [ ] Cross-account isolation test (logout/login, cache Zustand/query).
-- [ ] Playwright E2E theo role.
-- [ ] Field-level permission cho bank account / personal ID (hiện mới có salary).
-- [ ] 2 test refresh-token rotation đang fail có sẵn.
-- [ ] Chưa có Agent tool authorization test riêng.
+- [x] Dashboard riêng theo role (`RoleDashboard.jsx`, 18 role).
+- [x] Negative tests API (18 cặp role/permission, fail-closed).
+- [x] Cross-account isolation (sửa lỗi `tab` không reset khi logout) + E2E.
+- [x] Playwright E2E trên server thật (9 test, 8 vai).
+- [x] Field-level: `salary_base` + `payroll_preview`/`gross` đã bịt rò rỉ.
+- [ ] Sidebar vẫn dựa trên permission đọc, chưa có cấu hình menu riêng theo role.
+- [ ] Field-level cho bank account / personal ID: **schema không có cột này** nên không áp dụng.
+- [ ] Agent tool authorization: đã kiểm tra backend luôn dùng `req.user.username`
+  (không tin `actor` từ body); chưa có test tự động riêng.
+
+**Lưu ý vận hành:** test backend phải chạy trên DB test riêng (`PG_DB=bizops_test`).
+Chạy trên DB dev sẽ fail các test dùng mật khẩu demo cứng vì mật khẩu đã bị xoay.
 
 ## 11. Migration và rollback
 

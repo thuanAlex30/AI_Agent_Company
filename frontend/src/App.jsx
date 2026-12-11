@@ -112,6 +112,37 @@ const TAB_VIEW = {
   role: RoleDashboard,
 };
 
+// RBAC-10: thu tu menu theo vai - module chinh cua vai dung dau sidebar.
+// Chi SAP XEP lai cac tab role DA CO quyen; KHONG them quyen (loc van do canSeeTab).
+const ROLE_MENU_ORDER = {
+  sales: ['sales', 'role', 'cskh'],
+  cskh: ['cskh', 'role', 'sales'],
+  warehouse: ['ops', 'role'],
+  accountant: ['finance', 'role', 'approvals'],
+  cfo: ['finance', 'role', 'approvals'],
+  coo: ['ops', 'role', 'sales'],
+  hr: ['hr', 'role', 'approvals'],
+  it: ['it', 'role'],
+  legal: ['legal', 'role'],
+  qa: ['qa', 'role'],
+  product: ['product', 'role'],
+  marketing: ['marketing', 'role'],
+  staff: ['role', 'approvals'],
+};
+
+export function orderGroupsForRole(groups, role) {
+  const order = ROLE_MENU_ORDER[role];
+  if (!order) return groups;
+  const rank = (id) => {
+    const i = order.indexOf(id);
+    return i === -1 ? order.length + 1 : i;
+  };
+  return groups.map((g) => ({
+    ...g,
+    items: [...g.items].sort((a, b) => rank(a.id) - rank(b.id)),
+  }));
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [perms, setPerms] = useState([]);
@@ -279,12 +310,14 @@ export default function App() {
 
   const role = user?.role;
   const visibleGroups = useMemo(
-    () => GROUPS
-      .map((g) => ({ ...g, items: g.items.filter((t) => canSeeTab(perms, role, t.need)) }))
-      .filter((g) => g.items.length),
+    () => orderGroupsForRole(
+      GROUPS
+        .map((g) => ({ ...g, items: g.items.filter((t) => canSeeTab(perms, role, t.need)) }))
+        .filter((g) => g.items.length),
+      role,
+    ),
     [perms, role],
   );
-
   if (booting) {
     // RBAC-04: chua xac dinh duoc phien/quyen => khong render dashboard nao.
     return (

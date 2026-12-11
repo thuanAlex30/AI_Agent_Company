@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { canSeeTab, defaultTabFor } from './App.jsx';
+import App, { canSeeTab, defaultTabFor, orderGroupsForRole } from './App.jsx';
 import { mockFetch, okBody } from './test/mockFetch.js';
 
 const ME_STAFF = {
@@ -47,6 +47,13 @@ describe('canSeeTab (phan quyen giao dien)', () => {
     expect(defaultTabFor(['finance.read'], 'sales')).toBe('role');
     // Role sales co quyen orders.read -> dung module nha cua minh.
     expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
+  });
+  // RBAC-10: menu sap theo vai, nhung KHONG them quyen.
+  it('orderGroupsForRole chi sap xep, khong them tab ngoai quyen', () => {
+    const groups = orderGroupsForRole([{ name: 'G', items: [{ id: 'role' }, { id: 'sales' }, { id: 'cskh' }] }], 'sales');
+    expect(groups[0].items.map((i) => i.id)).toEqual(['sales', 'role', 'cskh']);
+    const same = [{ name: 'G', items: [{ id: 'a' }, { id: 'b' }] }];
+    expect(orderGroupsForRole(same, 'khong_ton_tai')).toEqual(same);
   });
 });
 
