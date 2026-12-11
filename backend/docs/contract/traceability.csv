@@ -131,3 +131,4 @@ US-SEC-11,agent config (keys fail-fast + timingSafeEqual),users,s1-agent-keys.te
 US-SEC-12,POST /api/cskh/chat + /api/public/chat (x-client-ip trusted),customers,s3s4-chat-auth.test.js,tab-cskh
 US-PAG-01,GET /api/orders|customers|leads|debts|transactions|approvals|audit (limit/offset),"orders,customers,leads,debts,transactions,approvals,audit_log",l18-pagination.test.js,tab-sales
 US-STOREFRONT-05,POST /api/public/orders + GET /api/public/orders/:code (U6 VietQR/delivery/SDT),"orders,customers,order_lookup_tokens",u6-storefront.test.js,storefront-thanh-toan
+US-STAB-SEC-13,POST /api/debts/:id/remind kiem tra phong ban cong no (chong IDOR) + fail-closed khi khong xac dinh duoc phong ban,"debts,reminder_log,resource_dept",sec-debt-remind-scope.test.js,tab-finance

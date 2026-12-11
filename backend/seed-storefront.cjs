@@ -35,6 +35,22 @@ const BASE_PRODUCTS = [
 
 async function main() {
   await tx(async (c) => {
+    // 0a. PHONG BAN (CI-3). `resource_dept.dept_code` REFERENCES departments(code)
+    // va moi don/KH/ton kho deu duoc gan scope (setBusinessScope) trong cung tx.
+    // Tren DB chi chay `migrate` + `seed:storefront` (CI) bang `departments` RONG
+    // => FK violation => API tra 422 INVALID_REFERENCE khi dat hang
+    // (job storefront-e2e / storefront-browser-e2e FAIL).
+    // Idempotent: ON CONFLICT(code) DO NOTHING.
+    const DEPTS = [
+      ['ceo', 'Van phong CEO'], ['sales', 'Kinh doanh'], ['marketing', 'Marketing'],
+      ['cskh', 'Cham soc khach hang'], ['ops', 'Van hanh'], ['supply', 'Mua-Kho-Logistics'],
+      ['finance', 'Tai chinh-Ke toan'], ['hr', 'Nhan su-Hanh chinh'], ['it', 'Cong nghe'],
+      ['legal', 'Phap che-Kiem soat'], ['qa', 'Chat luong'], ['product', 'San pham-R&D'],
+    ];
+    for (const [code, name] of DEPTS) {
+      await c.run('INSERT INTO departments(code,name) VALUES(?,?) ON CONFLICT(code) DO NOTHING', [code, name]);
+    }
+
     // 0. Dam bao san pham co so ton tai (FK yeu cauu).
     //    `products` khoa chinh la `sku` (TEXT) — khong co cot `id`.
     for (const [sku, name, price, cost, unit, stockAlert] of BASE_PRODUCTS) {
@@ -64,6 +80,18 @@ async function main() {
     await c.run(
       `UPDATE products SET slug='combo-sang', is_combo=TRUE, is_published=TRUE, badge='flash-sale', sort_order=0 WHERE sku='COMBO-SANG'`
     );
+
+    // 1b. TON KHO BAN DAU (CI-2). Truoc day seed chi tao products ma KHONG tao
+    // stock_moves => moi san pham deu het hang => e2e-idempotency.cjs dung o
+    // "khong co san pham nao con ton kho de test" (job storefront-e2e FAIL),
+    // va browser E2E nhan 409/422 khi dat hang.
+    // Idempotent: stock_moves.idempotency_key la UNIQUE => chay lai khong cong don.
+    for (const [sku] of BASE_PRODUCTS) {
+      await c.run(
+        `INSERT INTO stock_moves(product_sku,type,qty,ref_code,idempotency_key) VALUES(?,'in',100,'TON-DAU',?) ON CONFLICT(idempotency_key) DO NOTHING`,
+        [sku, `seed-storefront-open-${sku}`]
+      );
+    }
 
     // 2. combo thanh phan: 1 COMBO = 1 CF + 1 BANH
     await c.run(
