@@ -55,7 +55,7 @@ async function getOverview(conn, user) {
       // PHASE 4 (A10): cung dieu kien "da duyet" cho retention.
       const revSql = require('../sales/service').APPROVED_REVENUE_SQL;
       const r1 = await c.get(`SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE ${revSql}`);
-      const r2 = await c.get(`SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2)`);
+      const r2 = await c.get(`SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers`);
       const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : 0;
       return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
     });
