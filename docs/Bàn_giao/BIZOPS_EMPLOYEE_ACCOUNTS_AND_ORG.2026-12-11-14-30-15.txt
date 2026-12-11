@@ -1,0 +1,3459 @@
+============================================================
+BIZOPS AI - EMPLOYEE ACCOUNTS & ORGANIZATION
+============================================================
+
+Generated At: 2026-12-11T14:30:15.002Z
+Total accounts (active employees): 244
+
+By account status: active=242  none=2
+By role: manager=102  accountant=45  sales=40  hr=38  staff=5  warehouse=3  cskh=2  none=2  director=2  owner=1  coo=1  leader=1  cfo=1  legal=1
+
+--- DEPARTMENT HEADS ---
+  ceo        Van phong CEO            CEO001 Nguyen Van An (CEO, role=owner)
+  cskh       Cham soc khach hang      CSM001 Ngo Thi CS (Manager, role=manager)
+  finance    Tai chinh-Ke toan        CFO001 Dinh Thi Tai (CFO, role=cfo)
+  hr         Nhan su-Hanh chinh       HRM001 Tang Thi Nhan (Manager, role=manager)
+  it         Cong nghe                CTO001 Ha Van Cong (CTO, role=director)
+  legal      Phap che-Kiem soat       LGAL01 Co Van Luat (Legal, role=legal)
+  marketing  Marketing                MM001 Vu Thi MKT (Manager, role=manager)
+  ops        Van hanh                 OM001 Dang Van Ops (Manager, role=manager)
+  product    San pham-R&D             PD001 Pham Van San (Manager, role=manager)
+  qa         Chat luong               QA001 Nhan Vien QA (Manager, role=manager)
+  sales      Kinh doanh               SD001 Le Thi Giam (Director, role=director)
+  supply     Mua-Kho-Logistics        PU001 Hoang Van Mua (Procurement, role=warehouse)
+
+Luu y: khong chua mat khau, hash hay token kich hoat.
+
+============================================================
+EMPLOYEE 001  [TRUONG PHONG]
+============================================================
+Employee Code: CEO001
+Full Name: Nguyen Van An
+Username: admin
+Email: ceo001@bizops.local
+Phone: 0900000001
+Department: Van phong CEO (ceo)
+Position: CEO
+Role: OWNER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:24
+
+============================================================
+EMPLOYEE 002
+============================================================
+Employee Code: COO001
+Full Name: Tran Van Binh
+Username: tran.van.binh.coo001
+Email: coo001@bizops.local
+Phone: 0900000002
+Department: Van phong CEO (ceo)
+Position: COO
+Role: COO
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-12-11 16:52
+
+============================================================
+EMPLOYEE 003
+============================================================
+Employee Code: CSL001
+Full Name: Bui Thi Truong
+Username: bui.thi.truong.csl001
+Email: csl001@bizops.local
+Phone: 0900000032
+Department: Cham soc khach hang (cskh)
+Position: Leader
+Role: LEADER
+Account Status: ACTIVE
+Manager: CSM001 - Ngo Thi CS
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 004  [TRUONG PHONG]
+============================================================
+Employee Code: CSM001
+Full Name: Ngo Thi CS
+Username: ngo.thi.cs.csm001
+Email: csm001@bizops.local
+Phone: 0900000031
+Department: Cham soc khach hang (cskh)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 005
+============================================================
+Employee Code: NV301
+Full Name: Ly Van CS1
+Username: cskh
+Email: nv301@bizops.local
+Phone: 0900000033
+Department: Cham soc khach hang (cskh)
+Position: Executive
+Role: CSKH
+Account Status: ACTIVE
+Manager: CSL001 - Bui Thi Truong
+Created At: 2026-11-07 22:24
+
+============================================================
+EMPLOYEE 006
+============================================================
+Employee Code: NV302
+Full Name: Phan Thi CS2
+Username: phan.thi.cs2.nv302
+Email: nv302@bizops.local
+Phone: 0900000034
+Department: Cham soc khach hang (cskh)
+Position: Executive
+Role: CSKH
+Account Status: ACTIVE
+Manager: CSL001 - Bui Thi Truong
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 007
+============================================================
+Employee Code: AR001
+Full Name: Quach Van No
+Username: quach.van.no.ar001
+Email: ar001@bizops.local
+Phone: 0900000063
+Department: Tai chinh-Ke toan (finance)
+Position: Executive
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: CFO001 - Dinh Thi Tai
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 008  [TRUONG PHONG]
+============================================================
+Employee Code: CFO001
+Full Name: Dinh Thi Tai
+Username: ketoan
+Email: cfo001@bizops.local
+Phone: 0900000061
+Department: Tai chinh-Ke toan (finance)
+Position: CFO
+Role: CFO
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-11-07 22:24
+
+============================================================
+EMPLOYEE 009
+============================================================
+Employee Code: EMPDS-1796946218110
+Full Name: KT Depts
+Username: accds_1796946218110
+Email: empds1796946218110@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:43
+
+============================================================
+EMPLOYEE 010
+============================================================
+Employee Code: EMPDS-1796946255928
+Full Name: KT Depts
+Username: accds_1796946255928
+Email: empds1796946255928@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:44
+
+============================================================
+EMPLOYEE 011
+============================================================
+Employee Code: EMPDS-1796946297692
+Full Name: KT Depts
+Username: accds_1796946297692
+Email: empds1796946297692@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:44
+
+============================================================
+EMPLOYEE 012
+============================================================
+Employee Code: EMPDS-1796950645182
+Full Name: KT Depts
+Username: accds_1796950645182
+Email: empds1796950645182@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 07:57
+
+============================================================
+EMPLOYEE 013
+============================================================
+Employee Code: EMPDS-1796953379722
+Full Name: KT Depts
+Username: accds_1796953379722
+Email: empds1796953379722@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:43
+
+============================================================
+EMPLOYEE 014
+============================================================
+Employee Code: EMPDS-1796953890320
+Full Name: KT Depts
+Username: accds_1796953890320
+Email: empds1796953890320@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:51
+
+============================================================
+EMPLOYEE 015
+============================================================
+Employee Code: EMPDS-1796954392406
+Full Name: KT Depts
+Username: accds_1796954392406
+Email: empds1796954392406@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:59
+
+============================================================
+EMPLOYEE 016
+============================================================
+Employee Code: EMPDS-1796954509331
+Full Name: KT Depts
+Username: accds_1796954509331
+Email: empds1796954509331@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 09:01
+
+============================================================
+EMPLOYEE 017
+============================================================
+Employee Code: EMPDS-1796955892919
+Full Name: KT Depts
+Username: accds_1796955892919
+Email: empds1796955892919@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 09:24
+
+============================================================
+EMPLOYEE 018
+============================================================
+Employee Code: EMPDS-1796963376608
+Full Name: KT Depts
+Username: accds_1796963376608
+Email: empds1796963376608@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 11:29
+
+============================================================
+EMPLOYEE 019
+============================================================
+Employee Code: EMPDS-1796993136907
+Full Name: KT Depts
+Username: accds_1796993136907
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 19:45
+
+============================================================
+EMPLOYEE 020
+============================================================
+Employee Code: KT001
+Full Name: Mai Thi Ke
+Username: mai.thi.ke.kt001
+Email: kt001@bizops.local
+Phone: 0900000062
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: CFO001 - Dinh Thi Tai
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 021
+============================================================
+Employee Code: SCA1794065289480
+Full Name: Ke toan
+Username: scope_acc_1794065289480
+Email: sca1794065289480@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:28
+
+============================================================
+EMPLOYEE 022
+============================================================
+Employee Code: SCA1794065866027
+Full Name: Ke toan
+Username: scope_acc_1794065866027
+Email: sca1794065866027@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:37
+
+============================================================
+EMPLOYEE 023
+============================================================
+Employee Code: SCA1794066393639
+Full Name: Ke toan
+Username: scope_acc_1794066393639
+Email: sca1794066393639@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:46
+
+============================================================
+EMPLOYEE 024
+============================================================
+Employee Code: SCA1796833318618
+Full Name: Ke toan
+Username: scope_acc_1796833318618
+Email: sca1796833318618@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:22
+
+============================================================
+EMPLOYEE 025
+============================================================
+Employee Code: SCA1796835127495
+Full Name: Ke toan
+Username: scope_acc_1796835127495
+Email: sca1796835127495@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:52
+
+============================================================
+EMPLOYEE 026
+============================================================
+Employee Code: SCA1796836666636
+Full Name: Ke toan
+Username: scope_acc_1796836666636
+Email: sca1796836666636@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 00:17
+
+============================================================
+EMPLOYEE 027
+============================================================
+Employee Code: SCA1796861672847
+Full Name: Ke toan
+Username: scope_acc_1796861672847
+Email: sca1796861672847@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 07:14
+
+============================================================
+EMPLOYEE 028
+============================================================
+Employee Code: SCA1796865684533
+Full Name: Ke toan
+Username: scope_acc_1796865684533
+Email: sca1796865684533@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:21
+
+============================================================
+EMPLOYEE 029
+============================================================
+Employee Code: SCA1796866511568
+Full Name: Ke toan
+Username: scope_acc_1796866511568
+Email: sca1796866511568@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:35
+
+============================================================
+EMPLOYEE 030
+============================================================
+Employee Code: SCA1796867655615
+Full Name: Ke toan
+Username: scope_acc_1796867655615
+Email: sca1796867655615@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:54
+
+============================================================
+EMPLOYEE 031
+============================================================
+Employee Code: SCA1796868571493
+Full Name: Ke toan
+Username: scope_acc_1796868571493
+Email: sca1796868571493@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:09
+
+============================================================
+EMPLOYEE 032
+============================================================
+Employee Code: SCA1796869444756
+Full Name: Ke toan
+Username: scope_acc_1796869444756
+Email: sca1796869444756@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:24
+
+============================================================
+EMPLOYEE 033
+============================================================
+Employee Code: SCA1796870657396
+Full Name: Ke toan
+Username: scope_acc_1796870657396
+Email: sca1796870657396@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:44
+
+============================================================
+EMPLOYEE 034
+============================================================
+Employee Code: SCA1796871900595
+Full Name: Ke toan
+Username: scope_acc_1796871900595
+Email: sca1796871900595@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:05
+
+============================================================
+EMPLOYEE 035
+============================================================
+Employee Code: SCA1796872897400
+Full Name: Ke toan
+Username: scope_acc_1796872897400
+Email: sca1796872897400@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:21
+
+============================================================
+EMPLOYEE 036
+============================================================
+Employee Code: SCA1796873804345
+Full Name: Ke toan
+Username: scope_acc_1796873804345
+Email: sca1796873804345@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:36
+
+============================================================
+EMPLOYEE 037
+============================================================
+Employee Code: SCA1796874958188
+Full Name: Ke toan
+Username: scope_acc_1796874958188
+Email: sca1796874958188@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:55
+
+============================================================
+EMPLOYEE 038
+============================================================
+Employee Code: SCA1796878600016
+Full Name: Ke toan
+Username: scope_acc_1796878600016
+Email: sca1796878600016@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 11:56
+
+============================================================
+EMPLOYEE 039
+============================================================
+Employee Code: SCA1796880238782
+Full Name: Ke toan
+Username: scope_acc_1796880238782
+Email: sca1796880238782@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:23
+
+============================================================
+EMPLOYEE 040
+============================================================
+Employee Code: SCA1796882306816
+Full Name: Ke toan
+Username: scope_acc_1796882306816
+Email: sca1796882306816@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:58
+
+============================================================
+EMPLOYEE 041
+============================================================
+Employee Code: SCA1796888973563
+Full Name: Ke toan
+Username: scope_acc_1796888973563
+Email: sca1796888973563@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 14:49
+
+============================================================
+EMPLOYEE 042
+============================================================
+Employee Code: SCA1796909343358
+Full Name: Ke toan
+Username: scope_acc_1796909343358
+Email: sca1796909343358@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 20:29
+
+============================================================
+EMPLOYEE 043
+============================================================
+Employee Code: SCA1796925267904
+Full Name: Ke toan
+Username: scope_acc_1796925267904
+Email: sca1796925267904@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 00:54
+
+============================================================
+EMPLOYEE 044
+============================================================
+Employee Code: SCA1796945651491
+Full Name: Ke toan
+Username: scope_acc_1796945651491
+Email: sca1796945651491@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:34
+
+============================================================
+EMPLOYEE 045
+============================================================
+Employee Code: SCA1796950612714
+Full Name: Ke toan
+Username: scope_acc_1796950612714
+Email: sca1796950612714@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 07:56
+
+============================================================
+EMPLOYEE 046
+============================================================
+Employee Code: SCA1796952457269
+Full Name: Ke toan
+Username: scope_acc_1796952457269
+Email: sca1796952457269@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:27
+
+============================================================
+EMPLOYEE 047
+============================================================
+Employee Code: SCA1796953346477
+Full Name: Ke toan
+Username: scope_acc_1796953346477
+Email: sca1796953346477@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:42
+
+============================================================
+EMPLOYEE 048
+============================================================
+Employee Code: SCA1796953840449
+Full Name: Ke toan
+Username: scope_acc_1796953840449
+Email: sca1796953840449@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:50
+
+============================================================
+EMPLOYEE 049
+============================================================
+Employee Code: SCA1796955859351
+Full Name: Ke toan
+Username: scope_acc_1796955859351
+Email: sca1796955859351@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 09:24
+
+============================================================
+EMPLOYEE 050
+============================================================
+Employee Code: SCA1796963344393
+Full Name: Ke toan
+Username: scope_acc_1796963344393
+Email: sca1796963344393@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 11:29
+
+============================================================
+EMPLOYEE 051
+============================================================
+Employee Code: SCA1796981975198
+Full Name: Ke toan
+Username: scope_acc_1796981975198
+Email: sca1796981975198@bizops.local
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:39
+
+============================================================
+EMPLOYEE 052
+============================================================
+Employee Code: SCA1796993102110
+Full Name: Ke toan
+Username: scope_acc_1796993102110
+Department: Tai chinh-Ke toan (finance)
+Position: Accountant
+Role: ACCOUNTANT
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 19:45
+
+============================================================
+EMPLOYEE 053  [TRUONG PHONG]
+============================================================
+Employee Code: HRM001
+Full Name: Tang Thi Nhan
+Username: tang.thi.nhan.hrm001
+Email: hrm001@bizops.local
+Phone: 0900000071
+Department: Nhan su-Hanh chinh (hr)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 054
+============================================================
+Employee Code: NV701
+Full Name: Kieu Van Tuyen
+Username: kieu.van.tuyen.nv701
+Email: nv701@bizops.local
+Phone: 0900000072
+Department: Nhan su-Hanh chinh (hr)
+Position: Executive
+Role: HR
+Account Status: ACTIVE
+Manager: HRM001 - Tang Thi Nhan
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 055
+============================================================
+Employee Code: SEC01-HR-1794065304335-920
+Full Name: NV HR
+Username: nv.hr.sec01hr1794065304335920
+Email: sec01hr1794065304335920@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 056
+============================================================
+Employee Code: SEC01-HR-1794065880785-3322
+Full Name: NV HR
+Username: nv.hr.sec01hr17940658807853322
+Email: sec01hr17940658807853322@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 057
+============================================================
+Employee Code: SEC01-HR-1794066408293-6377
+Full Name: NV HR
+Username: nv.hr.sec01hr17940664082936377
+Email: sec01hr17940664082936377@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 058
+============================================================
+Employee Code: SEC01-HR-1796831769990-438
+Full Name: NV HR
+Username: nv.hr.sec01hr1796831769990438
+Email: sec01hr1796831769990438@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 059
+============================================================
+Employee Code: SEC01-HR-1796831825383-9781
+Full Name: NV HR
+Username: nv.hr.sec01hr17968318253839781
+Email: sec01hr17968318253839781@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 060
+============================================================
+Employee Code: SEC01-HR-1796831949366-915
+Full Name: NV HR
+Username: nv.hr.sec01hr1796831949366915
+Email: sec01hr1796831949366915@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 061
+============================================================
+Employee Code: SEC01-HR-1796832465089-4546
+Full Name: NV HR
+Username: nv.hr.sec01hr17968324650894546
+Email: sec01hr17968324650894546@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 062
+============================================================
+Employee Code: SEC01-HR-1796832626559-6645
+Full Name: NV HR
+Username: nv.hr.sec01hr17968326265596645
+Email: sec01hr17968326265596645@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 063
+============================================================
+Employee Code: SEC01-HR-1796833359414-6746
+Full Name: NV HR
+Username: nv.hr.sec01hr17968333594146746
+Email: sec01hr17968333594146746@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 064
+============================================================
+Employee Code: SEC01-HR-1796835162354-9566
+Full Name: NV HR
+Username: nv.hr.sec01hr17968351623549566
+Email: sec01hr17968351623549566@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 065
+============================================================
+Employee Code: SEC01-HR-1796835966267-4614
+Full Name: NV HR
+Username: nv.hr.sec01hr17968359662674614
+Email: sec01hr17968359662674614@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 066
+============================================================
+Employee Code: SEC01-HR-1796836702812-3346
+Full Name: NV HR
+Username: nv.hr.sec01hr17968367028123346
+Email: sec01hr17968367028123346@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 067
+============================================================
+Employee Code: SEC01-HR-1796861705594-4502
+Full Name: NV HR
+Username: nv.hr.sec01hr17968617055944502
+Email: sec01hr17968617055944502@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 068
+============================================================
+Employee Code: SEC01-HR-1796865720118-2910
+Full Name: NV HR
+Username: nv.hr.sec01hr17968657201182910
+Email: sec01hr17968657201182910@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 069
+============================================================
+Employee Code: SEC01-HR-1796866546505-1614
+Full Name: NV HR
+Username: nv.hr.sec01hr17968665465051614
+Email: sec01hr17968665465051614@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 070
+============================================================
+Employee Code: SEC01-HR-1796867690521-4685
+Full Name: NV HR
+Username: nv.hr.sec01hr17968676905214685
+Email: sec01hr17968676905214685@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 071
+============================================================
+Employee Code: SEC01-HR-1796868604465-8207
+Full Name: NV HR
+Username: nv.hr.sec01hr17968686044658207
+Email: sec01hr17968686044658207@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 072
+============================================================
+Employee Code: SEC01-HR-1796869477477-6786
+Full Name: NV HR
+Username: nv.hr.sec01hr17968694774776786
+Email: sec01hr17968694774776786@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 073
+============================================================
+Employee Code: SEC01-HR-1796870690506-5209
+Full Name: NV HR
+Username: nv.hr.sec01hr17968706905065209
+Email: sec01hr17968706905065209@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 074
+============================================================
+Employee Code: SEC01-HR-1796871933331-8813
+Full Name: NV HR
+Username: nv.hr.sec01hr17968719333318813
+Email: sec01hr17968719333318813@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 075
+============================================================
+Employee Code: SEC01-HR-1796872930312-6244
+Full Name: NV HR
+Username: nv.hr.sec01hr17968729303126244
+Email: sec01hr17968729303126244@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 076
+============================================================
+Employee Code: SEC01-HR-1796873837158-4455
+Full Name: NV HR
+Username: nv.hr.sec01hr17968738371584455
+Email: sec01hr17968738371584455@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 077
+============================================================
+Employee Code: SEC01-HR-1796874990834-6064
+Full Name: NV HR
+Username: nv.hr.sec01hr17968749908346064
+Email: sec01hr17968749908346064@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 078
+============================================================
+Employee Code: SEC01-HR-1796878633086-3225
+Full Name: NV HR
+Username: nv.hr.sec01hr17968786330863225
+Email: sec01hr17968786330863225@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 079
+============================================================
+Employee Code: SEC01-HR-1796880271382-1549
+Full Name: NV HR
+Username: nv.hr.sec01hr17968802713821549
+Email: sec01hr17968802713821549@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 080
+============================================================
+Employee Code: SEC01-HR-1796882345989-4729
+Full Name: NV HR
+Username: nv.hr.sec01hr17968823459894729
+Email: sec01hr17968823459894729@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 081
+============================================================
+Employee Code: SEC01-HR-1796889013450-7136
+Full Name: NV HR
+Username: nv.hr.sec01hr17968890134507136
+Email: sec01hr17968890134507136@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 082
+============================================================
+Employee Code: SEC01-HR-1796909376100-6427
+Full Name: NV HR
+Username: nv.hr.sec01hr17969093761006427
+Email: sec01hr17969093761006427@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 083
+============================================================
+Employee Code: SEC01-HR-1796925300516-5659
+Full Name: NV HR
+Username: nv.hr.sec01hr17969253005165659
+Email: sec01hr17969253005165659@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 084
+============================================================
+Employee Code: SEC01-HR-1796944203194-7070
+Full Name: NV HR
+Username: nv.hr.sec01hr17969442031947070
+Email: sec01hr17969442031947070@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 085
+============================================================
+Employee Code: SEC01-HR-1796945684393-2642
+Full Name: NV HR
+Username: nv.hr.sec01hr17969456843932642
+Email: sec01hr17969456843932642@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 086
+============================================================
+Employee Code: SEC01-HR-1796950676904-8112
+Full Name: NV HR
+Username: nv.hr.sec01hr17969506769048112
+Email: sec01hr17969506769048112@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 087
+============================================================
+Employee Code: SEC01-HR-1796952491609-2390
+Full Name: NV HR
+Username: nv.hr.sec01hr17969524916092390
+Email: sec01hr17969524916092390@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 088
+============================================================
+Employee Code: SEC01-HR-1796953412502-5175
+Full Name: NV HR
+Username: nv.hr.sec01hr17969534125025175
+Email: sec01hr17969534125025175@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 089
+============================================================
+Employee Code: SEC01-HR-1796953931632-5880
+Full Name: NV HR
+Username: nv.hr.sec01hr17969539316325880
+Email: sec01hr17969539316325880@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 090
+============================================================
+Employee Code: SEC01-HR-1796955925513-6618
+Full Name: NV HR
+Username: nv.hr.sec01hr17969559255136618
+Email: sec01hr17969559255136618@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 091
+============================================================
+Employee Code: SEC01-HR-1796963408347-9475
+Full Name: NV HR
+Username: nv.hr.sec01hr17969634083479475
+Email: sec01hr17969634083479475@bizops.local
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Role: HR
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 092
+============================================================
+Employee Code: SEC01-HR-1796993170931-911
+Full Name: NV HR
+Department: Nhan su-Hanh chinh (hr)
+Position: Staff
+Manager: -
+
+============================================================
+EMPLOYEE 093  [TRUONG PHONG]
+============================================================
+Employee Code: CTO001
+Full Name: Ha Van Cong
+Username: ha.van.cong.cto001
+Email: cto001@bizops.local
+Phone: 0900000081
+Department: Cong nghe (it)
+Position: CTO
+Role: DIRECTOR
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-12-11 16:52
+
+============================================================
+EMPLOYEE 094
+============================================================
+Employee Code: NV801
+Full Name: Thai Van Dev1
+Username: thai.van.dev1.nv801
+Email: nv801@bizops.local
+Phone: 0900000082
+Department: Cong nghe (it)
+Position: Developer
+Role: STAFF
+Account Status: ACTIVE
+Manager: CTO001 - Ha Van Cong
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 095
+============================================================
+Employee Code: NV802
+Full Name: Tu Thi Dev2
+Username: tu.thi.dev2.nv802
+Email: nv802@bizops.local
+Phone: 0900000083
+Department: Cong nghe (it)
+Position: Developer
+Role: STAFF
+Account Status: ACTIVE
+Manager: CTO001 - Ha Van Cong
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 096
+============================================================
+Employee Code: NV803
+Full Name: Ung Van Support
+Username: ung.van.support.nv803
+Email: nv803@bizops.local
+Phone: 0900000084
+Department: Cong nghe (it)
+Position: Support
+Role: STAFF
+Account Status: ACTIVE
+Manager: CTO001 - Ha Van Cong
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 097  [TRUONG PHONG]
+============================================================
+Employee Code: LGAL01
+Full Name: Co Van Luat
+Username: legal_test
+Email: lgal01@bizops.local
+Phone: 0900000091
+Department: Phap che-Kiem soat (legal)
+Position: Legal
+Role: LEGAL
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-11-07 22:24
+
+============================================================
+EMPLOYEE 098  [TRUONG PHONG]
+============================================================
+Employee Code: MM001
+Full Name: Vu Thi MKT
+Username: mgr_test
+Email: mm001@bizops.local
+Phone: 0900000021
+Department: Marketing (marketing)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-11-07 22:24
+
+============================================================
+EMPLOYEE 099
+============================================================
+Employee Code: NV201
+Full Name: Do Van Digital
+Username: do.van.digital.nv201
+Email: nv201@bizops.local
+Phone: 0900000022
+Department: Marketing (marketing)
+Position: Executive
+Role: SALES
+Account Status: ACTIVE
+Manager: MM001 - Vu Thi MKT
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 100
+============================================================
+Employee Code: NV401
+Full Name: Trinh Van Ops1
+Username: trinh.van.ops1.nv401
+Email: nv401@bizops.local
+Phone: 0900000042
+Department: Van hanh (ops)
+Position: Executive
+Role: STAFF
+Account Status: ACTIVE
+Manager: OM001 - Dang Van Ops
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 101
+============================================================
+Employee Code: NV402
+Full Name: Vo Thi Ops2
+Username: vo.thi.ops2.nv402
+Email: nv402@bizops.local
+Phone: 0900000043
+Department: Van hanh (ops)
+Position: Executive
+Role: STAFF
+Account Status: ACTIVE
+Manager: OM001 - Dang Van Ops
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 102  [TRUONG PHONG]
+============================================================
+Employee Code: OM001
+Full Name: Dang Van Ops
+Username: dang.van.ops.om001
+Email: om001@bizops.local
+Phone: 0900000041
+Department: Van hanh (ops)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: COO001 - Tran Van Binh
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 103  [TRUONG PHONG]
+============================================================
+Employee Code: PD001
+Full Name: Pham Van San
+Username: pham.van.san.pd001
+Email: pd001@bizops.local
+Phone: 0900000093
+Department: San pham-R&D (product)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 104  [TRUONG PHONG]
+============================================================
+Employee Code: QA001
+Full Name: Nhan Vien QA
+Username: nhan.vien.qa.qa001
+Email: qa001@bizops.local
+Phone: 0900000092
+Department: Chat luong (qa)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: COO001 - Tran Van Binh
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 105
+============================================================
+Employee Code: NV101
+Full Name: Pham Van Sale1
+Username: sale
+Email: nv101@bizops.local
+Phone: 0900000012
+Department: Kinh doanh (sales)
+Position: Executive
+Role: SALES
+Account Status: ACTIVE
+Manager: SD001 - Le Thi Giam
+Created At: 2026-11-07 22:24
+
+============================================================
+EMPLOYEE 106
+============================================================
+Employee Code: NV102
+Full Name: Ho Thi Sale2
+Username: ho.thi.sale2.nv102
+Email: nv102@bizops.local
+Phone: 0900000013
+Department: Kinh doanh (sales)
+Position: Executive
+Role: SALES
+Account Status: ACTIVE
+Manager: SD001 - Le Thi Giam
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 107
+============================================================
+Employee Code: SCM1794065289480
+Full Name: Mgr Sales
+Username: scope_mgr_1794065289480
+Email: scm1794065289480@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:28
+
+============================================================
+EMPLOYEE 108
+============================================================
+Employee Code: SCM1794065866027
+Full Name: Mgr Sales
+Username: scope_mgr_1794065866027
+Email: scm1794065866027@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:37
+
+============================================================
+EMPLOYEE 109
+============================================================
+Employee Code: SCM1794066393639
+Full Name: Mgr Sales
+Username: scope_mgr_1794066393639
+Email: scm1794066393639@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:46
+
+============================================================
+EMPLOYEE 110
+============================================================
+Employee Code: SCM1796833318618
+Full Name: Mgr Sales
+Username: scope_mgr_1796833318618
+Email: scm1796833318618@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:21
+
+============================================================
+EMPLOYEE 111
+============================================================
+Employee Code: SCM1796835127495
+Full Name: Mgr Sales
+Username: scope_mgr_1796835127495
+Email: scm1796835127495@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:52
+
+============================================================
+EMPLOYEE 112
+============================================================
+Employee Code: SCM1796836666636
+Full Name: Mgr Sales
+Username: scope_mgr_1796836666636
+Email: scm1796836666636@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 00:17
+
+============================================================
+EMPLOYEE 113
+============================================================
+Employee Code: SCM1796861672847
+Full Name: Mgr Sales
+Username: scope_mgr_1796861672847
+Email: scm1796861672847@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 07:14
+
+============================================================
+EMPLOYEE 114
+============================================================
+Employee Code: SCM1796865684533
+Full Name: Mgr Sales
+Username: scope_mgr_1796865684533
+Email: scm1796865684533@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:21
+
+============================================================
+EMPLOYEE 115
+============================================================
+Employee Code: SCM1796866511568
+Full Name: Mgr Sales
+Username: scope_mgr_1796866511568
+Email: scm1796866511568@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:35
+
+============================================================
+EMPLOYEE 116
+============================================================
+Employee Code: SCM1796867655615
+Full Name: Mgr Sales
+Username: scope_mgr_1796867655615
+Email: scm1796867655615@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:54
+
+============================================================
+EMPLOYEE 117
+============================================================
+Employee Code: SCM1796868571493
+Full Name: Mgr Sales
+Username: scope_mgr_1796868571493
+Email: scm1796868571493@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:09
+
+============================================================
+EMPLOYEE 118
+============================================================
+Employee Code: SCM1796869444756
+Full Name: Mgr Sales
+Username: scope_mgr_1796869444756
+Email: scm1796869444756@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:24
+
+============================================================
+EMPLOYEE 119
+============================================================
+Employee Code: SCM1796870657396
+Full Name: Mgr Sales
+Username: scope_mgr_1796870657396
+Email: scm1796870657396@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:44
+
+============================================================
+EMPLOYEE 120
+============================================================
+Employee Code: SCM1796871900595
+Full Name: Mgr Sales
+Username: scope_mgr_1796871900595
+Email: scm1796871900595@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:05
+
+============================================================
+EMPLOYEE 121
+============================================================
+Employee Code: SCM1796872897400
+Full Name: Mgr Sales
+Username: scope_mgr_1796872897400
+Email: scm1796872897400@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:21
+
+============================================================
+EMPLOYEE 122
+============================================================
+Employee Code: SCM1796873804345
+Full Name: Mgr Sales
+Username: scope_mgr_1796873804345
+Email: scm1796873804345@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:36
+
+============================================================
+EMPLOYEE 123
+============================================================
+Employee Code: SCM1796874958188
+Full Name: Mgr Sales
+Username: scope_mgr_1796874958188
+Email: scm1796874958188@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:55
+
+============================================================
+EMPLOYEE 124
+============================================================
+Employee Code: SCM1796878600016
+Full Name: Mgr Sales
+Username: scope_mgr_1796878600016
+Email: scm1796878600016@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 11:56
+
+============================================================
+EMPLOYEE 125
+============================================================
+Employee Code: SCM1796880238782
+Full Name: Mgr Sales
+Username: scope_mgr_1796880238782
+Email: scm1796880238782@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:23
+
+============================================================
+EMPLOYEE 126
+============================================================
+Employee Code: SCM1796882306816
+Full Name: Mgr Sales
+Username: scope_mgr_1796882306816
+Email: scm1796882306816@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:58
+
+============================================================
+EMPLOYEE 127
+============================================================
+Employee Code: SCM1796888973563
+Full Name: Mgr Sales
+Username: scope_mgr_1796888973563
+Email: scm1796888973563@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 14:49
+
+============================================================
+EMPLOYEE 128
+============================================================
+Employee Code: SCM1796909343358
+Full Name: Mgr Sales
+Username: scope_mgr_1796909343358
+Email: scm1796909343358@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 20:29
+
+============================================================
+EMPLOYEE 129
+============================================================
+Employee Code: SCM1796925267904
+Full Name: Mgr Sales
+Username: scope_mgr_1796925267904
+Email: scm1796925267904@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 00:54
+
+============================================================
+EMPLOYEE 130
+============================================================
+Employee Code: SCM1796945651491
+Full Name: Mgr Sales
+Username: scope_mgr_1796945651491
+Email: scm1796945651491@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:34
+
+============================================================
+EMPLOYEE 131
+============================================================
+Employee Code: SCM1796950612714
+Full Name: Mgr Sales
+Username: scope_mgr_1796950612714
+Email: scm1796950612714@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 07:56
+
+============================================================
+EMPLOYEE 132
+============================================================
+Employee Code: SCM1796952457269
+Full Name: Mgr Sales
+Username: scope_mgr_1796952457269
+Email: scm1796952457269@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:27
+
+============================================================
+EMPLOYEE 133
+============================================================
+Employee Code: SCM1796953346477
+Full Name: Mgr Sales
+Username: scope_mgr_1796953346477
+Email: scm1796953346477@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:42
+
+============================================================
+EMPLOYEE 134
+============================================================
+Employee Code: SCM1796953840449
+Full Name: Mgr Sales
+Username: scope_mgr_1796953840449
+Email: scm1796953840449@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:50
+
+============================================================
+EMPLOYEE 135
+============================================================
+Employee Code: SCM1796955859351
+Full Name: Mgr Sales
+Username: scope_mgr_1796955859351
+Email: scm1796955859351@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 09:24
+
+============================================================
+EMPLOYEE 136
+============================================================
+Employee Code: SCM1796963344393
+Full Name: Mgr Sales
+Username: scope_mgr_1796963344393
+Email: scm1796963344393@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 11:29
+
+============================================================
+EMPLOYEE 137
+============================================================
+Employee Code: SCM1796981975198
+Full Name: Mgr Sales
+Username: scope_mgr_1796981975198
+Email: scm1796981975198@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:39
+
+============================================================
+EMPLOYEE 138
+============================================================
+Employee Code: SCM1796993102110
+Full Name: Mgr Sales
+Username: scope_mgr_1796993102110
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 19:45
+
+============================================================
+EMPLOYEE 139
+============================================================
+Employee Code: SCM21794065289480
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1794065289480
+Email: scm21794065289480@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:28
+
+============================================================
+EMPLOYEE 140
+============================================================
+Employee Code: SCM21794065866027
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1794065866027
+Email: scm21794065866027@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:37
+
+============================================================
+EMPLOYEE 141
+============================================================
+Employee Code: SCM21794066393639
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1794066393639
+Email: scm21794066393639@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:46
+
+============================================================
+EMPLOYEE 142
+============================================================
+Employee Code: SCM21796833318618
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796833318618
+Email: scm21796833318618@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:22
+
+============================================================
+EMPLOYEE 143
+============================================================
+Employee Code: SCM21796835127495
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796835127495
+Email: scm21796835127495@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:52
+
+============================================================
+EMPLOYEE 144
+============================================================
+Employee Code: SCM21796836666636
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796836666636
+Email: scm21796836666636@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 00:17
+
+============================================================
+EMPLOYEE 145
+============================================================
+Employee Code: SCM21796861672847
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796861672847
+Email: scm21796861672847@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 07:14
+
+============================================================
+EMPLOYEE 146
+============================================================
+Employee Code: SCM21796865684533
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796865684533
+Email: scm21796865684533@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:21
+
+============================================================
+EMPLOYEE 147
+============================================================
+Employee Code: SCM21796866511568
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796866511568
+Email: scm21796866511568@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:35
+
+============================================================
+EMPLOYEE 148
+============================================================
+Employee Code: SCM21796867655615
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796867655615
+Email: scm21796867655615@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:54
+
+============================================================
+EMPLOYEE 149
+============================================================
+Employee Code: SCM21796868571493
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796868571493
+Email: scm21796868571493@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:09
+
+============================================================
+EMPLOYEE 150
+============================================================
+Employee Code: SCM21796869444756
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796869444756
+Email: scm21796869444756@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:24
+
+============================================================
+EMPLOYEE 151
+============================================================
+Employee Code: SCM21796870657396
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796870657396
+Email: scm21796870657396@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:44
+
+============================================================
+EMPLOYEE 152
+============================================================
+Employee Code: SCM21796871900595
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796871900595
+Email: scm21796871900595@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:05
+
+============================================================
+EMPLOYEE 153
+============================================================
+Employee Code: SCM21796872897400
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796872897400
+Email: scm21796872897400@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:21
+
+============================================================
+EMPLOYEE 154
+============================================================
+Employee Code: SCM21796873804345
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796873804345
+Email: scm21796873804345@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:36
+
+============================================================
+EMPLOYEE 155
+============================================================
+Employee Code: SCM21796874958188
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796874958188
+Email: scm21796874958188@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:55
+
+============================================================
+EMPLOYEE 156
+============================================================
+Employee Code: SCM21796878600016
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796878600016
+Email: scm21796878600016@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 11:56
+
+============================================================
+EMPLOYEE 157
+============================================================
+Employee Code: SCM21796880238782
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796880238782
+Email: scm21796880238782@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:23
+
+============================================================
+EMPLOYEE 158
+============================================================
+Employee Code: SCM21796882306816
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796882306816
+Email: scm21796882306816@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:58
+
+============================================================
+EMPLOYEE 159
+============================================================
+Employee Code: SCM21796888973563
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796888973563
+Email: scm21796888973563@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 14:49
+
+============================================================
+EMPLOYEE 160
+============================================================
+Employee Code: SCM21796909343358
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796909343358
+Email: scm21796909343358@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 20:29
+
+============================================================
+EMPLOYEE 161
+============================================================
+Employee Code: SCM21796925267904
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796925267904
+Email: scm21796925267904@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 00:54
+
+============================================================
+EMPLOYEE 162
+============================================================
+Employee Code: SCM21796945651491
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796945651491
+Email: scm21796945651491@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:34
+
+============================================================
+EMPLOYEE 163
+============================================================
+Employee Code: SCM21796950612714
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796950612714
+Email: scm21796950612714@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 07:56
+
+============================================================
+EMPLOYEE 164
+============================================================
+Employee Code: SCM21796952457269
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796952457269
+Email: scm21796952457269@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:27
+
+============================================================
+EMPLOYEE 165
+============================================================
+Employee Code: SCM21796953346477
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796953346477
+Email: scm21796953346477@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:42
+
+============================================================
+EMPLOYEE 166
+============================================================
+Employee Code: SCM21796953840449
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796953840449
+Email: scm21796953840449@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:50
+
+============================================================
+EMPLOYEE 167
+============================================================
+Employee Code: SCM21796955859351
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796955859351
+Email: scm21796955859351@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 09:24
+
+============================================================
+EMPLOYEE 168
+============================================================
+Employee Code: SCM21796963344393
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796963344393
+Email: scm21796963344393@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 11:29
+
+============================================================
+EMPLOYEE 169
+============================================================
+Employee Code: SCM21796981975198
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796981975198
+Email: scm21796981975198@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:39
+
+============================================================
+EMPLOYEE 170
+============================================================
+Employee Code: SCM21796993102110
+Full Name: Mgr Sales 2
+Username: scope_mgr2_1796993102110
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 19:45
+
+============================================================
+EMPLOYEE 171
+============================================================
+Employee Code: SCM41794065289480
+Full Name: Mgr Sales 4
+Username: scope_me_1794065289480
+Email: scm41794065289480@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:28
+
+============================================================
+EMPLOYEE 172
+============================================================
+Employee Code: SCM41794065866027
+Full Name: Mgr Sales 4
+Username: scope_me_1794065866027
+Email: scm41794065866027@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:37
+
+============================================================
+EMPLOYEE 173
+============================================================
+Employee Code: SCM41794066393639
+Full Name: Mgr Sales 4
+Username: scope_me_1794066393639
+Email: scm41794066393639@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-11-07 22:46
+
+============================================================
+EMPLOYEE 174
+============================================================
+Employee Code: SCM41796833318618
+Full Name: Mgr Sales 4
+Username: scope_me_1796833318618
+Email: scm41796833318618@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:22
+
+============================================================
+EMPLOYEE 175
+============================================================
+Employee Code: SCM41796835127495
+Full Name: Mgr Sales 4
+Username: scope_me_1796835127495
+Email: scm41796835127495@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-09 23:52
+
+============================================================
+EMPLOYEE 176
+============================================================
+Employee Code: SCM41796836666636
+Full Name: Mgr Sales 4
+Username: scope_me_1796836666636
+Email: scm41796836666636@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 00:17
+
+============================================================
+EMPLOYEE 177
+============================================================
+Employee Code: SCM41796861672847
+Full Name: Mgr Sales 4
+Username: scope_me_1796861672847
+Email: scm41796861672847@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 07:14
+
+============================================================
+EMPLOYEE 178
+============================================================
+Employee Code: SCM41796865684533
+Full Name: Mgr Sales 4
+Username: scope_me_1796865684533
+Email: scm41796865684533@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:21
+
+============================================================
+EMPLOYEE 179
+============================================================
+Employee Code: SCM41796866511568
+Full Name: Mgr Sales 4
+Username: scope_me_1796866511568
+Email: scm41796866511568@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:35
+
+============================================================
+EMPLOYEE 180
+============================================================
+Employee Code: SCM41796867655615
+Full Name: Mgr Sales 4
+Username: scope_me_1796867655615
+Email: scm41796867655615@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 08:54
+
+============================================================
+EMPLOYEE 181
+============================================================
+Employee Code: SCM41796868571493
+Full Name: Mgr Sales 4
+Username: scope_me_1796868571493
+Email: scm41796868571493@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:09
+
+============================================================
+EMPLOYEE 182
+============================================================
+Employee Code: SCM41796869444756
+Full Name: Mgr Sales 4
+Username: scope_me_1796869444756
+Email: scm41796869444756@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:24
+
+============================================================
+EMPLOYEE 183
+============================================================
+Employee Code: SCM41796870657396
+Full Name: Mgr Sales 4
+Username: scope_me_1796870657396
+Email: scm41796870657396@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 09:44
+
+============================================================
+EMPLOYEE 184
+============================================================
+Employee Code: SCM41796871900595
+Full Name: Mgr Sales 4
+Username: scope_me_1796871900595
+Email: scm41796871900595@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:05
+
+============================================================
+EMPLOYEE 185
+============================================================
+Employee Code: SCM41796872897400
+Full Name: Mgr Sales 4
+Username: scope_me_1796872897400
+Email: scm41796872897400@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:21
+
+============================================================
+EMPLOYEE 186
+============================================================
+Employee Code: SCM41796873804345
+Full Name: Mgr Sales 4
+Username: scope_me_1796873804345
+Email: scm41796873804345@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:36
+
+============================================================
+EMPLOYEE 187
+============================================================
+Employee Code: SCM41796874958188
+Full Name: Mgr Sales 4
+Username: scope_me_1796874958188
+Email: scm41796874958188@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 10:55
+
+============================================================
+EMPLOYEE 188
+============================================================
+Employee Code: SCM41796878600016
+Full Name: Mgr Sales 4
+Username: scope_me_1796878600016
+Email: scm41796878600016@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 11:56
+
+============================================================
+EMPLOYEE 189
+============================================================
+Employee Code: SCM41796880238782
+Full Name: Mgr Sales 4
+Username: scope_me_1796880238782
+Email: scm41796880238782@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:24
+
+============================================================
+EMPLOYEE 190
+============================================================
+Employee Code: SCM41796882306816
+Full Name: Mgr Sales 4
+Username: scope_me_1796882306816
+Email: scm41796882306816@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 12:58
+
+============================================================
+EMPLOYEE 191
+============================================================
+Employee Code: SCM41796888973563
+Full Name: Mgr Sales 4
+Username: scope_me_1796888973563
+Email: scm41796888973563@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 14:49
+
+============================================================
+EMPLOYEE 192
+============================================================
+Employee Code: SCM41796909343358
+Full Name: Mgr Sales 4
+Username: scope_me_1796909343358
+Email: scm41796909343358@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-10 20:29
+
+============================================================
+EMPLOYEE 193
+============================================================
+Employee Code: SCM41796925267904
+Full Name: Mgr Sales 4
+Username: scope_me_1796925267904
+Email: scm41796925267904@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 00:54
+
+============================================================
+EMPLOYEE 194
+============================================================
+Employee Code: SCM41796945651491
+Full Name: Mgr Sales 4
+Username: scope_me_1796945651491
+Email: scm41796945651491@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 06:34
+
+============================================================
+EMPLOYEE 195
+============================================================
+Employee Code: SCM41796950612714
+Full Name: Mgr Sales 4
+Username: scope_me_1796950612714
+Email: scm41796950612714@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 07:56
+
+============================================================
+EMPLOYEE 196
+============================================================
+Employee Code: SCM41796952457269
+Full Name: Mgr Sales 4
+Username: scope_me_1796952457269
+Email: scm41796952457269@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:27
+
+============================================================
+EMPLOYEE 197
+============================================================
+Employee Code: SCM41796953346477
+Full Name: Mgr Sales 4
+Username: scope_me_1796953346477
+Email: scm41796953346477@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:42
+
+============================================================
+EMPLOYEE 198
+============================================================
+Employee Code: SCM41796953840449
+Full Name: Mgr Sales 4
+Username: scope_me_1796953840449
+Email: scm41796953840449@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 08:50
+
+============================================================
+EMPLOYEE 199
+============================================================
+Employee Code: SCM41796955859351
+Full Name: Mgr Sales 4
+Username: scope_me_1796955859351
+Email: scm41796955859351@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 09:24
+
+============================================================
+EMPLOYEE 200
+============================================================
+Employee Code: SCM41796963344393
+Full Name: Mgr Sales 4
+Username: scope_me_1796963344393
+Email: scm41796963344393@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 11:29
+
+============================================================
+EMPLOYEE 201
+============================================================
+Employee Code: SCM41796981975198
+Full Name: Mgr Sales 4
+Username: scope_me_1796981975198
+Email: scm41796981975198@bizops.local
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:39
+
+============================================================
+EMPLOYEE 202
+============================================================
+Employee Code: SCM41796993102110
+Full Name: Mgr Sales 4
+Username: scope_me_1796993102110
+Department: Kinh doanh (sales)
+Position: Manager
+Role: MANAGER
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 19:45
+
+============================================================
+EMPLOYEE 203  [TRUONG PHONG]
+============================================================
+Employee Code: SD001
+Full Name: Le Thi Giam
+Username: le.thi.giam.sd001
+Email: sd001@bizops.local
+Phone: 0900000011
+Department: Kinh doanh (sales)
+Position: Director
+Role: DIRECTOR
+Account Status: ACTIVE
+Manager: CEO001 - Nguyen Van An
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 204
+============================================================
+Employee Code: SEC01-SA-1794065304335-4339
+Full Name: NV Sales
+Username: nv.sales.sec01sa17940653043354339
+Email: sec01sa17940653043354339@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 205
+============================================================
+Employee Code: SEC01-SA-1794065880785-8926
+Full Name: NV Sales
+Username: nv.sales.sec01sa17940658807858926
+Email: sec01sa17940658807858926@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 206
+============================================================
+Employee Code: SEC01-SA-1794066408293-2928
+Full Name: NV Sales
+Username: nv.sales.sec01sa17940664082932928
+Email: sec01sa17940664082932928@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 207
+============================================================
+Employee Code: SEC01-SA-1796831769990-894
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796831769990894
+Email: sec01sa1796831769990894@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 208
+============================================================
+Employee Code: SEC01-SA-1796831825383-6553
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968318253836553
+Email: sec01sa17968318253836553@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 209
+============================================================
+Employee Code: SEC01-SA-1796831949366-897
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796831949366897
+Email: sec01sa1796831949366897@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 210
+============================================================
+Employee Code: SEC01-SA-1796832465089-4803
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968324650894803
+Email: sec01sa17968324650894803@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 211
+============================================================
+Employee Code: SEC01-SA-1796832626559-8323
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968326265598323
+Email: sec01sa17968326265598323@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 212
+============================================================
+Employee Code: SEC01-SA-1796833359414-237
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796833359414237
+Email: sec01sa1796833359414237@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 213
+============================================================
+Employee Code: SEC01-SA-1796835162354-5175
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968351623545175
+Email: sec01sa17968351623545175@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 214
+============================================================
+Employee Code: SEC01-SA-1796835966267-8367
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968359662678367
+Email: sec01sa17968359662678367@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 215
+============================================================
+Employee Code: SEC01-SA-1796836702812-7447
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968367028127447
+Email: sec01sa17968367028127447@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 216
+============================================================
+Employee Code: SEC01-SA-1796861705594-3824
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968617055943824
+Email: sec01sa17968617055943824@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 217
+============================================================
+Employee Code: SEC01-SA-1796865720118-8243
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968657201188243
+Email: sec01sa17968657201188243@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 218
+============================================================
+Employee Code: SEC01-SA-1796866546505-113
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796866546505113
+Email: sec01sa1796866546505113@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 219
+============================================================
+Employee Code: SEC01-SA-1796867690521-8049
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968676905218049
+Email: sec01sa17968676905218049@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 220
+============================================================
+Employee Code: SEC01-SA-1796868604465-4147
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968686044654147
+Email: sec01sa17968686044654147@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 221
+============================================================
+Employee Code: SEC01-SA-1796869477477-7408
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968694774777408
+Email: sec01sa17968694774777408@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 222
+============================================================
+Employee Code: SEC01-SA-1796870690506-148
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796870690506148
+Email: sec01sa1796870690506148@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 223
+============================================================
+Employee Code: SEC01-SA-1796871933331-3817
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968719333313817
+Email: sec01sa17968719333313817@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 224
+============================================================
+Employee Code: SEC01-SA-1796872930312-8692
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968729303128692
+Email: sec01sa17968729303128692@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 225
+============================================================
+Employee Code: SEC01-SA-1796873837158-7997
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968738371587997
+Email: sec01sa17968738371587997@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 226
+============================================================
+Employee Code: SEC01-SA-1796874990834-8947
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968749908348947
+Email: sec01sa17968749908348947@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 227
+============================================================
+Employee Code: SEC01-SA-1796878633086-9218
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968786330869218
+Email: sec01sa17968786330869218@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 228
+============================================================
+Employee Code: SEC01-SA-1796880271382-3493
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968802713823493
+Email: sec01sa17968802713823493@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 229
+============================================================
+Employee Code: SEC01-SA-1796882345989-4566
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968823459894566
+Email: sec01sa17968823459894566@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 230
+============================================================
+Employee Code: SEC01-SA-1796889013450-6501
+Full Name: NV Sales
+Username: nv.sales.sec01sa17968890134506501
+Email: sec01sa17968890134506501@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 231
+============================================================
+Employee Code: SEC01-SA-1796909376100-968
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796909376100968
+Email: sec01sa1796909376100968@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 232
+============================================================
+Employee Code: SEC01-SA-1796925300516-1723
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969253005161723
+Email: sec01sa17969253005161723@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 233
+============================================================
+Employee Code: SEC01-SA-1796944203194-5237
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969442031945237
+Email: sec01sa17969442031945237@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 234
+============================================================
+Employee Code: SEC01-SA-1796945684393-9314
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969456843939314
+Email: sec01sa17969456843939314@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 235
+============================================================
+Employee Code: SEC01-SA-1796950676904-9809
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969506769049809
+Email: sec01sa17969506769049809@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 236
+============================================================
+Employee Code: SEC01-SA-1796952491609-643
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796952491609643
+Email: sec01sa1796952491609643@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 237
+============================================================
+Employee Code: SEC01-SA-1796953412502-8072
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969534125028072
+Email: sec01sa17969534125028072@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 238
+============================================================
+Employee Code: SEC01-SA-1796953931632-3146
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969539316323146
+Email: sec01sa17969539316323146@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 239
+============================================================
+Employee Code: SEC01-SA-1796955925513-785
+Full Name: NV Sales
+Username: nv.sales.sec01sa1796955925513785
+Email: sec01sa1796955925513785@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 240
+============================================================
+Employee Code: SEC01-SA-1796963408347-4178
+Full Name: NV Sales
+Username: nv.sales.sec01sa17969634083474178
+Email: sec01sa17969634083474178@bizops.local
+Department: Kinh doanh (sales)
+Position: Staff
+Role: SALES
+Account Status: ACTIVE
+Manager: -
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 241
+============================================================
+Employee Code: SEC01-SA-1796993170931-5299
+Full Name: NV Sales
+Department: Kinh doanh (sales)
+Position: Staff
+Manager: -
+
+============================================================
+EMPLOYEE 242
+============================================================
+Employee Code: LG001
+Full Name: Luong Van Giao
+Username: luong.van.giao.lg001
+Email: lg001@bizops.local
+Phone: 0900000053
+Department: Mua-Kho-Logistics (supply)
+Position: Logistics
+Role: WAREHOUSE
+Account Status: ACTIVE
+Manager: COO001 - Tran Van Binh
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 243  [TRUONG PHONG]
+============================================================
+Employee Code: PU001
+Full Name: Hoang Van Mua
+Username: hoang.van.mua.pu001
+Email: pu001@bizops.local
+Phone: 0900000051
+Department: Mua-Kho-Logistics (supply)
+Position: Procurement
+Role: WAREHOUSE
+Account Status: ACTIVE
+Manager: COO001 - Tran Van Binh
+Created At: 2026-12-11 16:23
+
+============================================================
+EMPLOYEE 244
+============================================================
+Employee Code: WH001
+Full Name: Cao Van Kho
+Username: kho
+Email: wh001@bizops.local
+Phone: 0900000052
+Department: Mua-Kho-Logistics (supply)
+Position: Warehouse
+Role: WAREHOUSE
+Account Status: ACTIVE
+Manager: COO001 - Tran Van Binh
+Created At: 2026-11-07 22:24
+
+============================================================
+END OF REPORT
+============================================================
