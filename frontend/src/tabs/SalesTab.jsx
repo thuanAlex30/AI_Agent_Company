@@ -46,14 +46,12 @@ export default function SalesTab({ toast }) {
   const [confirm, setConfirm] = useState(null);
   const [orderKey, setOrderKey] = useState(() => uuid());
 
-  // Dòng đầu mặc định chọn sản phẩm đầu tiên (người dùng vẫn đổi bằng combobox). Đặt trước early return để giữ thứ tự hook.
-  useEffect(() => {
-    const first = (data && data.products && data.products[0]) || null;
-    if (first) {
-      setLines((ls) => (ls.length && !ls[0].sku ? ls.map((l, j) => (j === 0 ? { ...l, sku: first.sku, skuLabel: first.name ? first.name + ' — ' + first.sku : first.sku } : l)) : ls));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data && data.products && data.products.length]);
+  // Dòng đầu mặc định chọn sản phẩm đầu tiên (người dùng vẫn đổi bằng combobox).
+  // Suy ra lúc render thay vì setState trong effect (tránh render dây chuyền).
+  const firstProduct = (data && data.products && data.products[0]) || null;
+  const shownLines = firstProduct && lines.length && !lines[0].sku
+    ? lines.map((l, j) => (j === 0 ? { ...l, sku: firstProduct.sku, skuLabel: firstProduct.name ? firstProduct.name + ' — ' + firstProduct.sku : firstProduct.sku } : l))
+    : lines;
 
   const m = useMutation(async (kind, payload) => {
     if (kind === 'lead') {
@@ -126,18 +124,18 @@ export default function SalesTab({ toast }) {
           <SectionCard title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
             <form onSubmit={(e) => {
               e.preventDefault();
-              const items = lines.filter((l) => l.sku && Number(l.qty) > 0).map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
+              const items = shownLines.filter((l) => l.sku && Number(l.qty) > 0).map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
               if (!cust) { toast('Chọn khách hàng', 'err'); return; }
               if (!items.length) { toast('Thêm ít nhất một sản phẩm', 'err'); return; }
               setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: orderKey } });
             }}>
               <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" onPick={(o) => setCust({ id: o.value, label: o.label })} />
               <div className="stack" style={{ gap: 10 }}>
-                {lines.map((line, i) => (
+                {shownLines.map((line, i) => (
                   <div className="row" key={i} style={{ alignItems: 'flex-start' }}>
-                    <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o.value, skuLabel: o.label } : l))} />
+                    <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" value={line.sku} onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o.value, skuLabel: o.label } : l))} />
                     <FormField label="Số lượng" htmlFor={`order-qty-${i}`}><input id={`order-qty-${i}`} className="input" style={{ width: 100 }} value={line.qty} onChange={(e) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, qty: e.target.value } : l))} type="number" min="1" /></FormField>
-                    {lines.length > 1 && <button type="button" className="btn small ghost" style={{ marginBottom: 20 }} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Icon name="close" size={13} />Xóa dòng</button>}
+                    {shownLines.length > 1 && <button type="button" className="btn small ghost" style={{ marginBottom: 20 }} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Icon name="close" size={13} />Xóa dòng</button>}
                   </div>
                 ))}
               </div>

@@ -1,21 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
 import { AppSidebar, CommandBar } from './components/shell.jsx';
-import { Icon } from './components/icons.jsx';
+import { Icon, NAV_ICON } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
-import CeoTab from './tabs/CeoTab.jsx';
-import SalesTab from './tabs/SalesTab.jsx';
-import FinanceTab from './tabs/FinanceTab.jsx';
-import OpsTab from './tabs/OpsTab.jsx';
-import CskhTab from './tabs/CskhTab.jsx';
-import MarketingTab from './tabs/MarketingTab.jsx';
-import HrTab from './tabs/HrTab.jsx';
-import ItTab from './tabs/ItTab.jsx';
-import LegalTab from './tabs/LegalTab.jsx';
-import QaTab from './tabs/QaTab.jsx';
-import ProductTab from './tabs/ProductTab.jsx';
-import ApprovalsTab from './tabs/ApprovalsTab.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
+import { ConfirmDialog, LoadingState } from './components/ui.jsx';
+import { SearchContext } from './hooks/useSearch.js';
+
+// Tab nghiệp vụ được tách theo route (lazy) để giữ bundle khởi đầu nhỏ:
+// chỉ shell + tab đang mở được tải; tab khác tải khi người dùng chuyển sang.
+const CeoTab = lazy(() => import('./tabs/CeoTab.jsx'));
+const SalesTab = lazy(() => import('./tabs/SalesTab.jsx'));
+const FinanceTab = lazy(() => import('./tabs/FinanceTab.jsx'));
+const OpsTab = lazy(() => import('./tabs/OpsTab.jsx'));
+const CskhTab = lazy(() => import('./tabs/CskhTab.jsx'));
+const MarketingTab = lazy(() => import('./tabs/MarketingTab.jsx'));
+const HrTab = lazy(() => import('./tabs/HrTab.jsx'));
+const ItTab = lazy(() => import('./tabs/ItTab.jsx'));
+const LegalTab = lazy(() => import('./tabs/LegalTab.jsx'));
+const QaTab = lazy(() => import('./tabs/QaTab.jsx'));
+const ProductTab = lazy(() => import('./tabs/ProductTab.jsx'));
+const ApprovalsTab = lazy(() => import('./tabs/ApprovalsTab.jsx'));
 
 // [U1] Visibility dung quyen DOC cua tab (moi tab chi can 1 quyen doc de thay;
 // quyen ghi chi mo khoa nut thao tac ben trong tab, backend van enforce 403).
@@ -85,8 +91,14 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  // Ghi nhớ lựa chọn thu gọn sidebar giữa các phiên (ưu tiên người dùng, không phải mặc định).
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('bizops.sidebar.collapsed') === '1'; } catch { return false; }
+  });
+  const [reloadKey, setReloadKey] = useState(0);
   const [search, setSearch] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const searchRef = useRef(null);
 
   // [U5] Toast loi khong tu tat (can doc het) + co nut dong tay; toast ok tu tat sau 4,5s.
@@ -127,7 +139,36 @@ export default function App() {
     }
   }
 
-  useEffect(() => { boot(); }, []);
+  // Nạp phiên đầu tiên. Dùng `.then` trong effect (không setState đồng bộ trong effect body);
+  // `boot` vẫn giữ cho Login.onDone vì đó là sự kiện, không phải effect.
+  useEffect(() => {
+    let alive = true;
+    api('/api/auth/me')
+      .then((data) => {
+        if (!alive) return;
+        const permsIn = data.permissions || [];
+        const roleIn = data.user && data.user.role;
+        setUser(data.user);
+        setPerms(permsIn);
+        setScope(data.scope || null);
+        setTab((cur) => {
+          const need = (GROUPS.flatMap((g) => g.items).find((t) => t.id === cur) || {}).need;
+          return canSeeTab(permsIn, roleIn, need) ? cur : defaultTabFor(permsIn, roleIn);
+        });
+      })
+      .catch(() => {
+        if (!alive) return;
+        setUser(null);
+        setPerms([]);
+        setScope(null);
+      });
+    return () => { alive = false; };
+  }, []);
+
+  // Lưu lựa chọn thu gọn sidebar (lỗi localStorage ở chế độ riêng tư thì bỏ qua im lặng).
+  useEffect(() => {
+    try { localStorage.setItem('bizops.sidebar.collapsed', collapsed ? '1' : '0'); } catch { /* không lưu được thì dùng mặc định */ }
+  }, [collapsed]);
 
   // Version từ /api/health (không hardcode trong UI).
   useEffect(() => {
@@ -152,15 +193,23 @@ export default function App() {
     return () => window.removeEventListener('auth:expired', onExpired);
   }, []);
 
-  // Phím tắt "/" đưa focus vào ô tìm nhanh (bỏ qua khi đang gõ trong ô nhập).
+  // Phím tắt: Ctrl/Cmd+K bảng lệnh · "/" tìm nhanh · "?" trợ giúp.
+  // Bỏ qua khi đang gõ trong ô nhập để không cướp phím của người dùng.
   useEffect(() => {
+    function isTyping(el) {
+      return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    }
     function onKey(e) {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const el = e.target;
-      const typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-      if (typing) return;
-      e.preventDefault();
-      searchRef.current?.focus();
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTyping(e.target)) return;
+      if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
+      else if (e.key === '?') { e.preventDefault(); setHelpOpen(true); }
+      else if (e.key === 'Escape') { setSearch(''); }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -256,6 +305,10 @@ export default function App() {
           onLogout={logout}
           searchValue={search}
           onSearch={setSearch}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenHelp={() => setHelpOpen(true)}
+          canDecide={canDecide}
+          onGoApprovals={() => goto('approvals')}
           scopePill={scope && (
             <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">
               <Icon name="building" size={12} />
@@ -269,15 +322,46 @@ export default function App() {
           )}
         />
         <main id="main" className="erp-content" tabIndex={-1}>
-          <div className="workspace" key={tab}>
-            <ErrorBoundary resetKey={tab}>
-              <View toast={toast} canDecide={canDecide} search={search} user={user} />
+          <div className="workspace" key={tab + ':' + reloadKey}>
+            <ErrorBoundary resetKey={tab + ':' + reloadKey}>
+              <SearchContext.Provider value={search}>
+                <Suspense fallback={<LoadingState label="Đang tải module…" />}>
+                  <View toast={toast} canDecide={canDecide} search={search} user={user} />
+                </Suspense>
+              </SearchContext.Provider>
             </ErrorBoundary>
           </div>
         </main>
       </div>
 
       {navOpen && <button type="button" className="scrim" aria-label="Đóng menu" onClick={() => setNavOpen(false)} />}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        groups={visibleGroups}
+        onNavigate={goto}
+        actions={[
+          { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => setReloadKey((k) => k + 1) },
+          { id: 'act:clearsearch', kind: 'Hành động', label: 'Xóa từ khóa tìm nhanh', icon: 'close', run: () => setSearch('') },
+          { id: 'act:help', kind: 'Hành động', label: 'Xem phím tắt & trợ giúp', icon: 'info', run: () => setHelpOpen(true) },
+          canDecide && { id: 'act:approvals', kind: 'Hành động', label: 'Mở hàng chờ phê duyệt', icon: 'approvals', run: () => goto('approvals') },
+          { id: 'act:logout', kind: 'Hành động', label: 'Đăng xuất', icon: 'logout', run: logout },
+        ].filter(Boolean)}
+      />
+
+      <ConfirmDialog open={helpOpen} title="Phím tắt & trợ giúp"
+        body={(
+          <dl className="kbd-list">
+            <div><dt><kbd>Ctrl</kbd><kbd>K</kbd></dt><dd>Mở bảng lệnh (chuyển tab, hành động)</dd></div>
+            <div><dt><kbd>/</kbd></dt><dd>Focus ô tìm nhanh — lọc mọi bảng trong tab đang mở</dd></div>
+            <div><dt><kbd>?</kbd></dt><dd>Mở hộp trợ giúp này</dd></div>
+            <div><dt><kbd>Esc</kbd></dt><dd>Xóa từ khóa tìm nhanh / đóng hộp thoại</dd></div>
+            <div><dt><kbd>Tab</kbd></dt><dd>Di chuyển giữa các phần tử có thể focus</dd></div>
+          </dl>
+        )}
+        confirmLabel="Đã hiểu" onConfirm={() => setHelpOpen(false)} onCancel={() => setHelpOpen(false)} onClose={() => setHelpOpen(false)} />
+
       {renderToasts()}
     </div>
   );

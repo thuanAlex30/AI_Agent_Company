@@ -48,6 +48,9 @@ export function useQuery(loader, deps = []) {
   const reqIdRef = useRef(0);
   const hasDataRef = useRef(false);
   const aliveRef = useRef(true);
+  // `loader` mới nhất cho `reload` ổn định: ghi ref trong effect (không ghi lúc render).
+  const loaderRef = useRef(loader);
+  useEffect(() => { loaderRef.current = loader; });
 
   const reload = useCallback(async () => {
     const myId = ++reqIdRef.current;
@@ -55,7 +58,7 @@ export function useQuery(loader, deps = []) {
     if (firstLoad) setLoading(true); else setRefreshing(true);
     setError(null);
     try {
-      const out = await loader();
+      const out = await loaderRef.current();
       if (!aliveRef.current || reqIdRef.current !== myId) return;
       hasDataRef.current = true;
       setData(out ?? null);
@@ -68,14 +71,18 @@ export function useQuery(loader, deps = []) {
         setRefreshing(false);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
+  }, []);
 
+  // `deps` giữ nguyên chữ ký cũ cho các tab: đổi deps -> nạp lại.
   useEffect(() => {
     aliveRef.current = true;
+    // Nạp dữ liệu trong effect là mẫu được React khuyến nghị cho dữ liệu ngoài React;
+    // `reload` đặt loading/refreshing trước khi await nên rule set-state-in-effect báo.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     return () => { aliveRef.current = false; reqIdRef.current += 1; };
-  }, [reload]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
 
   return { data, loading, refreshing, error, reload, setData };
 }

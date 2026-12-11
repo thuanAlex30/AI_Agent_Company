@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { api } from '../api.js';
 import { Icon, NAV_ICON } from './icons.jsx';
 
 /* ================= Sidebar ================= */
@@ -63,11 +64,21 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch }) {
+export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, onGoApprovals }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifs, setNotifs] = useState(null); // null = chưa tải; [] = không có
   const accountRef = useRef(null);
   const notifRef = useRef(null);
+
+  // Thông báo lấy từ dữ liệu thật: phê duyệt đang chờ (chỉ khi có quyền đọc).
+  useEffect(() => {
+    let alive = true;
+    api('/api/approvals?limit=50')
+      .then((rows) => { if (alive) setNotifs((rows || []).filter((a) => a.status === 'pending')); })
+      .catch(() => { if (alive) setNotifs([]); });
+    return () => { alive = false; };
+  }, [notifOpen]);
 
   useEffect(() => {
     function onDoc(e) {
@@ -83,6 +94,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role
   }, []);
 
   const initial = String(user?.username || '?').slice(0, 1).toUpperCase();
+  const notifCount = notifs ? notifs.length : 0;
 
   return (
     <header className="erp-top">
@@ -99,31 +111,71 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role
         <h1 className="top-title">{title}</h1>
       </div>
 
-      {onSearch && (
-        <div className="top-search">
-          <Icon name="search" size={15} />
-          <input
-            type="search"
-            value={searchValue}
-            onChange={(e) => onSearch(e.target.value)}
-            placeholder="Tìm nhanh trong trang…"
-            aria-label="Tìm nhanh trong trang"
-          />
-          <kbd aria-hidden="true">/</kbd>
+      {(onSearch || onOpenPalette) && (
+        <div className="top-search-group">
+          {onOpenPalette && (
+            <button type="button" className="palette-trigger" onClick={onOpenPalette} aria-label="Mở bảng lệnh (Ctrl K)" title="Bảng lệnh · Ctrl K">
+              <Icon name="search" size={15} />
+              <span className="palette-trigger-text">Tìm lệnh, chuyển tab…</span>
+              <kbd aria-hidden="true">Ctrl K</kbd>
+            </button>
+          )}
+          {onSearch && (
+            <div className="top-search">
+              <Icon name="search" size={14} />
+              <input
+                type="search"
+                value={searchValue}
+                onChange={(e) => onSearch(e.target.value)}
+                placeholder="Lọc bảng trong trang…"
+                aria-label="Lọc bảng trong trang"
+              />
+              {searchValue ? (
+                <button type="button" className="top-search-clear" aria-label="Xóa từ khóa" onClick={() => onSearch('')}><Icon name="close" size={12} /></button>
+              ) : <kbd aria-hidden="true">/</kbd>}
+            </div>
+          )}
         </div>
       )}
 
       <div className="top-actions">
         {actions}
         {scopePill}
+        {onOpenHelp && (
+          <button type="button" className="icon-btn help-btn" aria-label="Trợ giúp phím tắt" title="Trợ giúp · ?" onClick={onOpenHelp}>
+            <Icon name="info" size={17} />
+          </button>
+        )}
         <div className="pop-wrap" ref={notifRef}>
-          <button type="button" className="icon-btn" aria-haspopup="true" aria-expanded={notifOpen} aria-label="Thông báo" onClick={() => setNotifOpen((v) => !v)}>
+          <button type="button" className="icon-btn notif-btn" aria-haspopup="true" aria-expanded={notifOpen} aria-label={notifCount ? `Thông báo (${notifCount} chờ duyệt)` : 'Thông báo'} onClick={() => setNotifOpen((v) => !v)}>
             <Icon name="bell" size={17} />
+            {notifCount > 0 && <span className="notif-dot" aria-hidden="true">{notifCount > 9 ? '9+' : notifCount}</span>}
           </button>
           {notifOpen && (
-            <div className="popover" role="menu">
+            <div className="popover popover-notif" role="menu">
               <div className="popover-head">Thông báo</div>
-              <div className="popover-empty"><Icon name="bell" size={18} /><span>Không có thông báo mới</span></div>
+              {notifs == null && <div className="popover-empty"><Icon name="clock" size={18} /><span>Đang tải…</span></div>}
+              {notifs && !notifs.length && <div className="popover-empty"><Icon name="bell" size={18} /><span>Không có thông báo mới</span></div>}
+              {notifs && notifs.length > 0 && (
+                <ul className="notif-list">
+                  {notifs.slice(0, 6).map((a) => (
+                    <li key={a.id}>
+                      <button type="button" role="menuitem" className="notif-item" onClick={() => { setNotifOpen(false); onGoApprovals && onGoApprovals(); }}>
+                        <span className="notif-item-icon"><Icon name="approvals" size={14} /></span>
+                        <span className="notif-item-main">
+                          <b>{a.ref_code || ('#' + a.ref_id)}</b>
+                          <em>{a.ref_type || 'chứng từ'}{a.ref_amount != null ? ' · ' + Number(a.ref_amount).toLocaleString('vi-VN') + 'đ' : ''}</em>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {notifs && notifs.length > 0 && onGoApprovals && (
+                <button type="button" className="popover-item notif-more" role="menuitem" onClick={() => { setNotifOpen(false); onGoApprovals(); }}>
+                  <Icon name="arrowRight" size={14} />Xem tất cả {notifCount} chờ duyệt
+                </button>
+              )}
             </div>
           )}
         </div>

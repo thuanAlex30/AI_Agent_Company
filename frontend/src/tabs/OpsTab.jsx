@@ -5,8 +5,10 @@ import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState,
 import { Icon } from '../components/icons.jsx';
 
 async function loadOps() {
-  const [stock, ships, pos] = await Promise.all([api('/api/products'), api('/api/shipments'), api('/api/purchase-orders')]);
-  return { stock: stock || [], ships: ships || [], pos: pos || [] };
+  const settled = await Promise.allSettled([api('/api/products'), api('/api/shipments'), api('/api/purchase-orders')]);
+  const val = (i) => (settled[i].status === 'fulfilled' ? (settled[i].value || []) : []);
+  const firstErr = settled.find((s) => s.status === 'rejected');
+  return { stock: val(0), ships: val(1), pos: val(2), firstErr: firstErr ? firstErr.reason : null };
 }
 
 export default function OpsTab({ toast }) {
@@ -37,7 +39,7 @@ export default function OpsTab({ toast }) {
     reload();
   });
 
-  const stock = (data && data.stock) || [];
+  const stock = useMemo(() => (data && data.stock) || [], [data]);
   const distribution = useMemo(() => {
     const top = [...stock].sort((a, b) => Number(b.stock) - Number(a.stock)).slice(0, 8);
     return top.map((p) => ({ label: p.sku, value: Number(p.stock) || 0 }));
@@ -45,7 +47,7 @@ export default function OpsTab({ toast }) {
 
   if (loading) return (<><PageHeader title="Kho & Vận hành" desc="Đang tải tồn kho, vận đơn và đơn mua…" /><LoadingState /></>);
   if (error) return (<><PageHeader title="Kho & Vận hành" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
-  const { ships, pos } = data;
+  const { ships, pos, firstErr } = data;
   const low = stock.filter((p) => Number(p.stock) <= Number(p.stock_alert));
 
   return (
@@ -56,6 +58,14 @@ export default function OpsTab({ toast }) {
         desc="Tồn kho, nhập/xuất, vận đơn và đơn mua. Tồn kho do backend tính — giao diện không ước lượng."
         actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
+
+      {firstErr && (
+        <div className="alert err" role="alert">
+          <span className="alert-icon"><Icon name="alert" size={18} /></span>
+          <div className="alert-body">Một phần dữ liệu không tải được: {friendlyErr(firstErr)}</div>
+          <button className="btn small ghost" onClick={reload}>Thử lại</button>
+        </div>
+      )}
 
       <div className="stat-strip" aria-label="Tóm tắt vận hành">
         <div className="stat-box"><span>SKU theo dõi</span><b>{stock.length}</b><em>từ /api/products</em></div>
@@ -122,7 +132,7 @@ export default function OpsTab({ toast }) {
                 return next ? <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>→ {next}</button> : '—';
               } },
             ]}
-            rows={ships.slice(0, 20)} keyOf={(s) => s.id}
+            rows={ships} keyOf={(s) => s.id} pageSize={10}
             empty={{ title: 'Chưa có vận đơn', hint: 'Đơn mới tạo sẽ sinh shipment tại đây.' }} />
         </SectionCard>
 
@@ -134,7 +144,7 @@ export default function OpsTab({ toast }) {
               { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
               { key: 'act', head: '', render: (p) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> },
             ]}
-            rows={pos.slice(0, 20)} keyOf={(p) => p.id}
+            rows={pos} keyOf={(p) => p.id} pageSize={10}
             empty={{ title: 'Chưa có PO', hint: 'Tạo PO đầu tiên bằng form phía trên.' }} />
         </SectionCard>
       </div>
