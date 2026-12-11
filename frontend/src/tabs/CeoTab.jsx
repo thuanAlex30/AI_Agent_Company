@@ -3,6 +3,7 @@ import { api, fmtVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, SectionCard, Sparkline, StatusBadge, Timeline } from '../components/ui.jsx';
 import { Icon, NAV_ICON } from '../components/icons.jsx';
+import { focusForRole } from '../roleFocus.js';
 
 // [U1] Mỗi khối gọi API riêng bằng Promise.allSettled; khối 403 bị ẩn thay vì làm sập cả tab.
 async function loadCeo() {
@@ -125,6 +126,8 @@ export default function CeoTab({ toast, user }) {
             <h2 className="exec-title">{greetingVN()}, <span>{user?.username || 'lãnh đạo'}</span>.</h2>
             <p className="exec-sub">
               <span>Tổng quan điều hành doanh nghiệp</span>
+              <span className="dot-sep" />
+              <span className="exec-focus">Trọng tâm: {focusForRole(user?.role).label}</span>
               <span className="dot-sep" />
               <span>Phạm vi: {scopeLabel || 'theo phân quyền'}</span>
               {overview && overview.generated_at && (<><span className="dot-sep" /><span>Dữ liệu {String(overview.generated_at).slice(11, 16)} UTC</span></>)}
