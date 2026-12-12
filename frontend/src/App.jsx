@@ -101,10 +101,31 @@ export function defaultTabFor(perms, role) {
   const home = all.find((t) => t.id === ROLE_HOME_TAB[role]);
   if (can(home)) return home.id;
   // Khong co module nha => dung dashboard theo vai (need rong, chi can dang nhap).
+  // Dashboard nay TU render trang 403 khi tai khoan khong co quyen nao (RoleDashboard
+  // kiem tra du lieu API: tat ca 403 => thong bao "Khong co quyen truy cap").
   const roleTab = all.find((t) => t.id === 'role');
   if (can(roleTab)) return roleTab.id;
   const first = all.find(can);
   return first ? first.id : null;
+}
+
+// resolveTab: giu tab dang mo neu con quyen, nguoc lai chon tab mac dinh cho vai.
+//
+// FIX (bug that): tab hien tai la null o lan dang nhap dau (state khoi tao null, va
+// logout cung setTab(null)). Truoc day `find(...) || {}` tra ve need = undefined, va
+// canSeeTab voi need rong LUON true => giu nguyen null => man hinh "Khong co quyen
+// truy cap" hien ra du tai khoan co day du quyen. Phai xu ly TUONG MINH truong hop
+// khong tim thay tab thay vi dua vao truthiness cua `need`.
+//
+// Bat bien RBAC-05: khong co quyen nao => null => App render trang 403. Guard nay
+// dat o day (lop phien dang nhap) chu KHONG dat trong defaultTabFor, vi defaultTabFor
+// la ham chon module va van duoc dung doc lap (xem phase5.test).
+export function resolveTab(cur, perms, role) {
+  if (!perms || perms.length === 0) return null;
+  if (!cur) return defaultTabFor(perms, role);
+  const item = GROUPS.flatMap((g) => g.items).find((t) => t.id === cur);
+  if (!item) return defaultTabFor(perms, role);
+  return canSeeTab(perms, role, item.need) ? cur : defaultTabFor(perms, role);
 }
 
 const RoleDashboard = lazy(() => import('./tabs/RoleDashboard.jsx'));
@@ -207,8 +228,8 @@ export default function App() {
       const role = data.user && data.user.role;
       const permsIn = data.permissions || [];
       setTab((cur) => {
-        const need = (GROUPS.flatMap((g) => g.items).find((t) => t.id === cur) || {}).need;
-        return canSeeTab(permsIn, role, need) ? cur : defaultTabFor(permsIn, role);
+        // Dung resolveTab: xu ly ca truong hop cur = null (chua chon tab nao).
+        return resolveTab(cur, permsIn, role);
       });
     } catch {
       setUser(null);
@@ -233,8 +254,8 @@ export default function App() {
         setPerms(permsIn);
         setScope(data.scope || null);
         setTab((cur) => {
-          const need = (GROUPS.flatMap((g) => g.items).find((t) => t.id === cur) || {}).need;
-          return canSeeTab(permsIn, roleIn, need) ? cur : defaultTabFor(permsIn, roleIn);
+          // Dung resolveTab: xu ly ca truong hop cur = null (lan dang nhap dau).
+          return resolveTab(cur, permsIn, roleIn);
         });
         setBooting(false);
       })

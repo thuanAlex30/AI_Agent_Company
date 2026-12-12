@@ -85,7 +85,19 @@
 
   /* ---------- Motion ---------- */
   --ease: cubic-bezier(.2, .8, .2, 1);
+  /* Đường cong bổ sung dùng cho premium motion (có trong motion.css/premium.css).
+     Thiếu 2 token này thì transition-timing-function rơi về mặc định -> mất
+     đúng cảm giác "cao cấp" đã thiết kế. */
+  --ease-out: cubic-bezier(.16, 1, .3, 1);       /* thoát nhanh, dừng êm */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);   /* vòng lặp vô hạn mượt */
   --t-fast: 150ms; --t-base: 250ms; --t-slow: 500ms;
+  /* Thang thời gian premium (dùng trong three.css + motion.css) */
+  --d-fast: 180ms; --d-base: 300ms; --d-slow: 520ms;
+
+  /* ---------- Alias tương thích (dùng trong three.css) ---------- */
+  --accent: #8B5CF6;
+  --ink-2: #334155;
+  --ink-3: #64748B;
 
   /* ---------- Layout ---------- */
   --header-h: 68px;

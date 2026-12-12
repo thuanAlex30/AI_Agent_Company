@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { canSeeTab, defaultTabFor } from './App.jsx';
+import { canSeeTab, defaultTabFor, resolveTab } from './App.jsx';
 import { fmtVND } from './api.js';
 import { StatusBadge, ConfirmDialog } from './components/ui.jsx';
 import CeoTab from './tabs/CeoTab.jsx';
@@ -27,6 +27,19 @@ describe('[U1] tab visibility theo quyen DOC (.some)', () => {
     expect(defaultTabFor(['orders.read'], 'sales')).toBe('sales');
     // Khong co quyen gi -> dashboard theo vai (khong fallback CEO).
     expect(defaultTabFor([], 'warehouse')).toBe('role');
+  });
+  it('resolveTab: tab null (lan dang nhap dau) phai chon module, khong giu null (hoi quy)', () => {
+    // Truoc day: tab null => `find(...) || {}` cho need = undefined => canSeeTab
+    // luon true => giu null => ERP hien "Khong co quyen truy cap" du co quyen.
+    expect(resolveTab(null, ['orders.read'], 'sales')).toBe('sales');
+    expect(resolveTab(null, ['cskh.tickets.read'], 'cskh')).toBe('cskh');
+    // Van giu tab dang mo khi con quyen.
+    expect(resolveTab('finance', ['finance.read'], 'cfo')).toBe('finance');
+    // Mat quyen cua tab dang mo -> chuyen ve module nha.
+    expect(resolveTab('finance', ['orders.read'], 'sales')).toBe('sales');
+    // Khong co quyen nao -> null de App hien 403.
+    expect(resolveTab(null, [], 'owner')).toBeNull();
+    expect(resolveTab('ceo', [], 'owner')).toBeNull();
   });
 });
 

@@ -4,6 +4,8 @@ import { NotificationBell } from './NotificationCenter.jsx';
 
 /* ================= Sidebar ================= */
 export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleCollapse, mobileOpen, onCloseMobile, footer, version }) {
+  // Tổng số mục để hiển thị ở phần chân sidebar (ngữ cảnh "phạm vi của bạn").
+  const total = groups.reduce((n, g) => n + g.items.length, 0);
   return (
     <aside
       id="app-sidebar"
@@ -15,7 +17,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
           <svg viewBox="0 0 32 32" width="26" height="26" role="presentation">
             <defs>
               <linearGradient id="bz-g" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#6E9BFF" /><stop offset="1" stopColor="#2F6BFF" />
+                <stop offset="0" stopColor="#E8D08A" /><stop offset=".45" stopColor="#9CBCFF" /><stop offset="1" stopColor="#2A5FE0" />
               </linearGradient>
             </defs>
             <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#bz-g)" />
@@ -31,10 +33,10 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
         <button type="button" className="icon-btn side-close" aria-label="Đóng menu" onClick={onCloseMobile}><Icon name="close" size={16} /></button>
       </div>
 
-      <nav className="erp-nav">
+      <nav className="erp-nav" aria-label="Module nghiệp vụ">
         {groups.map((g) => (
           <div className="nav-group" key={g.name}>
-            <div className="erp-nav-group">{g.name}</div>
+            <div className="erp-nav-group" aria-hidden={collapsed ? 'true' : undefined}>{g.name}</div>
             {g.items.map((t) => (
               <button
                 key={t.id}
@@ -55,9 +57,14 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 
       <div className="erp-side-foot">
         {footer}
-        <button type="button" className="icon-btn collapse-btn" aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'} aria-expanded={!collapsed} onClick={onToggleCollapse}>
-          <Icon name="sidebar" size={16} />
-        </button>
+        <div className="side-foot-actions">
+          <span className="side-foot-count" title={`${total} module trong phạm vi quyền của bạn`}>
+            {total} module
+          </span>
+          <button type="button" className="icon-btn collapse-btn" aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'} aria-expanded={!collapsed} onClick={onToggleCollapse}>
+            <Icon name="sidebar" size={16} />
+          </button>
+        </div>
       </div>
     </aside>
   );

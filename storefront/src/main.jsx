@@ -26,6 +26,11 @@ import './styles/art.css';
 import './styles/ui.css';
 import './styles.css';
 import './styles/landing.css';
+// IMMERSIVE DIGITAL MOTION: nap SAU landing.css de các rule chuyển động
+// override transition/animation tĩnh đã có (không dùng !important).
+import './styles/motion.css';
+import './styles/premium.css';
+import './styles/three.css';
 import App from './App.jsx';
 
 const container = document.getElementById('root');

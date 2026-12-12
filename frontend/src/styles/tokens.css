@@ -1,53 +1,76 @@
-/* BizOps AI — Design System 2.0
-   Bản sắc: "Midnight Ledger" — ink đêm sâu cho điều hướng, giấy ấm cho workspace,
-   một điểm nhấn điện quang cho hành động. Mọi token dùng chung cho toàn bộ ERP. */
+/* BizOps AI — Design System 3.0
+   Bản sắc: "Midnight Ledger" — ink đêm sâu cho điều hướng, giấy ấm (ivory) cho
+   workspace, champagne gold + điện quang xanh làm điểm nhấn hành động.
+   Mọi token dùng chung cho toàn bộ ERP.
+
+   PHIÊN BẢN 3.0 — hướng "Luxury Enterprise Classic":
+   - Nền workspace chuyển từ xám lạnh sang IVORY ấm (đọc lâu đỡ mỏi mắt).
+   - Thêm thang CHAMPAGNE GOLD dùng cho nhấn mạnh điều hành (không lạm dụng).
+   - Thêm STEEL BLUE cho dữ liệu phụ / nhãn kỹ thuật.
+   - Đường viền mảnh hơn + bóng nông hơn: cảm giác giấy cao cấp, không "card
+     nổi" kiểu dashboard phổ thông.
+   - Thang chữ có nhịp rõ hơn cho bảng dữ liệu lớn (số dùng tabular-nums). */
 :root {
   /* ---------- Ink (chữ + nền tối) ---------- */
-  --ink-950: #060C17;
-  --ink-900: #0B1424;
-  --ink-800: #131F35;
-  --ink-700: #22304C;
-  --ink-600: #3E4E6B;
-  --ink-500: #5B6B85;
-  --ink-400: #7B8AA0;
-  --ink-300: #A3AFC2;
-  --ink-200: #C6CEDB;
+  --ink-950: #05090F;
+  --ink-900: #0A1220;
+  --ink-800: #121D2F;
+  --ink-700: #1F2C42;
+  --ink-600: #3A4A63;
+  --ink-500: #586A84;
+  --ink-400: #7A88A0;
+  --ink-300: #A2ADBF;
+  --ink-200: #C5CCD9;
 
-  /* ---------- Surface (giấy) ---------- */
-  --canvas: #F3F5F9;
-  --canvas-deep: #EAEEF5;
-  --surface: #FFFFFF;
-  --surface-2: #FAFBFD;
-  --surface-3: #F1F4F9;
+  /* ---------- Surface (giấy ấm — ivory, không phải xám lạnh) ---------- */
+  --canvas: #F5F2EC;          /* nền workspace: ivory ấm, dễ chịu khi nhìn 8h/ngày */
+  --canvas-deep: #EDE9E1;
+  --surface: #FFFDFA;         /* "giấy" của panel — trắng ngà, không chói */
+  --surface-2: #FBF9F4;
+  --surface-3: #F2EEE6;
   --surface-inverse: var(--ink-900);
-  --line: #E3E8F0;
-  --line-strong: #D1D9E6;
-  --line-faint: #EFF2F7;
+  --line: #E5DFD3;            /* đường kẻ mảnh, ấm */
+  --line-strong: #D5CDBE;
+  --line-faint: #F0EBE1;
 
-  /* ---------- Brand / Accent ---------- */
+  /* ---------- Brand / Accent ----------
+     Navy = quyền lực điều hành. Blue = hành động. Gold = nhấn mạnh chiến lược
+     (giới hạn: chỉ dùng cho badge cao cấp, đường nhấn, số liệu trọng tâm). */
   --brand: var(--ink-900);
-  --accent: #2F6BFF;
-  --accent-strong: #1F4FD8;
-  --accent-ink: #10307F;
-  --accent-soft: #E9EFFF;
-  --accent-soft-2: #D8E3FF;
-  --accent-glow: rgba(47, 107, 255, .22);
-  --gold: #C9A227;
-  --gold-soft: #FBF3D9;
+  --accent: #2A5FE0;
+  --accent-strong: #1C48C0;
+  --accent-ink: #0D2E7A;
+  --accent-soft: #E7EDFB;
+  --accent-soft-2: #D3E0FA;
+  --accent-glow: rgba(42, 95, 224, .22);
+
+  /* Champagne gold — bậc thang, dùng tiết chế */
+  --gold: #B08A3E;
+  --gold-strong: #8E6C24;
+  --gold-soft: #F7EFDC;
+  --gold-line: #E4D3A8;
+  --gold-ink: #5E4715;
+
+  /* Steel blue — dữ liệu phụ, nhãn kỹ thuật, phụ trợ */
+  --steel: #4A6B8A;
+  --steel-soft: #E9EFF5;
+  --steel-line: #CBD8E4;
 
   /* ---------- Semantic ---------- */
-  --ok: #0B7A55;      --ok-bg: #E2F6EE;    --ok-line: #B6E5D3;
-  --warn: #96590A;    --warn-bg: #FDF2DC;  --warn-line: #F2DCA9;
-  --err: #B42318;     --err-bg: #FDEBE9;   --err-line: #F5C6C1;
-  --info: #1B4ED8;    --info-bg: #E9EFFF;  --info-line: #C7D7FF;
-  --neutral-bg: #EEF1F6; --neutral-ink: #4A5A76;
+  --ok: #0A6E4C;      --ok-bg: #E1F3EB;    --ok-line: #B3DFCD;
+  --warn: #8A5208;    --warn-bg: #FBF0D8;  --warn-line: #EFD9A4;
+  --err: #A81E13;     --err-bg: #FBE8E5;   --err-line: #F0C2BB;
+  --info: #17439F;    --info-bg: #E7EDFB;  --info-line: #C4D5F7;
+  --neutral-bg: #EDEAE3; --neutral-ink: #4A5568;
 
-  /* ---------- Type ---------- */
+  /* ---------- Type ----------
+     Display: dùng cho số liệu lớn + tiêu đề trang (nhịp chặt, tracking âm).
+     Sans: dữ liệu dày (bảng, form) — ưu tiên khả đọc hơn phong cách. */
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Be Vietnam Pro", Roboto, sans-serif;
   --font-display: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Be Vietnam Pro", sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
 
-  --fs-display: clamp(1.9rem, 1.4rem + 1.4vw, 2.6rem);
+  --fs-display: clamp(1.95rem, 1.4rem + 1.5vw, 2.7rem);
   --fs-h1: clamp(1.45rem, 1.2rem + .7vw, 1.85rem);
   --fs-h2: 1.2rem;
   --fs-h3: 1.02rem;
@@ -55,39 +78,51 @@
   --fs-sm: .8438rem;
   --fs-xs: .7813rem;
   --fs-2xs: .6875rem;
-  --fs-num-xl: clamp(1.9rem, 1.5rem + 1vw, 2.55rem);
+  --fs-num-xl: clamp(1.95rem, 1.5rem + 1vw, 2.6rem);
   --fs-num: 1.35rem;
 
-  --lh-tight: 1.15;
-  --lh-snug: 1.35;
+  --lh-tight: 1.12;
+  --lh-snug: 1.34;
   --lh-body: 1.6;
-  --tracking-tight: -.018em;
+  --tracking-tight: -.02em;
   --tracking-wide: .08em;
+  /* Nhịp chữ cao cấp: tiêu đề section dùng tracking rộng nhẹ + uppercase nhỏ */
+  --tracking-caps: .14em;
 
   /* ---------- Space / grid ---------- */
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px;
   --s-5: 20px; --s-6: 24px; --s-7: 32px; --s-8: 40px; --s-9: 56px;
 
-  /* ---------- Radius ---------- */
-  --r-xs: 6px; --r-sm: 9px; --r-md: 12px; --r-lg: 16px; --r-xl: 22px; --r-pill: 999px;
+  /* ---------- Radius ----------
+     Giữ bo góc VỪA (không phải mobile-app). Panel lớn dùng --r-lg, không --r-xl
+     để tránh cảm giác "card mềm" của dashboard phổ thông. */
+  --r-xs: 5px; --r-sm: 8px; --r-md: 11px; --r-lg: 14px; --r-xl: 20px; --r-pill: 999px;
 
-  /* ---------- Elevation ---------- */
-  --shadow-1: 0 1px 2px rgba(11, 20, 36, .05), 0 1px 1px rgba(11, 20, 36, .03);
-  --shadow-2: 0 2px 6px rgba(11, 20, 36, .05), 0 10px 28px -14px rgba(11, 20, 36, .18);
-  --shadow-3: 0 18px 48px -22px rgba(11, 20, 36, .35), 0 2px 8px rgba(11, 20, 36, .06);
-  --shadow-pop: 0 24px 60px -24px rgba(11, 20, 36, .45), 0 4px 12px rgba(11, 20, 36, .08);
-  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, .65);
+  /* ---------- Elevation ----------
+     Bóng rất nông: cao cấp đến từ đường kẻ + khoảng trắng, không từ shadow nặng. */
+  --shadow-1: 0 1px 1px rgba(10, 18, 32, .04), 0 1px 3px rgba(10, 18, 32, .04);
+  --shadow-2: 0 2px 4px rgba(10, 18, 32, .05), 0 8px 22px -14px rgba(10, 18, 32, .16);
+  --shadow-3: 0 16px 42px -22px rgba(10, 18, 32, .3), 0 2px 6px rgba(10, 18, 32, .05);
+  --shadow-pop: 0 22px 56px -24px rgba(10, 18, 32, .42), 0 4px 12px rgba(10, 18, 32, .06);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, .7);
+  /* Nhấn gold cho thành phần "cao cấp" (1 dòng kẻ dưới tiêu đề điều hành) */
+  --shadow-gold: 0 1px 0 var(--gold-line);
 
-  /* ---------- Motion ---------- */
+  /* ---------- Motion ----------
+     Quiet Luxury Motion: nhanh, ngắn, không nảy. Không dùng spring/ease-back
+     vì cảm giác "đồ chơi". Mọi thời lượng <= 420ms. */
   --ease: cubic-bezier(.2, .8, .2, 1);
   --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
   --dur-1: 120ms;
   --dur-2: 180ms;
   --dur-3: 260ms;
   --dur-4: 420ms;
+  /* Nhịp so le cho danh sách: mỗi phần tử chậm hơn 34ms (đủ thấy, không rườm) */
+  --stagger-step: 34ms;
 
   /* ---------- Layout ---------- */
-  --sidebar-w: 264px;
+  --sidebar-w: 268px;
   --sidebar-w-collapsed: 76px;
   --topbar-h: 64px;
   --content-max: 1680px;

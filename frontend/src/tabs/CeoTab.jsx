@@ -3,6 +3,7 @@ import { api, fmtVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, SectionCard, Sparkline, StatusBadge, Timeline } from '../components/ui.jsx';
 import { Icon, NAV_ICON } from '../components/icons.jsx';
+import DeptConstellation from '../components/DeptConstellation.jsx';
 import { focusForRole } from '../roleFocus.js';
 
 // [U1] Mỗi khối gọi API riêng bằng Promise.allSettled; khối 403 bị ẩn thay vì làm sập cả tab.
@@ -53,6 +54,47 @@ function metricText(v, kind) {
   if (kind === 'pct') return v + '%';
   if (kind === 'days') return v + ' ngày';
   return String(v);
+}
+
+// Chỉ số dùng cho trực quan 3D: PHẢI là đại lượng đếm được (số bản ghi đang
+// theo dõi). Không trộn tiền với số lượng vào cùng một thang đo — làm vậy sẽ
+// khiến kích thước điểm vô nghĩa.
+// Phòng ban không có chỉ số đếm được sẽ không xuất hiện trong 3D, nhưng vẫn
+// hiện đầy đủ trong lưới card bên dưới.
+const DEPT_WEIGHT = {
+  ceo: ['approvals_pending', 'Chờ duyệt'],
+  sales: ['orders30d', 'Đơn 30 ngày'],
+  marketing: ['leads', 'Leads'],
+  cskh: ['open', 'Ticket mở'],
+  ops: ['shipments_open', 'Vận đơn mở'],
+  supply: ['po_open', 'PO mở'],
+  hr: ['headcount', 'Nhân sự'],
+  it: ['open', 'Incident mở'],
+  legal: ['risks_open', 'Rủi ro mở'],
+  qa: ['total', 'Lượt kiểm'],
+  product: ['total', 'Tính năng'],
+};
+
+/** Dựng dữ liệu cho DeptConstellation từ overview API (chỉ phòng ban được phép xem). */
+function buildConstellation(overview) {
+  if (!overview) return [];
+  const out = [];
+  Object.keys(DEPT_WEIGHT).forEach((key) => {
+    const v = overview[key];
+    if (!v || typeof v !== 'object') return;
+    const [mk, label] = DEPT_WEIGHT[key];
+    if (v.hidden) {
+      out.push({ key, label: DEPT_LABEL[key] || key, value: 0, unit: '', hidden: true });
+      return;
+    }
+    const raw = v[mk];
+    if (raw == null) return;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return;
+    out.push({ key, label: (DEPT_LABEL[key] || key) + ' · ' + label, value: num, unit: '', hidden: false });
+  });
+  // Sắp xếp giảm dần: 3D và legend cùng thứ tự, dễ đối chiếu.
+  return out.sort((a, b) => b.value - a.value);
 }
 
 function greetingVN() {
@@ -112,6 +154,11 @@ export default function CeoTab({ toast, user }) {
   const hiddenDepts = overview
     ? Object.entries(overview).filter(([k, v]) => DEPT_METRICS[k] && v && v.hidden).map(([k]) => k)
     : [];
+
+  // Dữ liệu cho trực quan 3D — dẫn xuất từ overview đã lọc quyền ở server.
+  // Không dùng useMemo: hàm chỉ duyệt 12 khóa nên rẻ hơn chi phí hook, và đặt
+  // nó sau các early-return ở trên sẽ vi phạm Rules of Hooks.
+  const constellation = buildConstellation(overview);
 
   return (
     <>
@@ -173,9 +220,17 @@ export default function CeoTab({ toast, user }) {
 
       {/* ---------- Executive workspace ---------- */}
       <div className="exec-layout">
-        <div className="exec-col">
+        <div className="exec-col stagger-1 bz-stagger">
           {deptRows.length > 0 && (
             <SectionCard title="Toàn cảnh phòng ban" desc="Số liệu tổng hợp từ /api/departments/overview, đã lọc theo phạm vi dữ liệu của bạn." >
+              {/* Trực quan 3D: tương quan khối lượng đang mở giữa các phòng ban.
+                  Chỉ hiện khi có ≥3 phòng ban có chỉ số đếm được — dưới ngưỡng đó
+                  thì card số liệu bên dưới đã đủ rõ, 3D không thêm thông tin. */}
+              {constellation.length >= 3 && (
+                <div style={{ marginBottom: 'var(--s-4)' }}>
+                  <DeptConstellation items={constellation} height={280} />
+                </div>
+              )}
               <div className="dept-overview-grid">
                 {deptRows.map(([key, v]) => (
                   <article className="dept-card" key={key}>
@@ -243,7 +298,7 @@ export default function CeoTab({ toast, user }) {
           )}
         </div>
 
-        <div className="exec-col">
+        <div className="exec-col stagger-1 bz-stagger">
           {alerts != null && (
             <SectionCard title="Cảnh báo vận hành" desc="Tồn kho dưới ngưỡng." actions={<span className="badge err">{alerts.length}</span>}>
               {!alerts.length

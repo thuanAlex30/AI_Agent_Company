@@ -1,0 +1,300 @@
+/* =========================================================================
+   motion.css — BIZOPS AI · QUIET LUXURY MOTION
+   -------------------------------------------------------------------------
+   Triết lý: chuyển động phải TẠO CẢM GIÁC CHÍNH XÁC, không tạo cảm giác vui.
+   Một hệ thống điều hành doanh nghiệp có người dùng ngồi 8 giờ/ngày; mỗi
+   animation thừa là một lần mắt phải theo dõi thứ không mang thông tin.
+
+   Nguyên tắc:
+   1. Thời lượng <= 420ms. Không animation vô hạn (trừ shimmer/pulse có mục đích
+      báo "đang tải" / "đang trực tuyến").
+   2. Chỉ animate `opacity` + `transform` (compositor-friendly). KHÔNG animate
+      `height`, `width`, `top`, `left` trong danh sách dài (gây layout thrash).
+   3. Không nảy (no spring / no ease-back). Chỉ ease-out.
+   4. Tôn trọng `prefers-reduced-motion` ở CUỐI file — tắt hết, giữ nguyên
+      trạng thái cuối (không để phần tử vô hình).
+   5. Không gây layout shift: phần tử chiếm chỗ trước khi animate (opacity từ 0).
+
+   Thứ tự file: tokens.css -> motion.css -> styles.css
+   ========================================================================= */
+
+/* -------------------------------------------------------------------------
+   1. KHUNG CHUYỂN ĐỘNG CƠ BẢN (dùng lại ở mọi nơi)
+   ------------------------------------------------------------------------- */
+
+/* Vào trang: trượt nhẹ lên + mờ dần. Dùng cho .workspace (đổi tab). */
+@keyframes bz-rise {
+  from { opacity: 0; transform: translate3d(0, 8px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Mờ dần thuần (không dịch chuyển) — cho panel, drawer nội dung. */
+@keyframes bz-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* Phóng nhẹ từ dưới lên — cho popover/dropdown (giữ nguyên gốc neo). */
+@keyframes bz-pop {
+  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(.985); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* Trượt từ phải — cho drawer/panel chi tiết. */
+@keyframes bz-slide-in {
+  from { opacity: .6; transform: translate3d(20px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Trượt từ trên xuống — cho toast/thông báo. */
+@keyframes bz-drop-in {
+  from { opacity: 0; transform: translate3d(0, -10px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Thanh tiến trình/badge đang tải. */
+@keyframes bz-shimmer {
+  from { background-position: -240px 0; }
+  to   { background-position: 240px 0; }
+}
+
+/* Chấm "đang trực tuyến" của SSE. Rất nhẹ, 2.4s để không gây phân tâm. */
+@keyframes bz-live-pulse {
+  0%, 100% { opacity: .45; transform: scale(.9); }
+  50%      { opacity: 1;   transform: scale(1); }
+}
+
+/* Nhấn mạnh dòng vừa cập nhật realtime (bảng dữ liệu). */
+@keyframes bz-row-flash {
+  0%   { background-color: var(--accent-soft); }
+  100% { background-color: transparent; }
+}
+
+/* Số liệu KPI đếm lên: nhích nhẹ để mắt nhận ra "vừa có số mới". */
+@keyframes bz-count-settle {
+  0%   { transform: translate3d(0, 0, 0); }
+  40%  { transform: translate3d(0, -1px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+/* -------------------------------------------------------------------------
+   2. SO LE (STAGGER) — nhịp xuất hiện của danh sách
+   -------------------------------------------------------------------------
+   Dùng biến `--i` (chỉ số phần tử) để tính độ trễ. Giới hạn 10 phần tử đầu
+   có nhịp so le; phần tử sau hiện ngay (tránh chờ 2 giây mới thấy dòng 40).
+   ------------------------------------------------------------------------- */
+.bz-stagger > * {
+  animation: bz-rise var(--dur-3) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * var(--stagger-step));
+}
+/* Từ phần tử 11 trở đi không trễ nữa (giữ tổng thời gian <= ~340ms). */
+.bz-stagger > *:nth-child(n+11) { animation-delay: 0ms; }
+
+.stagger-1 > *:nth-child(1)  { --i: 0; }
+.stagger-1 > *:nth-child(2)  { --i: 1; }
+.stagger-1 > *:nth-child(3)  { --i: 2; }
+.stagger-1 > *:nth-child(4)  { --i: 3; }
+.stagger-1 > *:nth-child(5)  { --i: 4; }
+.stagger-1 > *:nth-child(6)  { --i: 5; }
+.stagger-1 > *:nth-child(7)  { --i: 6; }
+.stagger-1 > *:nth-child(8)  { --i: 7; }
+.stagger-1 > *:nth-child(9)  { --i: 8; }
+.stagger-1 > *:nth-child(10) { --i: 9; }
+
+/* -------------------------------------------------------------------------
+   3. WORKSPACE / PAGE TRANSITION
+   -------------------------------------------------------------------------
+   Chỉ chạy khi MỞ tab (component mount). Không animate lại khi đổi dữ liệu,
+   vì như vậy mỗi lần refresh sẽ làm cả trang nhấp nháy.
+   ------------------------------------------------------------------------- */
+.workspace {
+  animation: bz-rise var(--dur-3) var(--ease-out) both;
+  /* Gợi ý compositor: giữ layer trong lúc animate rồi trả lại. */
+  will-change: opacity, transform;
+}
+/* Sau khi animate xong không giữ will-change (tránh tốn VRAM vô ích). */
+.workspace { animation-fill-mode: both; }
+@supports (animation-timeline: view()) {
+  /* Không dùng scroll-timeline ở ERP: thao tác nghiệp vụ cần phản hồi tức thì. */
+}
+
+/* -------------------------------------------------------------------------
+   4. SIDEBAR — cảm giác "cánh cửa điều hành" mở/đóng
+   ------------------------------------------------------------------------- */
+.erp-side { transition: width var(--dur-3) var(--ease), transform var(--dur-3) var(--ease); }
+
+/* Nhãn nav: mờ dần khi thu gọn, hiện dần khi mở — không "bật/tắt" đột ngột. */
+.erp-side .nav-label,
+.erp-side .brand-text,
+.erp-side .erp-nav-group,
+.erp-side .side-foot-inner {
+  transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
+}
+.erp.side-collapsed .erp-side .nav-label,
+.erp.side-collapsed .erp-side .brand-text,
+.erp.side-collapsed .erp-side .erp-nav-group,
+.erp.side-collapsed .erp-side .side-foot-inner {
+  opacity: 0;
+}
+
+/* Thanh nhấn trái của mục đang chọn: trượt lên thay vì xuất hiện đột ngột. */
+.nav-active-rail { animation: bz-rise var(--dur-2) var(--ease-out) both; }
+
+/* Icon nhích nhẹ khi hover — đủ để biết "cái này bấm được". */
+.nav-item .nav-icon { transition: opacity var(--dur-2), transform var(--dur-2) var(--ease); }
+.nav-item:hover .nav-icon { transform: translate3d(1px, 0, 0); }
+
+/* -------------------------------------------------------------------------
+   5. KPI / SỐ LIỆU — "số liệu có trọng lượng"
+   -------------------------------------------------------------------------
+   Thẻ KPI vào so le; số lớn nhích 1px khi đổi giá trị để mắt nhận ra cập nhật
+   mà không cần đổi màu (đổi màu liên tục sẽ gây nhiễu).
+   ------------------------------------------------------------------------- */
+.kpis, .kpi-grid, .exec-kpi-grid { animation: none; }
+.kpis > *, .kpi-grid > *, .exec-kpi-grid > * {
+  animation: bz-rise var(--dur-3) var(--ease-out) both;
+}
+.kpis > *:nth-child(1), .kpi-grid > *:nth-child(1), .exec-kpi-grid > *:nth-child(1) { animation-delay: 0ms; }
+.kpis > *:nth-child(2), .kpi-grid > *:nth-child(2), .exec-kpi-grid > *:nth-child(2) { animation-delay: 40ms; }
+.kpis > *:nth-child(3), .kpi-grid > *:nth-child(3), .exec-kpi-grid > *:nth-child(3) { animation-delay: 80ms; }
+.kpis > *:nth-child(4), .kpi-grid > *:nth-child(4), .exec-kpi-grid > *:nth-child(4) { animation-delay: 120ms; }
+.kpis > *:nth-child(n+5), .kpi-grid > *:nth-child(n+5), .exec-kpi-grid > *:nth-child(n+5) { animation-delay: 150ms; }
+
+/* Số trong thẻ hero: tabular để không "nhảy" bề rộng khi đếm. */
+.kpi-hero-value, .kpi-value {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Khi số vừa cập nhật (class do CountUp/component gắn): nhích nhẹ 1 lần. */
+.is-counted { animation: bz-count-settle var(--dur-3) var(--ease-out) both; }
+
+/* -------------------------------------------------------------------------
+   6. BIỂU ĐỒ — vào theo nhịp, không "bật" tất cả cùng lúc
+   ------------------------------------------------------------------------- */
+.chart-bar, .spark-bar, .bar-item > i, .bar-list i {
+  transform-origin: bottom center;
+  animation: bz-bar-grow var(--dur-4) var(--ease-out) both;
+}
+@keyframes bz-bar-grow {
+  from { transform: scale3d(1, 0, 1); opacity: .4; }
+  to   { transform: scale3d(1, 1, 1); opacity: 1; }
+}
+.chart-bar:nth-child(2n), .bar-item:nth-child(2n) > i { animation-delay: 40ms; }
+.chart-bar:nth-child(3n), .bar-item:nth-child(3n) > i { animation-delay: 80ms; }
+
+/* Sparkline/đường: vẽ dần (stroke-dashoffset) — cảm giác "đang phân tích". */
+.spark path, .sparkline path {
+  stroke-dasharray: 240;
+  animation: bz-draw 620ms var(--ease-out) both;
+}
+@keyframes bz-draw {
+  from { stroke-dashoffset: 240; }
+  to   { stroke-dashoffset: 0; }
+}
+
+/* -------------------------------------------------------------------------
+   7. BẢNG DỮ LIỆU — hover tinh tế, không "nhảy" dòng
+   ------------------------------------------------------------------------- */
+.tbl tbody tr {
+  transition: background-color var(--dur-1) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+/* Dòng vừa cập nhật realtime: nháy nền 1 lần rồi trở lại. */
+.tbl tbody tr.updated,
+.tbl tbody tr.is-flash { animation: bz-row-flash 1.4s var(--ease-out) both; }
+
+/* Dòng clickable: nhích 1px sang phải để gợi "mở chi tiết". */
+.tbl tbody tr.clickable:hover { transform: translate3d(1px, 0, 0); }
+.tbl tbody tr { transition: background-color var(--dur-1), box-shadow var(--dur-2), transform var(--dur-2) var(--ease); }
+
+/* -------------------------------------------------------------------------
+   8. ĐIỀU KHIỂN (BUTTON / INPUT / TAB)
+   ------------------------------------------------------------------------- */
+.btn { transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease),
+                     transform var(--dur-1) var(--ease), border-color var(--dur-2) var(--ease); }
+/* Nhấn: lún 1px (phản hồi vật lý), không scale (scale làm chữ mờ). */
+.btn:active:not(:disabled) { transform: translate3d(0, 1px, 0); }
+
+/* Tab: thanh chỉ báo trượt, không nhảy. */
+.tab-indicator, .tabs-rail {
+  transition: transform var(--dur-3) var(--ease-out), width var(--dur-3) var(--ease-out);
+}
+
+/* Focus: hiện ngay (không transition) — trợ năng không được trễ. */
+:focus-visible { outline-offset: 2px; }
+
+/* -------------------------------------------------------------------------
+   9. POPOVER / MODAL / DRAWER / TOAST
+   ------------------------------------------------------------------------- */
+.popover, .pop-wrap > .popover, .menu-pop {
+  animation: bz-pop var(--dur-2) var(--ease-out) both;
+  transform-origin: top right;
+}
+.popover-account { transform-origin: top right; }
+
+.modal, .dialog, .confirm-card {
+  animation: bz-rise var(--dur-3) var(--ease-out) both;
+}
+.modal-scrim, .dialog-scrim { animation: bz-fade var(--dur-2) var(--ease) both; }
+
+.drawer, .side-drawer { animation: bz-slide-in var(--dur-3) var(--ease-out) both; }
+
+/* Toast: vào từ trên; các toast sau xếp dưới, không chồng. */
+#toast .toast { animation: bz-drop-in var(--dur-3) var(--ease-out) both; }
+
+/* Chuông thông báo: rung 1 lần khi có thông báo mới (không lặp vô hạn). */
+@keyframes bz-bell {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(-11deg); }
+  45% { transform: rotate(9deg); }
+  70% { transform: rotate(-5deg); }
+}
+.bell.is-new, .notif-bell.is-new { animation: bz-bell 620ms var(--ease-out) 1; }
+
+/* -------------------------------------------------------------------------
+   10. TRẠNG THÁI TẢI (SKELETON) VÀ KẾT NỐI REALTIME
+   ------------------------------------------------------------------------- */
+.skel, .skeleton {
+  background: linear-gradient(90deg, var(--surface-3) 25%, var(--surface-2) 50%, var(--surface-3) 75%);
+  background-size: 480px 100%;
+  animation: bz-shimmer 1.25s linear infinite;
+}
+
+/* Chấm trực tuyến SSE: nhịp chậm, tắt khi mất kết nối (component tự đổi class). */
+.live-dot { animation: bz-live-pulse 2.4s var(--ease-in-out) infinite; }
+
+/* -------------------------------------------------------------------------
+   11. TIÊU ĐỀ ĐIỀU HÀNH (nhấn gold mảnh dưới tiêu đề trang)
+   ------------------------------------------------------------------------- */
+/* Một đường kẻ gold rất mảnh dưới eyebrow của PageHeader — tạo cảm giác
+   "văn bản điều hành" thay vì dashboard kỹ thuật. Không dùng cho mọi tab. */
+.page-head.is-exec .eyebrow {
+  color: var(--gold-ink);
+  border-bottom: 1px solid var(--gold-line);
+  padding-bottom: 4px;
+  display: inline-block;
+}
+
+/* -------------------------------------------------------------------------
+   12. GIẢM CHUYỂN ĐỘNG — TẮT TOÀN BỘ, GIỮ TRẠNG THÁI CUỐI
+   -------------------------------------------------------------------------
+   Bắt buộc: nếu chỉ đặt animation: none mà keyframe `from` có opacity:0 thì
+   phần tử sẽ vô hình vĩnh viễn. Ở đây buộc opacity:1 + transform:none.
+   ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Bảo đảm mọi thứ animate-in đều HIỆN (không kẹt ở opacity 0). */
+  .workspace, .kpis > *, .kpi-grid > *, .exec-kpi-grid > *,
+  .bz-stagger > *, .popover, .modal, .drawer, #toast .toast,
+  .chart-bar, .spark-bar, .bar-item > i {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .skel, .skeleton { animation: none !important; background: var(--surface-3) !important; }
+  .live-dot { animation: none !important; opacity: 1; }
+}

@@ -1,0 +1,737 @@
+/* =========================================================================
+   luxury.css — BIZOPS AI · LUXURY ENTERPRISE CLASSIC (lớp hoàn thiện)
+   -------------------------------------------------------------------------
+   File này KHÔNG thay thế styles.css mà TINH CHỈNH nó: bổ sung chi tiết tạo
+   cảm giác cao cấp mà không phải viết lại 1000 dòng CSS đang chạy ổn.
+
+   Nguyên tắc thị giác:
+   1. Ivory canvas + giấy trắng ngà => cảm giác "giấy tài liệu điều hành",
+      không phải "màn hình dashboard xám".
+   2. Đường kẻ mảnh 1px thay cho bóng đổ: cao cấp đến từ CHI TIẾT, không từ
+      hiệu ứng.
+   3. Gold chỉ xuất hiện ở: eyebrow điều hành, viền nhấn KPI hero, badge
+      "cao cấp". Tuyệt đối không tô nền gold diện rộng.
+   4. Sidebar navy sâu + dải sáng rất nhẹ ở đỉnh => chiều sâu như gỗ/vải,
+      không phải gradient rẻ tiền.
+   5. Số liệu dùng tabular-nums + tracking âm => đọc như báo cáo tài chính.
+
+   Thứ tự nạp: tokens.css -> motion.css -> styles.css -> luxury.css
+   ========================================================================= */
+
+/* -------------------------------------------------------------------------
+   1. NỀN WORKSPACE — "giấy" thay vì "màn hình"
+   ------------------------------------------------------------------------- */
+body {
+  background: var(--canvas);
+  /* Họa tiết siêu nhẹ: tạo kết cấu giấy mà gần như không nhìn thấy. */
+  background-image:
+    radial-gradient(circle at 12% -10%, rgba(176, 138, 62, .05), transparent 46%),
+    radial-gradient(circle at 88% 0%, rgba(42, 95, 224, .04), transparent 42%);
+  background-attachment: fixed;
+}
+
+.erp { background: transparent; }
+
+/* Vùng nội dung: nền canvas ấm, panel nổi bằng viền + bóng nông. */
+.erp-content { position: relative; }
+
+/* -------------------------------------------------------------------------
+   2. SIDEBAR — "bảng gỗ điều hành"
+   ------------------------------------------------------------------------- */
+.erp-side {
+  background:
+    /* Dải sáng mảnh ở đỉnh: giả lập ánh sáng từ trên xuống. */
+    linear-gradient(180deg, rgba(255, 255, 255, .07) 0%, rgba(255, 255, 255, 0) 22%),
+    linear-gradient(180deg, #0A1220 0%, #0C1626 52%, #080F1B 100%);
+  border-right: 1px solid rgba(255, 255, 255, .06);
+  box-shadow: 1px 0 0 rgba(0, 0, 0, .28), 8px 0 32px -20px rgba(5, 9, 15, .5);
+}
+
+/* Đường gold dọc mép phải sidebar: chữ ký thị giác của bản "classic". */
+.erp-side::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; right: 0;
+  width: 1px;
+  background: linear-gradient(180deg,
+    transparent 0%,
+    rgba(176, 138, 62, .38) 18%,
+    rgba(176, 138, 62, .16) 60%,
+    transparent 100%);
+  pointer-events: none;
+}
+
+/* Nhóm điều hướng: nhãn nhỏ, tracking rộng — như mục lục tài liệu. */
+.erp-nav-group {
+  font-size: 9.5px;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .34);
+  font-weight: 700;
+}
+
+/* Mục nav: bo góc vừa, hover nâng nhẹ bằng ánh sáng (không đổi màu chói). */
+.nav-item {
+  border-radius: var(--r-sm);
+  color: rgba(255, 255, 255, .72);
+  font-weight: 520;
+  transition: background var(--dur-2) var(--ease), color var(--dur-2) var(--ease),
+              box-shadow var(--dur-2) var(--ease);
+}
+.nav-item:hover {
+  background: rgba(255, 255, 255, .055);
+  color: #fff;
+}
+/* Mục đang chọn: nền sáng nhẹ + đường nhấn gold bên trái (thay vì xanh chói). */
+.nav-item.active {
+  background: linear-gradient(90deg, rgba(176, 138, 62, .16), rgba(255, 255, 255, .05));
+  color: #FFFFFF;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07);
+}
+.nav-item.active .nav-icon { color: #E3C67F; opacity: 1; }
+
+/* Thanh nhấn trái: gold, mảnh, bo tròn 2 đầu — chi tiết trang sức. */
+.nav-active-rail {
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 18px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #E8D08A, #B08A3E);
+  box-shadow: 0 0 8px rgba(176, 138, 62, .5);
+}
+
+/* Brand: tách khỏi nav bằng đường kẻ mảnh + khoảng thở rộng hơn. */
+.erp-brand {
+  padding-bottom: var(--s-4);
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+  margin-bottom: var(--s-2);
+}
+
+/* Chân sidebar: thông tin phạm vi + nút thu gọn xếp cùng hàng. */
+.side-foot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding-top: var(--s-2);
+  margin-top: var(--s-2);
+  border-top: 1px solid rgba(255, 255, 255, .07);
+}
+.side-foot-count {
+  font-size: 10px;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  font-weight: 650;
+  color: rgba(255, 255, 255, .3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Khi thu gọn: chỉ còn nút, căn giữa. */
+.erp.side-collapsed .side-foot-count { display: none; }
+.erp.side-collapsed .side-foot-actions { justify-content: center; }
+
+/* -------------------------------------------------------------------------
+   3. TOPBAR — "thanh lệnh" mỏng, không nặng như app bar
+   ------------------------------------------------------------------------- */.erp-top {
+  background: rgba(255, 253, 250, .88);
+  backdrop-filter: saturate(160%) blur(12px);
+  -webkit-backdrop-filter: saturate(160%) blur(12px);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .8);
+}
+
+/* Tiêu đề trang trong topbar: tracking âm, đậm vừa — như tiêu đề báo cáo. */
+.top-title {
+  font-family: var(--font-display);
+  font-weight: 680;
+  letter-spacing: var(--tracking-tight);
+  color: var(--ink-900);
+}
+
+/* Breadcrumb: chữ nhỏ, tracking rộng, màu phụ. */
+.crumbs { letter-spacing: .04em; }
+.crumb-root { color: var(--ink-400); }
+
+/* Ô tìm kiếm: viền mảnh, nền giấy — focus hiện vòng accent rõ ràng. */
+.top-search {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+
+/* Nút bảng lệnh: như một ô input giả — dễ nhận biết là "bấm được". */
+.palette-trigger {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-500);
+  transition: border-color var(--dur-2), background var(--dur-2), box-shadow var(--dur-2);
+}
+.palette-trigger:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-1);
+}
+
+/* -------------------------------------------------------------------------
+   4. PAGE HEADER — "văn bản điều hành"
+   ------------------------------------------------------------------------- */
+.page-head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--s-4);
+}
+/* Đường gold mảnh dưới eyebrow: chữ ký của bản Luxury. */
+.eyebrow {
+  color: var(--gold-ink);
+  letter-spacing: var(--tracking-caps);
+  font-weight: 720;
+  font-size: 9.5px;
+}
+.page-title {
+  font-family: var(--font-display);
+  letter-spacing: var(--tracking-tight);
+  color: var(--ink-950);
+}
+.page-desc { color: var(--ink-500); }
+
+/* -------------------------------------------------------------------------
+   5. PANEL/SECTION — "trang giấy" có viền mảnh
+   ------------------------------------------------------------------------- */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+}
+/* Hover: chỉ đổi viền + bóng nông. Không nâng thẻ (gây rung khi rê chuột). */
+.panel:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+}
+.panel-head {
+  background: linear-gradient(180deg, rgba(251, 249, 244, .9), var(--surface));
+  border-bottom: 1px solid var(--line-faint);
+}
+.panel-title {
+  font-family: var(--font-display);
+  letter-spacing: -.014em;
+  color: var(--ink-900);
+}
+
+/* -------------------------------------------------------------------------
+   6. KPI — "bảng số liệu điều hành"
+   ------------------------------------------------------------------------- */
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--dur-2), box-shadow var(--dur-2);
+}
+/* Hover: KHÔNG translateY (làm cả lưới rung). Chỉ đậm viền. */
+.kpi:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+  transform: none;
+}
+
+.kpi-label {
+  letter-spacing: var(--tracking-wide);
+  font-weight: 700;
+  color: var(--ink-400);
+}
+.kpi-value {
+  font-family: var(--font-display);
+  letter-spacing: -.025em;
+  color: var(--ink-950);
+}
+
+/* KPI HERO (số chủ đạo) — navy sâu + đường gold mảnh ở đáy.
+   Đây là thành phần "cao cấp" nhất trong dashboard: 1 KPI duy nhất mỗi màn. */
+.kpi-hero {
+  position: relative;
+  background:
+    radial-gradient(120% 140% at 82% -20%, rgba(42, 95, 224, .30), transparent 58%),
+    linear-gradient(160deg, #0D1829 0%, #0A1220 58%, #070D16 100%);
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: var(--r-lg);
+  box-shadow: 0 18px 44px -28px rgba(5, 9, 15, .7), inset 0 1px 0 rgba(255, 255, 255, .07);
+  overflow: hidden;
+}
+/* Đường gold dưới đáy: nhấn "đây là số quan trọng nhất". */
+.kpi-hero::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg,
+    transparent, rgba(176, 138, 62, .55) 18%, rgba(232, 208, 138, .8) 50%,
+    rgba(176, 138, 62, .55) 82%, transparent);
+  pointer-events: none;
+}
+.kpi-hero-value {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -.03em;
+  color: #FFFFFF;
+}
+.kpi-hero .kpi-label { color: rgba(255, 255, 255, .58); }
+
+/* Delta (tăng/giảm): dùng chip nhỏ, không tô cả dòng. */
+.delta {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: var(--fs-2xs); font-weight: 680;
+  padding: 2px 7px; border-radius: var(--r-pill);
+  font-variant-numeric: tabular-nums;
+}
+.delta.up { background: rgba(10, 110, 76, .14); color: #6FD3AC; }
+.delta.down { background: rgba(168, 30, 19, .16); color: #FF9E93; }
+.kpi .delta.up { background: var(--ok-bg); color: var(--ok); }
+.kpi .delta.down { background: var(--err-bg); color: var(--err); }
+
+/* -------------------------------------------------------------------------
+   7. BẢNG DỮ LIỆU — đọc như báo cáo in
+   ------------------------------------------------------------------------- */
+.tbl th {
+  font-size: 9.5px;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  font-weight: 720;
+  color: var(--ink-400);
+  background: var(--surface-2);
+}
+.tbl td {
+  color: var(--ink-700);
+  /* Số liệu trong bảng luôn tabular => cột số thẳng hàng dọc. */
+  font-variant-numeric: tabular-nums;
+}
+.tbl tbody tr:hover { background: var(--surface-2); }
+.tbl tbody tr.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* -------------------------------------------------------------------------
+   8. BADGE / PILL — nhãn trạng thái tinh tế
+   ------------------------------------------------------------------------- */
+.badge {
+  font-weight: 650;
+  letter-spacing: .005em;
+  border-radius: var(--r-xs);
+}
+/* Pill "cao cấp" cho thông tin điều hành (role, scope). */
+.pill {
+  font-weight: 620;
+  letter-spacing: .01em;
+}
+.pill.role-pill {
+  background: rgba(176, 138, 62, .14);
+  color: #E8D08A;
+  border: 1px solid rgba(176, 138, 62, .3);
+}
+
+/* -------------------------------------------------------------------------
+   9. FORM / INPUT — rõ ràng, không "mềm"
+   ------------------------------------------------------------------------- */
+.input, .select, .textarea, input[type="text"], input[type="search"],
+input[type="email"], input[type="password"], input[type="number"], select, textarea {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.input:focus, .select:focus, .textarea:focus,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+  outline: none;
+}
+
+/* -------------------------------------------------------------------------
+   10. NÚT — primary như "con dấu", ghost như "giấy"
+   ------------------------------------------------------------------------- */
+.btn {
+  border-radius: var(--r-sm);
+  letter-spacing: -.003em;
+  font-weight: 620;
+}
+.btn.ghost {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink-700);
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--ink-300);
+  box-shadow: var(--shadow-1);
+}
+/* Nút nguy hiểm: đỏ trầm, không neon. */
+.btn.danger { background: linear-gradient(180deg, #C0382A, var(--err)); border-color: rgba(94, 17, 11, .4); }
+
+/* -------------------------------------------------------------------------
+   11. TOAST / POPOVER — nổi trên "giấy"
+   ------------------------------------------------------------------------- */
+.toast {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+.toast.err { border-left-color: var(--err); }
+.toast.ok { border-left-color: var(--ok); }
+
+.popover {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+}
+
+/* -------------------------------------------------------------------------
+   12. EMPTY / LOADING STATE — khoảng thở, không "trống trơn"
+   ------------------------------------------------------------------------- */
+.state {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, var(--surface), var(--surface-2));
+  padding: var(--s-7) var(--s-5);
+}
+
+/* -------------------------------------------------------------------------
+   13. EXECUTIVE HERO — bối cảnh điều hành (role dashboard)
+   -------------------------------------------------------------------------
+   Cấu trúc: dải navy sâu chứa lời chào + phạm vi + hàng "Cần xử lý ngay".
+   Đây là thứ người dùng thấy ĐẦU TIÊN mỗi sáng, nên phải trả lời ngay 3 câu:
+   Tôi là ai? Hôm nay tôi phải quyết gì? Số liệu này có tin được không?
+   ------------------------------------------------------------------------- */
+.exec-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  padding: clamp(16px, 2.4vw, 26px);
+  margin-bottom: var(--s-4);
+  background:
+    radial-gradient(120% 150% at 88% -30%, rgba(42, 95, 224, .34), transparent 58%),
+    linear-gradient(158deg, #0D1829 0%, #0A1220 56%, #070D16 100%);
+  border: 1px solid rgba(255, 255, 255, .075);
+  box-shadow: 0 20px 48px -32px rgba(5, 9, 15, .7), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+/* Đường gold ở đáy hero: cùng "chữ ký" với KPI hero. */
+.exec-hero::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(176, 138, 62, .5) 22%, rgba(232, 208, 138, .7) 50%, rgba(176, 138, 62, .5) 78%, transparent);
+  pointer-events: none;
+}
+
+/* Nhãn nhóm của dải ưu tiên. */
+.exec-strip-label {
+  margin: var(--s-4) 0 var(--s-2);
+  font-size: 9.5px;
+  font-weight: 720;
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: rgba(232, 208, 138, .82);
+}
+
+/* Dải ưu tiên: lưới tự co, mỗi ô có icon + nhãn + số. */
+.exec-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1px;
+  background: rgba(255, 255, 255, .07);
+  border: 1px solid rgba(255, 255, 255, .07);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+.exec-strip-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 9px;
+  padding: 12px 15px;
+  background: rgba(9, 17, 30, .82);
+  transition: background var(--dur-2) var(--ease);
+}
+.exec-strip-item:hover { background: rgba(14, 25, 42, .92); }
+/* Icon ở cột trái, span 2 dòng. */
+.exec-strip-ico {
+  grid-row: span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px; height: 26px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, .07);
+  color: #9CBCFF;
+}
+.exec-strip-item > span:not(.exec-strip-ico) {
+  font-size: 9.5px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  font-weight: 650;
+  color: rgba(255, 255, 255, .48);
+  line-height: 1.2;
+}
+.exec-strip-item b {
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  font-weight: 680;
+  color: #fff;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.exec-strip-item b small {
+  font-size: 10.5px;
+  font-weight: 550;
+  color: rgba(255, 255, 255, .42);
+  margin-left: 4px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+/* Tone theo mức độ khẩn: gold (cần quyết) / đỏ (vượt ngưỡng) / xanh (ổn). */
+.exec-strip-item.tone-warn .exec-strip-ico { background: rgba(176, 138, 62, .2); color: #E8D08A; }
+.exec-strip-item.tone-warn b { color: #F0DCA0; }
+.exec-strip-item.tone-err .exec-strip-ico { background: rgba(168, 30, 19, .22); color: #FFA79C; }
+.exec-strip-item.tone-err b { color: #FFB3A8; }
+.exec-strip-item.tone-ok .exec-strip-ico { background: rgba(10, 110, 76, .22); color: #6FE0B6; }
+.exec-strip-item.tone-ok b { color: #8AE9C4; }
+
+/* -------------------------------------------------------------------------
+   14. KPI GRID ĐIỀU HÀNH — 1 số chủ đạo + cột số phụ
+   -------------------------------------------------------------------------
+   Trước đây lưới 3 cột làm mọi KPI ngang hàng -> mắt không biết nhìn đâu.
+   Giờ: 1 KPI hero (doanh thu/lợi nhuận) chiếm ưu thế, các số phụ xếp dọc bên
+   phải. Đây chính là "thứ tự ưu tiên" mà bản điều hành cần.
+   ------------------------------------------------------------------------- */
+.exec-kpi-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: stretch;
+  margin: 0;
+}
+.exec-kpi-grid > .kpi-hero {
+  grid-row: auto;
+  /* Căn nội dung hero theo chiều dọc cho cân với cột phải. */
+  justify-content: space-between;
+  min-height: 100%;
+}
+/* Cột số phụ: 2 cột nhỏ, tự xuống dòng khi hẹp. */
+.exec-kpi-side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--s-2);
+  align-content: start;
+}
+.exec-kpi-side > .kpi { height: 100%; }
+
+@media (max-width: 860px) {
+  .exec-kpi-grid { grid-template-columns: minmax(0, 1fr); }
+  .exec-kpi-side { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+}
+@media (max-width: 560px) {
+  .exec-strip { grid-template-columns: 1fr; }
+  .exec-kpi-side { grid-template-columns: 1fr 1fr; }
+}
+
+/* -------------------------------------------------------------------------
+   15. ĐÁP ỨNG (RESPONSIVE)
+   ------------------------------------------------------------------------- */
+@media (max-width: 900px) {
+  /* Sidebar thành drawer: nền đặc, không blur (blur nặng trên mobile). */
+  .erp-side {
+    background: linear-gradient(180deg, #0A1220, #070D16);
+    box-shadow: 8px 0 42px -18px rgba(5, 9, 15, .72);
+  }
+  .erp-side::after { display: none; }
+}
+
+@media (max-width: 640px) {
+  /* Bảng trên mobile: giảm padding để không phải cuộn ngang quá nhiều. */
+  .tbl th, .tbl td { padding: 8px 10px; }
+  .kpi-hero-value { font-size: clamp(1.7rem, 6vw, 2.1rem); }
+  /* Page head xếp dọc: hành động xuống dưới, không bị cắt. */
+  .page-head { flex-direction: column; align-items: stretch; gap: var(--s-3); }
+  .page-actions { justify-content: flex-start; }
+}
+
+/* -------------------------------------------------------------------------
+   14. TƯƠNG PHẢN CAO (Windows High Contrast) — giữ viền, bỏ bóng
+   ------------------------------------------------------------------------- */
+@media (forced-colors: active) {
+  .panel, .kpi, .kpi-hero, .btn, .badge, .toast, .popover {
+    border: 1px solid CanvasText !important;
+    box-shadow: none !important;
+    background: Canvas !important;
+    color: CanvasText !important;
+  }
+  .nav-item.active { outline: 2px solid Highlight; }
+}
+
+/* =========================================================================
+   DEPARTMENT CONSTELLATION — 3D CÓ CHỌN LỌC TRONG ERP
+   -------------------------------------------------------------------------
+   Chỉ dùng ở Tổng quan điều hành. Vì là widget trong app làm việc nên:
+   - Nền tối vừa (navy sâu) khớp sidebar, không phá tông ivory của canvas.
+   - Chiều cao cố định: không đẩy nội dung bên dưới khi canvas xuất hiện.
+   - Legend in số liệu thật -> thông tin không phụ thuộc WebGL.
+   ========================================================================= */
+
+.dept-const { display: grid; gap: var(--s-3); }
+
+.dept-const-title {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--ink-400);
+}
+
+.dept-const-stage {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 65% 85% at 50% 50%, rgba(176, 138, 62, .1), transparent 60%),
+    linear-gradient(162deg, #0C1522 0%, #0A1220 55%, #101B2B 100%);
+  border: 1px solid rgba(176, 138, 62, .18);
+  isolation: isolate;
+}
+
+/* Lưới mảnh: gợi "bảng điều khiển", không gợi "hình nền đẹp". */
+.dept-const-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(176, 138, 62, .06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(176, 138, 62, .06) 1px, transparent 1px);
+  background-size: 38px 38px;
+  mask-image: radial-gradient(ellipse 62% 74% at 50% 52%, #000 26%, transparent 76%);
+  -webkit-mask-image: radial-gradient(ellipse 62% 74% at 50% 52%, #000 26%, transparent 76%);
+  pointer-events: none;
+}
+
+.dept-const-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 560ms var(--ease-out);
+}
+/* Dùng class do React đặt (không dùng :has) — :has không có ở trình duyệt cũ sẽ
+   khiến canvas không bao giờ hiện. Trạng thái 'ready' luôn được set tường minh. */
+.dept-const.is-ready .dept-const-canvas { opacity: 1; }
+
+/* ---- Fallback: cột thanh tỉ lệ ---- */
+.dept-const-fb {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  padding: 16% 8% 12%;
+  transition: opacity 400ms var(--ease-out);
+}
+.dept-const-fb.is-hidden { opacity: 0; }
+.dept-const-fb-bar {
+  flex: 1 1 0;
+  display: flex;
+  align-items: flex-end;
+  height: 100%;
+  max-width: 34px;
+}
+.dept-const-fb-bar i {
+  display: block;
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(to top, rgba(74, 107, 138, .35), rgba(176, 138, 62, .85));
+}
+.dept-const-fb-bar.is-locked i {
+  background: linear-gradient(to top, rgba(74, 107, 138, .12), rgba(74, 107, 138, .3));
+}
+
+.dept-const-note {
+  position: absolute;
+  bottom: 8px; left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: rgba(226, 232, 240, .55);
+  background: rgba(10, 18, 32, .7);
+  padding: 3px 8px;
+  border-radius: 20px;
+}
+
+/* ---- Legend ---- */
+.dept-const-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 2px var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dept-const-legend li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 0;
+  font-size: var(--fs-sm);
+  border-bottom: 1px solid var(--line-soft, rgba(15, 23, 42, .06));
+  min-width: 0;
+}
+.dept-const-legend li.is-locked { opacity: .5; }
+
+.dcl-dot {
+  flex: 0 0 auto;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--gold, #B08A3E);
+  box-shadow: 0 0 8px rgba(176, 138, 62, .55);
+}
+.dept-const-legend li.is-locked .dcl-dot {
+  background: var(--ink-400, #64748B);
+  box-shadow: none;
+}
+.dcl-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2, #334155);
+}
+.dcl-val {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink-900);
+  font-variant-numeric: tabular-nums;
+}
+.dept-const-legend li.is-locked .dcl-val {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-400);
+}
+.dept-const-legend li > svg { flex: 0 0 auto; color: var(--ink-400); }
+
+.dept-const-foot {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  color: var(--ink-400);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dept-const-canvas, .dept-const-fb { transition: none !important; }
+}

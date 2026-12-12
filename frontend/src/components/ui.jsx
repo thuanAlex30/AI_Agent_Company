@@ -8,10 +8,12 @@ import { Icon } from './icons.jsx';
    Mọi tab dùng chung các thành phần này để giao diện nhất quán tuyệt đối.
    ========================================================================= */
 
-/* ---------- Page header (editorial) ---------- */
-export function PageHeader({ title, desc, actions, eyebrow, meta }) {
+/* ---------- Page header (executive editorial) ----------
+   `exec` bật kiểu trình bày điều hành: eyebrow có đường gold mảnh, tiêu đề
+   nhịp chặt hơn. Các tab nghiệp vụ thường có thể dùng mặc định (không exec). */
+export function PageHeader({ title, desc, actions, eyebrow, meta, exec = false }) {
   return (
-    <header className="page-head">
+    <header className={'page-head' + (exec ? ' is-exec' : '')}>
       <div className="page-head-main">
         {eyebrow && <div className="eyebrow">{eyebrow}</div>}
         <h2 className="page-title">{title}</h2>

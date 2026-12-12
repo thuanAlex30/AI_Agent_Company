@@ -1,0 +1,413 @@
+/* =========================================================================
+   motion.css — BIZOPS AI STOREFRONT · IMMERSIVE DIGITAL MOTION
+   -------------------------------------------------------------------------
+   Triết lý: đây là website CÔNG KHAI — người xem quyết định ở 5 giây đầu.
+   Chuyển động ở đây được phép BIỂU CẢM hơn ERP rất nhiều, nhưng vẫn phải có
+   mục đích: dẫn mắt theo thứ tự thông tin, không phải pháo hoa.
+
+   Khác biệt cốt lõi so với ERP:
+   - ERP: 120–420ms, chỉ opacity+translate. Cảm giác CHÍNH XÁC.
+   - Storefront: 240–900ms, có scale/blur/parallax. Cảm giác CHIỀU SÂU.
+
+   Nguyên tắc bắt buộc:
+   1. Không animate thuộc tính gây layout (width/height/top/left).
+   2. Tôn trọng prefers-reduced-motion — TẮT HẾT và buộc hiện (opacity:1).
+   3. Không animation vô hạn trừ: aurora nền, live dot, gradient sweep.
+   4. Mọi phần tử animate-in phải chiếm chỗ trước (không layout shift).
+
+   Thứ tự nạp: tokens -> fonts -> art -> ui -> styles -> landing -> motion -> premium
+   ========================================================================= */
+
+/* -------------------------------------------------------------------------
+   1. KEYFRAMES — bộ chuyển động chữ ký của BizOps
+   ------------------------------------------------------------------------- */
+
+/* Vào từ dưới: dùng cho hero, section, card. */
+@keyframes sf-rise {
+  from { opacity: 0; transform: translate3d(0, 22px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* Vào mờ + phóng nhẹ: cho hình ảnh sản phẩm, mockup. */
+@keyframes sf-focus-in {
+  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(.965); filter: blur(6px); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); filter: blur(0); }
+}
+
+/* Aurora: quầng sáng nền chuyển động rất chậm (24s) — tạo "không gian sống". */
+@keyframes sf-aurora {
+  0%   { transform: translate3d(-4%, -2%, 0) scale(1); }
+  33%  { transform: translate3d(3%, 2%, 0) scale(1.08); }
+  66%  { transform: translate3d(-2%, 4%, 0) scale(1.03); }
+  100% { transform: translate3d(-4%, -2%, 0) scale(1); }
+}
+
+/* Quét gradient qua chữ nhấn (signature: "dòng chảy dữ liệu"). */
+@keyframes sf-sheen {
+  from { background-position: 0% 50%; }
+  to   { background-position: 200% 50%; }
+}
+
+/* Vẽ đường workflow (stroke-dashoffset) — kể câu chuyện "luồng chạy". */
+@keyframes sf-draw {
+  from { stroke-dashoffset: var(--dash, 320); }
+  to   { stroke-dashoffset: 0; }
+}
+
+/* Thanh tiến trình "đang xử lý" trong mockup dashboard. */
+@keyframes sf-progress {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+
+/* Chấm live nhấp nháy (dữ liệu realtime trong mockup). */
+@keyframes sf-blip {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50%      { opacity: 1;   transform: scale(1.15); }
+}
+
+/* Nổi lên xuống rất nhẹ — cho thẻ nổi cạnh hero (floating depth). */
+@keyframes sf-float {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50%      { transform: translate3d(0, -8px, 0); }
+}
+
+/* Con trỏ/beam quét ngang trong mockup (cảm giác "AI đang đọc"). */
+@keyframes sf-scan {
+  from { transform: translate3d(-100%, 0, 0); }
+  to   { transform: translate3d(220%, 0, 0); }
+}
+
+/* Đếm số: nhích nhẹ khi hoàn tất. */
+@keyframes sf-settle {
+  0%   { transform: translate3d(0, 0, 0); }
+  45%  { transform: translate3d(0, -2px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+/* -------------------------------------------------------------------------
+   2. REVEAL KHI CUỘN (tương thích hook useReveal hiện có)
+   -------------------------------------------------------------------------
+   Hook thêm class `.is-revealed` khi phần tử vào viewport. CSS dưới đây chỉ
+   cần MAP class đó sang trạng thái cuối — không thay đổi API của hook.
+   ------------------------------------------------------------------------- */
+.reveal {
+  opacity: 0;
+  transform: translate3d(0, 20px, 0);
+  transition: opacity 640ms var(--ease), transform 640ms var(--ease);
+  will-change: opacity, transform;
+}
+.reveal.is-revealed {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  /* Giải phóng layer sau khi chạy xong. */
+  will-change: auto;
+}
+
+/* So le trong 1 nhóm reveal (card grid): dùng --i nếu component truyền vào. */
+.reveal-group > .reveal:nth-child(1) { transition-delay: 0ms; }
+.reveal-group > .reveal:nth-child(2) { transition-delay: 70ms; }
+.reveal-group > .reveal:nth-child(3) { transition-delay: 140ms; }
+.reveal-group > .reveal:nth-child(4) { transition-delay: 210ms; }
+.reveal-group > .reveal:nth-child(5) { transition-delay: 280ms; }
+.reveal-group > .reveal:nth-child(6) { transition-delay: 350ms; }
+
+/* -------------------------------------------------------------------------
+   3. HERO ENTRANCE SEQUENCE
+   -------------------------------------------------------------------------
+   Thứ tự: eyebrow -> headline -> lead -> CTA -> proof -> visual.
+   Mỗi bước cách nhau 90ms — mắt đọc theo đúng thứ tự thông tin.
+   ------------------------------------------------------------------------- */
+.hero-seq > * {
+  animation: sf-rise 760ms var(--ease-out) both;
+}
+.hero-seq > *:nth-child(1) { animation-delay: 40ms; }
+.hero-seq > *:nth-child(2) { animation-delay: 130ms; }
+.hero-seq > *:nth-child(3) { animation-delay: 220ms; }
+.hero-seq > *:nth-child(4) { animation-delay: 310ms; }
+.hero-seq > *:nth-child(5) { animation-delay: 400ms; }
+.hero-seq > *:nth-child(6) { animation-delay: 460ms; }
+
+/* Visual (mockup) vào sau cùng + hiệu ứng focus (blur -> nét). */
+.hero-visual { animation: sf-focus-in 900ms var(--ease-out) 260ms both; }
+
+/* Aurora nền hero: 2 quầng sáng trôi chậm, không gây nhiễu vì rất mờ. */
+.hero-aurora {
+  position: absolute;
+  inset: -15% -10%;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+.hero-aurora span {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(64px);
+  opacity: .5;
+  animation: sf-aurora 26s var(--ease-in-out) infinite;
+}
+.hero-aurora span:nth-child(1) {
+  width: 52vw; height: 42vw; top: -12%; right: -6%;
+  background: radial-gradient(circle, rgba(59, 130, 246, .34), transparent 68%);
+}
+.hero-aurora span:nth-child(2) {
+  width: 44vw; height: 38vw; bottom: -18%; left: -10%;
+  background: radial-gradient(circle, rgba(139, 92, 246, .26), transparent 70%);
+  animation-delay: -9s;
+}
+.hero-aurora span:nth-child(3) {
+  width: 30vw; height: 30vw; top: 24%; left: 38%;
+  background: radial-gradient(circle, rgba(56, 189, 248, .18), transparent 72%);
+  animation-delay: -16s;
+}
+
+/* -------------------------------------------------------------------------
+   4. SIGNATURE: "LIVE DATA SHEEN" — chữ nhấn có dòng sáng chạy qua
+   -------------------------------------------------------------------------
+   Đây là chi tiết nhận diện riêng của BizOps: gradient chạy trong CHỮ, gợi
+   "dữ liệu đang chảy". Chỉ dùng ở 1–2 chỗ trên toàn trang, không lạm dụng.
+   ------------------------------------------------------------------------- */
+.sf-sheen {
+  background: linear-gradient(100deg,
+    #3B82F6 0%, #8B5CF6 28%, #22D3EE 50%, #8B5CF6 72%, #3B82F6 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: sf-sheen 7s linear infinite;
+}
+
+/* -------------------------------------------------------------------------
+   5. THẺ NỔI (FLOATING DEPTH) + TILT TINH TẾ
+   ------------------------------------------------------------------------- */
+.sf-float { animation: sf-float 7s var(--ease-in-out) infinite; }
+.sf-float-slow { animation: sf-float 11s var(--ease-in-out) infinite; }
+
+/* Thẻ có chiều sâu khi hover: nâng + đổ bóng, KHÔNG xoay mạnh (gây chóng mặt). */
+.sf-depth {
+  transition: transform 420ms var(--ease-out), box-shadow 420ms var(--ease-out),
+              border-color 420ms var(--ease);
+}
+.sf-depth:hover {
+  transform: translate3d(0, -5px, 0);
+  box-shadow: var(--shadow-3);
+}
+
+/* Viền sáng chạy quanh thẻ khi hover (signature interaction). */
+.sf-glow {
+  position: relative;
+  isolation: isolate;
+}
+.sf-glow::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(120deg, transparent 20%, rgba(59, 130, 246, .55) 50%, transparent 80%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+  pointer-events: none;
+  z-index: -1;
+}
+.sf-glow:hover::before { opacity: 1; }
+
+/* -------------------------------------------------------------------------
+   6. MOCKUP DASHBOARD — "sản phẩm đang sống"
+   ------------------------------------------------------------------------- */
+/* Quét sáng ngang: gợi ý "AI đang xử lý dữ liệu". */
+.m-dash-scan {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.m-dash-scan::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 42%;
+  background: linear-gradient(100deg, transparent, rgba(59, 130, 246, .1), transparent);
+  animation: sf-scan 6.5s var(--ease-in-out) infinite;
+}
+
+/* Cột biểu đồ trong mockup: mọc lên so le (kể chuyện "dữ liệu đang tăng"). */
+.m-chart i, .m-bars i {
+  transform-origin: bottom center;
+  animation: sf-progress 900ms var(--ease-out) both;
+}
+.m-chart i:nth-child(1), .m-bars i:nth-child(1) { animation-delay: 340ms; }
+.m-chart i:nth-child(2), .m-bars i:nth-child(2) { animation-delay: 390ms; }
+.m-chart i:nth-child(3), .m-bars i:nth-child(3) { animation-delay: 440ms; }
+.m-chart i:nth-child(4), .m-bars i:nth-child(4) { animation-delay: 490ms; }
+.m-chart i:nth-child(5), .m-bars i:nth-child(5) { animation-delay: 540ms; }
+.m-chart i:nth-child(6), .m-bars i:nth-child(6) { animation-delay: 590ms; }
+.m-chart i:nth-child(7), .m-bars i:nth-child(7) { animation-delay: 640ms; }
+.m-chart i:nth-child(8), .m-bars i:nth-child(8) { animation-delay: 690ms; }
+
+/* Chấm "Live": nhịp chậm. */
+.m-live-dot { animation: sf-blip 1.9s var(--ease-in-out) infinite; }
+
+/* Thanh tiến trình trong panel nhỏ. */
+.m-progress-fill { transform-origin: left center; animation: sf-progress 1.5s var(--ease-out) 620ms both; }
+
+/* -------------------------------------------------------------------------
+   7. WORKFLOW LINE — đường nối các bước tự vẽ
+   ------------------------------------------------------------------------- */
+.m-chain-link {
+  position: relative;
+  overflow: hidden;
+}
+.m-chain-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--accent-500), var(--indigo-600));
+  transform-origin: left center;
+  animation: sf-progress 900ms var(--ease-out) 220ms both;
+}
+/* Với container dọc, đổi gốc animate. */
+.m-aiflow .m-chain-link::after { transform-origin: center top; }
+
+/* Node trong luồng: vào so le theo thứ tự. */
+.m-aiflow-node {
+  animation: sf-rise 560ms var(--ease-out) both;
+}
+.m-aiflow-node:nth-child(1) { animation-delay: 60ms; }
+.m-aiflow-node:nth-child(2) { animation-delay: 140ms; }
+.m-aiflow-node:nth-child(3) { animation-delay: 220ms; }
+.m-aiflow-node:nth-child(4) { animation-delay: 300ms; }
+.m-aiflow-node:nth-child(5) { animation-delay: 380ms; }
+.m-aiflow-node:nth-child(6) { animation-delay: 460ms; }
+
+/* -------------------------------------------------------------------------
+   8. ĐIỀU KHIỂN: CTA CÓ PHẢN HỒI TỪ TÍNH (magnetic-lite)
+   -------------------------------------------------------------------------
+   Không dùng JS theo dõi chuột (tốn listener, giật trên mobile). Thay vào đó:
+   dịch nhẹ + bóng sáng khi hover, lún khi nhấn. Cảm giác "nặng, đáng tin".
+   ------------------------------------------------------------------------- */
+.btn-primary, .ui-btn.btn-primary {
+  transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-out),
+              background 260ms var(--ease);
+}
+.btn-primary:hover, .ui-btn.btn-primary:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 12px 28px -12px rgba(37, 99, 235, .62), 0 2px 6px rgba(37, 99, 235, .2);
+}
+.btn-primary:active, .ui-btn.btn-primary:active { transform: translate3d(0, 0, 0); }
+
+/* Icon mũi tên trong CTA: nhích sang khi hover (gợi "đi tới"). */
+.ui-btn svg, .btn svg { transition: transform 260ms var(--ease-out); }
+.ui-btn:hover svg.is-arrow { transform: translate3d(3px, 0, 0); }
+
+/* -------------------------------------------------------------------------
+   9. HEADER / NAV TRANSITION
+   ------------------------------------------------------------------------- */
+.site-header { animation: sf-rise 480ms var(--ease-out) both; }
+
+/* Menu dropdown marketing: vào nhanh, có chiều sâu. */
+.nav-pop, .mega-menu, .nav-dropdown {
+  animation: sf-rise 260ms var(--ease-out) both;
+  transform-origin: top center;
+}
+
+/* Gạch chân nav: trượt từ trái thay vì hiện đột ngột. */
+.nav-link { position: relative; }
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: -2px;
+  height: 2px;
+  background: var(--accent-600);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 300ms var(--ease-out);
+}
+.nav-link:hover::after, .nav-link.active::after { transform: scaleX(1); }
+
+/* -------------------------------------------------------------------------
+   10. SECTION HEAD — đường gold/accent mảnh dưới eyebrow
+   ------------------------------------------------------------------------- */
+.m-eyebrow {
+  position: relative;
+  display: inline-block;
+}
+.m-eyebrow::after {
+  content: "";
+  position: absolute;
+  left: 0; bottom: -6px;
+  width: 28px; height: 1.5px;
+  background: linear-gradient(90deg, var(--accent-600), transparent);
+  transform-origin: left center;
+  animation: sf-progress 620ms var(--ease-out) both;
+}
+
+/* -------------------------------------------------------------------------
+   11. CARD GRID — hover có chiều sâu, icon có phản hồi
+   ------------------------------------------------------------------------- */
+.m-fcard {
+  transition: transform 380ms var(--ease-out), box-shadow 380ms var(--ease-out),
+              border-color 380ms var(--ease);
+}
+.m-fcard:hover { transform: translate3d(0, -4px, 0); }
+.m-fcard-ico { transition: transform 380ms var(--ease-out), background 380ms var(--ease); }
+.m-fcard:hover .m-fcard-ico { transform: scale(1.08) translate3d(0, -1px, 0); }
+.m-fcard-more svg { transition: transform 300ms var(--ease-out); }
+.m-fcard:hover .m-fcard-more svg { transform: translate3d(3px, 0, 0); }
+
+/* -------------------------------------------------------------------------
+   12. SỐ LIỆU ĐẾM (Stat) — nhấn mạnh khi hoàn tất
+   ------------------------------------------------------------------------- */
+.m-stat strong.num { font-variant-numeric: tabular-nums; }
+.m-stat strong.num.is-settled { animation: sf-settle 380ms var(--ease-out) both; }
+
+/* -------------------------------------------------------------------------
+   13. PARALLAX NHẸ (chỉ desktop, chỉ phần tử trang trí)
+   -------------------------------------------------------------------------
+   Dùng CSS scroll-driven animation khi trình duyệt hỗ trợ; nếu không, phần tử
+   đứng yên (không ảnh hưởng nội dung). Không dùng JS scroll listener.
+   ------------------------------------------------------------------------- */
+@supports (animation-timeline: view()) {
+  @media (min-width: 1024px) and (prefers-reduced-motion: no-preference) {
+    .sf-parallax-slow {
+      animation: sf-parallax-lift linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 60%;
+    }
+    @keyframes sf-parallax-lift {
+      from { transform: translate3d(0, 18px, 0); }
+      to   { transform: translate3d(0, -18px, 0); }
+    }
+  }
+}
+
+/* -------------------------------------------------------------------------
+   14. GIẢM CHUYỂN ĐỘNG — TẮT HẾT, GIỮ TRẠNG THÁI CUỐI
+   -------------------------------------------------------------------------
+   Cực kỳ quan trọng: `.reveal` mặc định opacity:0. Nếu chỉ đặt
+   `transition: none` thì phần tử sẽ VĨNH VIỄN vô hình với người dùng bật
+   reduced-motion. Phải buộc opacity:1 + transform:none.
+   ------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .reveal { opacity: 1 !important; transform: none !important; }
+  .hero-seq > *, .hero-visual, .m-aiflow-node, .site-header,
+  .m-chart i, .m-bars i, .m-fcard, .sf-depth {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+  .hero-aurora span { animation: none !important; }
+  .sf-sheen { animation: none !important; color: var(--accent-600); -webkit-text-fill-color: currentColor; }
+  .sf-float, .sf-float-slow { animation: none !important; }
+  .m-dash-scan::after, .m-live-dot { animation: none !important; }
+}

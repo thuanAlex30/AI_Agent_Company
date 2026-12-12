@@ -11,6 +11,9 @@ import { Link } from 'react-router-dom';
 import usePageMeta from '../hooks/usePageMeta.js';
 import Icon from '../components/ui/Icon.jsx';
 import { Reveal, SectionHead, FeatureCard, Stat, FlowStep, ProblemRow, CtaBand } from '../components/marketing.jsx';
+import { WorkflowStrip } from '../components/motion.jsx';
+import AiCoreVisual from '../components/AiCoreVisual.jsx';
+import Workflow3D from '../components/Workflow3D.jsx';
 
 const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL || '';
 const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://127.0.0.1:5173';
@@ -68,13 +71,19 @@ export default function Landing() {
 
   return (
     <>
-      {/* ================= HERO ================= */}
+      {/* ================= HERO =================
+          Nền tối sâu (Deep Midnight) + aurora + mockup sản phẩm "phát sáng".
+          Thứ tự vào: eyebrow -> headline -> lead -> CTA -> proof -> visual
+          (class hero-seq/hero-visual, đều tôn trọng prefers-reduced-motion). */}
       <section className="lz-hero" aria-labelledby="lz-hero-h">
+        {/* Lớp aurora: 3 quầng sáng trôi chậm, thuần trang trí -> aria-hidden */}
+        <div className="hero-aurora" aria-hidden="true"><span /><span /><span /></div>
+
         <div className="container lz-hero-inner">
-          <div className="lz-hero-copy">
+          <div className="lz-hero-copy hero-seq">
             <span className="m-eyebrow">Enterprise Operations Platform</span>
             <h1 id="lz-hero-h" className="lz-hero-h">
-              Điều hành doanh nghiệp.<br /><em>Không phải chạy theo giấy tờ.</em>
+              Điều hành doanh nghiệp.<br /><em className="sf-sheen">Không phải chạy theo giấy tờ.</em>
             </h1>
             <p className="lz-hero-lead">
               BizOps AI kết nối toàn bộ hoạt động doanh nghiệp trên một nền tảng duy nhất —
@@ -82,7 +91,7 @@ export default function Landing() {
             </p>
             <div className="lz-hero-cta">
               <Link className="ui-btn btn-primary ui-btn-lg" to="/nen-tang">
-                Khám phá nền tảng <Icon name="arrowRight" size={16} />
+                Khám phá nền tảng <Icon name="arrowRight" size={16} className="is-arrow" />
               </Link>
               <a className="ui-btn btn-ghost ui-btn-lg" href="#demo">Đăng ký trải nghiệm</a>
             </div>
@@ -91,15 +100,31 @@ export default function Landing() {
               <span><Icon name="check" size={14} /> Phân quyền theo vai, chặn ở server</span>
               <span><Icon name="check" size={14} /> Không cần đăng nhập để xem demo</span>
             </div>
+
+            {/* Luồng nghiệp vụ thật (ORDER_FLOW) — không phải hình trang trí */}
+            <WorkflowStrip
+              label="Luồng nghiệp vụ mẫu: đơn hàng đến thanh toán"
+              steps={[
+                { label: 'Đơn hàng', hint: 'pending' },
+                { label: 'Trừ kho', hint: 'cùng transaction' },
+                { label: 'Công nợ', hint: 'phải thu' },
+                { label: 'Thanh toán', hint: 'ghi nhận' },
+              ]}
+            />
           </div>
 
-          {/* Product showcase — minh hoa giao dien, ghi ro khong phai du lieu that */}
-          <div className="m-dash" role="img" aria-label="Minh họa dashboard ERP BizOps AI: KPI, biểu đồ doanh thu, danh sách đơn và hoạt động AI Agent. Dữ liệu minh họa.">
-            <div className="m-dash-top">
-              <div className="m-dash-dots" aria-hidden="true"><span /><span /><span /></div>
-              <span className="m-dash-title">BizOps AI · Tổng quan điều hành</span>
-              <span className="m-dash-tag">Minh họa</span>
-            </div>
+          {/* Product showcase — 3D AI Core làm nền, dashboard nổi phía trước.
+              Dữ liệu minh họa; canvas 3D là trang trí (đã có mô tả cho SR). */}
+          <div className="hero-visual hero-stage">
+            <AiCoreVisual className="hero-core" label="Mô hình 3D: lõi AI BizOps kết nối 12 khối nghiệp vụ" />
+            <div className="m-dash hero-dash" role="img" aria-label="Minh họa dashboard ERP BizOps AI: KPI, biểu đồ doanh thu, danh sách đơn và hoạt động AI Agent. Dữ liệu minh họa.">
+              {/* Lớp quét sáng: gợi "AI đang đọc dữ liệu" */}
+              <div className="m-dash-scan" aria-hidden="true" />
+              <div className="m-dash-top">
+                <div className="m-dash-dots" aria-hidden="true"><span /><span /><span /></div>
+                <span className="m-dash-title">BizOps AI · Tổng quan điều hành</span>
+                <span className="m-dash-tag">Minh họa</span>
+              </div>
             <div className="m-dash-body" aria-hidden="true">
               <div className="m-dash-kpis">
                 <div className="m-kpi">
@@ -152,6 +177,7 @@ export default function Landing() {
                 <span className="m-agent-pill">Cần duyệt</span>
               </div>
             </div>
+          </div>
           </div>
         </div>
       </section>
@@ -228,6 +254,18 @@ export default function Landing() {
             <FlowStep n="3" icon="wallet" title="Công nợ & giao" desc="Sinh công nợ phải thu và vận đơn; trạng thái theo ORDER_FLOW." />
             <FlowStep n="4" icon="check" title="Thanh toán" desc="Trả trước một phần hay toàn bộ đều ghi nhận đúng; chuyển khoản VietQR đối chiếu tự động." />
           </ol>
+
+          {/* WORKFLOW 3D TƯƠNG TÁC — trực quan hoá vòng đời một yêu cầu.
+              Điều khiển bằng button thật (bàn phím + screen reader dùng được),
+              scene Three.js chỉ phản ánh giai đoạn đang chọn. */}
+          <div className="m-tour3d" style={{ marginTop: 'var(--s-6)' }}>
+            <div className="m-tour3d-head">
+              <span className="m-eyebrow">Tương tác 3D</span>
+              <h3 className="m-h3">Một yêu cầu đi qua hệ thống như thế nào</h3>
+              <p>Chạm vào từng giai đoạn để xem dữ liệu được xử lý ở đâu và ai kiểm soát bước đó.</p>
+            </div>
+            <Workflow3D />
+          </div>
 
           <div className="m-wf" style={{ marginTop: 'var(--s-5)' }}>
             <div className="m-wf-card">

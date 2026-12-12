@@ -1,0 +1,755 @@
+/* =========================================================================
+   premium.css — BIZOPS AI STOREFRONT · NEXT-GENERATION PREMIUM SAAS
+   -------------------------------------------------------------------------
+   Định hướng: "Modern Editorial × Digital Architecture".
+   Không phải landing page SaaS với các card bo góc giống nhau. Cấu trúc thị
+   giác đi theo nhịp ĐIỆP KHÚC: nền tối sâu (hero/CTA) → nền sáng (nội dung)
+   → nền tối (kết). Sự tương phản này tạo cảm giác "sản phẩm có chiều sâu",
+   không phải một trang phẳng cuộn mãi.
+
+   Bảng màu (theo yêu cầu):
+   - Deep Midnight #060B14 / #0A1220
+   - Charcoal #10151F
+   - Pure White #FFFFFF
+   - Electric Blue #3B82F6 / #2563EB
+   - Violet #8B5CF6
+   - Cyan phụ trợ #22D3EE (chỉ dùng trong gradient, không làm màu chủ đạo)
+
+   Nguyên tắc:
+   1. Dark sections dùng nền gần đen + viền trắng 6–8% (không dùng xám phẳng).
+   2. Gradient chỉ dùng ở điểm nhấn (glow, text, viền), không tô nền lớn.
+   3. Typography lớn, tracking âm mạnh cho headline (editorial).
+   4. Không bo góc quá tròn: thẻ dùng 14–18px, không dùng pill cho card.
+
+   Thứ tự nạp: ... landing.css -> motion.css -> premium.css
+   ========================================================================= */
+
+/* -------------------------------------------------------------------------
+   1. NỀN TỔNG THỂ — "không gian số" thay vì trang giấy phẳng
+   ------------------------------------------------------------------------- */
+body {
+  background: #FAFBFD;
+}
+
+/* -------------------------------------------------------------------------
+   2. HEADER — mảnh, sáng, tách biệt bằng viền (không nặng như app bar)
+   ------------------------------------------------------------------------- */
+.site-header {
+  background: rgba(255, 255, 255, .72);
+  backdrop-filter: saturate(190%) blur(18px);
+  -webkit-backdrop-filter: saturate(190%) blur(18px);
+  border-bottom: 1px solid transparent;
+}
+.site-header.is-scrolled {
+  background: rgba(255, 255, 255, .92);
+  border-bottom-color: rgba(15, 23, 42, .07);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, .03), 0 12px 32px -24px rgba(6, 11, 20, .5);
+}
+
+/* Brand mark: navy đặc + viền sáng trong — cảm giác "con dấu doanh nghiệp". */
+.brand-mark {
+  background: linear-gradient(150deg, #16294A, #0A1628 70%);
+  box-shadow:
+    0 4px 14px -6px rgba(6, 11, 20, .7),
+    inset 0 1px 0 rgba(255, 255, 255, .18);
+  border-radius: 10px;
+}
+.brand { letter-spacing: -.03em; font-weight: 720; }
+
+/* Nav: mục active dùng màu accent + gạch chân (đã khai báo ở motion.css). */
+.nav-link, .nav-trigger { font-weight: 520; }
+.nav-link.active { color: var(--accent-600); }
+
+/* Dropdown: viền mảnh, bóng sâu — "tấm kính" chứ không phải hộp xám. */
+.nav-pop {
+  border: 1px solid rgba(15, 23, 42, .08);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px -28px rgba(6, 11, 20, .5), 0 2px 8px rgba(6, 11, 20, .06);
+  background: rgba(255, 255, 255, .98);
+  backdrop-filter: blur(20px);
+}
+.nav-pop-item { border-radius: 10px; }
+
+/* -------------------------------------------------------------------------
+   3. HERO — DEEP MIDNIGHT IMMERSIVE (thay đổi lớn nhất)
+   -------------------------------------------------------------------------
+   Chuyển hero từ nền trắng sang nền tối sâu: đây là điểm tạo "ấn tượng đầu
+   tiên" mạnh nhất, đồng thời làm mockup sản phẩm nổi bật hơn hẳn.
+   ------------------------------------------------------------------------- */
+.lz-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(48px, 7vw, 96px) 0 clamp(56px, 8vw, 104px);
+  background:
+    radial-gradient(1100px 580px at 78% -14%, rgba(59, 130, 246, .24), transparent 62%),
+    radial-gradient(760px 420px at 6% 4%, rgba(139, 92, 246, .18), transparent 64%),
+    linear-gradient(170deg, #070C16 0%, #0A1220 46%, #0B1524 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+
+/* Lưới kỹ thuật siêu mờ: "kiến trúc số" — chỉ thấy khi nhìn kỹ. */
+.lz-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, .045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, .045) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 82% 62% at 50% 0%, #000 20%, transparent 76%);
+  -webkit-mask-image: radial-gradient(ellipse 82% 62% at 50% 0%, #000 20%, transparent 76%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Vệt sáng mảnh ở đáy hero: đường phân cách "phát sáng". */
+.lz-hero::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, .55), rgba(139, 92, 246, .4), transparent);
+  z-index: 1;
+}
+
+.lz-hero-inner { position: relative; z-index: 2; }
+
+/* --- Chữ trong hero: đảo sang sáng trên nền tối --- */
+.lz-hero-copy .m-eyebrow,
+.lz-hero .m-eyebrow {
+  color: #93C5FD;
+  background: rgba(59, 130, 246, .1);
+  border: 1px solid rgba(59, 130, 246, .28);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  letter-spacing: .1em;
+  font-weight: 700;
+}
+/* Bỏ gạch chân eyebrow ở hero (đã có pill). */
+.lz-hero .m-eyebrow::after { display: none; }
+
+.lz-hero-h {
+  color: #FFFFFF;
+  /* Editorial: headline lớn, tracking âm mạnh, line-height chặt. */
+  letter-spacing: -.042em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.lz-hero-h em {
+  /* Signature sheen: gradient chảy trong chữ nhấn. */
+  background: linear-gradient(100deg, #60A5FA 0%, #A78BFA 32%, #22D3EE 54%, #A78BFA 76%, #60A5FA 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: sf-sheen 8s linear infinite;
+}
+
+.lz-hero-lead { color: rgba(226, 236, 250, .74); font-size: clamp(1rem, .96rem + .3vw, 1.15rem); }
+
+/* Proof list: trên nền tối, viền trên mảnh sáng. */
+.lz-hero-proof {
+  border-top-color: rgba(255, 255, 255, .1);
+  color: rgba(203, 216, 236, .78);
+}
+.lz-hero-proof svg { color: #4ADE80; }
+
+/* CTA phụ (ghost) trên nền tối: viền sáng, chữ trắng. */
+.lz-hero .btn-ghost {
+  background: rgba(255, 255, 255, .06);
+  border-color: rgba(255, 255, 255, .2);
+  color: #E8EEF8;
+  box-shadow: none;
+}
+.lz-hero .btn-ghost:hover {
+  background: rgba(255, 255, 255, .12);
+  border-color: rgba(255, 255, 255, .32);
+  color: #FFFFFF;
+}
+
+/* CTA chính trong hero: electric blue + glow. */
+.lz-hero .btn-primary {
+  background: linear-gradient(135deg, #3B82F6, #2563EB);
+  border-color: rgba(147, 197, 253, .3);
+  box-shadow: 0 10px 30px -12px rgba(59, 130, 246, .8), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+.lz-hero .btn-primary:hover {
+  box-shadow: 0 16px 40px -12px rgba(59, 130, 246, .9), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+
+/* --- Mockup dashboard trong hero: "tấm kính phát sáng" --- */
+.lz-hero .m-dash {
+  position: relative;
+  background: linear-gradient(168deg, rgba(19, 30, 48, .92), rgba(10, 18, 32, .96));
+  border: 1px solid rgba(148, 180, 230, .16);
+  border-radius: 18px;
+  box-shadow:
+    0 40px 90px -40px rgba(3, 7, 14, .9),
+    0 0 0 1px rgba(255, 255, 255, .03),
+    inset 0 1px 0 rgba(255, 255, 255, .07);
+  backdrop-filter: blur(12px);
+  /* Nghiêng nhẹ tạo chiều sâu (giữ nguyên transform gốc của landing.css). */
+  transform: perspective(1600px) rotateY(-6deg) rotateX(2deg);
+  transition: transform 620ms var(--ease-out), box-shadow 620ms var(--ease-out);
+}
+.lz-hero .m-dash:hover {
+  /* Zoom-in cảm giác: giảm nghiêng (không phóng to -> không tràn layout). */
+  transform: perspective(1600px) rotateY(-1.5deg) rotateX(.5deg) translate3d(0, -4px, 0);
+  box-shadow:
+    0 52px 110px -44px rgba(3, 7, 14, .95),
+    0 0 0 1px rgba(59, 130, 246, .2),
+    inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+
+/* Nội dung mockup: đổi sang bảng màu tối. */
+.lz-hero .m-dash-top {
+  background: rgba(255, 255, 255, .04);
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+.lz-hero .m-dash-title { color: rgba(203, 216, 236, .72); }
+.lz-hero .m-dash-dots span { background: rgba(255, 255, 255, .18); }
+.lz-hero .m-dash-tag {
+  background: rgba(59, 130, 246, .16);
+  color: #93C5FD;
+  border: 1px solid rgba(59, 130, 246, .3);
+}
+
+.lz-hero .m-kpi {
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+.lz-hero .m-kpi-label { color: rgba(180, 200, 226, .62); }
+.lz-hero .m-kpi-value { color: #FFFFFF; }
+.lz-hero .m-kpi-delta.up { color: #4ADE80; }
+.lz-hero .m-kpi-delta.down { color: #FB7185; }
+.lz-hero .m-kpi-delta.flat { color: rgba(180, 200, 226, .6); }
+
+.lz-hero .m-panel {
+  background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+.lz-hero .m-panel-h { color: rgba(203, 216, 236, .8); border-bottom-color: rgba(255, 255, 255, .06); }
+.lz-hero .m-panel-h span:last-child { color: #4ADE80; }
+
+.lz-hero .m-chart i { background: linear-gradient(180deg, #60A5FA, #3B82F6); }
+.lz-hero .m-chart i:nth-child(even) { background: linear-gradient(180deg, #A78BFA, #8B5CF6); }
+.lz-hero .m-chart-x span { color: rgba(180, 200, 226, .5); }
+
+.lz-hero .m-list-row { border-bottom-color: rgba(255, 255, 255, .05); }
+.lz-hero .m-list-name { color: rgba(219, 232, 248, .82); }
+.lz-hero .m-list-meta { color: rgba(180, 200, 226, .5); }
+.lz-hero .m-list-dot { box-shadow: 0 0 8px currentColor; }
+
+.lz-hero .m-agent {
+  background: linear-gradient(100deg, rgba(59, 130, 246, .14), rgba(139, 92, 246, .12));
+  border: 1px solid rgba(139, 92, 246, .26);
+}
+.lz-hero .m-agent-t { color: #FFFFFF; }
+.lz-hero .m-agent-d { color: rgba(203, 216, 236, .7); }
+.lz-hero .m-agent-pill {
+  background: rgba(251, 191, 36, .16);
+  color: #FCD34D;
+  border: 1px solid rgba(251, 191, 36, .3);
+}
+.lz-hero .m-agent-ico { background: rgba(139, 92, 246, .22); color: #C4B5FD; }
+
+/* -------------------------------------------------------------------------
+   3b. HERO STAGE — 3D AI CORE LÀM TÂM ĐIỂM, DASHBOARD NỔI PHÍA TRƯỚC
+   -------------------------------------------------------------------------
+   Bố cục: core 3D chiếm toàn bộ khung phải; dashboard thu nhỏ và nổi ở góc
+   dưới-trái như một "cửa sổ dữ liệu" đang mở trên hệ thống 3D. Cách này cho
+   chiều sâu thật (2 lớp không gian) thay vì đặt 2 khối cạnh nhau.
+   ------------------------------------------------------------------------- */
+.hero-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 520px;
+}
+
+/* Core 3D: lớp dưới, lấp đầy khung. */
+.hero-stage .hero-core {
+  position: absolute;
+  inset: -4% -6%;
+  width: auto;
+  height: auto;
+  z-index: 1;
+}
+
+/* Dashboard nổi: lớp trên, nhỏ hơn, neo góc dưới-trái. */
+.hero-stage .hero-dash {
+  position: relative;
+  z-index: 3;
+  width: min(100%, 430px);
+  margin: 0 0 0 -4%;
+  justify-self: start;
+  align-self: end;
+  /* Nhỏ lại để nhường chỗ cho core: scale thay vì đổi font (giữ tỉ lệ). */
+  transform: perspective(1500px) rotateY(-9deg) rotateX(3deg) scale(.94);
+  box-shadow:
+    0 46px 100px -46px rgba(3, 7, 14, .95),
+    0 0 0 1px rgba(255, 255, 255, .04),
+    inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+
+@media (max-width: 1080px) {
+  .hero-stage { min-height: 440px; }
+  .hero-stage .hero-dash { width: min(100%, 380px); margin-left: 0; }
+}
+
+@media (max-width: 980px) {
+  /* Tablet trở xuống: xếp dọc — core phía trên, dashboard phía dưới. */
+  .hero-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-4);
+    min-height: 0;
+  }
+  .hero-stage .hero-core {
+    position: relative;
+    inset: auto;
+    height: 320px;
+  }
+  .hero-stage .hero-dash {
+    width: 100%;
+    transform: none;
+    margin: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .hero-stage .hero-core { height: 260px; }
+  /* Dashboard trên mobile: ẩn panel phụ để không quá dài (vẫn giữ KPI). */
+  .hero-stage .m-dash-split { grid-template-columns: 1fr; }
+  .hero-stage .m-dash-split .m-panel:nth-child(2) { display: none; }
+}
+
+/* -------------------------------------------------------------------------
+   4. TRUST STRIP — dải tin cậy ngay dưới hero (nền sáng)
+   ------------------------------------------------------------------------- */.m-trust {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  padding: var(--s-4);
+  box-shadow: var(--shadow-1);
+}
+.m-trust-item { padding: var(--s-2); border-radius: 10px; transition: background 300ms var(--ease); }
+.m-trust-item:hover { background: var(--surface-2); }
+.m-trust-item > span:first-child {
+  transition: transform 380ms var(--ease-out);
+}
+.m-trust-item:hover > span:first-child { transform: scale(1.1); }
+
+/* -------------------------------------------------------------------------
+   4b. WORKFLOW STRIP — dải luồng nghiệp vụ dưới hero
+   -------------------------------------------------------------------------
+   Đây là "product visualization" thật: các node là bước nghiệp vụ có trong
+   hệ thống (đơn → kho → công nợ → thanh toán), đường nối chạy tuần tự.
+   ------------------------------------------------------------------------- */
+.hero-flow {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 0;
+  margin-top: var(--s-6);
+  padding-top: var(--s-5);
+  border-top: 1px solid rgba(255, 255, 255, .09);
+}
+.hero-flow-item { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+
+.hero-flow-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .09);
+  min-width: 0;
+  flex: 1;
+  transition: background 320ms var(--ease), border-color 320ms var(--ease),
+              transform 320ms var(--ease-out);
+  animation: sf-rise 620ms var(--ease-out) both;
+  animation-delay: calc(460ms + var(--i, 0) * 90ms);
+}
+.hero-flow-node:hover {
+  background: rgba(59, 130, 246, .12);
+  border-color: rgba(59, 130, 246, .35);
+  transform: translate3d(0, -2px, 0);
+}
+/* Chấm trạng thái trong node: nhỏ, phát sáng. */
+.hero-flow-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: #4ADE80;
+  box-shadow: 0 0 8px rgba(74, 222, 128, .7);
+  margin-bottom: 3px;
+  animation: sf-blip 2.6s var(--ease-in-out) infinite;
+}
+.hero-flow-node b {
+  font-size: var(--fs-xs);
+  font-weight: 640;
+  color: #EAF1FB;
+  letter-spacing: -.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hero-flow-node small {
+  font-size: 10px;
+  color: rgba(203, 216, 236, .52);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Đường nối: gradient chạy dần sang phải khi vào viewport. */
+.hero-flow-link {
+  flex: none;
+  width: clamp(14px, 2vw, 34px);
+  height: 1px;
+  background: linear-gradient(90deg, rgba(59, 130, 246, .55), rgba(139, 92, 246, .3));
+  margin-inline: 4px;
+  transform-origin: left center;
+  animation: sf-progress 520ms var(--ease-out) both;
+  animation-delay: calc(700ms + var(--i, 0) * 90ms);
+}
+
+@media (max-width: 900px) {
+  .hero-flow { flex-direction: column; align-items: stretch; gap: 6px; }
+  .hero-flow-item { flex-direction: column; align-items: stretch; }
+  .hero-flow-link { width: 1px; height: 12px; margin: 0 0 0 18px; background: linear-gradient(180deg, rgba(59, 130, 246, .55), transparent); }
+}
+
+/* -------------------------------------------------------------------------
+   5. SECTION HEAD — editorial
+   ------------------------------------------------------------------------- */
+.m-h2 {
+  letter-spacing: -.035em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.m-lead { color: var(--ink-600); }
+
+/* Section xen kẽ: nền sáng nhẹ để phân nhịp đọc. */
+.lz-sec { padding: clamp(48px, 6.5vw, 88px) 0; }
+.lz-sec.alt {
+  background: linear-gradient(180deg, #FFFFFF, #F7F9FC);
+  border-block: 1px solid var(--line);
+}
+.lz-sec.tint {
+  background:
+    radial-gradient(720px 340px at 82% 0%, rgba(59, 130, 246, .07), transparent 66%),
+    linear-gradient(180deg, #F5F8FE, #FFFFFF);
+  border-block: 1px solid var(--line);
+}
+
+/* -------------------------------------------------------------------------
+   6. THẺ TÍNH NĂNG — "bảng dữ liệu có cấu trúc", không phải card phẳng
+   ------------------------------------------------------------------------- */
+.m-fcard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: var(--s-5);
+  /* Dải sáng mảnh ở đỉnh thẻ khi hover (không tô nền). */
+  position: relative;
+  overflow: hidden;
+}
+.m-fcard::after {
+  content: "";
+  position: absolute;
+  top: 0; left: 12%; right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, .7), transparent);
+  opacity: 0;
+  transition: opacity 380ms var(--ease);
+}
+.m-fcard:hover::after { opacity: 1; }
+.m-fcard:hover {
+  border-color: rgba(59, 130, 246, .3);
+  box-shadow: 0 18px 44px -26px rgba(6, 11, 20, .38);
+}
+.m-fcard h3 { letter-spacing: -.02em; }
+.m-fcard-ico {
+  border-radius: 11px;
+  /* Icon: nền gradient rất nhạt theo tone. */
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .04);
+}
+
+/* -------------------------------------------------------------------------
+   7. CTABAND CUỐI — "cửa vào" tối, đối xứng với hero
+   ------------------------------------------------------------------------- */
+.m-ctaband {
+  border-radius: 22px;
+  overflow: hidden;
+  background:
+    radial-gradient(720px 320px at 78% -20%, rgba(59, 130, 246, .34), transparent 64%),
+    radial-gradient(520px 280px at 10% 110%, rgba(139, 92, 246, .26), transparent 66%),
+    linear-gradient(160deg, #070C16, #0A1220 58%, #0C1728);
+  border: 1px solid rgba(255, 255, 255, .08);
+  box-shadow: 0 40px 90px -50px rgba(6, 11, 20, .8);
+}
+.m-ctaband-h { color: #fff; letter-spacing: -.035em; text-wrap: balance; }
+.m-ctaband p { color: rgba(203, 216, 236, .78); }
+.m-ctaband .btn-primary {
+  background: #fff;
+  color: #0A1628;
+  border-color: transparent;
+  box-shadow: 0 10px 28px -14px rgba(255, 255, 255, .5);
+}
+.m-ctaband .btn-primary:hover { background: #EDF3FF; }
+.m-ctaband .btn-ghost {
+  background: rgba(255, 255, 255, .07);
+  border-color: rgba(255, 255, 255, .22);
+  color: #E8EEF8;
+}
+.m-ctaband .btn-ghost:hover { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .34); }
+
+/* -------------------------------------------------------------------------
+   8. FOOTER — sâu hơn, có đường sáng phân cách
+   ------------------------------------------------------------------------- */
+.site-footer {
+  background: linear-gradient(180deg, #080E18 0%, #060B14 100%);
+  border-top: 1px solid rgba(255, 255, 255, .06);
+  position: relative;
+}
+.site-footer::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, .4), rgba(139, 92, 246, .3), transparent);
+}
+.footer-h { color: rgba(255, 255, 255, .92); }
+.site-footer-col a { position: relative; }
+.site-footer-col a::after {
+  content: "";
+  position: absolute;
+  left: 0; bottom: -2px; right: 0;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 280ms var(--ease-out);
+  opacity: .5;
+}
+.site-footer-col a:hover::after { transform: scaleX(1); }
+
+/* -------------------------------------------------------------------------
+   9. TRANG CON (Nền tảng / AI Agent / Support…) — page hero sáng, gọn
+   -------------------------------------------------------------------------
+   Trang con là nơi ĐỌC nội dung, nên giữ nền sáng để dễ đọc lâu. Nhưng vẫn
+   cần một "cửa vào" có nhận diện: eyebrow pill + tiêu đề lớn + đường nhấn.
+   ------------------------------------------------------------------------- */
+.m-pagehero {
+  position: relative;
+  overflow: hidden;
+  padding: clamp(32px, 5vw, 64px) 0 clamp(28px, 4vw, 48px);
+  border-bottom: 1px solid var(--line);
+  background:
+    radial-gradient(820px 380px at 86% -18%, rgba(59, 130, 246, .12), transparent 64%),
+    radial-gradient(520px 260px at 6% 8%, rgba(139, 92, 246, .08), transparent 62%),
+    linear-gradient(180deg, #FFFFFF, #F8FAFE);
+}
+/* Lưới mờ rất nhẹ: cùng ngôn ngữ "kiến trúc số" với hero chính. */
+.m-pagehero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, .035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, .035) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 74% 70% at 50% 0%, #000 10%, transparent 72%);
+  -webkit-mask-image: radial-gradient(ellipse 74% 70% at 50% 0%, #000 10%, transparent 72%);
+  pointer-events: none;
+}
+.m-pagehero > .container { position: relative; }
+.m-pagehero .m-eyebrow {
+  background: var(--accent-100);
+  border: 1px solid rgba(37, 99, 235, .2);
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  letter-spacing: .1em;
+  font-weight: 700;
+  color: var(--accent-700);
+}
+.m-pagehero .m-eyebrow::after { display: none; }
+.m-pagehero .m-h1 {
+  margin: var(--s-3) 0 var(--s-2);
+  font-size: var(--fs-h1);
+  letter-spacing: -.038em;
+  line-height: 1.1;
+  font-weight: 730;
+  color: var(--ink-900);
+  text-wrap: balance;
+  max-width: 24ch;
+}
+.m-pagehero .m-lead {
+  font-size: clamp(1rem, .95rem + .3vw, 1.12rem);
+  color: var(--ink-600);
+  max-width: 62ch;
+}
+.m-pagehero-cta { display: flex; gap: var(--s-2); margin-top: var(--s-4); flex-wrap: wrap; }
+/* Breadcrumb nhỏ, mờ — không tranh thứ bậc với tiêu đề. */
+.m-pagehero .crumb {
+  font-size: var(--fs-xs);
+  color: var(--ink-400);
+  margin: 0 0 var(--s-2);
+}
+.m-pagehero .crumb a { color: var(--ink-500); }
+.m-pagehero .crumb a:hover { color: var(--accent-600); }
+
+/* Nền tối cho khu vực kết trang (nhịp điệu sáng -> tối) */
+.page-hero, .p-hero {
+  padding-block: clamp(32px, 5vw, 64px);
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #FFFFFF, #F7F9FC);
+}
+
+/* -------------------------------------------------------------------------
+   10. ĐÁP ỨNG
+   ------------------------------------------------------------------------- */
+@media (max-width: 980px) {
+  .lz-hero { padding-top: clamp(36px, 8vw, 64px); }
+  /* Mockup trên tablet: bỏ nghiêng để không tràn mép. */
+  .lz-hero .m-dash { transform: none; }
+  .lz-hero .m-dash:hover { transform: translate3d(0, -3px, 0); }
+}
+
+@media (max-width: 640px) {
+  .lz-hero-h { letter-spacing: -.03em; }
+  .m-fcard { padding: var(--s-4); border-radius: 14px; }
+  .m-ctaband { border-radius: 16px; }
+  /* Grid 3 cột -> 1 cột trên mobile (auto-fit đã xử lý, chỉnh minmax). */
+  .m-grid-3 { grid-template-columns: 1fr; }
+  .m-trust { grid-template-columns: 1fr 1fr; }
+  .m-trust-item { padding: var(--s-1); }
+}
+
+/* -------------------------------------------------------------------------
+   11. TƯƠNG PHẢN CAO
+   ------------------------------------------------------------------------- */
+@media (forced-colors: active) {
+  .lz-hero, .m-ctaband, .site-footer {
+    background: Canvas !important;
+    border-color: CanvasText !important;
+  }
+  .lz-hero-h, .lz-hero-lead, .m-ctaband-h, .m-ctaband p { color: CanvasText !important; }
+  .lz-hero-h em { -webkit-text-fill-color: CanvasText !important; color: CanvasText !important; }
+}
+
+/* -------------------------------------------------------------------------
+   TOUR 3D — khối bọc Workflow3D trong landing
+   ------------------------------------------------------------------------- */
+.m-tour3d {
+  display: grid;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-2);
+}
+.m-tour3d-head { display: grid; gap: 6px; max-width: 62ch; }
+.m-tour3d-head h3 { margin: 0; font-size: var(--fs-h3); letter-spacing: -.015em; }
+.m-tour3d-head p { margin: 0; font-size: var(--fs-sm); color: var(--ink-400); line-height: 1.6; }
+.m-tour3d .wf3d-stage { border-radius: var(--r-md); }
+
+@media (max-width: 640px) {
+  .m-tour3d { padding: var(--s-4); }
+}
+
+/* -------------------------------------------------------------------------
+   PAGE HERO 3D — trang AI Agent (và có thể tái dùng cho trang khác)
+   -------------------------------------------------------------------------
+   Bố cục 2 cột: nội dung bên trái, lõi AI 3D bên phải. Hero này tối (như
+   landing hero) để tạo mạch thị giác liên tục của "không gian sản phẩm".
+   ------------------------------------------------------------------------- */
+.m-pagehero-3d {
+  position: relative;
+  overflow: hidden;
+  color: #F1F5F9;
+  background:
+    radial-gradient(ellipse 80% 70% at 78% 32%, rgba(139, 92, 246, .24), transparent 60%),
+    radial-gradient(ellipse 60% 60% at 18% 78%, rgba(59, 130, 246, .16), transparent 62%),
+    linear-gradient(168deg, #070C16 0%, #0A1220 52%, #0D1728 100%);
+}
+
+/* Lưới kiến trúc mờ: đồng bộ với hero landing. */
+.m-pagehero-3d::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, .06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, .06) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 72% 80% at 62% 40%, #000 24%, transparent 76%);
+  -webkit-mask-image: radial-gradient(ellipse 72% 80% at 62% 40%, #000 24%, transparent 76%);
+  pointer-events: none;
+}
+
+.m-pagehero-3d-inner {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+  gap: var(--s-6);
+  align-items: center;
+  padding-block: clamp(56px, 8vw, 104px);
+}
+
+.m-pagehero-3d-copy { max-width: 62ch; }
+.m-pagehero-3d-copy .m-h1 { color: #F8FAFC; }
+.m-pagehero-3d-copy .m-lead { color: rgba(203, 213, 225, .88); }
+.m-pagehero-3d-copy .crumb { color: rgba(148, 163, 184, .85); }
+.m-pagehero-3d-copy .crumb a { color: rgba(191, 219, 254, .9); }
+
+/* Eyebrow dạng pill trên nền tối. */
+.m-pagehero-3d .m-eyebrow {
+  color: #C4B5FD;
+  background: rgba(139, 92, 246, .16);
+  border: 1px solid rgba(167, 139, 250, .34);
+  padding: 4px 12px;
+  border-radius: var(--r-pill);
+}
+
+/* Nút ghost trên hero tối: viền sáng thay vì viền xám. */
+.m-pagehero-3d .btn-ghost {
+  color: #E2E8F0;
+  border-color: rgba(148, 163, 184, .38);
+}
+.m-pagehero-3d .btn-ghost:hover {
+  background: rgba(148, 163, 184, .12);
+  border-color: rgba(148, 163, 184, .6);
+}
+
+.m-pagehero-3d-visual {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 400px;
+}
+.m-pagehero-3d-visual .page-core {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 460px;
+}
+
+@media (max-width: 980px) {
+  /* Tablet/mobile: core xuống dưới, giữ độ cao vừa phải. */
+  .m-pagehero-3d-inner { grid-template-columns: 1fr; padding-block: var(--s-6); }
+  .m-pagehero-3d-visual { min-height: 0; order: 2; }
+  .m-pagehero-3d-visual .page-core { max-height: 340px; }
+  .m-pagehero-3d-copy { order: 1; }
+}
+
+@media (max-width: 560px) {
+  .m-pagehero-3d-visual .page-core { max-height: 260px; }
+}

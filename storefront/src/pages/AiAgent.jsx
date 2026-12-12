@@ -5,6 +5,8 @@ import { Link } from 'react-router-dom';
 import usePageMeta from '../hooks/usePageMeta.js';
 import Icon from '../components/ui/Icon.jsx';
 import { Reveal, SectionHead, FeatureCard, CtaBand } from '../components/marketing.jsx';
+import AiCoreVisual from '../components/AiCoreVisual.jsx';
+import Workflow3D from '../components/Workflow3D.jsx';
 
 const SKILLS = [
   'CEO', 'Bán hàng', 'Marketing', 'CSKH', 'Vận hành', 'Mua hàng & kho',
@@ -41,18 +43,26 @@ export default function AiAgent() {
 
   return (
     <>
-      <section className="m-pagehero" aria-labelledby="ai-h">
-        <div className="container">
-          <p className="crumb"><Link to="/">BizOps AI</Link> / AI Agent</p>
-          <span className="m-eyebrow">AI Agent</span>
-          <h1 className="m-h1" id="ai-h">Trợ lý AI giúp bạn hiểu số liệu, không thay bạn quyết định</h1>
-          <p className="m-lead">
-            Agent trong BizOps AI là rule engine kết hợp RAG, 12 skill theo phòng ban và bản brief mỗi sáng.
-            Mọi hành động nghiệp vụ vẫn do con người thực hiện trong ERP.
-          </p>
-          <div className="m-pagehero-cta">
-            <Link className="ui-btn btn-primary" to="/demo-fb">Thử chat trong demo <Icon name="arrowRight" size={15} /></Link>
-            <Link className="ui-btn btn-ghost" to="/nen-tang">Xem nền tảng</Link>
+      <section className="m-pagehero m-pagehero-3d" aria-labelledby="ai-h">
+        <div className="container m-pagehero-3d-inner">
+          <div className="m-pagehero-3d-copy">
+            <p className="crumb"><Link to="/">BizOps AI</Link> / AI Agent</p>
+            <span className="m-eyebrow">AI Agent</span>
+            <h1 className="m-h1" id="ai-h">Trợ lý AI giúp bạn hiểu số liệu, không thay bạn quyết định</h1>
+            <p className="m-lead">
+              Agent trong BizOps AI là rule engine kết hợp RAG, 12 skill theo phòng ban và bản brief mỗi sáng.
+              Mọi hành động nghiệp vụ vẫn do con người thực hiện trong ERP.
+            </p>
+            <div className="m-pagehero-cta">
+              <Link className="ui-btn btn-primary" to="/demo-fb">Thử chat trong demo <Icon name="arrowRight" size={15} /></Link>
+              <Link className="ui-btn btn-ghost" to="/nen-tang">Xem nền tảng</Link>
+            </div>
+          </div>
+          <div className="m-pagehero-3d-visual">
+            <AiCoreVisual
+              className="page-core"
+              label="Mô hình 3D: lõi AI BizOps với 12 node nghiệp vụ kết nối và luồng dữ liệu chạy vào agent"
+            />
           </div>
         </div>
       </section>
@@ -110,23 +120,8 @@ export default function AiAgent() {
 
       <Reveal className="lz-sec">
         <div className="container">
-          <SectionHead eyebrow="Cách hoạt động" title="Luồng xử lý một câu hỏi" />
-          <div className="m-aiflow">
-            {[
-              { ico: 'user', b: 'Câu hỏi', s: 'Từ web công khai hoặc nội bộ', cls: '' },
-              { ico: 'bot', b: 'Rule engine', s: 'Chuẩn hóa, khớp từ có dấu', cls: '' },
-              { ico: 'book', b: 'RAG', s: 'Trích top-3 đoạn + nguồn', cls: '' },
-              { ico: 'chart', b: 'Skill', s: 'Số liệu tổng hợp theo khối', cls: '' },
-              { ico: 'shield', b: 'Kiểm soát', s: 'Che số lạ, gắn cờ duyệt', cls: 'is-human' },
-              { ico: 'check', b: 'Trả lời', s: 'Kèm nguồn, có giới hạn', cls: 'is-result' },
-            ].map((n) => (
-              <div key={n.b} className={'m-aiflow-node ' + n.cls}>
-                <span className="m-aiflow-ico"><Icon name={n.ico} size={16} /></span>
-                <b>{n.b}</b>
-                <small>{n.s}</small>
-              </div>
-            ))}
-          </div>
+          <SectionHead eyebrow="Cách hoạt động" title="Luồng xử lý một câu hỏi" desc="Chạm vào từng giai đoạn để xem bước đó làm gì và ai kiểm soát." />
+          <Workflow3D />
         </div>
       </Reveal>
 
