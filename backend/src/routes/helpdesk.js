@@ -5,6 +5,7 @@ const { tx } = require('../common/db');
 const { requireScoped, scopedList, assertBusinessScope, setBusinessScope, resolveResourceDept } = require('../common/scope');
 const { chatLimiter } = require('../common/security');
 const hd = require('../modules/helpdesk/service');
+const notify = require('../common/notify');
 
 const router = express.Router();
 router.use(authenticate);
@@ -60,8 +61,11 @@ router.post('/cskh/tickets', requirePerm('tickets.write'), async (req, res) => {
       // Phase 3: ticket thuoc phong ban cua KH (fallback cskh).
       const dept = await resolveResourceDept(c, 'tickets', { customerId: req.body.customer_id || null });
       await setBusinessScope(c, 'tickets', t.id, dept || 'cskh');
+      // REALTIME (cung transaction): bao cho CSKH trong phong ban.
+      await notify.onTicketCreated(c, { ticket: t, actorUsername: req.user.username });
       return t;
     });
+    await notify.flushOutbox();
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });

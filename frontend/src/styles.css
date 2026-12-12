@@ -520,10 +520,18 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .tbl thead th { border-bottom: 1px solid var(--line); }
 .tbl-sticky thead th { position: sticky; top: 0; z-index: 2; }
 .tbl td { color: var(--ink-700); }
-.tbl tbody tr { transition: background var(--dur-1); }
+.tbl tbody tr { transition: background var(--dur-1), box-shadow var(--dur-2); }
 .tbl tbody tr:hover { background: #F7F9FD; }
 .tbl tbody tr:last-child td { border-bottom: 0; }
 .tbl tbody tr.clickable { cursor: pointer; }
+/* Dong duoc chon: vien trai + nen nhe (khong chi dung mau de phan biet). */
+.tbl tbody tr.selected { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+/* Dong vua duoc cap nhat realtime: nhay sang 1 lan roi tro lai, khong giut. */
+.tbl tbody tr.updated { animation: row-flash 1.6s var(--ease-out); }
+@keyframes row-flash {
+  0% { background: var(--accent-soft-2); }
+  100% { background: transparent; }
+}
 .tbl .num { text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 .tbl th.num { text-align: right; }
 .tbl td .btn { vertical-align: middle; }
@@ -955,6 +963,81 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .notif-item-main b { font-size: var(--fs-sm); font-weight: 640; color: var(--ink-900); }
 .notif-item-main em { font-style: normal; font-size: var(--fs-2xs); color: var(--ink-400); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notif-more { margin-top: 4px; border-top: 1px solid var(--line-faint); border-radius: 0 0 var(--r-xs) var(--r-xs); }
+
+/* --- Notification Center 2.0 (realtime) --------------------------------- */
+/* Chuong co thong bao moi: nhip nhe 1 lan, ton trong prefers-reduced-motion. */
+.notif-btn.has-unread .icon { animation: bell-pop var(--dur-4) var(--ease-out); }
+@keyframes bell-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.16) rotate(-7deg); }
+  60% { transform: scale(1.06) rotate(5deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+/* Cham bao dang ket noi lai (vang, khong giat). */
+.notif-retry {
+  position: absolute; bottom: 3px; right: 3px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--surface);
+  animation: pulse-soft 1.8s var(--ease) infinite;
+}
+
+.notif-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notif-head > span { display: flex; flex-direction: column; min-width: 0; }
+.notif-banner {
+  display: flex; align-items: center; gap: 7px; margin: 6px 8px;
+  padding: 6px 9px; border-radius: var(--r-xs); font-size: var(--fs-2xs);
+}
+.notif-banner.warn { background: var(--warn-bg); color: var(--warn); }
+
+.notif-row {
+  display: flex; align-items: stretch; gap: 2px;
+  border-bottom: 1px solid var(--line-faint);
+  animation: row-in var(--dur-3) var(--ease-out);
+}
+.notif-row:last-child { border-bottom: 0; }
+.notif-row.unread { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.notif-row.unread .notif-row-text b { color: var(--ink-950); }
+/* Thong bao vua den qua realtime: vien trai sang 1 nhip de mat nguoi kip nhan ra. */
+.notif-row.fresh { box-shadow: inset 3px 0 0 var(--accent); animation: row-in var(--dur-3) var(--ease-out); }
+@keyframes row-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+.notif-row-main {
+  flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 9px;
+  padding: 10px; border: 0; background: transparent; font-family: inherit;
+  text-align: left; cursor: pointer; border-radius: var(--r-xs);
+  transition: background var(--dur-2) var(--ease);
+}
+.notif-row-main:hover { background: var(--surface-3); }
+.notif-row-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 7px; flex: none;
+  background: var(--neutral-bg); color: var(--neutral-ink);
+}
+.notif-row-icon.tone-warn { background: var(--warn-bg); color: var(--warn); }
+.notif-row-icon.tone-err { background: var(--err-bg); color: var(--err); }
+.notif-row-icon.tone-info { background: var(--info-bg); color: var(--info); }
+.notif-row-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.notif-row-text b { font-size: var(--fs-sm); font-weight: 640; color: var(--ink-800); overflow: hidden; text-overflow: ellipsis; }
+.notif-row-text em { font-style: normal; font-size: var(--fs-2xs); color: var(--ink-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notif-row-meta { display: flex; align-items: center; gap: 6px; font-size: var(--fs-2xs); color: var(--ink-400); margin-top: 2px; }
+.notif-row-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; margin-top: 8px; }
+.notif-row-actions { display: flex; align-items: center; gap: 0; padding-right: 4px; opacity: 0; transition: opacity var(--dur-2) var(--ease); }
+.notif-row:hover .notif-row-actions, .notif-row:focus-within .notif-row-actions { opacity: 1; }
+.icon-btn.tiny { width: 22px; height: 22px; }
+.notif-list.full { padding: 0; }
+.notif-list.full .notif-row-main { padding: 12px 14px; }
+.badge.mini { font-size: 9.5px; padding: 1px 6px; }
+
+/* Trang tuy chon nhan thong bao */
+.prefs-grid { display: flex; flex-direction: column; gap: 10px; }
+.pref-row {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 8px 0; border-bottom: 1px solid var(--line-faint);
+}
+.pref-row:last-child { border-bottom: 0; }
+.pref-name { min-width: 170px; font-weight: 600; font-size: var(--fs-sm); color: var(--ink-800); }
+.pref-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--ink-600); cursor: pointer; }
+.pref-check input { accent-color: var(--accent); width: 14px; height: 14px; }
+.pref-row .field { min-width: 150px; margin: 0; }
 
 /* Table tools */
 .tbl-block { display: flex; flex-direction: column; gap: 8px; }

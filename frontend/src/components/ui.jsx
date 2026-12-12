@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { errText } from '../hooks/useApi.js';
 import { filterRows, useSearch } from '../hooks/useSearch.js';
 import { Icon } from './icons.jsx';
@@ -158,13 +158,26 @@ function sortValue(row, col) {
   return String(v).toLowerCase();
 }
 
-export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize }) {
+export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize, highlightKey }) {
   const query = useSearch();
   const [sort, setSort] = useState(null); // { key, dir: 'asc' | 'desc' }
   const [hidden, setHidden] = useState(() => new Set());
   const [colsOpen, setColsOpen] = useState(false);
   const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState(null);
+  // Dong vua cap nhat (tu realtime): nhay sang 1 lan, tu tat sau 1.6s.
+  // KHONG reload trang, KHONG doi page/filter nen nguoi dung khong mat vi tri.
+  const [flash, setFlash] = useState(null);
   const colsRef = useRef(null);
+
+  const rowKeyOf = useCallback((r, i) => (keyOf ? keyOf(r, i) : (r.id ?? i)), [keyOf]);
+
+  useEffect(() => {
+    if (highlightKey == null) return undefined;
+    setFlash(String(highlightKey));
+    const t = setTimeout(() => setFlash(null), 1600);
+    return () => clearTimeout(t);
+  }, [highlightKey]);
 
   useEffect(() => {
     if (!colsOpen) return undefined;
@@ -260,13 +273,23 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
             </tr>
           </thead>
           <tbody>
-            {paged.map((r, i) => (
-              <tr key={keyOf ? keyOf(r, i) : (r.id ?? i)} onClick={onRowClick ? () => onRowClick(r) : undefined} className={onRowClick ? 'clickable' : undefined}>
-                {visibleCols.map((c) => (
-                  <td key={c.key} className={c.align === 'right' ? 'num' : undefined}>{c.render ? c.render(r) : r[c.key]}</td>
-                ))}
-              </tr>
-            ))}
+            {paged.map((r, i) => {
+              const k = rowKeyOf(r, i);
+              const isSelected = selected != null && String(k) === String(selected);
+              const isFlash = flash != null && String(k) === flash;
+              return (
+                <tr
+                  key={k}
+                  onClick={onRowClick ? () => { setSelected(k); onRowClick(r); } : undefined}
+                  className={[onRowClick ? 'clickable' : '', isSelected ? 'selected' : '', isFlash ? 'updated' : ''].filter(Boolean).join(' ') || undefined}
+                  aria-selected={onRowClick ? isSelected : undefined}
+                >
+                  {visibleCols.map((c) => (
+                    <td key={c.key} className={c.align === 'right' ? 'num' : undefined}>{c.render ? c.render(r) : r[c.key]}</td>
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
         {!sorted.length && (
@@ -442,14 +465,75 @@ export function Tabs({ items, value, onChange, ariaLabel = 'Chọn mục', panel
 }
 
 /* ---------- KPI ---------- */
-export function KpiHero({ label, value, delta, hint, tone = 'brand', icon = 'chart', footer }) {
+
+/**
+ * Đếm số 0 -> giá trị khi KPI xuất hiện LẦN ĐẦU (mount).
+ *
+ * Ràng buộc THẬT (đã gặp lỗi): con số phải đúng ngay trong DOM, hiệu ứng chỉ là
+ * trang trí. Vì vậy:
+ *   - DOM luôn chứa giá trị cuối (sr-only) => test/assistive tech đọc đúng số,
+ *     không phụ thuộc rAF có chạy hay không (jsdom, tab bị ẩn, máy chậm);
+ *   - số đang đếm là aria-hidden (trang trí), kèm timeout chốt về giá trị cuối;
+ *   - prefers-reduced-motion -> không đếm, render thẳng;
+ *   - giá trị đổi do realtime/refetch -> cập nhật ngay, không đếm lại (không nhấp nháy).
+ */
+export function CountUp({ value, format = (v) => v, duration = 620 }) {
+  const target = Number(value);
+  const valid = Number.isFinite(target);
+
+  // Quyết định 1 lần lúc mount: có chạy hiệu ứng hay không.
+  const canAnimateRef = useRef(null);
+  if (canAnimateRef.current === null) {
+    const hasRaf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
+    const reduce = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    canAnimateRef.current = hasRaf && !reduce;
+  }
+  const [done, setDone] = useState(() => !canAnimateRef.current);
+  const [shown, setShown] = useState(0);
+  const mountTargetRef = useRef(valid ? target : 0);
+
+  useEffect(() => {
+    if (!valid || done) return undefined;
+    const to = mountTargetRef.current;
+    if (to === 0) { setDone(true); return undefined; }
+
+    const start = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+    // Chot gia tri cuoi: neu khung hinh bi bo (tab an / jsdom) thi DOM van phai dung so.
+    const settle = setTimeout(() => { setShown(to); setDone(true); }, duration + 120);
+    let raf = 0;
+    const tick = (now) => {
+      const p = Math.min(1, (now - start) / duration);
+      setShown(to * (1 - Math.pow(1 - p, 3))); // easeOutCubic: nhanh roi cham dan
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else { setShown(to); setDone(true); clearTimeout(settle); }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); clearTimeout(settle); };
+  }, [duration, valid, done]);
+
+  if (!valid) return <>{value}</>;
+  const finalText = format(target);
+  if (done) return <>{finalText}</>;
+  return (
+    <>
+      <span aria-hidden="true">{format(shown)}</span>
+      <span className="sr-only">{finalText}</span>
+    </>
+  );
+}
+
+export function KpiHero({ label, value, delta, hint, tone = 'brand', icon = 'chart', footer, count, format }) {
   return (
     <article className={'kpi-hero kpi-' + tone}>
       <div className="kpi-hero-top">
         <span className="kpi-label">{label}</span>
         <span className="kpi-icon"><Icon name={icon} size={17} /></span>
       </div>
-      <div className="kpi-hero-value">{value}</div>
+      <div className="kpi-hero-value">
+        {/* Chỉ đếm khi caller truyền `count` (số thật); mặc định render nguyên `value`. */}
+        {count == null ? value : <CountUp value={count} format={format || ((v) => Math.round(v).toLocaleString('vi-VN'))} />}
+      </div>
       <div className="kpi-hero-foot">
         {delta != null && <span className={'delta ' + (Number(delta) >= 0 ? 'up' : 'down')}><Icon name={Number(delta) >= 0 ? 'arrowUp' : 'arrowDown'} size={12} />{Math.abs(Number(delta))}%</span>}
         {hint && <span className="kpi-hint">{hint}</span>}

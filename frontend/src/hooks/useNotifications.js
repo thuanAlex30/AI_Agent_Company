@@ -1,0 +1,212 @@
+// useNotifications.js — kenh realtime cua Notification Center.
+//
+// Dung EventSource (SSE) thay vi socket: xem backend/src/common/notify-hub.js.
+// Nguyen tac:
+//   - 1 ket noi / tab. Khong tao lai khi React render lai (deps on dinh).
+//   - EventSource tu reconnect; khi mo lai, trinh duyet gui Last-Event-ID =>
+//     backend phat lai thong bao bi lo (khong mat du lieu khi offline).
+//   - Chong trung o client bang id (Set) => badge khong nhay 2 lan.
+//   - Dong ket noi khi unmount/logout (khong memory leak, khong listener lap).
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api.js';
+
+const MAX_KEEP = 100;
+
+/** Cong cu am thanh: chi tao AudioContext khi nguoi dung da bat am thanh. */
+function playChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.3);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.32);
+    osc.onended = () => { try { ctx.close(); } catch { /* da dong */ } };
+  } catch { /* trinh duyet chan autoplay => im lang, khong loi */ }
+}
+
+/**
+ * @param {object} opts
+ * @param {boolean} opts.enabled  (false khi chua dang nhap => khong ket noi)
+ * @param {(n: object) => void} [opts.onNotify]  goi khi co thong bao moi
+ */
+export function useNotifications({ enabled = true, onNotify } = {}) {
+  const [items, setItems] = useState([]);
+  const [unread, setUnread] = useState(0);
+  const [state, setState] = useState('idle'); // idle | connecting | live | retrying | offline
+  const [prefs, setPrefs] = useState([]);
+  // id thong bao vua den (dung de lam noi dong trong danh sach, khong reload).
+  const [lastEvent, setLastEvent] = useState(null);
+  const seenRef = useRef(new Set());
+  const esRef = useRef(null);
+  const onNotifyRef = useRef(onNotify);
+  const retryRef = useRef(0);
+  const timerRef = useRef(null);
+  // prefs phai doc qua ref: listener SSE duoc dang ky 1 lan luc ket noi, nen neu
+  // dong kin (closure) tren state `prefs` thi thay doi tuy chon sau do se KHONG
+  // co hieu luc (nguoi dung tat am thanh van nghe chuong).
+  const prefsRef = useRef(prefs);
+
+  // Callback moi nhat nhung khong lam ket noi lai.
+  useEffect(() => { onNotifyRef.current = onNotify; });
+  useEffect(() => { prefsRef.current = prefs; }, [prefs]);
+
+  const remember = useCallback((n) => {
+    if (!n || n.id == null) return false;
+    if (seenRef.current.has(n.id)) return false; // chong trung (reconnect/retry)
+    seenRef.current.add(n.id);
+    setItems((cur) => [n, ...cur.filter((x) => x.id !== n.id)].slice(0, MAX_KEEP));
+    setLastEvent({ id: n.id, at: Date.now() });
+    return true;
+  }, []);
+
+  /** Nap lai lich su tu API (nguon su that khi reconnect / sai lech). */
+  const reload = useCallback(async () => {
+    try {
+      const [rows, count] = await Promise.all([
+        api('/api/notifications?limit=30'),
+        api('/api/notifications/unread-count'),
+      ]);
+      const list = Array.isArray(rows) ? rows : [];
+      // HOP NHAT, khong thay the: thong bao vua den qua SSE co the chua vao 30
+      // dong dau cua API (hoac API cham hon). Thay the se lam CHUNG bien mat
+      // tren man hinh du nguoi dung vua thay no.
+      setItems((cur) => {
+        const fromApi = new Set(list.map((n) => n.id));
+        const keep = cur.filter((n) => !fromApi.has(n.id));
+        return [...keep, ...list].slice(0, MAX_KEEP);
+      });
+      for (const n of list) seenRef.current.add(n.id);
+      setUnread(Number((count && count.unread) || 0));
+    } catch { /* khong co quyen / offline: giu du lieu cu */ }
+  }, []);
+
+  const loadPrefs = useCallback(async () => {
+    try { setPrefs((await api('/api/notifications/preferences')) || []); } catch { /* giu mac dinh */ }
+  }, []);
+
+  const connect = useCallback(() => {
+    if (!enabled || typeof window === 'undefined' || !window.EventSource) {
+      if (enabled && typeof window !== 'undefined') setState('offline'); // trinh duyet khong ho tro => fallback API
+      return undefined;
+    }
+    if (esRef.current) return esRef.current;
+    setState((s) => (s === 'live' ? s : 'connecting'));
+    const es = new window.EventSource('/api/notifications/stream');
+    esRef.current = es;
+
+    es.addEventListener('ready', (ev) => {
+      retryRef.current = 0;
+      setState('live');
+      try {
+        const d = JSON.parse(ev.data || '{}');
+        if (d.unread != null) setUnread(Number(d.unread));
+      } catch { /* bo qua */ }
+    });
+
+    es.addEventListener('notification', (ev) => {
+      let n = null;
+      try { n = JSON.parse(ev.data || 'null'); } catch { n = null; }
+      if (!n) return;
+      const fresh = remember(n);
+      if (!fresh) return;              // da co => khong tang badge 2 lan
+      if (!n.read_at) setUnread((c) => c + 1);
+      // Doc prefs qua ref (khong phai closure) => tat am thanh co hieu luc ngay.
+      const pref = prefsRef.current.find((p) => p.category === n.category);
+      if (!pref || pref.sound) playChime();
+      if (onNotifyRef.current) onNotifyRef.current(n);
+    });
+
+    es.addEventListener('session', () => {
+      // Backend bao phien bi thu hoi => dong, de tang tren xu ly auth:expired.
+      try { es.close(); } catch { /* da dong */ }
+      esRef.current = null;
+      setState('idle');
+    });
+
+    es.onerror = () => {
+      // EventSource tu thu lai; hien trang thai de nguoi dung biet.
+      setState('retrying');
+      retryRef.current += 1;
+      // Sau vai lan loi: dong han va thu lai co backoff de khong spam server.
+      if (retryRef.current > 5) {
+        try { es.close(); } catch { /* da dong */ }
+        esRef.current = null;
+        const wait = Math.min(30000, 2000 * retryRef.current);
+        clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => { if (enabled) { retryRef.current = 0; connect(); } }, wait);
+      }
+    };
+    return es;
+  }, [enabled, remember]);
+
+  useEffect(() => {
+    if (!enabled) {
+      if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
+      setState('idle');
+      return undefined;
+    }
+    reload();
+    loadPrefs();
+    connect();
+    // Dong ket noi khi unmount / logout (multi-tab: moi tab 1 ket noi rieng).
+    return () => {
+      clearTimeout(timerRef.current);
+      if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled]);
+
+  const markRead = useCallback(async (id) => {
+    const target = items.find((n) => n.id === id);
+    if (!target || target.read_at) return;
+    // Optimistic: badge giam ngay, quay lai neu API loi.
+    setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
+    setUnread((c) => Math.max(0, c - 1));
+    try { await api(`/api/notifications/${id}/read`, { method: 'POST', body: '{}' }); } catch {
+      setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: null } : n)));
+      setUnread((c) => c + 1);
+    }
+  }, [items]);
+
+  const markAllRead = useCallback(async () => {
+    const snapshot = items;
+    const prevUnread = unread;
+    setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
+    setUnread(0);
+    try { await api('/api/notifications/read-all', { method: 'POST', body: '{}' }); } catch {
+      setItems(snapshot); setUnread(prevUnread);
+    }
+  }, [items, unread]);
+
+  const remove = useCallback(async (id) => {
+    const snapshot = items;
+    const target = items.find((n) => n.id === id);
+    setItems((cur) => cur.filter((n) => n.id !== id));
+    if (target && !target.read_at) setUnread((c) => Math.max(0, c - 1));
+    try { await api(`/api/notifications/${id}`, { method: 'DELETE' }); } catch { setItems(snapshot); }
+  }, [items]);
+
+  const savePref = useCallback(async (patch) => {
+    const prev = prefs;
+    setPrefs((cur) => cur.map((p) => (p.category === patch.category ? { ...p, ...patch } : p)));
+    try {
+      await api('/api/notifications/preferences', { method: 'PUT', body: JSON.stringify(patch) });
+    } catch { setPrefs(prev); }
+  }, [prefs]);
+
+  return useMemo(() => ({
+    items, unread, state, prefs, lastEvent,
+    markRead, markAllRead, remove, savePref, reload,
+  }), [items, unread, state, prefs, lastEvent, markRead, markAllRead, remove, savePref, reload]);
+}
+
+export default useNotifications;

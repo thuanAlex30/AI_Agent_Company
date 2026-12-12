@@ -132,6 +132,18 @@ l7-cashflow-classify.test.js,l7b,l7b: cashflow cung phan loai do (thu/chi theo l
 l8-revenue-single-source.test.js,l8a,l8a: APPROVED_REVENUE_SQL loai don pending_approval,Business workflow,positive,,assert gia tri
 l8-revenue-single-source.test.js,l8b,l8b: agent_svc dung CUNG dinh nghia (khong tu viet),Business workflow,positive,,assert gia tri
 l8-revenue-single-source.test.js,l8c,l8c: route /sales/kpi dung dinh nghia chung,Business calculation,positive,,assert gia tri
+notifications.test.js,notify,notify: tao thong bao dung nguoi nhan; day outbox va phat SSE,Scope / data isolation,positive,,assert gia tri
+notifications.test.js,notify,notify: idempotency — cung key khong tao trung,Scope / data isolation,positive,,assert gia tri
+notifications.test.js,notify,notify: khong gui cho nguoi khac room (co lap theo user id),Scope / data isolation,positive,,assert gia tri
+notifications.test.js,notify,notify: link duoc chuan hoa (chong open redirect) va text duoc lam sach,Scope / data isolation,positive,,assert gia tri
+notifications.test.js,API,API: chi tra thong bao CUA CHINH MINH (khong IDOR),Scope / data isolation,positive,,assert gia tri
+notifications.test.js,API,API: mark as read + read-all chi anh huong cua minh,Scope / data isolation,positive,,assert gia tri
+notifications.test.js,API,API: yeu cau khong dang nhap -> 401,Security / authorization (negative),negative,,401
+notifications.test.js,API,API: phan trang limit/offset,Scope / data isolation,positive,,assert gia tri
+notifications.test.js,API,API: loc unread + category; category sai -> 400,Security / authorization (negative),negative,,400
+notifications.test.js,,approval moi: nguoi duyet hop le nhan thong bao; nguoi de xuat khong,Scope / data isolation,positive,,assert gia tri
+notifications.test.js,approval,approval: nguoi ngoai phong ban khong nhan thong bao (scope),Scope / data isolation,positive,,assert gia tri
+notifications.test.js,hub,hub: publish chi toi ket noi cua dung user; closeUser dong het,Business workflow,positive,,assert gia tri
 order-stock-debt.test.js,o2c1,o2c1: createOrder tru kho + sinh receivable + shipment,Business workflow,positive,,assert gia tri
 order-stock-debt.test.js,o2c2,o2c2: trung Idempotency-Key khong tao don moi,Business workflow,positive,,assert gia tri
 order-stock-debt.test.js,o2c3,o2c3: thanh toan du -> paid; cancel sau paid bi chan,Security / authorization (negative),negative,,assert.rejects/throws

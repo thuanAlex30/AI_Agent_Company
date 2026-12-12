@@ -13,6 +13,7 @@ const hrRoutes = require('./routes/hr');
 const helpdeskRoutes = require('./routes/helpdesk');
 const marketingRoutes = require('./routes/marketing');
 const overviewRoutes = require('./routes/overview');
+const notificationRoutes = require('./routes/notifications');
 const publicCatalog = require('./public/catalog');
 const publicOrders = require('./public/orders');
 const publicLookup = require('./public/lookup');
@@ -99,6 +100,7 @@ app.use('/api', hrRoutes);
 app.use('/api', helpdeskRoutes);
 app.use('/api', marketingRoutes);
 app.use('/api', overviewRoutes);
+app.use('/api', notificationRoutes);
 
 app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Khong tim thay API' } }));
 app.use(errorHandler);
@@ -128,6 +130,7 @@ if (require.main === module) {
     }, GRACE_MS);
     force.unref();
     server.close(async () => {
+      try { require('./common/notify-hub').closeAll(); } catch (e) { console.error('close notify hub fail', e.message); }
       try { await require('./db/database').closePool(); } catch (e) { console.error('closePool fail', e.message); }
       clearTimeout(force);
       console.log('[shutdown] da dong server + pool');

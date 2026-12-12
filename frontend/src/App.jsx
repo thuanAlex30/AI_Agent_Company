@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import { ConfirmDialog, LoadingState, EmptyState } from './components/ui.jsx';
 import { SearchContext } from './hooks/useSearch.js';
+import { useNotifications } from './hooks/useNotifications.js';
 
 // Tab nghiệp vụ được tách theo route (lazy) để giữ bundle khởi đầu nhỏ:
 // chỉ shell + tab đang mở được tải; tab khác tải khi người dùng chuyển sang.
@@ -22,6 +23,7 @@ const LegalTab = lazy(() => import('./tabs/LegalTab.jsx'));
 const QaTab = lazy(() => import('./tabs/QaTab.jsx'));
 const ProductTab = lazy(() => import('./tabs/ProductTab.jsx'));
 const ApprovalsTab = lazy(() => import('./tabs/ApprovalsTab.jsx'));
+const NotificationsTab = lazy(() => import('./tabs/NotificationsTab.jsx'));
 
 // [U1] Visibility dung quyen DOC cua tab (moi tab chi can 1 quyen doc de thay;
 // quyen ghi chi mo khoa nut thao tac ben trong tab, backend van enforce 403).
@@ -31,6 +33,8 @@ export const GROUPS = [
     items: [
       // RBAC-09: dashboard theo vai, chi can dang nhap (khong doi quyen doc module cu the).
       { id: 'role', label: 'Tổng quan', need: [] },
+      // Thong bao: chi can dang nhap (server chi tra thong bao cua chinh minh).
+      { id: 'notifications', label: 'Thông báo', need: [] },
       { id: 'ceo', label: 'CEO', need: ['executive.dashboard.read'] },
     ],
   },
@@ -65,6 +69,7 @@ export const GROUPS = [
 
 export const TITLES = {
   role: 'Tổng quan',
+  notifications: 'Thông báo',
   ceo: 'Tổng quan CEO', sales: 'Kinh doanh', finance: 'Tài chính', ops: 'Kho & Vận hành',
   cskh: 'Chăm sóc khách hàng', marketing: 'Marketing', hr: 'Nhân sự', it: 'Công nghệ',
   legal: 'Pháp chế & Kiểm soát', qa: 'Chất lượng', product: 'Sản phẩm', approvals: 'Phê duyệt',
@@ -108,6 +113,7 @@ const TAB_VIEW = {
   ceo: CeoTab, sales: SalesTab, finance: FinanceTab, ops: OpsTab, cskh: CskhTab,
   marketing: MarketingTab, hr: HrTab, it: ItTab, legal: LegalTab, qa: QaTab,
   product: ProductTab, approvals: ApprovalsTab,
+  notifications: NotificationsTab,
   // RBAC-09: dashboard rieng theo vai cho cac role chua co tab phong ban.
   role: RoleDashboard,
 };
@@ -184,6 +190,13 @@ export default function App() {
       </div>
     );
   }
+
+  // Realtime Notification Center: 1 ket noi SSE / tab, chi khi da dang nhap.
+  // onNotify chi hien toast ngan, KHONG reload trang / khong mat du lieu form.
+  const notif = useNotifications({
+    enabled: !!user,
+    onNotify: (n) => toast(String(n.title || 'Thông báo mới'), n.priority === 'urgent' || n.priority === 'high' ? 'err' : 'ok'),
+  });
 
   async function boot() {
     try {
@@ -401,6 +414,12 @@ export default function App() {
           canDecide={canDecide}
           canReadApprovals={perms.includes('approvals.read')}
           onGoApprovals={() => goto('approvals')}
+          notif={notif}
+          onNavigate={(link) => {
+            // Link noi bo da duoc server chuan hoa ('/approvals'...). Map sang tab.
+            const id = String(link || '').replace(/^\//, '');
+            goto(GROUPS.flatMap((g) => g.items).some((t) => t.id === id) ? id : 'notifications');
+          }}
           scopePill={scope && (
             <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">
               <Icon name="building" size={12} />

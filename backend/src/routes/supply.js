@@ -1,8 +1,9 @@
 const express = require('express');
 const { authenticate, requirePerm, actorId } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { all, tx, insertedId } = require('../common/db');
+const { all, get, tx, insertedId } = require('../common/db');
 const { reqStr, reqIntPos, reqCode } = require('../common/validate');
+const notify = require('../common/notify');
 const {
   requireScoped, scopedList, assertBusinessScope, enforceDept,
   setBusinessScope, scopeFilter,
@@ -156,10 +157,24 @@ router.patch('/shipments/:id', requireScoped('shipments.write'), async (req, res
   try {
     // Phase 3 (P0-4): IDOR — doi URL id van don cua phong ban khac.
     await assertBusinessScope(null, req.user, 'shipments', req.params.id);
-    return ok(res, await supplyService.setShipment(null, req.params.id, {
+    const shipBefore = await get('SELECT * FROM shipments WHERE id=?', [req.params.id]);
+    const out = await supplyService.setShipment(null, req.params.id, {
       status: reqStr(req.body, 'status', { enum: ['shipping', 'done', 'failed', 'cancelled'] }),
       tracking_code: req.body.tracking_code || null, carrier: req.body.carrier || null,
-    }, req.user.username));
+    }, req.user.username);
+    // REALTIME: bao trang thai van don cho kho trong scope (loi thong bao khong
+    // lam hong nghiep vu da commit).
+    if (shipBefore && out) {
+      try {
+        await tx(async (c) => notify.onShipmentUpdated(c, {
+          shipment: shipBefore, status: String(req.body.status || out.status || ''), actorUsername: req.user.username,
+        }));
+        await notify.flushOutbox();
+      } catch (notifyErr) {
+        require('../common/logger').warn('thong bao van don that bai', { msg: String(notifyErr.message || notifyErr).slice(0, 200) });
+      }
+    }
+    return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 

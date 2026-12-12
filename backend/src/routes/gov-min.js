@@ -7,6 +7,7 @@ const {
   parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const gov = require('../modules/governance/approvals');
+const notify = require('../common/notify');
 
 const router = express.Router();
 router.use(authenticate);
@@ -95,8 +96,20 @@ router.post('/approvals', requirePerm('approvals.request'), async (req, res) => 
       });
       // [L2] Scope cua approval do gov.requestApproval tu gan theo chung tu
       // (khong ghi de bang phong ban cua nguoi de xuat).
+      // REALTIME: thong bao nguoi duyet hop le trong CUNG transaction (chi khi
+      // approval that su duoc tao, khong phai khi deduped).
+      if (!ap.deduped) {
+        const refRow = REF_TABLE[refType]
+          ? await c.get(`SELECT amount FROM ${REF_TABLE[refType]} WHERE id=?`, [refId]) : null;
+        await notify.onApprovalCreated(c, {
+          approval: ap, refCode: req.body.ref_code || null,
+          amount: refRow ? refRow.amount : null, actorUsername: req.user.username,
+        });
+      }
       return ap;
     });
+    // Chi phat realtime SAU khi transaction da commit.
+    await notify.flushOutbox();
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
@@ -104,10 +117,26 @@ router.post('/approvals/:id/decide', requirePerm('approvals.decide'), async (req
   try {
     // Phase 3 (P0-4): chi quyet approval trong pham vi scope.
     await assertBusinessScope(null, req.user, 'approvals', req.params.id);
-    return ok(res, await gov.decideApproval(null, req.params.id, {
+    const apBefore = await get('SELECT * FROM approvals WHERE id=?', [req.params.id]);
+    const out = await gov.decideApproval(null, req.params.id, {
       decider: req.user.id, decider_username: req.user.username,
       decision: req.body.decision, note: req.body.decision_note ?? req.body.note ?? null, // [U2] ly do quyet dinh
-    }));
+    });
+    // REALTIME: bao cho NGUOI DE XUAT biet ket qua. Ghi thong bao trong 1
+    // transaction rieng (decision da commit) => khong hong du lieu nghiep vu
+    // neu thong bao loi, va outbox chi duoc phat sau khi ghi xong.
+    if (apBefore) {
+      try {
+        await tx(async (c) => notify.onApprovalDecided(c, {
+          approval: apBefore, decision: req.body.decision,
+          deciderUsername: req.user.username, note: req.body.decision_note ?? req.body.note ?? null,
+        }));
+        await notify.flushOutbox();
+      } catch (notifyErr) {
+        require('../common/logger').warn('thong bao quyet dinh duyet that bai', { msg: String(notifyErr.message || notifyErr).slice(0, 200) });
+      }
+    }
+    return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 

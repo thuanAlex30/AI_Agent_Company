@@ -154,6 +154,8 @@ export default function CeoTab({ toast, user }) {
           <KpiHero
             label="Doanh thu 30 ngày"
             value={kpi ? fmtVND(kpi.revenue30d) : '—'}
+            count={kpi && Number.isFinite(Number(kpi.revenue30d)) ? Number(kpi.revenue30d) : null}
+            format={(v) => fmtVND(Math.round(v))}
             hint="Chỉ tính đơn đã duyệt · API /api/sales/kpi"
             icon="chart"
             footer={<Sparkline points={[3, 5, 4, 7, 6, 9, 8, 11]} width={150} height={30} tone="ok" />}

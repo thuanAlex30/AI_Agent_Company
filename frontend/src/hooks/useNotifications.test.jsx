@@ -1,0 +1,215 @@
+// useNotifications.test.jsx — kenh realtime: ket noi, chong trung, reconnect,
+// dong ket noi khi unmount, khong lam mat du lieu nguoi dung dang nhap.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, waitFor, act } from '@testing-library/react';
+import { useState } from 'react';
+import { useNotifications } from './useNotifications.js';
+import { mockFetch, okBody } from '../test/mockFetch.js';
+
+class FakeEventSource {
+  static instances = [];
+  constructor(url) {
+    this.url = url;
+    this.listeners = {};
+    this.closed = false;
+    FakeEventSource.instances.push(this);
+  }
+  addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+  removeEventListener(name, fn) { this.listeners[name] = this.listeners[name].filter((x) => x !== fn); }
+  emit(name, data) { for (const fn of this.listeners[name] || []) fn({ data: JSON.stringify(data) }); }
+  error() { if (this.onerror) this.onerror(new Event('error')); }
+  close() { this.closed = true; }
+}
+
+/** Harness: hook + o input de kiem tra du lieu form khong bi mat khi co thong bao. */
+function Harness({ enabled = true, onNotify }) {
+  const notif = useNotifications({ enabled, onNotify });
+  const [text, setText] = useState('');
+  return (
+    <div>
+      <span data-testid="unread">{notif.unread}</span>
+      <span data-testid="state">{notif.state}</span>
+      <span data-testid="count">{notif.items.length}</span>
+      <input aria-label="ghi chu" value={text} onChange={(e) => setText(e.target.value)} />
+      <button type="button" onClick={() => notif.markRead(101)}>doc</button>
+      <button type="button" onClick={() => notif.markAllRead()}>doc-het</button>
+      <button type="button" onClick={() => { notif.reload(); }}>tai-lai</button>
+    </div>
+  );
+}
+
+const N = (id, over = {}) => ({
+  id, event_type: 'approval.created', category: 'approval', priority: 'normal',
+  title: 'TB ' + id, body: null, link: '/approvals', read_at: null,
+  created_at: new Date().toISOString(), ...over,
+});
+
+function allRoutes(rows = [], unread = 0, over = {}) {
+  return {
+    '/api/notifications?limit=30': () => ({ body: okBody(rows) }),
+    '/api/notifications/unread-count': () => ({ body: okBody({ unread }) }),
+    '/api/notifications/preferences': () => ({ body: okBody([]) }),
+    '/api/notifications/101/read': () => ({ body: okBody({ id: 101, read: true }) }),
+    '/api/notifications/read-all': () => ({ body: okBody({ marked: 1 }) }),
+    ...over,
+  };
+}
+
+/** So sánh an toàn: textContent luôn là string. */
+const txt = (id) => screen.getByTestId(id).textContent;
+
+let fetchMock;
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  globalThis.EventSource = FakeEventSource;
+  delete globalThis.AudioContext;
+  delete globalThis.webkitAudioContext;
+  fetchMock = mockFetch(allRoutes());
+});
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+describe('useNotifications — ket noi realtime', () => {
+  it('mo 1 ket noi SSE toi dung endpoint va bao live', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    expect(FakeEventSource.instances[0].url).toBe('/api/notifications/stream');
+    act(() => FakeEventSource.instances[0].emit('ready', { unread: 3 }));
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('live'));
+    expect(screen.getByTestId('unread').textContent).toBe('3');
+  });
+
+  it('khong ket noi khi chua dang nhap (enabled=false)', async () => {
+    render(<Harness enabled={false} />);
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('idle'));
+    expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it('nhan thong bao moi: tang badge + gọi onNotify', async () => {
+    const onNotify = vi.fn();
+    render(<Harness onNotify={onNotify} />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    act(() => es.emit('notification', N(101)));
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('1'));
+    expect(screen.getByTestId('count').textContent).toBe('1');
+    expect(onNotify).toHaveBeenCalledTimes(1);
+  });
+
+  it('chong trung: cung 1 thong bao day 2 lan (reconnect/retry) chi tinh 1', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    act(() => es.emit('notification', N(101)));
+    act(() => es.emit('notification', N(101)));
+    await waitFor(() => expect(txt('count')).toBe('1'));
+    expect(txt('unread')).toBe('1');
+  });
+
+  it('thong bao da doc tu server khong lam tang badge', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    act(() => es.emit('notification', N(102, { read_at: new Date().toISOString() })));
+    await waitFor(() => expect(txt('count')).toBe('1'));
+    expect(txt('unread')).toBe('0');
+  });
+
+  it('mat ket noi -> hien "retrying" (khong im lang)', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    act(() => FakeEventSource.instances[0].emit('ready', { unread: 0 }));
+    act(() => FakeEventSource.instances[0].error());
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('retrying'));
+  });
+
+  it('server bao thu hoi phien -> dong ket noi', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    act(() => es.emit('session', { reason: 'revoked' }));
+    await waitFor(() => expect(es.closed).toBe(true));
+    expect(screen.getByTestId('state').textContent).toBe('idle');
+  });
+
+  it('unmount -> dong ket noi (khong memory leak)', async () => {
+    const { unmount } = render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    unmount();
+    expect(es.closed).toBe(true);
+  });
+
+  it('khong tao nhieu ket noi ngoai y muon khi re-render', async () => {
+    const { rerender } = render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    rerender(<Harness />);
+    rerender(<Harness />);
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+});
+
+describe('useNotifications — du lieu nguoi dung', () => {
+  it('co thong bao moi KHONG lam mat du lieu form dang nhap', async () => {
+    const userEvent = (await import('@testing-library/user-event')).default;
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    const input = screen.getByLabelText('ghi chu');
+    await userEvent.type(input, 'dang lam do');
+    act(() => es.emit('notification', N(201)));
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('1'));
+    expect(input.value).toBe('dang lam do');
+  });
+
+  it('nap lai lich su KHONG lam mat thong bao vua nhan qua realtime', async () => {
+    // API chi tra ve 1 dong cu; realtime day them 1 dong moi chua co trong API.
+    fetchMock = mockFetch(allRoutes([N(301)], 1));
+    render(<Harness />);
+    await waitFor(() => expect(txt('count')).toBe('1'));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('notification', N(399)));
+    await waitFor(() => expect(txt('count')).toBe('2'));
+    // Bam "tai-lai" (vd sau reconnect): API van tra danh sach cu.
+    await act(async () => { screen.getByRole('button', { name: 'tai-lai' }).click(); });
+    await waitFor(() => expect(txt('count')).toBe('2')); // thong bao moi phai con
+  });
+
+  it('nap lich su tu API khi khoi tao (nguon su that sau reconnect)', async () => {
+    fetchMock = mockFetch(allRoutes([N(301), N(302)], 2));
+    render(<Harness />);
+    await waitFor(() => expect(txt('count')).toBe('2'));
+    expect(txt('unread')).toBe('2');
+  });
+
+  it('markRead giam badge ngay (optimistic) va goi API', async () => {
+    fetchMock = mockFetch(allRoutes([N(101)], 1));
+    render(<Harness />);
+    await waitFor(() => expect(txt('unread')).toBe('1'));
+    await act(async () => { screen.getByRole('button', { name: 'doc' }).click(); });
+    await waitFor(() => expect(txt('unread')).toBe('0'));
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/notifications/101/read')).toBe(true);
+  });
+
+  it('markAllRead dua badge ve 0', async () => {
+    fetchMock = mockFetch(allRoutes([N(401), N(402)], 2));
+    render(<Harness />);
+    await waitFor(() => expect(txt('unread')).toBe('2'));
+    await act(async () => { screen.getByRole('button', { name: 'doc-het' }).click(); });
+    await waitFor(() => expect(txt('unread')).toBe('0'));
+  });
+
+  it('API loi khi markRead -> hoan tac (badge khong mat trang thai that)', async () => {
+    fetchMock = mockFetch(allRoutes([N(101)], 1, {
+      '/api/notifications/101/read': () => ({ status: 500, body: { ok: false, error: { code: 'INTERNAL', message: 'loi' } } }),
+    }));
+    render(<Harness />);
+    await waitFor(() => expect(txt('unread')).toBe('1'));
+    await act(async () => { screen.getByRole('button', { name: 'doc' }).click(); });
+    await waitFor(() => expect(txt('unread')).toBe('1'));
+  });
+});

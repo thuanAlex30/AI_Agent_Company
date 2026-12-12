@@ -29,6 +29,7 @@ const ROUTE_DIR = path.join(ROOT, 'backend', 'src', 'routes');
 const MOUNT = {
   'auth.js': '/api/auth', 'sales.js': '/api', 'supply.js': '/api', 'finance.js': '/api',
   'gov-min.js': '/api', 'hr.js': '/api', 'helpdesk.js': '/api', 'marketing.js': '/api', 'overview.js': '/api',
+  'notifications.js': '/api',
 };
 const routes = [];
 for (const f of fs.readdirSync(ROUTE_DIR).filter((x) => x.endsWith('.js'))) {

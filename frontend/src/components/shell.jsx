@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api.js';
 import { Icon, NAV_ICON } from './icons.jsx';
+import { NotificationBell } from './NotificationCenter.jsx';
 
 /* ================= Sidebar ================= */
 export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleCollapse, mobileOpen, onCloseMobile, footer, version }) {
@@ -64,31 +64,16 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals }) {
+export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
-  const [notifs, setNotifs] = useState(null); // null = chưa tải; [] = không có
   const accountRef = useRef(null);
-  const notifRef = useRef(null);
-
-  // Thông báo lấy từ dữ liệu thật: phê duyệt đang chờ (chỉ khi có quyền đọc).
-  // Không có approvals.read (vd staff) thì dùng /approvals/mine: chỉ đề xuất của
-  // chính mình, thay vì gọi endpoint sẽ trả 403.
-  useEffect(() => {
-    let alive = true;
-    api(canReadApprovals ? '/api/approvals?limit=50' : '/api/approvals/mine?limit=50')
-      .then((rows) => { if (alive) setNotifs((rows || []).filter((a) => a.status === 'pending')); })
-      .catch(() => { if (alive) setNotifs([]); });
-    return () => { alive = false; };
-  }, [notifOpen, canReadApprovals]);
 
   useEffect(() => {
     function onDoc(e) {
       if (accountRef.current && !accountRef.current.contains(e.target)) setAccountOpen(false);
-      if (notifRef.current && !notifRef.current.contains(e.target)) setNotifOpen(false);
     }
     function onKey(e) {
-      if (e.key === 'Escape') { setAccountOpen(false); setNotifOpen(false); }
+      if (e.key === 'Escape') { setAccountOpen(false); }
     }
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
@@ -96,7 +81,6 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role
   }, []);
 
   const initial = String(user?.username || '?').slice(0, 1).toUpperCase();
-  const notifCount = notifs ? notifs.length : 0;
 
   return (
     <header className="erp-top">
@@ -148,39 +132,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role
             <Icon name="info" size={17} />
           </button>
         )}
-        <div className="pop-wrap" ref={notifRef}>
-          <button type="button" className="icon-btn notif-btn" aria-haspopup="true" aria-expanded={notifOpen} aria-label={notifCount ? `Thông báo (${notifCount} chờ duyệt)` : 'Thông báo'} onClick={() => setNotifOpen((v) => !v)}>
-            <Icon name="bell" size={17} />
-            {notifCount > 0 && <span className="notif-dot" aria-hidden="true">{notifCount > 9 ? '9+' : notifCount}</span>}
-          </button>
-          {notifOpen && (
-            <div className="popover popover-notif" role="menu">
-              <div className="popover-head">Thông báo</div>
-              {notifs == null && <div className="popover-empty"><Icon name="clock" size={18} /><span>Đang tải…</span></div>}
-              {notifs && !notifs.length && <div className="popover-empty"><Icon name="bell" size={18} /><span>Không có thông báo mới</span></div>}
-              {notifs && notifs.length > 0 && (
-                <ul className="notif-list">
-                  {notifs.slice(0, 6).map((a) => (
-                    <li key={a.id}>
-                      <button type="button" role="menuitem" className="notif-item" onClick={() => { setNotifOpen(false); onGoApprovals && onGoApprovals(); }}>
-                        <span className="notif-item-icon"><Icon name="approvals" size={14} /></span>
-                        <span className="notif-item-main">
-                          <b>{a.ref_code || ('#' + a.ref_id)}</b>
-                          <em>{a.ref_type || 'chứng từ'}{a.ref_amount != null ? ' · ' + Number(a.ref_amount).toLocaleString('vi-VN') + 'đ' : ''}</em>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {notifs && notifs.length > 0 && onGoApprovals && (
-                <button type="button" className="popover-item notif-more" role="menuitem" onClick={() => { setNotifOpen(false); onGoApprovals(); }}>
-                  <Icon name="arrowRight" size={14} />Xem tất cả {notifCount} chờ duyệt
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <NotificationBell notif={notif} onNavigate={onNavigate} onOpenAll={() => onNavigate && onNavigate('/notifications')} />
         <div className="pop-wrap" ref={accountRef}>
           <button type="button" className="account-btn" aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => setAccountOpen((v) => !v)}>
             <span className="avatar" aria-hidden="true">{initial}</span>

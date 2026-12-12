@@ -9,6 +9,8 @@ const {
   parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const { writeAudit } = require('../common/audit');
+const notify = require('../common/notify');
+const logger = require('../common/logger');
 const salesService = require('../modules/sales/service');
 
 const router = express.Router();
@@ -197,7 +199,7 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
         throw new AppError('FORBIDDEN', 'Chi duoc gan don cho chinh minh', 403);
       }
     }
-    return ok(res, await salesService.createOrder(null, {
+    const created = await salesService.createOrder(null, {
       code: req.body.code ? reqCode(req.body, 'code') : null, // [U3] server tu sinh ma don
       customer_id: reqIntPos(req.body, 'customer_id'),
       items: req.body.items,
@@ -205,7 +207,18 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
       created_by: actorId(req.user), actor: req.user.username,
       idempotency_key: key,
       contract_id: req.body.contract_id || null,
-    }));
+    });
+    // REALTIME: bao don moi cho phong ban cua don (scope server-side). Don da
+    // commit truoc do => loi thong bao KHONG lam hong nghiep vu.
+    if (created && created.id) {
+      try {
+        await tx(async (c) => notify.onOrderEvent(c, {
+          order: created, event: 'created', actorUsername: req.user.username,
+        }));
+        await notify.flushOutbox();
+      } catch (e) { logger.warn('thong bao don moi that bai', { msg: String(e.message || e).slice(0, 200) }); }
+    }
+    return ok(res, created);
   } catch (e) { return fail(res, e); }
 });
 router.post('/orders/:id/cancel', requireScoped('orders.write'), async (req, res) => {

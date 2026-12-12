@@ -1,0 +1,333 @@
+// notify.js — Notification Service: nghiep vu -> nguoi nhan (RBAC/ABAC) -> thong bao.
+//
+// Luong bat buoc:
+//   Business Event (backend, trong transaction)
+//     -> xac dinh nguoi nhan theo PERMISSION + SCOPE (khong theo UI)
+//     -> ghi `notifications` + `notification_outbox` (CUNG transaction)
+//     -> SAU KHI COMMIT: flushOutbox() phat qua SSE toi dung user
+//
+// Vi sao tach outbox: khong bao gio phat realtime khi transaction nghiep vu chua
+// commit (rollback => client da thay thong bao ma du lieu khong ton tai). Flush
+// doc outbox 'pending' sau commit; loi mang khong lam hong du lieu nghiep vu.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+let rolesCache = null;
+function loadRoles() {
+  if (!rolesCache) {
+    rolesCache = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'docs/contract/roles-permissions.json'), 'utf8'));
+  }
+  return rolesCache;
+}
+
+/** Role co permission nay khong (doc tu contract, cung nguon voi requirePerm). */
+function roleHas(role, perm) {
+  const allowed = (loadRoles().matrix || {})[perm] || [];
+  return allowed.includes('*') || allowed.includes(String(role));
+}
+
+// ---------------------------------------------------------------------------
+// Nhom nghiep vu thong bao (dung cho loc/tuy chon nhan)
+// ---------------------------------------------------------------------------
+const CATEGORIES = {
+  approval: 'Phê duyệt',
+  order: 'Đơn hàng & kinh doanh',
+  inventory: 'Kho vận',
+  hr: 'Nhân sự',
+  cskh: 'Chăm sóc khách hàng',
+  system: 'Hệ thống & AI Agent',
+};
+const PRIORITY_RANK = { low: 0, normal: 1, high: 2, urgent: 3 };
+
+/** Lam sach chuoi truoc khi luu: chong XSS khi FE render (FE van escape, day la lop 2). */
+function cleanText(v, max = 300) {
+  if (v == null) return null;
+  return String(v)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '') // ky tu dieu khien
+    .replace(/[<>]/g, '')                                          // khong giu tag
+    .slice(0, max);
+}
+
+/**
+ * Chuan hoa link dieu huong noi bo: chi chap nhan '/segment/...' an toan.
+ * Chong open redirect ('//evil.com', 'http://...', 'javascript:').
+ */
+function safeLink(v) {
+  if (!v) return null;
+  const s = String(v).trim();
+  if (!/^\/[a-z0-9][a-z0-9/-]*$/i.test(s)) return null;
+  if (s.startsWith('//')) return null;
+  return s.slice(0, 120);
+}
+
+// tx conn chi co query/get/run (khong co all) => adapter dung chung.
+async function dbAll(conn, sql, params) {
+  if (typeof conn.all === 'function') return conn.all(sql, params);
+  return conn.query(sql, params);
+}
+
+/**
+ * Nguoi nhan hop le cho 1 su kien: co PERMISSION va SCOPE bao du lieu nguon.
+ * @param conn  transaction conn hoac db adapter
+ * @param opts  { permission, deptCode, excludeUserId, extraUserIds }
+ */
+async function resolveRecipients(conn, { permission, deptCode = null, excludeUserId = null, extraUserIds = [] }) {
+  const { canAccessDept } = require('./scope');
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const rows = await dbAll(db,
+    `SELECT u.id, u.role, u.username, e.dept_code
+       FROM users u LEFT JOIN employees e ON e.code = u.employee_code`
+  );
+  const out = new Set();
+  for (const u of rows) {
+    if (excludeUserId != null && Number(u.id) === Number(excludeUserId)) continue;
+    if (permission && !roleHas(u.role, permission)) continue;
+    // Scope: chi nguoi thuc su xem duoc du lieu cua phong ban nguon.
+    if (deptCode != null) {
+      const pseudo = { role: u.role, dept_code: u.dept_code || null };
+      if (!canAccessDept(pseudo, deptCode)) continue;
+    }
+    out.add(Number(u.id));
+  }
+  for (const id of extraUserIds || []) if (id != null) out.add(Number(id));
+  return [...out];
+}
+
+/** Loc tiep theo tuy chon nhan cua nguoi dung (tat nhom / nguong uu tien). */
+async function filterByPreferences(conn, userIds, category, priority) {
+  if (!userIds.length) return [];
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const ph = userIds.map(() => '?').join(',');
+  const prefs = await dbAll(db,
+    `SELECT user_id, enabled, min_priority FROM notification_preferences WHERE category=? AND user_id IN (${ph})`,
+    [category, ...userIds]
+  );
+  const byUser = new Map(prefs.map((p) => [Number(p.user_id), p]));
+  const rank = PRIORITY_RANK[priority] ?? 1;
+  return userIds.filter((id) => {
+    const p = byUser.get(Number(id));
+    if (!p) return true; // mac dinh: nhan
+    if (p.enabled === false) return false;
+    return rank >= (PRIORITY_RANK[p.min_priority] ?? 0);
+  });
+}
+
+/**
+ * Tao thong bao cho danh sach nguoi nhan TRONG transaction dang chay.
+ * Idempotent: (user_id, idempotency_key) UNIQUE => retry khong tao trung.
+ * @returns {{ ids: number[], userIds: number[] }}
+ */
+async function notify(conn, recipients, payload) {
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const {
+    eventType, category, priority = 'normal', title, body = null,
+    entityType = null, entityId = null, link = null, metadata = null, idempotencyKey,
+  } = payload;
+  if (!eventType || !category || !title) throw new Error('notify: thieu eventType/category/title');
+  if (!idempotencyKey) throw new Error('notify: thieu idempotencyKey (chong trung bat buoc)');
+  if (!CATEGORIES[category]) throw new Error('notify: category khong hop le: ' + category);
+
+  const userIds = await filterByPreferences(db, [...new Set(recipients.map(Number))], category, priority);
+  const ids = [];
+  for (const userId of userIds) {
+    // ON CONFLICT DO NOTHING: retry/replay khong tao thong bao trung.
+    const r = await db.run(
+      `INSERT INTO notifications(user_id,event_type,category,priority,title,body,entity_type,entity_id,link,idempotency_key,metadata)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(user_id, idempotency_key) DO NOTHING`,
+      [userId, eventType, category, priority, cleanText(title, 160), cleanText(body, 400),
+        entityType, entityId == null ? null : Number(entityId), safeLink(link), String(idempotencyKey).slice(0, 120),
+        metadata ? JSON.stringify(metadata).slice(0, 2000) : null]
+    );
+    if (!Number(r?.changes || 0)) continue; // da co (trung) => khong day outbox
+    const nid = r.lastInsertRowid;
+    if (!nid) continue;
+    ids.push(Number(nid));
+    await db.run(
+      "INSERT INTO notification_outbox(notification_id,user_id) VALUES(?,?) ON CONFLICT(notification_id) DO NOTHING",
+      [Number(nid), userId]
+    );
+  }
+  return { ids, userIds };
+}
+
+/**
+ * Phat outbox 'pending' qua SSE. Goi SAU khi transaction nghiep vu da commit.
+ * Claim tung dong bang UPDATE ... WHERE status='pending' => 2 request dong thoi
+ * khong phat trung.
+ * @returns {number} so thong bao da phat
+ */
+async function flushOutbox({ limit = 100 } = {}) {
+  const db = require('./db');
+  const hub = require('./notify-hub');
+  const rows = await db.all(
+    "SELECT id, notification_id, user_id FROM notification_outbox WHERE status='pending' ORDER BY id LIMIT " + Number(limit)
+  );
+  let sent = 0;
+  for (const row of rows) {
+    const claim = await db.run(
+      "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",
+      [row.id]
+    );
+    if (!Number(claim?.changes || 0)) continue; // request khac da phat
+    const n = await db.get('SELECT * FROM notifications WHERE id=?', [row.notification_id]);
+    if (!n) continue;
+    hub.publish(row.user_id, 'notification', serialize(n));
+    sent++;
+  }
+  return sent;
+}
+
+/** DTO gui client: chi truong can thiet, khong lo du lieu noi bo. */
+function serialize(n) {
+  let metadata = null;
+  if (n.metadata) {
+    try { metadata = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : n.metadata; } catch { metadata = null; }
+  }
+  return {
+    id: Number(n.id),
+    event_type: n.event_type,
+    category: n.category,
+    priority: n.priority,
+    title: n.title,
+    body: n.body,
+    entity_type: n.entity_type,
+    entity_id: n.entity_id == null ? null : Number(n.entity_id),
+    link: n.link,
+    metadata,
+    read_at: n.read_at || null,
+    created_at: n.created_at,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Su kien nghiep vu co THAT trong he thong
+// ---------------------------------------------------------------------------
+
+/**
+ * Approval moi duoc tao => bao cho nguoi duyet hop le (cap + scope).
+ * Nguoi de xuat KHONG nhan (ho da biet), va khong ai ngoai scope nhan.
+ */
+async function onApprovalCreated(conn, { approval, refCode, amount, actorUsername }) {
+  const gov = require('../modules/governance/approvals');
+  const { resolveScope } = require('./scope');
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['approvals', approval.id]);
+  const deptCode = rd ? rd.dept_code : null;
+
+  // Nguoi nhan: co approvals.decide, scope bao phong ban chung tu, VA cap duyet du.
+  const candidates = await resolveRecipients(conn, {
+    permission: 'approvals.decide', deptCode, excludeUserId: approval.requester,
+  });
+  const deciders = [];
+  for (const uid of candidates) {
+    const u = await db.get('SELECT id, role, approval_level FROM users WHERE id=?', [uid]);
+    if (!u) continue;
+    const lvl = String(u.approval_level || '').trim() || gov.userLevel(null, u.role);
+    if (lvl && gov.canDecide(lvl, approval.level)) deciders.push(uid);
+  }
+  void resolveScope;
+  return notify(conn, deciders, {
+    eventType: 'approval.created',
+    category: 'approval',
+    priority: approval.level === 'board' || approval.level === 'ceo' ? 'high' : 'normal',
+    title: `Cần duyệt: ${refCode || '#' + approval.ref_id}`,
+    body: `${actorUsername || 'Hệ thống'} đề xuất ${approval.ref_type}${amount != null ? ' · ' + Number(amount).toLocaleString('vi-VN') + 'đ' : ''} (cấp ${approval.level})`,
+    entityType: 'approvals', entityId: approval.id, link: '/approvals',
+    metadata: { ref_type: approval.ref_type, ref_id: Number(approval.ref_id), level: approval.level },
+    idempotencyKey: `approval.created:${approval.id}`,
+  });
+}
+
+/** Approval duoc quyet => bao cho NGUOI DE XUAT (chi ho). */
+async function onApprovalDecided(conn, { approval, decision, deciderUsername, note }) {
+  if (approval.requester == null) return { ids: [], userIds: [] };
+  return notify(conn, [approval.requester], {
+    eventType: 'approval.' + (decision === 'approved' ? 'approved' : 'rejected'),
+    category: 'approval',
+    priority: decision === 'approved' ? 'normal' : 'high',
+    title: decision === 'approved' ? 'Đề xuất đã được duyệt' : 'Đề xuất bị từ chối',
+    body: `${deciderUsername || 'Người duyệt'} ${decision === 'approved' ? 'duyệt' : 'từ chối'} ${approval.ref_type} #${approval.ref_id}${note ? ' · ' + note : ''}`,
+    entityType: 'approvals', entityId: approval.id, link: '/approvals',
+    metadata: { ref_type: approval.ref_type, ref_id: Number(approval.ref_id), decision },
+    idempotencyKey: `approval.${decision}:${approval.id}`,
+  });
+}
+
+/** Ticket CSKH moi => bao cho CSKH trong phong ban. */
+async function onTicketCreated(conn, { ticket, actorUsername }) {
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['tickets', ticket.id]);
+  const recipients = await resolveRecipients(conn, { permission: 'cskh.tickets.read', deptCode: rd ? rd.dept_code : 'cskh' });
+  return notify(conn, recipients, {
+    eventType: 'ticket.created', category: 'cskh', priority: ticket.priority === 'urgent' ? 'urgent' : 'normal',
+    title: `Ticket mới: ${ticket.code || '#' + ticket.id}`,
+    body: `${actorUsername || 'Khách'} tạo ticket${ticket.subject ? ': ' + ticket.subject : ''}`,
+    entityType: 'tickets', entityId: ticket.id, link: '/cskh',
+    idempotencyKey: `ticket.created:${ticket.id}`,
+  });
+}
+
+/** Van don doi trang thai => bao cho nguoi doc duoc van don trong phong ban. */
+async function onShipmentUpdated(conn, { shipment, status, actorUsername }) {
+  const recipients = await resolveRecipients(conn, { permission: 'shipments.read', deptCode: 'supply' });
+  return notify(conn, recipients, {
+    eventType: 'shipment.' + (status === 'delivered' ? 'completed' : status === 'failed' ? 'failed' : 'status_changed'),
+    category: 'inventory',
+    priority: status === 'failed' ? 'high' : 'normal',
+    title: `Vận đơn ${shipment.code || '#' + shipment.id}: ${status}`,
+    body: `${actorUsername || 'Hệ thống'} cập nhật trạng thái vận chuyển`,
+    entityType: 'shipments', entityId: shipment.id, link: '/ops',
+    idempotencyKey: `shipment.${shipment.id}:${status}`,
+  });
+}
+
+/** Don hang doi trang thai => bao cho phong ban cua don. */
+async function onOrderEvent(conn, { order, event, actorUsername }) {
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['orders', order.id]);
+  const recipients = await resolveRecipients(conn, { permission: 'orders.read', deptCode: rd ? rd.dept_code : 'sales' });
+  const okEvent = event === 'approved' || event === 'rejected' || event === 'created' || event === 'paid';
+  if (!okEvent) return { ids: [], userIds: [] };
+  return notify(conn, recipients, {
+    eventType: 'order.' + event, category: 'order',
+    priority: event === 'rejected' ? 'high' : 'normal',
+    title: `Đơn ${order.code || '#' + order.id} ${event === 'created' ? 'mới' : event === 'paid' ? 'đã thanh toán' : event === 'approved' ? 'đã duyệt' : 'bị từ chối'}`,
+    body: `${actorUsername || 'Hệ thống'} · ${order.amount != null ? Number(order.amount).toLocaleString('vi-VN') + 'đ' : ''}`,
+    entityType: 'orders', entityId: order.id, link: '/sales',
+    idempotencyKey: `order.${event}:${order.id}`,
+  });
+}
+
+/** Cong no den han / qua han => bao cho tai chinh trong scope. */
+async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
+  const recipients = await resolveRecipients(conn, { permission: 'finance.read', deptCode: 'finance' });
+  return notify(conn, recipients, {
+    eventType: 'debt.' + kind, category: 'order',
+    priority: kind === 'overdue' ? 'high' : 'normal',
+    title: `Công nợ ${kind === 'overdue' ? 'quá hạn' : 'sắp đến hạn'}: ${debt.code || '#' + debt.id}`,
+    body: `${Number(debt.amount || 0).toLocaleString('vi-VN')}đ`,
+    entityType: 'debts', entityId: debt.id, link: '/finance',
+    idempotencyKey: `debt.${kind}:${debt.id}`,
+  });
+}
+
+/** Ton kho thap => bao cho kho trong scope. */
+async function onStockLow(conn, { product, stock, threshold }) {
+  const recipients = await resolveRecipients(conn, { permission: 'products.read', deptCode: 'supply' });
+  return notify(conn, recipients, {
+    eventType: 'stock.low', category: 'inventory', priority: 'normal',
+    title: `Tồn kho thấp: ${product.sku}`,
+    body: `${product.name || product.sku} còn ${stock} (ngưỡng ${threshold})`,
+    entityType: 'products', entityId: product.id || null, link: '/ops',
+    idempotencyKey: `stock.low:${product.sku}:${stock}`,
+  });
+}
+
+module.exports = {
+  CATEGORIES, PRIORITY_RANK, roleHas, cleanText, safeLink,
+  resolveRecipients, filterByPreferences, notify, flushOutbox, serialize,
+  onApprovalCreated, onApprovalDecided, onTicketCreated, onShipmentUpdated, onOrderEvent, onDebtDue, onStockLow,
+};
