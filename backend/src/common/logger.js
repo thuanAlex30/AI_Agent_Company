@@ -33,16 +33,68 @@ function currentRequestId() {
   return v || null;
 }
 
+/**
+ * REDACT PII — lop bao ve TU DONG o tang log.
+ *
+ * Vi sao can: quy tac "khong log PII" chi duoc giu bang ky luat con nguoi.
+ * Chi can mot dong `logger.warn('lookup fail', { contact })` la so dien thoai
+ * khach nam vinh vien trong file log (va trong log aggregator/SIEM), khong the
+ * xoa duoc. Ham nay bao dam du nguoi viet co truyen PII thi cung bi che.
+ *
+ * Che giu NGU CANH debug: van biet co truong do, chi khong doc duoc gia tri.
+ */
+const PII_KEYS = /^(contact|phone|phone_number|email|address|full_name|name_customer|password|new_password|old_password|token|access_token|refresh_token|lookup_token|x_lookup_token|authorization|cookie|secret|api_key|otp)$/i;
+// Gia tri trong noi dung (vd message loi co SDT) — che chuoi giong SĐT/email.
+//
+// Rang buoc de KHONG che nham ma nghiep vu (rat pho bien trong log:
+// "TCK-0001234567", "POA7-1797074075292"):
+//   1. Phan SĐT PHAI ket thuc bang chu so (`(?:[\s.-]?\d){9,10}`) — neu cho phep
+//      ky tu phan cach o cuoi thi se an mat khoang trang cua cau van.
+//   2. Ranh gioi tu TRUOC (`(?<![\w])`) — "DH0123456789" la ma don, khong phai SĐT.
+//   3. Dau so PHAI hop le o VN: di dong 03/05/07/08/09, co dinh 02.
+//      "0001234567" khong phai SĐT => khong che => log ma code van doc duoc.
+const VN_MOBILE = '(?:0[35789]|\\+? ?84[35789])';
+const VN_LANDLINE = '(?:02[0-9]|\\+? ?84 ?2[0-9])';
+const PHONE_RE = new RegExp(`(?<![\\w])(?:${VN_MOBILE}(?:[\\s.-]?\\d){8}|${VN_LANDLINE}(?:[\\s.-]?\\d){8,9})`, 'g');
+const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.-]+/g;
+
+function maskValue(v) {
+  if (v == null) return v;
+  const s = String(v);
+  if (s.length <= 4) return '***';
+  // Giu dau + cuoi de doi chieu duoc khi can (vd 090***4567).
+  return s.slice(0, 3) + '***' + s.slice(-2);
+}
+
+function redactMeta(meta) {
+  if (!meta || typeof meta !== 'object') return meta;
+  const out = {};
+  for (const [k, v] of Object.entries(meta)) {
+    if (PII_KEYS.test(k)) { out[k] = maskValue(v); continue; }
+    if (typeof v === 'string') {
+      // Che PII long trong chuoi (thong bao loi, query, ...).
+      out[k] = v.replace(PHONE_RE, '***PHONE***').replace(EMAIL_RE, '***EMAIL***');
+      continue;
+    }
+    if (v && typeof v === 'object' && !Array.isArray(v)) { out[k] = redactMeta(v); continue; }
+    out[k] = v;
+  }
+  return out;
+}
+
 function line(level, msg, meta) {
   const ts = new Date().toISOString();
   const rid = (meta && meta.request_id) || currentRequestId();
   // Phase 6: request_id LUON present (null neu ngoai context) => de doc theo
   // 1 request ma khong can tien xu ly log.
   const ridPart = `[rid=${rid || '-'}]`;
-  const m = (meta && meta.request_id !== undefined)
-    ? Object.assign({}, meta, { request_id: rid || null })
-    : Object.assign({ request_id: rid || null }, meta || {});
-  return `[${ts}] [${level}] ${ridPart} ${msg}` + (Object.keys(m).length ? ' ' + JSON.stringify(m) : '');
+  const safeMeta = redactMeta(meta);
+  const m = (safeMeta && safeMeta.request_id !== undefined)
+    ? Object.assign({}, safeMeta, { request_id: rid || null })
+    : Object.assign({ request_id: rid || null }, safeMeta || {});
+  // Message cung phai duoc che (co the chua SDT/email tu template string).
+  const safeMsg = String(msg).replace(PHONE_RE, '***PHONE***').replace(EMAIL_RE, '***EMAIL***');
+  return `[${ts}] [${level}] ${ridPart} ${safeMsg}` + (Object.keys(m).length ? ' ' + JSON.stringify(m) : '');
 }
 function append(lineStr) {
   ensureDir();
@@ -53,4 +105,4 @@ function info(msg, meta) { const l = line('INFO', msg, meta); console.log(l); ap
 function warn(msg, meta) { const l = line('WARN', msg, meta); console.warn(l); append(l); }
 function error(msg, meta) { const l = line('ERROR', msg, meta); console.error(l); append(l); }
 
-module.exports = { info, warn, error, withRequest, currentRequestId, als };
+module.exports = { info, warn, error, withRequest, currentRequestId, als, redactMeta };

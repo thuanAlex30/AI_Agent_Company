@@ -135,13 +135,32 @@ if (require.main === module) {
       process.exit(1);
     }, GRACE_MS);
     force.unref();
+
+    // THU TU QUAN TRONG — loi cu: `closeAll()` nam TRONG callback cua
+    // `server.close()`. Nhung `server.close()` chi goi callback khi MOI ket noi
+    // da dong, ma SSE la ket noi dai han (khong bao gio tu dong) => callback
+    // khong bao gio chay => server treo toi khi het GRACE_MS va exit 1.
+    // Deployment nao cung bi "kill cung" thay vi graceful.
+    //
+    // Dung: dong SSE TRUOC de giai phong socket, roi moi dong server.
+    try { require('./common/notify-hub').closeAll(); } catch (e) { console.error('close notify hub fail', e.message); }
+
     server.close(async () => {
-      try { require('./common/notify-hub').closeAll(); } catch (e) { console.error('close notify hub fail', e.message); }
       try { await require('./db/database').closePool(); } catch (e) { console.error('closePool fail', e.message); }
       clearTimeout(force);
       console.log('[shutdown] da dong server + pool');
       process.exit(0);
     });
+    // Chan cac ket noi dai han con lai (keep-alive / SSE cua instance khac
+    // khong do hub quan ly) de callback tren chay ngay, khong cho het GRACE_MS.
+    if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
+    const drain = setTimeout(() => {
+      if (typeof server.closeAllConnections === 'function') {
+        console.warn('[shutdown] con ket noi chua dong — dong cuong buc');
+        server.closeAllConnections();
+      }
+    }, Math.min(2000, Math.floor(GRACE_MS / 3)));
+    drain.unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
