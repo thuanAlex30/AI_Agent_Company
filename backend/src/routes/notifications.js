@@ -165,26 +165,62 @@ router.get('/notifications/stream', async (req, res) => {
     const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
     hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } });
 
-    // Heartbeat giu ket noi qua proxy/NAT. Dung de quy setTimeout (khong phai
+    // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
     // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".
     let heartbeat = null;
+    let cleanedUp = false;
+
     const beat = () => {
-      try { res.write(': ping\n\n'); } catch { return; }
-      heartbeat = setTimeout(beat, 25000);
-      heartbeat.unref?.();
+      if (cleanedUp) return;
+      // Kiem tra phien dinh ky: token het han / auth_version bi bump / user bi
+      // khoa => dong stream. Khong co buoc nay thi ket noi song mai mai va
+      // tiep tuc nhan thong bao sau khi quyen da bi thu hoi.
+      Promise.resolve()
+        .then(() => require('../common/auth').isSessionStillValid(userId, req.user && req.user.av))
+        .then((stillValid) => {
+          if (!stillValid) { try { res.end(); } catch { /* dong */ } cleanup(); return; }
+          if (!hub.writeRaw(res, ': ping\n\n')) { cleanup(); return; }
+          heartbeat = setTimeout(beat, 25000);
+          heartbeat.unref?.();
+        })
+        .catch(() => {
+          // Loi bat ngo: giu ket noi, thu lai o nhip sau.
+          heartbeat = setTimeout(beat, 25000);
+          heartbeat.unref?.();
+        });
     };
     heartbeat = setTimeout(beat, 25000);
     heartbeat.unref?.();
 
+    /**
+     * Don dep IDEMPOTENT — day la diem tung gay loi P0.
+     *
+     * LOI CU: dang ky ca `req.on('close')` lan `res.on('close')`. Voi SSE tren
+     * Node hien dai, `IncomingMessage` phat 'close' khi request da doc xong
+     * (truoc khi stream ket thuc), nen cleanup chay NGAY sau khi mo ket noi:
+     * subscriber bi xoa khoi hub trong khi client van dang mo => user khong bao
+     * gio nhan duoc thong bao nao.
+     *
+     * CACH DUNG: chi bao cleanup vao `res.on('close')` (response dong = ket noi
+     * thuc su ket thuc) va `res.on('error')`, KHONG dung `req.on('close')`.
+     * Co `cleanedUp` de goi nhieu lan chi don 1 lan.
+     */
     const cleanup = () => {
-      if (heartbeat) clearTimeout(heartbeat);
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (heartbeat) { clearTimeout(heartbeat); heartbeat = null; }
       hub.removeSubscriber(sub);
       const n = (streams.get(userId) || 1) - 1;
       if (n <= 0) streams.delete(userId); else streams.set(userId, n);
     };
-    req.on('close', cleanup);
+
+    // res 'close' va 'error' la lifecycle THAT cua ket noi stream.
     res.on('close', cleanup);
     res.on('error', cleanup);
+    // Socket-level: bat truong hop proxy cat TCP ma res khong phat close.
+    if (res.socket) res.socket.on('close', cleanup);
+    // Client chu dong dong (EventSource.close) => chuan hoa qua res.close.
+    req.on('aborted', cleanup);
     return undefined;
   } catch (e) {
     if (res.headersSent) { try { res.end(); } catch { /* dong */ } return undefined; }

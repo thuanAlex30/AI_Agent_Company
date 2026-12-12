@@ -34,42 +34,77 @@ function vietQrFor(code, amount) {
   };
 }
 
+/**
+ * Timeline tra cuu don — PHAN BIET RO 2 TRUC: giao hang va thanh toan.
+ *
+ * LOI CU (da sua): `idx >= 4` (da giao) va `pay === 'paid'` duoc gop vao 1
+ * dieu kien `complete`, nhung `steps[i].done` van dua vao `idx` => don DA GIAO
+ * nhung CHUA TRA TIEN hien timeline "hoan tat" het trong khi `complete=false`.
+ * Khach nhin thay mau thuan: "xong het roi ma van con no".
+ *
+ * CACH DUNG: tach hanh trinh giao hang (5 buoc) khoi trang thai thanh toan.
+ * Buoc 'done' chi duoc danh dau xong khi DA GIAO **VA** DA THANH TOAN.
+ */
 async function buildTimeline(orderId, orderStatus, order = null) {
   const ships = await all('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 3', [orderId]);
   const ship = ships[0] || null;
-  // Map ERP status -> buoc web
   const steps = ['received', 'approved', 'making', 'shipping', 'done'];
-  // PHASE 4 (A2/D10): doc 2 truc MOI (giao hang + thanh toan) neu co, thay vi
-  // chi doc cot `status` cu => khong con bao "hoan tat" khi chua giao hang.
+
   const ful = order && order.fulfillment_status ? String(order.fulfillment_status) : null;
   const pay = order && order.payment_status ? String(order.payment_status) : null;
-  let idx = 0;
+
+  // --- Truc 1: GIAO HANG (0..4, chua tinh buoc 'done') ---
+  let shipIdx = 0;
   if (ful) {
-    if (ful === 'pending_approval' || ful === 'draft') idx = 0;
-    else if (ful === 'approved') idx = 1;
-    else if (ful === 'in_progress') idx = 2;
-    else if (ful === 'delivered') idx = 4;
+    if (ful === 'pending_approval' || ful === 'draft') shipIdx = 0;
+    else if (ful === 'approved') shipIdx = 1;
+    else if (ful === 'in_progress') shipIdx = 2;
+    else if (ful === 'delivered') shipIdx = 3;
   } else {
-    if (['pending_approval', 'pending', 'approved'].includes(orderStatus)) idx = orderStatus === 'pending_approval' ? 0 : 1;
-    else if (orderStatus === 'in_progress') idx = 2;
-    else if (['paid', 'partial', 'done'].includes(orderStatus)) idx = 4;
+    if (orderStatus === 'pending_approval') shipIdx = 0;
+    else if (['pending', 'approved'].includes(orderStatus)) shipIdx = 1;
+    else if (orderStatus === 'in_progress') shipIdx = 2;
+    else if (['paid', 'partial', 'done'].includes(orderStatus)) shipIdx = 3;
   }
+  // Van don la nguon su that CHI TIET hon ve giao hang.
   if (ship) {
-    if (ship.status === 'shipping') idx = Math.max(idx, 3);
-    else if (ship.status === 'done') idx = 4;
-    else if (ship.status === 'failed') idx = 3;
+    if (ship.status === 'shipping' || ship.status === 'failed') shipIdx = Math.max(shipIdx, 3);
+    else if (ship.status === 'done') shipIdx = Math.max(shipIdx, 3);
   }
-  if ((ful && ['cancelled', 'rejected'].includes(ful)) || (!ful && ['cancelled', 'refunded'].includes(orderStatus))) {
-    return { steps: steps.map((s) => ({ key: s, done: false })), current: ful || orderStatus, cancelled: true };
+
+  // --- Truc 2: THANH TOAN + TRANG THAI DONG ---
+  const closedFul = ['cancelled', 'rejected'];
+  const isClosed = (ful && closedFul.includes(ful)) || (!ful && ['cancelled', 'refunded'].includes(orderStatus));
+  const isRefunded = pay === 'refunded' || (!pay && orderStatus === 'refunded');
+
+  if (isClosed) {
+    return {
+      steps: steps.map((s) => ({ key: s, done: false })),
+      current: ful || orderStatus, cancelled: true,
+      payment_status: pay || undefined, complete: false,
+    };
   }
-  // A2: "hoan tat" chi khi DA GIAO va DA THANH TOAN.
-  const complete = idx >= 4 && pay === 'paid';
+
+  const delivered = shipIdx >= 3 && (ful === 'delivered' || (ship && ship.status === 'done')
+    || ['paid', 'partial', 'done'].includes(orderStatus));
+  const paid = pay === 'paid' || isRefunded;
+  const complete = delivered && paid;
+
   return {
-    steps: steps.map((s, i) => ({ key: s, done: i <= idx })),
-    current: complete ? 'done' : steps[idx],
+    steps: steps.map((s, i) => ({
+      key: s,
+      // Buoc 'done' chi xong khi CA HAI truc deu xong.
+      done: i < 4 ? i <= shipIdx : complete,
+    })),
+    // `current` = buoc dang dien ra theo truc giao hang, KHONG nhay len 'done'
+    // chi vi da giao (con cho thanh toan).
+    current: complete ? 'done' : steps[Math.min(shipIdx, 3)],
     cancelled: false,
-    payment_status: pay || undefined,
+    delivered,
     complete,
+    // Khach can biet ro dang cho gi: giao hang xong nhung chua tra du.
+    awaiting_payment: delivered && !paid,
+    payment_status: pay || undefined,
   };
 }
 
@@ -77,7 +112,14 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
   const t0 = Date.now();
   try {
     const code = String(req.params.code || '').slice(0, 32).trim();
-    const contact = normContact(req.query.contact || req.headers['x-contact'] || '');
+    // PRIVACY: thong tin lien he KHONG duoc dat trong query string.
+    // Query string bi luu o: browser history, access log cua nginx/CDN,
+    // referer header gui sang ben thu 3, analytics. => uu tien header.
+    // `req.query.contact` chi con de khong pha client cu dang cache; se bo han
+    // o phien ban sau va da ghi trong docs.
+    const contact = normContact(
+      req.headers['x-contact'] || req.query.contact || ''
+    );
     const token = String(req.headers['x-lookup-token'] || '').slice(0, 128);
     const order = await get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [code, code]);
     let authed = false;
@@ -89,18 +131,34 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
         const row2 = await get('SELECT * FROM order_lookup_tokens WHERE order_id=? AND token_hash=? AND expires_at > ?', [order.id, h, nowISO()]);
         if (row2) authed = true;
       } else if (contact) {
-        const ph = (customer?.phone || '').trim();
-        const em = (customer?.email || '').trim().toLowerCase();
-        if (ph && normContact(ph) === contact) authed = true;
-        else if (em && normContact(em) === contact) authed = true;
+        // SO SANH HANG THOI GIAN: `===` thoat som o ky tu khac nhau => do dai
+        // thoi gian tiet lo tien to dung. Hash ve cung do dai roi timingSafeEqual.
+        const eq = (a, b) => {
+          const ha = crypto.createHash('sha256').update(String(a)).digest();
+          const hb = crypto.createHash('sha256').update(String(b)).digest();
+          return crypto.timingSafeEqual(ha, hb);
+        };
+        const ph = normContact((customer && customer.phone) || '');
+        const em = normContact(((customer && customer.email) || '').toLowerCase());
+        if (ph && eq(ph, contact)) authed = true;
+        else if (em && eq(em, contact)) authed = true;
       }
     }
     // Delay đều ~300ms chống timing-attack
     const elapsed = Date.now() - t0;
     if (elapsed < 300) await sleep(300 - elapsed);
     if (!order || !authed) {
+      // Khong cache ca ket qua that bai (tranh dung cache de doan ma don).
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Vary', 'X-Contact, X-Lookup-Token');
       return res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Khong tim thay don' } });
     }
+    // DU LIEU RIENG TU: cam moi tang cache (browser, CDN, reverse proxy).
+    // `private` de proxy dung cache theo URL ma bo qua header xac thuc.
+    // `Vary` de neu co cache nao van ton tai thi key phai tach theo header.
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Vary', 'X-Contact, X-Lookup-Token');
     const debts = await all("SELECT * FROM debts WHERE order_id=? AND type='receivable'", [order.id]);
     const amount = Number(order.amount);
     const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);

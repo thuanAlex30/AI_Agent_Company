@@ -47,8 +47,14 @@ export const postOrder = (body, key) =>
   });
 export const postServiceReq = (body) =>
   pub('/api/public/service-requests', { method: 'POST', body: JSON.stringify(body) });
+// PRIVACY: thong tin lien he gui qua HEADER, khong qua query string.
+// Query string bi luu vao browser history, access log cua nginx/CDN, referer
+// va analytics => lo PII (SDT/email) cho ben thu ba. Header khong bi luu o
+// nhung cho nay.
 export const lookupOrder = (code, contact) =>
-  pub(`/api/public/orders/${encodeURIComponent(code.trim())}?contact=${encodeURIComponent((contact || '').trim())}`);
+  pub(`/api/public/orders/${encodeURIComponent(code.trim())}`, {
+    headers: { 'X-Contact': (contact || '').trim() },
+  });
 export const lookupByToken = (code, token) =>
   pub(`/api/public/orders/${encodeURIComponent(code.trim())}`, { headers: { 'X-Lookup-Token': (token || '').trim() } });
 export const postChat = (body) =>

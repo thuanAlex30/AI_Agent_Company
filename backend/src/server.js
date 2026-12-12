@@ -35,8 +35,14 @@ app.use((req, res, next) => {
 // Backend API-only (Frontend React chay rieng port 5173, proxy qua CORS + cookie).
 // ERP noi bo dung apiLimiter (300/15p/IP). apiLimiter BO QUA /api/public.
 // Storefront public co limiter rieng trong `public/limiters.js` (bucket rieng,
-// khoa theo IP+signature) — khach dung chung wifi van khong bi 429.
+// khoa theo IP + fingerprint server phat) — khach dung chung wifi van khong bi 429.
 app.use('/api/', apiLimiter);
+// Phat fingerprint (cookie httpOnly) TRUOC moi limiter public, de bucket on
+// dinh theo trinh duyet thay vi theo User-Agent (client tu dat duoc => bypass).
+{
+  const { ensureFp } = require('./public/limiters');
+  app.use('/api/public', ensureFp);
+}
 // Phase 2 (P1-16): CSRF guard cho moi mutation (POST/PUT/PATCH/DELETE).
 // Mount SAU public routes? KHONG — csrfGuard tu loai trung /api/public/*,
 // /api/auth/login, /api/auth/refresh. Mount TRUOC cac router de bao ve toan bo.

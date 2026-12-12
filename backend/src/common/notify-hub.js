@@ -27,11 +27,20 @@ function createSubscriber({ userId, res }) {
   return sub;
 }
 
+/**
+ * Go 1 subscriber. IDEMPOTENT: goi nhieu lan (req close + res close + loi mang)
+ * chi co tac dung 1 lan => khong tru sai bo dem va khong xoa nham ket noi khac.
+ * @returns {boolean} true neu lan goi nay thuc su xoa
+ */
 function removeSubscriber(sub) {
+  if (!sub || sub.removed) return false;
+  sub.removed = true;
+  sub.alive = false;
   const set = rooms.get(sub.userId);
-  if (!set) return;
+  if (!set) return true;
   set.delete(sub);
   if (!set.size) rooms.delete(sub.userId);
+  return true;
 }
 
 /** So ket noi dang mo cua 1 user (nhieu tab / nhieu thiet bi). */
@@ -49,11 +58,18 @@ function totalConnections() {
 /** Ghi 1 frame SSE cho 1 subscriber. Tra false neu ket noi da hong. */
 function writeFrame(sub, { id, event, data }) {
   try {
+    const res = sub.res;
+    // Kiem tra TRUOC khi ghi: neu socket da dong thi write() nem/bo qua im lang
+    // va ket noi chet se ton tai vo thoi han neu khong bi phat hien.
+    if (!res || res.writableEnded || res.destroyed || (res.socket && res.socket.destroyed)) {
+      sub.alive = false;
+      return false;
+    }
     let frame = '';
     if (id != null) frame += `id: ${id}\n`;
     if (event) frame += `event: ${event}\n`;
     frame += `data: ${JSON.stringify(data == null ? {} : data)}\n\n`;
-    sub.res.write(frame);
+    res.write(frame);
     return true;
   } catch {
     sub.alive = false;
@@ -78,15 +94,26 @@ function publish(userId, event, data) {
   return sent;
 }
 
-/** Dong toan bo ket noi cua 1 user (dung khi token bi thu hoi / doi mat khau). */
+/**
+ * Dong toan bo ket noi cua 1 user (dung khi token bi thu hoi / doi mat khau / logout).
+ *
+ * LOI CU (da sua): truoc day ham xoa het subscriber ROI moi `return set.size`
+ * => luon tra ve 0, nen khong the biet da dong bao nhieu ket noi. Gio dem TRUOC
+ * khi xoa va tra ve so thuc.
+ */
 function closeUser(userId, reason = 'revoked') {
   const set = rooms.get(Number(userId));
   if (!set) return 0;
-  for (const sub of [...set]) {
-    try { writeFrame(sub, { event: 'session', data: { reason } }); sub.res.end(); } catch { /* da dong */ }
+  const subs = [...set];
+  const closed = subs.length;
+  for (const sub of subs) {
+    // Bao cho client biet phien bi thu hoi de no khong reconnect vo han.
+    try { writeFrame(sub, { event: 'session', data: { reason } }); } catch { /* da dong */ }
+    try { sub.res.end(); } catch { /* da dong */ }
     removeSubscriber(sub);
   }
-  return set.size;
+  rooms.delete(Number(userId));
+  return closed;
 }
 
 /** Dong tat ca (graceful shutdown). */
@@ -95,4 +122,13 @@ function closeAll() {
   rooms.clear();
 }
 
-module.exports = { createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, closeUser, closeAll, writeFrame };
+/** Ghi chuoi tho (vd heartbeat ': ping') — tra false neu ket noi da dong. */
+function writeRaw(res, text) {
+  try {
+    if (!res || res.writableEnded || res.destroyed || (res.socket && res.socket.destroyed)) return false;
+    res.write(text);
+    return true;
+  } catch { return false; }
+}
+
+module.exports = { createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, closeUser, closeAll, writeFrame, writeRaw };

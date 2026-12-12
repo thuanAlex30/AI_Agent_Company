@@ -42,7 +42,14 @@ function applySecurity(app) {
   app.use(cors({ origin: (origin, cb) => {
     if (!origin || whitelist.includes(origin)) return cb(null, true);
     return cb(null, false);
-  }, credentials: true }));
+  },
+  credentials: true,
+  // HEADER TUY BIEN cho tra cuu don: X-Contact / X-Lookup-Token.
+  // Phai khai bao o day, neu khong preflight cua trinh duyet se chan request
+  // (header la loi giai phap de KHONG dua PII vao query string).
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'Idempotency-Key', 'X-Contact', 'X-Lookup-Token'],
+  exposedHeaders: ['X-Request-Id', 'X-Total-Count', 'X-Limit', 'X-Offset', 'Retry-After'],
+  }));
   app.use((req, res, next) => {
     req.requestId = crypto.randomUUID();
     res.setHeader('X-Request-Id', req.requestId);
@@ -57,18 +64,41 @@ function clientIp(req) {
 }
 
 // --- SEC-03 (b) + UX storefront ---------------------------------------------
-// Storefront la website CONG KHAI: moi khach truy cap tu cung IP (coffee
-// shop wifi, mobile carrier NAT, van phong) se chung 1 bucket -> het quota
-// nham 429 cho TAT CA khach. Rate-limit public API theo IP + "signature"
-// (User-Agent + accept-language) de tach moi thiet bi, va tao bucket RIENG
-// cho storefront public (khong dung chung bucket voi ERP noi bo).
+// Storefront la website CONG KHAI: nhieu khach chung 1 IP (wifi quan cafe,
+// carrier NAT) se chung bucket -> 429 oan cho tat ca.
+//
+// LOI CU (da sua): bucket duoc tach theo User-Agent + Accept-Language. Day la
+// LO HONG THAT: attacker chi can doi `User-Agent` moi request la co bucket moi
+// => bypass rate-limit hoan toan, va khong ton tai "danh tinh" nao ca.
+//
+// CACH DUNG: bucket = IP (khong the gia) + mot fingerprint NGAU NHIEN do SERVER
+// phat hanh qua cookie `pub_fp` (httpOnly, SameSite=Lax). Attacker doi UA
+// khong doi duoc bucket; xoa cookie thi nhan fingerprint moi nhung van bi chan
+// boi bucket IP. Ket hop 2 tang nay moi chan duoc ca 2 kieu tan cong.
+const PUB_FP_COOKIE = 'pub_fp';
 function clientSignature(req) {
-  const ua = String(req.headers['user-agent'] || '').slice(0, 120);
-  const lang = String(req.headers['accept-language'] || '').slice(0, 40);
-  let h = 0;
-  const s = ua + '|' + lang;
-  for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) >>> 0; }
-  return h.toString(36);
+  // 1) Fingerprint do server phat (cookie httpOnly — client JS khong doc duoc,
+  //    nhung trinh duyet tu gui lai). Khong tin header do client tu dat.
+  const fromCookie = String((req.cookies && req.cookies[PUB_FP_COOKIE]) || '').trim();
+  if (/^[a-f0-9]{16,64}$/i.test(fromCookie)) return 'fp:' + fromCookie;
+  // 2) Chua co cookie => dung bucket IP-only (khong dung UA lam "danh tinh").
+  return 'iponly';
+}
+/** Phat fingerprint cho client chua co (goi trong middleware public limiter). */
+function ensurePublicFingerprint(req, res) {
+  const cur = String((req.cookies && req.cookies[PUB_FP_COOKIE]) || '').trim();
+  if (/^[a-f0-9]{16,64}$/i.test(cur)) return cur;
+  const fresh = crypto.randomBytes(16).toString('hex');
+  try {
+    res.cookie(PUB_FP_COOKIE, fresh, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 30 * 24 * 3600 * 1000,
+      path: '/',
+    });
+  } catch { /* khong co cookie-parser => bo qua, van dung bucket IP */ }
+  return fresh;
 }
 
 function publicKey(req) {
@@ -102,10 +132,20 @@ const apiLimiter = rateLimit({
   skip: (req) => String(req.originalUrl || '').startsWith('/api/public'),
 });
 // API public storefront (dung o server.js truoc public/limiters.js): bucket
-// rieng + khoa theo IP+signature (khach dung chung wifi van khong bi 429).
+// rieng + khoa theo IP + fingerprint do SERVER phat (khong theo User-Agent —
+// header do client tu dat nen doi duoc de bypass).
 const publicLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => publicKey(req),
+  // Phat cookie fingerprint truoc khi dem quota, de cac request sau cua cung
+  // trinh duyet vao dung 1 bucket (va khong bi tach bucket khi doi UA).
+  handler: (req, res, next, options) => {
+    ensurePublicFingerprint(req, res);
+    res.status(options.statusCode).json({
+      ok: false,
+      error: { code: 'RATE_LIMITED', message: 'Qua nhieu yeu cau, vui long thu lai sau' },
+    });
+  },
 });
 const chatLimiter = rateLimit({
   windowMs: 5 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
@@ -214,5 +254,5 @@ module.exports = {
   applySecurity, loginLimiter, apiLimiter, publicLimiter, chatLimiter,
   refreshLimiter, loginUserLimiter, changePasswordLimiter, csrfGuard, newCsrfToken, CSRF_ENABLED,
   CSRF_EXEMPT_PATHS, RATE_LIMIT_STORE,
-  parseBearer, clientIp, clientSignature, publicKey, resolveTrustProxy,
+  parseBearer, clientIp, clientSignature, publicKey, resolveTrustProxy, ensurePublicFingerprint,
 };

@@ -100,12 +100,31 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
 router.post('/logout', async (req, res) => {
   try {
     const t = (req.body && req.body.refresh) || req.cookies?.refresh_token;
+    const out = await logout(t);
+    // REALTIME: dong ket noi SSE cua user nay. Neu khong, token da thu hoi
+    // nhung stream van song => tiep tuc nhan thong bao noi bo sau khi dang xuat.
+    //
+    // Route nay KHONG co `authenticate` (phai goi duoc ca khi token het han),
+    // nen thu ba nguon theo thu tu: user_id tu refresh token -> user_id tu
+    // access token (verify tai cho, bo qua het han) -> khong biet thi thoi.
+    try {
+      const hub = require('../common/notify-hub');
+      let targetId = out && out.user_id ? Number(out.user_id) : null;
+      if (!targetId) {
+        const bearer = require('../common/security').parseBearer(req.headers.authorization || '');
+        if (bearer) {
+          const payload = require('../common/auth').verifyAccess(bearer);
+          if (payload && payload.sub) targetId = Number(payload.sub);
+        }
+      }
+      if (targetId) hub.closeUser(targetId, 'logout');
+    } catch { /* token het han/hong: bo qua, khong lam hong logout */ }
     // clearCookie PHAI dung cung options (path/sameSite/secure) neu set.
     const opts = cookieOptions(0);
     res.clearCookie('access_token', opts);
     res.clearCookie('refresh_token', opts);
     res.clearCookie('csrf_token', csrfCookieOptions(0));
-    return ok(res, await logout(t));
+    return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 
@@ -113,6 +132,8 @@ router.post('/logout', async (req, res) => {
 router.post('/logout-all', authenticate, async (req, res) => {
   try {
     const out = await logoutAll(req.user.id);
+    // REALTIME: dong MOI ket noi cua user (moi tab/thiet bi).
+    try { require('../common/notify-hub').closeUser(req.user.id, 'logout_all'); } catch { /* bo qua */ }
     const opts = cookieOptions(0);
     res.clearCookie('access_token', opts);
     res.clearCookie('refresh_token', opts);
@@ -153,6 +174,9 @@ router.post('/change-password', authenticate, changePasswordLimiter, async (req,
       (req.body && req.body.old_password) || null,
       (req.body && req.body.new_password) || null
     );
+    // REALTIME: mat khau doi => moi phien cu bi thu hoi => phai dong SSE,
+    // neu khong ke tan cong dang giu stream se tiep tuc doc thong bao.
+    try { require('../common/notify-hub').closeUser(req.user.id, 'password_changed'); } catch { /* bo qua */ }
     const opts = cookieOptions(0);
     res.clearCookie('access_token', opts);
     res.clearCookie('refresh_token', opts);

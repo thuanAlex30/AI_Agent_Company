@@ -43,19 +43,48 @@ fi
 mv "${OUT}.tmp" "$OUT"
 
 # VERIFY: restore thu vao database tam de chung minh file khong hong.
+#
+# LOI CU (da sua): khi khong drop/tao duoc DB verify, script chi in "bo qua
+# verify" roi DI TIEP va exit 0 => CI bao backup THANH CONG du chua he kiem
+# chung duoc file co restore duoc hay khong. Do la "xanh gia".
+#
+# CACH DUNG: phan biet ro 4 trang thai va exit code tuong ung.
+#   OK                — dump + restore verify thanh cong  -> exit 0
+#   VERIFY_SKIPPED    — thieu quyen tao DB (ghi ro, exit 3 de CI biet)
+#   VERIFY_FAILED     — restore loi                        -> exit 1
+#   BACKUP_FAILED     — pg_dump loi                        -> exit 1 (da co o tren)
 VERIFY_DB="${PG_DB}_restorecheck"
+VERIFY_MODE="${BACKUP_VERIFY:-required}"   # required | skip
+if [ "$VERIFY_MODE" = "skip" ]; then
+  echo "[backup] VERIFY_SKIPPED (BACKUP_VERIFY=skip) — file ${OUT} CHUA duoc kiem chung" >&2
+  echo "[backup] xong (chua verify): ${OUT}"
+  exit 3
+fi
+
 echo "[backup] verify: restore thu vao ${VERIFY_DB}"
 if ! psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1; then
-  echo "[backup] verify: khong drop duoc ${VERIFY_DB} (bo qua verify)" >&2
-elif ! psql "${PSQL_OPTS[@]}" -d postgres -c "CREATE DATABASE ${VERIFY_DB}" >/dev/null 2>&1; then
-  echo "[backup] verify: khong tao duoc ${VERIFY_DB} (bo qua verify)" >&2
-elif pg_restore "${PSQL_OPTS[@]}" -d "$VERIFY_DB" --no-owner --no-acl "${OUT}" >/dev/null 2>&1; then
-  echo "[backup] verify OK: ${OUT} restore duoc vao ${VERIFY_DB}"
-else
-  echo "[backup] verify FAIL: khong restore duoc ${OUT}" >&2
+  echo "[backup] VERIFY_FAILED: khong drop duoc ${VERIFY_DB} — khong the kiem chung ${OUT}" >&2
+  exit 1
+fi
+if ! psql "${PSQL_OPTS[@]}" -d postgres -c "CREATE DATABASE ${VERIFY_DB}" >/dev/null 2>&1; then
+  echo "[backup] VERIFY_FAILED: khong tao duoc ${VERIFY_DB} — thieu quyen tao DB?" >&2
+  echo "[backup] Backup DA TAO (${OUT}) nhung CHUA duoc kiem chung. Dat BACKUP_VERIFY=skip de chap nhan ro rang." >&2
+  exit 1
+fi
+if ! pg_restore "${PSQL_OPTS[@]}" -d "$VERIFY_DB" --no-owner --no-acl "${OUT}" >/dev/null 2>&1; then
+  echo "[backup] VERIFY_FAILED: khong restore duoc ${OUT}" >&2
   psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1
   exit 1
 fi
+# Kiem tra DU LIEU that su co sau restore (khong chi "pg_restore tra 0").
+VERIFY_TABLES=$(psql "${PSQL_OPTS[@]}" -d "$VERIFY_DB" -t -c \
+  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'" 2>/dev/null | tr -d ' ')
+if [ -z "$VERIFY_TABLES" ] || [ "${VERIFY_TABLES}" -lt 10 ]; then
+  echo "[backup] VERIFY_FAILED: sau restore chi co ${VERIFY_TABLES:-0} bang (mong doi >=10)" >&2
+  psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1
+  exit 1
+fi
+echo "[backup] verify OK: ${OUT} restore duoc vao ${VERIFY_DB} (${VERIFY_TABLES} bang)"
 psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1
 
 # --- Retention: xoa file backup cu hon RETENTION_DAYS ------------------------

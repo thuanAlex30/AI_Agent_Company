@@ -385,11 +385,14 @@ async function refresh(refreshToken, req = null) {
 /** Thu hoi 1 phien (token hien tai). */
 async function logout(refreshToken) {
   if (!refreshToken) return { revoked: false };
+  // Doc user_id TRUOC khi thu hoi de route co the dong ket noi realtime cua
+  // dung nguoi (neu khong, token da chet nhung SSE van song => ro ri thong bao).
+  const row = await get('SELECT user_id FROM refresh_tokens WHERE token_hash=?', [hashToken(refreshToken)]);
   await run(
     "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='logout' WHERE token_hash=?",
     [hashToken(refreshToken)]
   );
-  return { revoked: true };
+  return { revoked: true, user_id: row ? Number(row.user_id) : null };
 }
 
 /** Thu hoi TOAN BO phien cua user. */
@@ -460,6 +463,31 @@ async function loadAuthContext(userId, employeeCode) {
 }
 
 /**
+ * Kiem tra phien cua 1 ket noi dang mo con hieu luc hay khong.
+ *
+ * Dung cho SSE stream: kenh mo co the song hang gio, trong khi access token
+ * het han / auth_version bi bump (doi mat khau, doi role, khoa user). Neu
+ * khong kiem tra dinh ky thi stream la "cua hau" ton tai vo thoi han.
+ *
+ * @returns {Promise<boolean>} false => phai dong ket noi
+ */
+async function isSessionStillValid(userId, tokenAv) {
+  try {
+    const db = require('./db');
+    // Bo qua cache: kiem tra dinh ky 25s/lan nen di thang DB la chap nhan duoc,
+    // va cache 15s co the lam stream song them 15s sau khi bi thu hoi.
+    const u = await db.get('SELECT auth_version, locked_until FROM users WHERE id=?', [Number(userId)]);
+    if (!u) return false;                       // tai khoan da bi xoa
+    if (u.locked_until && new Date(u.locked_until).getTime() > Date.now()) return false;
+    if (tokenAv != null && Number(u.auth_version || 1) !== Number(tokenAv)) return false;
+    return true;
+  } catch {
+    // Loi DB tam thoi KHONG duoc dong stream (se gay rot ket noi hang loat).
+    return true;
+  }
+}
+
+/**
  * ENTERPRISE-AUTH-01: doi mat khau cua CHINH user goi.
  *
  * Quy tac:
@@ -524,6 +552,9 @@ async function setUserRole(targetId, newRole, actorUsername) {
     await c.run('UPDATE users SET role=?, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [String(newRole), rid]);
     await writeAudit(c, String(actorUsername || 'system'), 'security.role_change', 'users', rid, { role: oldRole }, { role: String(newRole) });
   });
+  // REALTIME: role doi => token cu bi vo hieu => dong SSE de client bat buoc
+  // dang nhap lai va nhan dung quyen moi (khong giu stream voi quyen cu).
+  try { require('./notify-hub').closeUser(rid, 'role_changed'); } catch { /* bo qua */ }
   authCacheInvalidate(rid);
   logger.warn('role changed — auth_version bumped', { user_id: rid, oldRole, newRole });
   return { id: rid, role: String(newRole) };
@@ -543,6 +574,9 @@ async function lockUser(targetId, actorUsername, minutes = LOCK_MINUTES) {
     await writeAudit(c, String(actorUsername || 'system'), 'security.lock', 'users', rid, null, { locked_until: until });
   });
   authCacheInvalidate(rid);
+  // REALTIME: user bi khoa => dong SSE ngay (neu khong, tai khoan bi khoa van
+  // tiep tuc nhan thong bao noi bo qua stream dang mo).
+  try { require('./notify-hub').closeUser(rid, 'locked'); } catch { /* bo qua */ }
   return { id: rid, locked_until: until };
 }
 
@@ -564,6 +598,7 @@ async function adminResetPassword(targetId, newPassword, actorUsername) {
     await writeAudit(c, String(actorUsername || 'system'), 'security.password_reset', 'users', rid, null, { changed: true });
   });
   authCacheInvalidate(rid);
+  try { require('./notify-hub').closeUser(rid, 'password_reset'); } catch { /* bo qua */ }
   return { id: rid, changed: true };
 }
 
@@ -658,7 +693,7 @@ module.exports = {
   login, refresh, logout, logoutAll, authenticate, requirePerm, filterEmployeeRow,
   userPermissions, signAccess, verifyAccess, actorId, deviceLabel, listSessions, revokeSession,
   bumpAuthVersion, changePassword, checkPasswordPolicy, setUserRole, lockUser, adminResetPassword,
-  loadAuthContext, authCacheInvalidate,
+  loadAuthContext, authCacheInvalidate, isSessionStillValid,
   ACCESS_TTL, ACCESS_TTL_MINUTES, REFRESH_DAYS, MAX_SESSIONS,
   LOCK_MINUTES, LOCK_THRESHOLD, LOCK_WINDOW_MINUTES, VALID_ROLES,
 };

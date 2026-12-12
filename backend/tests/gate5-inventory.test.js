@@ -99,12 +99,26 @@ test('g5-5: receivePO goi lap khong nhan doi ton kho/cong no (A7)', async () => 
   await ensureStock('CF-SUA-01', 500);
   const before = await stockOf('CF-SUA-01');
   const items = [{ sku: 'CF-SUA-01', qty: 10 }];
-  await supplyService.receivePO(null, po.id, { items, actor: 'admin', actor_id: uid });
+  // Lan dau: gui kem idempotency_key (nhu route POST /purchase-orders/:id/receive).
+  const KEY = `g5-recv-${po.id}-${S}`;
+  await supplyService.receivePO(null, po.id, { items, actor: 'admin', actor_id: uid, idempotency_key: KEY });
   const after1 = await stockOf('CF-SUA-01');
   assert.equal(after1, before + 10);
-  // Goi lan 2 => deduped, khong cong them
-  await supplyService.receivePO(null, po.id, { items, actor: 'admin', actor_id: uid });
-  assert.equal(await stockOf('CF-SUA-01'), after1, 'ton kho khong duoc nhan doi');
+
+  // (a) Retry THAT (mang dut giua chung: client gui lai CUNG key) => dedupe.
+  const retry = await supplyService.receivePO(null, po.id, {
+    items, actor: 'admin', actor_id: uid, idempotency_key: KEY,
+  });
+  assert.equal(retry.deduped, true, 'retry cung key phai duoc dedupe');
+  assert.equal(await stockOf('CF-SUA-01'), after1, 'ton kho khong duoc nhan doi khi retry cung key');
+
+  // (b) Goi lan 2 KHONG co key => phai 409 (khong im lang "thanh cong").
+  await assert.rejects(
+    () => supplyService.receivePO(null, po.id, { items, actor: 'admin', actor_id: uid }),
+    (e) => e.status === 409 || e.code === 'CONFLICT',
+    'nhan lai PO da nhan (khong co key) phai 409'
+  );
+  assert.equal(await stockOf('CF-SUA-01'), after1, 'ton kho khong doi sau lan goi bi tu choi');
   const payables = await require('../src/common/db').query(
     "SELECT * FROM debts WHERE type='payable' AND note LIKE ?", [`%payable-po-${po.id}%`]
   );

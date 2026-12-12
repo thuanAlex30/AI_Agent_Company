@@ -121,8 +121,12 @@ services:
       - NODE_ENV=production
       - PG_HOST=postgres
       - PG_PORT=5432
-      - PG_USER=${PG_USER:-bizops}
-      - PG_PASSWORD=${PG_PASSWORD:?dat PG_PASSWORD trong .env truoc khi up}
+      # LEAST PRIVILEGE: agent la thanh phan AI doc du lieu, KHONG duoc dung
+      # chung role toan quyen cua backend. Role `agent_ro` chi co SELECT tren
+      # allowlist (xem src/db/roles.sql) => prompt-injection khong the sua/xoa
+      # don hang, tai chinh hay nhan su.
+      - PG_USER=${PG_AGENT_USER:-agent_ro}
+      - PG_PASSWORD=${PG_AGENT_PASSWORD:?dat PG_AGENT_PASSWORD trong .env truoc khi up}
       - PG_DB=${PG_DB:-bizops}
       - AGENT_INTERNAL_KEY=${AGENT_INTERNAL_KEY:?dat AGENT_INTERNAL_KEY trong .env truoc khi up}
       - AGENT_PUBLIC_KEY=${AGENT_PUBLIC_KEY:?dat AGENT_PUBLIC_KEY trong .env truoc khi up}

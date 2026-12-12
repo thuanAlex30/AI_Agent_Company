@@ -97,9 +97,14 @@ test('g9-2: vong doi P2P day du (PO -> receive -> payable -> tra tien)', async (
   assert.equal(await stockOf('BANH-01'), before + 7, 'nhap kho dung so luong');
   const pay = await get("SELECT * FROM debts WHERE type='payable' AND note LIKE ? ORDER BY id DESC LIMIT 1", [`%G9-PO-${S}%`]);
   assert.ok(pay, 'phai tao payable');
-  // Idempotent: receive lan 2 khong nhap kho 2 lan, khong tao payable thu 2.
-  const again = await supplyService.receivePO(null, po.id, { items: [{ sku: 'BANH-01', qty: 7 }], actor: adm.username });
-  assert.equal(again.deduped, true, 'receive lan 2 phai la deduped');
+  // Goi lai KHONG kem Idempotency-Key => 409 (khong duoc im lang "thanh cong",
+  // vi nguoi dung se tuong da nhap them hang). Muon retry that thi phai gui
+  // lai CUNG Idempotency-Key nhu lan dau.
+  await assert.rejects(
+    () => supplyService.receivePO(null, po.id, { items: [{ sku: 'BANH-01', qty: 7 }], actor: adm.username }),
+    (e) => e.status === 409 || e.code === 'CONFLICT',
+    'receive lan 2 (khong co key) phai 409'
+  );
   assert.equal(await stockOf('BANH-01'), before + 7, 'receive lan 2 KHONG duoc nhap kho lai');
   const payCount = await get("SELECT COUNT(*) c FROM debts WHERE type='payable' AND note LIKE ?", [`%[payable-po-${po.id}]%`]);
   assert.equal(Number(payCount.c), 1, 'chi 1 payable cho 1 PO');

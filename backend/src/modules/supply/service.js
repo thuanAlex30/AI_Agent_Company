@@ -237,14 +237,22 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     if (!po) throw new AppError('NOT_FOUND', 'Khong tim thay PO', 404);
     // A7: PO da nhan roi thi KHONG duoc nhan lai (truoc day chi kiem approval row
     // nen goi lan 2 van qua => ton kho + cong no nhan doi).
-    if (String(po.status) === 'received') {
-      return { id, status: 'received', deduped: true };
-    }
+    //
+    // Kiem tra dedupe TRUOC khi ket luan 409: retry dung key cua lan dau (mang
+    // dut giua chung) la hop le va phai tra lai ket qua cu.
     if (idempotency_key) {
-      // A7: neu lan goi truoc da ghi kho (nhung chua kip doi trang thai) thi
-      // khong ghi lai. Kiem tra theo ref_code + key duoc sinh ra o duoi.
-      const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [`po-${idempotency_key}-1`]);
+      // Key ghi kho co dang `po-<key>-<sku>-<index>` (nhieu SKU => nhieu dong).
+      // Vi vay phai tim theo TIEN TO, khong phai 1 key duy nhat — neu khong
+      // retry hop le se bi bao 409 oan.
+      const dup = await c.get(
+        'SELECT id FROM stock_moves WHERE idempotency_key LIKE ? LIMIT 1',
+        [`po-${idempotency_key}-%`]);
       if (dup) return { id, status: po.status, deduped: true };
+    }
+    // Khong phai retry => PO da nhan thi 409, vi im lang tra "thanh cong" se
+    // khien nguoi dung tuong da nhan them hang.
+    if (String(po.status) === 'received') {
+      throw new AppError('CONFLICT', `PO ${po.code || id} da duoc nhan truoc do`, 409);
     }
     if (po.status !== 'approved' && po.status !== 'sent') {
       const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1", [id]);
