@@ -30,7 +30,7 @@ export default function HrTab({ toast }) {
   }
 
   if (loading) return (<><PageHeader title="Nhân sự" desc="Đang tải danh sách nhân sự…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Nhân sự" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Nhân sự" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const list = emps || [];
   const presentToday = (today || []).filter((r) => r.status === 'present' || r.status === 'late').length;
@@ -42,7 +42,7 @@ export default function HrTab({ toast }) {
         title="Nhân sự"
         eyebrow="People Operations"
         desc="Chấm công, danh sách nhân sự và payroll preview. Lương do backend lọc theo quyền — giao diện không suy đoán."
-        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt nhân sự">
@@ -70,9 +70,9 @@ export default function HrTab({ toast }) {
               <FormField label="Mã nhân viên" htmlFor="hr-code"><input id="hr-code" className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="vd NV101" autoComplete="off" /></FormField>
             </div>
             <div className="btn-row">
-              <button className="btn" disabled={m.busy} onClick={() => attend('checkin')}><Icon name="check" size={14} />Checkin</button>
-              <button className="btn ghost" disabled={m.busy} onClick={() => attend('checkout')}>Checkout</button>
-              <button className="btn ghost" disabled={m.busy} onClick={() => m.run('today').catch((e) => toast(friendlyErr(e), 'err'))}>Hôm nay</button>
+              <button type="button" className="btn" disabled={m.busy} onClick={() => attend('checkin')}><Icon name="check" size={14} />Checkin</button>
+              <button type="button" className="btn ghost" disabled={m.busy} onClick={() => attend('checkout')}>Checkout</button>
+              <button type="button" className="btn ghost" disabled={m.busy} onClick={() => m.run('today').catch((e) => toast(friendlyErr(e), 'err'))}>Hôm nay</button>
             </div>
             {today && (
               <div style={{ marginTop: 12 }}>

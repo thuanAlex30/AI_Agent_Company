@@ -46,7 +46,7 @@ export default function CskhTab({ toast }) {
   }
 
   if (loading) return (<><PageHeader title="Chăm sóc khách hàng" desc="Đang tải ticket và CSAT…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Chăm sóc khách hàng" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Chăm sóc khách hàng" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const { tickets, csat } = data;
   const openTickets = tickets.filter((t) => t.status === 'open' || t.status === 'processing');
   const resolved = tickets.filter((t) => t.status === 'resolved' || t.status === 'closed');
@@ -59,8 +59,8 @@ export default function CskhTab({ toast }) {
         desc="Chat hỗ trợ, ticket theo SLA giờ lịch (urgent 2h / high 4h / normal 24h / low 72h) và CSAT."
         actions={(
           <span className="btn-row">
-            <button className="btn small ghost" onClick={checkSla}>List trễ SLA{slaCount != null ? ` (${slaCount})` : ''}</button>
-            <button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>
+            <button type="button" className="btn small ghost" onClick={checkSla}>List trễ SLA{slaCount != null ? ` (${slaCount})` : ''}</button>
+            <button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>
           </span>
         )}
       />
@@ -84,8 +84,8 @@ export default function CskhTab({ toast }) {
                 { key: 'status', head: 'Trạng thái', render: (k) => <StatusBadge value={k.status} /> },
                 { key: 'act', head: '', render: (k) => (
                   <span className="btn-row">
-                    <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: k.id, status: 'processing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Tiếp nhận</button>
-                    <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: k.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>
+                    <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: k.id, status: 'processing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Tiếp nhận</button>
+                    <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: k.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>
                   </span>
                 ) },
               ]}

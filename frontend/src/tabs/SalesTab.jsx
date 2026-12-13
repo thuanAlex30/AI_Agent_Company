@@ -76,7 +76,7 @@ export default function SalesTab({ toast }) {
   });
 
   if (loading && !data) return (<><PageHeader title="Kinh doanh" desc="Đang tải khách hàng, đơn hàng và sản phẩm…" /><LoadingState /></>);
-  if (error && !data) return (<><PageHeader title="Kinh doanh" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !data) return (<><PageHeader title="Kinh doanh" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const { leads, orders, customers, products } = data || { leads: [], orders: [], customers: [], products: [] };
   const custOptions = customers.map((c) => ({ value: String(c.id), label: `${c.name}${c.code ? ' (' + c.code + ')' : ''}${c.phone ? ' · ' + c.phone : ''}` }));
@@ -101,7 +101,7 @@ export default function SalesTab({ toast }) {
         title="Kinh doanh"
         eyebrow="Sales & CRM"
         desc="Khách tiềm năng → đơn hàng. Tạo đơn trừ kho và sinh công nợ tại máy chủ."
-        actions={<button className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt kinh doanh">
@@ -115,7 +115,7 @@ export default function SalesTab({ toast }) {
         <div className="alert err" role="alert">
           <span className="alert-icon"><Icon name="alert" size={18} /></span>
           <div className="alert-body">{friendlyErr(data.firstErr)}</div>
-          <button className="btn small ghost" onClick={reload}>Thử lại</button>
+          <button type="button" className="btn small ghost" onClick={reload}>Thử lại</button>
         </div>
       )}
 
@@ -155,8 +155,8 @@ export default function SalesTab({ toast }) {
                 { key: 'payment_status', head: 'Thanh toán', render: (o) => <StatusBadge value={o.payment_status || (o.status === 'paid' ? 'paid' : 'unpaid')} /> },
                 { key: 'act', head: '', render: (o) => (
                   <span className="btn-row">
-                    <button className="btn small ghost" disabled={m.busy || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
-                    <button className="btn small ghost" disabled={m.busy || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button>
+                    <button type="button" className="btn small ghost" disabled={m.busy || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
+                    <button type="button" className="btn small ghost" disabled={m.busy || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button>
                   </span>
                 ) },
               ]}
@@ -179,7 +179,7 @@ export default function SalesTab({ toast }) {
                 { key: 'phone', head: 'SĐT' },
                 { key: 'stage', head: 'Giai đoạn', render: (l) => <StatusBadge value={l.stage} /> },
                 { key: 'act', head: '', render: (l) => (l.stage !== 'won' && l.stage !== 'lost')
-                  ? <button className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
+                  ? <button type="button" className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
               ]}
               rows={leads.slice(0, 30)} keyOf={(l) => l.id}
               empty={{ title: 'Chưa có khách tiềm năng', hint: 'Thêm khách tiềm năng đầu tiên bằng form phía trên.' }} />

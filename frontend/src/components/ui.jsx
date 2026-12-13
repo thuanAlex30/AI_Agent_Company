@@ -171,6 +171,9 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
   // KHONG reload trang, KHONG doi page/filter nen nguoi dung khong mat vi tri.
   const [flash, setFlash] = useState(null);
   const colsRef = useRef(null);
+  const colsBtnRef = useRef(null);
+  // id duy nhất: một trang có thể có nhiều bảng cùng lúc.
+  const colsPopId = useId();
 
   const rowKeyOf = useCallback((r, i) => (keyOf ? keyOf(r, i) : (r.id ?? i)), [keyOf]);
 
@@ -183,8 +186,17 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
 
   useEffect(() => {
     if (!colsOpen) return undefined;
+    // Mo bang ban phim (trigger dang focus) => dua focus vao muc dau tien de
+    // Tab/Shift+Tab khong bi nhay ra ngoai popover. Mo bang chuot thi giu nguyen.
+    if (document.activeElement === colsBtnRef.current) {
+      colsRef.current?.querySelector('input, button')?.focus();
+    }
     function onDoc(e) { if (colsRef.current && !colsRef.current.contains(e.target)) setColsOpen(false); }
-    function onKey(e) { if (e.key === 'Escape') setColsOpen(false); }
+    function onKey(e) {
+      if (e.key !== 'Escape') return;
+      setColsOpen(false);
+      colsBtnRef.current?.focus();
+    }
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
@@ -233,11 +245,11 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
             {query.trim() ? <>{sorted.length} / {all.length} dòng khớp “{query.trim()}”</> : <>{all.length} dòng{pageInfo ? ' · ' + pageInfo : ''}</>}
           </span>
           <div className="pop-wrap" ref={colsRef}>
-            <button type="button" className="btn small ghost" aria-haspopup="true" aria-expanded={colsOpen} onClick={() => setColsOpen((v) => !v)}>
+            <button ref={colsBtnRef} type="button" className="btn small ghost" aria-haspopup="true" aria-expanded={colsOpen} aria-controls={colsPopId} onClick={() => setColsOpen((v) => !v)}>
               <Icon name="filter" size={13} />Cột ({visibleCols.length}/{columns.length})
             </button>
             {colsOpen && (
-              <div className="popover popover-cols" role="group" aria-label="Ẩn hiện cột">
+              <div id={colsPopId} className="popover popover-cols" role="group" aria-label="Ẩn hiện cột">
                 <div className="popover-head">Hiển thị cột</div>
                 {columns.map((c) => (
                   <label key={c.key} className="popover-check">

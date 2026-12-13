@@ -2,8 +2,11 @@
 //
 // Du lieu den tu useNotifications (realtime SSE + API lich su). KHONG tu goi API
 // rieng: 1 nguon su that, tranh 2 ket noi / 2 lan tai.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './icons.jsx';
+
+// Phan tu co the focus trong popover (dung cho roving bang phim mui ten).
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Thoi gian tuong doi tieng Viet; cap nhat lai moi 60s khi dang mo. */
 export function relTime(iso, now = Date.now()) {
@@ -86,18 +89,70 @@ export function NotificationRow({ n, onOpen, onRead, onRemove, compact, flash })
 export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
+  const triggerRef = useRef(null);
+  const panelRef = useRef(null);
+  const panelId = useId();
   const unread = notif ? notif.unread : 0;
   const items = notif ? notif.items : [];
   const state = notif ? notif.state : 'idle';
 
+  // Dong popover. `restoreFocus` CHI bat khi nguoi dung chu dong dong (Escape):
+  // voi click ra ngoai, trinh duyet da chuyen focus sang phan tu vua bam, gianh
+  // lai focus se lam nguoi dung mat ngu canh.
+  const close = useCallback((restoreFocus) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     if (!open) return undefined;
-    function onDoc(e) { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); }
-    function onKey(e) { if (e.key === 'Escape') setOpen(false); }
+    function onDoc(e) { if (wrapRef.current && !wrapRef.current.contains(e.target)) close(false); }
+    function onKey(e) { if (e.key === 'Escape') close(true); }
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open, close]);
+
+  /* Dieu huong bang phim mui ten trong panel.
+     Day KHONG phai menu ARIA: moi dong thong bao la 1 cum widget (mo thong bao,
+     danh dau da doc, xoa) nen dung pattern dialog popover + roving bang phim
+     mui ten. Tab/Shift+Tab van chay tu nhien (khong co focus trap: day la
+     popover khong modal). */
+  function onWrapKeyDown(e) {
+    if (!open || !panelRef.current) return;
+    const focusables = Array.from(panelRef.current.querySelectorAll(FOCUSABLE));
+    if (!focusables.length) return;
+    const idx = focusables.indexOf(document.activeElement);
+    let next = null;
+    if (e.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % focusables.length;
+    else if (e.key === 'ArrowUp') next = idx < 0 ? focusables.length - 1 : (idx - 1 + focusables.length) % focusables.length;
+    else if (e.key === 'Home' && idx >= 0) next = 0;
+    else if (e.key === 'End' && idx >= 0) next = focusables.length - 1;
+    else return;
+    e.preventDefault();
+    focusables[next].focus();
+  }
+
+  /* Khoi phuc focus khi phan tu dang focus BIEN MAT do du lieu doi (danh dau da
+     doc / xoa => nut bien mat, focus roi ve <body>). Chay sau moi lan render nen
+     bat duoc ca truong hop cap nhat dong bo lan bat dong bo tu server.
+     Chi khoi phuc khi truoc do focus THUC SU nam trong panel: neu nguoi dung chi
+     vua mo panel thi focus van o trigger va khong bi giat vao trong. */
+  const hadPanelFocus = useRef(false);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) { hadPanelFocus.current = false; return undefined; }
+    const onFocusIn = (e) => { hadPanelFocus.current = panel.contains(e.target); };
+    panel.addEventListener('focusin', onFocusIn);
+    return () => panel.removeEventListener('focusin', onFocusIn);
   }, [open]);
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel || !hadPanelFocus.current) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    panel.querySelector(FOCUSABLE)?.focus();
+  });
 
   function openItem(n) {
     setOpen(false);
@@ -106,12 +161,14 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   }
 
   return (
-    <div className="pop-wrap" ref={wrapRef}>
+    <div className="pop-wrap" ref={wrapRef} onKeyDown={onWrapKeyDown}>
       <button
+        ref={triggerRef}
         type="button"
         className={'icon-btn notif-btn' + (unread > 0 ? ' has-unread' : '')}
-        aria-haspopup="true"
+        aria-haspopup="dialog"
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         aria-label={unread ? `Thông báo (${unread} chưa đọc)` : 'Thông báo'}
         title={state === 'retrying' ? 'Đang kết nối lại…' : 'Thông báo'}
         onClick={() => setOpen((v) => !v)}
@@ -121,7 +178,7 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
         {state === 'retrying' && <span className="notif-retry" aria-hidden="true" />}
       </button>
       {open && (
-        <div className="popover popover-notif" role="menu" aria-label="Thông báo gần đây">
+        <div ref={panelRef} id={panelId} className="popover popover-notif" role="dialog" aria-label="Thông báo gần đây">
           <div className="popover-head notif-head">
             <span><b>Thông báo</b><em>{unread ? unread + ' chưa đọc' : 'Đã đọc hết'}</em></span>
             {unread > 0 && (
@@ -139,7 +196,7 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
               ))}
             </ul>
           )}
-          <button type="button" className="popover-item notif-more" role="menuitem"
+          <button type="button" className="popover-item notif-more"
             onClick={() => { setOpen(false); onOpenAll ? onOpenAll() : onNavigate && onNavigate('/notifications'); }}>
             <Icon name="arrowRight" size={14} />Xem tất cả thông báo
           </button>

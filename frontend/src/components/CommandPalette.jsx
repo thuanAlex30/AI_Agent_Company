@@ -18,6 +18,9 @@ function PaletteBody({ onClose, groups, onNavigate, actions = [] }) {
   const [idx, setIdx] = useState(0);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  // Noi da mo bang lenh: dong xong phai tra focus ve do, neu khong nguoi dung
+  // ban phim bi day ve <body> va mat vi tri tren trang.
+  const openerRef = useRef(null);
 
   const items = useMemo(() => {
     const nav = [];
@@ -31,7 +34,19 @@ function PaletteBody({ onClose, groups, onNavigate, actions = [] }) {
     return items.filter((it) => normText(it.label + ' ' + (it.group || '') + ' ' + it.kind).includes(kw));
   }, [items, q]);
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  useEffect(() => {
+    openerRef.current = document.activeElement;
+    inputRef.current?.focus();
+    return () => {
+      const prev = openerRef.current;
+      if (!prev || prev === document.body || typeof prev.focus !== 'function' || !document.contains(prev)) return;
+      // Chi tra focus khi hien tai khong co dich den khac: neu lenh vua mo
+      // mot dialog khac thi khong duoc cuop focus cua dialog do.
+      const active = document.activeElement;
+      if (active && active !== document.body) return;
+      prev.focus();
+    };
+  }, []);
 
   function onChangeQuery(v) { setQ(v); setIdx(0); }
 

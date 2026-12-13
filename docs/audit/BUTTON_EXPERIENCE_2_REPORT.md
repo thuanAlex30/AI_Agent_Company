@@ -3,6 +3,15 @@
 
 **Ngày:** 2026-12-13 · **Branch:** `main` · **Không commit, không push** (theo yêu cầu)
 
+> **Cập nhật bởi 2.1 (2026-12-13):** các mục "chưa được giải quyết" bên dưới đã được xử lý tiếp.
+> Xem `BUTTON_EXPERIENCE_21_FINAL_REPORT.md`. Trạng thái mới:
+> - **B-06** (`role="menu"` cho dropdown thông báo, thiếu điều hướng mũi tên) → **đã sửa**: đổi sang pattern dialog popover + roving Arrow/Home/End, Escape trả focus.
+> - **B-17** (nút ERP thiếu `type`) → **đã sửa**: 48 nút ngoài form có `type="button"`; 19 nút trong form đã rà và đều đúng (`submit`/`button`).
+> - **B-18** (`ApprovalsTab` ẩn cột thao tác khi không có quyền) → **giữ nguyên**: đây là hành vi RBAC đúng, không phải lỗi.
+> - Lỗi ESLint tồn tại từ trước → **vẫn còn** (ngoài phạm vi, đã ghi ở mục J của báo cáo 2.1).
+>
+> Bổ sung phát hiện mới ở 2.1: `NavMenu` (storefront) ném `ReferenceError` khi bấm link (`setOpen` không tồn tại) — đã sửa.
+
 ---
 
 ## A. Inventory

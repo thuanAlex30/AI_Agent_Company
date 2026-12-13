@@ -28,7 +28,7 @@ export default function ApprovalsTab({ toast, canDecide }) {
 
   if (loading && !data) return (<><PageHeader title="Phê duyệt" desc="Đang tải hàng chờ phê duyệt…" /><LoadingState /></>);
   if (error && !data) {
-    return (<><PageHeader title="Phê duyệt" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+    return (<><PageHeader title="Phê duyệt" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   }
   const pending = (data || []).filter((x) => x.status === 'pending');
   const decided = (data || []).filter((x) => x.status !== 'pending');
@@ -44,7 +44,7 @@ export default function ApprovalsTab({ toast, canDecide }) {
         title="Phê duyệt"
         eyebrow="Approval Workspace"
         desc="Các đề xuất đang chờ quyết định. Người đề xuất không tự duyệt — hệ thống kiểm tra ở máy chủ."
-        actions={<button className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt phê duyệt">
@@ -58,7 +58,7 @@ export default function ApprovalsTab({ toast, canDecide }) {
         <div className="alert err" role="alert">
           <span className="alert-icon"><Icon name="alert" size={18} /></span>
           <div className="alert-body">{friendlyErr(error)}</div>
-          <button className="btn small ghost" onClick={reload}>Thử lại</button>
+          <button type="button" className="btn small ghost" onClick={reload}>Thử lại</button>
         </div>
       )}
 
@@ -74,8 +74,8 @@ export default function ApprovalsTab({ toast, canDecide }) {
             ...(canDecide ? [{
               key: 'act', head: 'Thao tác', render: (a) => (
                 <span className="btn-row">
-                  <button className="btn small" disabled={m.busy} onClick={() => openDecision(a, 'approved')}><Icon name="check" size={13} />Duyệt</button>
-                  <button className="btn small ghost" disabled={m.busy} onClick={() => openDecision(a, 'rejected')}>Từ chối</button>
+                  <button type="button" className="btn small" disabled={m.busy} onClick={() => openDecision(a, 'approved')}><Icon name="check" size={13} />Duyệt</button>
+                  <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => openDecision(a, 'rejected')}>Từ chối</button>
                 </span>
               ),
             }] : []),

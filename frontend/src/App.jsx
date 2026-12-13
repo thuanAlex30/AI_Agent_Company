@@ -190,6 +190,8 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const searchRef = useRef(null);
+  // Nut da mo sidebar di dong: dong xong phai tra focus ve do.
+  const menuBtnRef = useRef(null);
 
   // [U5] Toast loi khong tu tat (can doc het) + co nut dong tay; toast ok tu tat sau 4,5s.
   // Timer duoc theo doi de huy khi unmount / khi nguoi dung dong tay (khong ro ri).
@@ -317,6 +319,10 @@ export default function App() {
 
   // Phím tắt: Ctrl/Cmd+K bảng lệnh · "/" tìm nhanh · "?" trợ giúp.
   // Bỏ qua khi đang gõ trong ô nhập để không cướp phím của người dùng.
+  // Dùng ref cho navOpen: listener khong phai go lai moi lan sidebar mo/dong
+  // (va khong bao gio chay trung 2 listener).
+  const navOpenRef = useRef(navOpen);
+  useEffect(() => { navOpenRef.current = navOpen; }, [navOpen]);
   useEffect(() => {
     function isTyping(el) {
       return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
@@ -328,6 +334,12 @@ export default function App() {
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Escape dong sidebar di dong truoc (lop phu ngoai cung), roi moi xoa tim kiem.
+      if (e.key === 'Escape' && navOpenRef.current) {
+        setNavOpen(false);
+        menuBtnRef.current?.focus();
+        return;
+      }
       if (isTyping(e.target)) return;
       if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === '?') { e.preventDefault(); setHelpOpen(true); }
@@ -336,6 +348,31 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Sidebar di dong (<=1024px): dua focus vao trong khi mo, tra focus khi dong.
+  useEffect(() => {
+    if (!navOpen) return undefined;
+    // Tren desktop sidebar luon hien thi -> khong co gi de quan ly focus.
+    const isMobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1024px)').matches;
+    if (!isMobile) return undefined;
+    const side = document.getElementById('app-sidebar');
+    const opener = document.activeElement;
+    // Sao chep ref ra bien: cleanup chay sau nay, ref co the da doi.
+    const menuBtn = menuBtnRef.current;
+    side?.querySelector('.side-close')?.focus();
+    return () => {
+      const cur = document.activeElement;
+      // Chi gianh lai focus khi no da mat (ve body hoac con nam trong sidebar
+      // vua bi an). Neu da co dich den cu the (vd nut menu) thi ton trong.
+      const lost = !cur || cur === document.body || (side && side.contains(cur));
+      if (!lost) return;
+      const validOpener = opener && opener !== document.body && document.contains(opener) && !side?.contains(opener)
+        ? opener : null;
+      if (validOpener && typeof validOpener.focus === 'function') validOpener.focus();
+      else if (menuBtn) menuBtn.focus();
+      else document.getElementById('main')?.focus();
+    };
+  }, [navOpen]);
 
   async function logout() {
     try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* logout luôn clear FE */ }
@@ -441,6 +478,7 @@ export default function App() {
           activeLabel={activeLabel}
           onMenu={() => setNavOpen((v) => !v)}
           menuOpen={navOpen}
+          menuBtnRef={menuBtnRef}
           user={user}
           role={role}
           onLogout={logout}
@@ -464,7 +502,7 @@ export default function App() {
             </span>
           )}
           actions={(
-            <button className="icon-btn logout-btn" onClick={logout} aria-label="Đăng xuất" title="Đăng xuất">
+            <button type="button" className="icon-btn logout-btn" onClick={logout} aria-label="Đăng xuất" title="Đăng xuất">
               <Icon name="logout" size={17} />
             </button>
           )}
@@ -492,7 +530,7 @@ export default function App() {
         </main>
       </div>
 
-      {navOpen && <button type="button" className="scrim" aria-label="Đóng menu" onClick={() => setNavOpen(false)} />}
+      {navOpen && <button type="button" className="scrim" aria-label="Đóng menu" onClick={() => { setNavOpen(false); menuBtnRef.current?.focus(); }} />}
 
       <CommandPalette
         open={paletteOpen}

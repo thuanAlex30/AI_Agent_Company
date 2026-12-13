@@ -1078,8 +1078,10 @@ th.num .th-btn { justify-content: flex-end; }
   .split-2 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 1024px) {
-  .erp-side { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-104%); box-shadow: none; width: var(--sidebar-w) !important; }
-  .erp-side.mobile-open { transform: none; box-shadow: var(--shadow-pop); }
+  /* visibility: hidden khi dong => link trong sidebar khong con nam trong tab
+     order (truoc day nguoi dung ban phim phai Tab qua toan bo menu vo hinh). */
+  .erp-side { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-104%); box-shadow: none; width: var(--sidebar-w) !important; visibility: hidden; }
+  .erp-side.mobile-open { transform: none; box-shadow: var(--shadow-pop); visibility: visible; }
   .erp.side-collapsed .erp-side { width: var(--sidebar-w) !important; }
   .erp.side-collapsed .brand-text, .erp.side-collapsed .erp-brand .ver,
   .erp.side-collapsed .nav-label, .erp.side-collapsed .erp-nav-group,
@@ -1089,6 +1091,7 @@ th.num .th-btn { justify-content: flex-end; }
   .side-close { display: inline-flex !important; margin-left: auto; }
   .erp-brand .ver { margin-left: 0; }
   .menu-btn { display: inline-flex; }
+  /* Scrim la <button> "Đóng menu": bo vien/nut mac dinh de chi con lop phu. */
   .scrim { display: block; position: fixed; inset: 0; background: rgba(8, 14, 24, .46); z-index: var(--z-scrim); border: 0; padding: 0; animation: fade-in var(--dur-2) var(--ease) both; }
   .auth-shell { grid-template-columns: minmax(0, 1fr); }
   .auth-aside { display: none; }

@@ -71,27 +71,33 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen = false, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals, notif, onNavigate }) {
+export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef(null);
+  const accountBtnRef = useRef(null);
 
   useEffect(() => {
+    if (!accountOpen) return undefined;
     function onDoc(e) {
       if (accountRef.current && !accountRef.current.contains(e.target)) setAccountOpen(false);
     }
     function onKey(e) {
-      if (e.key === 'Escape') { setAccountOpen(false); }
+      if (e.key !== 'Escape') return;
+      setAccountOpen(false);
+      // Tra focus ve trigger: dong bang Esc ma focus roi ve <body> thi nguoi dung
+      // ban phim phai Tab lai tu dau trang.
+      accountBtnRef.current?.focus();
     }
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
-  }, []);
+  }, [accountOpen]);
 
   const initial = String(user?.username || '?').slice(0, 1).toUpperCase();
 
   return (
     <header className="erp-top">
-      <button type="button" className="icon-btn menu-btn" onClick={onMenu} aria-label="Mở menu điều hướng" aria-controls="app-sidebar" aria-expanded={menuOpen}>
+      <button ref={menuBtnRef} type="button" className="icon-btn menu-btn" onClick={onMenu} aria-label="Mở menu điều hướng" aria-controls="app-sidebar" aria-expanded={menuOpen}>
         <Icon name="menu" size={18} />
       </button>
 
@@ -141,7 +147,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen =
         )}
         <NotificationBell notif={notif} onNavigate={onNavigate} onOpenAll={() => onNavigate && onNavigate('/notifications')} />
         <div className="pop-wrap" ref={accountRef}>
-          <button type="button" className="account-btn" aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => setAccountOpen((v) => !v)}>
+          <button ref={accountBtnRef} type="button" className="account-btn" aria-haspopup="menu" aria-expanded={accountOpen} aria-controls="account-menu" onClick={() => setAccountOpen((v) => !v)}>
             <span className="avatar" aria-hidden="true">{initial}</span>
             <span className="account-text">
               <b>{user?.username}</b>
@@ -150,7 +156,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen =
             <Icon name="chevronDown" size={13} />
           </button>
           {accountOpen && (
-            <div className="popover popover-account" role="menu">
+            <div id="account-menu" className="popover popover-account" role="menu" aria-label="Tài khoản">
               <div className="popover-head">
                 <span className="avatar" aria-hidden="true">{initial}</span>
                 <span>

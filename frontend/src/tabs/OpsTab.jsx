@@ -46,7 +46,7 @@ export default function OpsTab({ toast }) {
   }, [stock]);
 
   if (loading) return (<><PageHeader title="Kho & Vận hành" desc="Đang tải tồn kho, vận đơn và đơn mua…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Kho & Vận hành" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Kho & Vận hành" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const { ships, pos, firstErr } = data;
   const low = stock.filter((p) => Number(p.stock) <= Number(p.stock_alert));
 
@@ -56,14 +56,14 @@ export default function OpsTab({ toast }) {
         title="Kho & Vận hành"
         eyebrow="Operations Control"
         desc="Tồn kho, nhập/xuất, vận đơn và đơn mua. Tồn kho do backend tính — giao diện không ước lượng."
-        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       {firstErr && (
         <div className="alert err" role="alert">
           <span className="alert-icon"><Icon name="alert" size={18} /></span>
           <div className="alert-body">Một phần dữ liệu không tải được: {friendlyErr(firstErr)}</div>
-          <button className="btn small ghost" onClick={reload}>Thử lại</button>
+          <button type="button" className="btn small ghost" onClick={reload}>Thử lại</button>
         </div>
       )}
 
@@ -129,7 +129,7 @@ export default function OpsTab({ toast }) {
               { key: 'status', head: 'Trạng thái', render: (s) => <StatusBadge value={s.status} /> },
               { key: 'act', head: '', render: (s) => {
                 const next = s.status === 'pending' ? 'shipping' : s.status === 'shipping' ? 'done' : null;
-                return next ? <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>→ {next}</button> : '—';
+                return next ? <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>→ {next}</button> : '—';
               } },
             ]}
             rows={ships} keyOf={(s) => s.id} pageSize={10}
@@ -142,7 +142,7 @@ export default function OpsTab({ toast }) {
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (p) => fmtVND(p.amount) },
               { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
-              { key: 'act', head: '', render: (p) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> },
+              { key: 'act', head: '', render: (p) => <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> },
             ]}
             rows={pos} keyOf={(p) => p.id} pageSize={10}
             empty={{ title: 'Chưa có PO', hint: 'Tạo PO đầu tiên bằng form phía trên.' }} />

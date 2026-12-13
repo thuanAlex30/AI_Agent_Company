@@ -33,7 +33,7 @@ export default function LegalTab({ toast }) {
   });
 
   if (loading && !data) return (<><PageHeader title="Pháp chế & Kiểm soát" desc="Đang tải rủi ro và nhật ký kiểm tra…" /><LoadingState /></>);
-  if (error && !data) return (<><PageHeader title="Pháp chế & Kiểm soát" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !data) return (<><PageHeader title="Pháp chế & Kiểm soát" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const { risks, audit, risksOk, auditOk } = data || { risks: [], audit: [] };
   const forbidden = data && data.firstErr && data.firstErr.status === 403;
   const pageRows = (audit || []).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -45,7 +45,7 @@ export default function LegalTab({ toast }) {
         title="Pháp chế & Kiểm soát"
         eyebrow="Legal & Compliance"
         desc="Rủi ro và nhật ký kiểm tra (chỉ đọc). Phê duyệt nằm ở tab Phê duyệt riêng."
-        actions={<button className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
 
       {forbidden && (

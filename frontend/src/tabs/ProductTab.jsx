@@ -16,7 +16,7 @@ export default function ProductTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Sản phẩm" desc="Đang tải danh sách tính năng…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Sản phẩm" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Sản phẩm" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const rows = data || [];
 
   return (
@@ -25,7 +25,7 @@ export default function ProductTab({ toast }) {
         title="Sản phẩm"
         eyebrow="Product Management"
         desc="Bảng tính năng theo stage backend trả về (idea → released). Giao diện không tự chuyển stage vì API hiện chỉ hỗ trợ tạo."
-        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt sản phẩm">

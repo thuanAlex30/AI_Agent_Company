@@ -25,7 +25,7 @@ export default function ItTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Công nghệ" desc="Đang kiểm tra sức khỏe hệ thống…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Công nghệ" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Công nghệ" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const { health, rows } = data;
   const openRows = rows.filter((r) => r.status !== 'resolved' && r.status !== 'closed');
 
@@ -35,7 +35,7 @@ export default function ItTab({ toast }) {
         title="Công nghệ"
         eyebrow="IT Service Management"
         desc="Sức khỏe hệ thống và sự cố IT từ API thật."
-        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       <div className="kpis" role="list" aria-label="Chỉ số vận hành IT">
@@ -56,8 +56,8 @@ export default function ItTab({ toast }) {
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
               { key: 'act', head: '', render: (r) => (
                 <span className="btn-row">
-                  <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Fixing</button>
-                  <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>
+                  <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Fixing</button>
+                  <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>
                 </span>
               ) },
             ]}

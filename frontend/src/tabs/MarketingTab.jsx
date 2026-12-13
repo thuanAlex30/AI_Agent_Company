@@ -19,7 +19,7 @@ export default function MarketingTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Marketing" desc="Đang tải ROI chiến dịch…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Marketing" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Marketing" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const roi = data && typeof data === 'object' ? { ...EMPTY_ROI, ...data } : EMPTY_ROI;
   const rows = Array.isArray(roi.rows) ? roi.rows : [];
@@ -30,7 +30,7 @@ export default function MarketingTab({ toast }) {
         title="Marketing"
         eyebrow="Marketing Intelligence"
         desc="Chiến dịch + ROI từ /api/marketing/roi. CPO cảnh báo khi > 200k. Không vẽ biểu đồ chuỗi thời gian vì API chưa cung cấp."
-        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt marketing">

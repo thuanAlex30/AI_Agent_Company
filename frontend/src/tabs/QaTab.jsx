@@ -16,7 +16,7 @@ export default function QaTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Chất lượng" desc="Đang tải lịch sử kiểm tra…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Chất lượng" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error) return (<><PageHeader title="Chất lượng" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const rows = data || [];
   const t = rows.length, f = rows.filter((r) => r.result === 'fail').length;
@@ -29,7 +29,7 @@ export default function QaTab({ toast }) {
         title="Chất lượng"
         eyebrow="Quality Management"
         desc="Ghi nhận pass/fail theo ref_type backend hỗ trợ (order | shipment | product). Không chuyển state tùy ý ngoài result."
-        actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       <div className="kpis" role="list" aria-label="Chỉ số chất lượng">

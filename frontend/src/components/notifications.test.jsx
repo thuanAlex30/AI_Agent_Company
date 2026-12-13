@@ -73,7 +73,7 @@ describe('NotificationBell', () => {
     const onNavigate = vi.fn();
     render(<NotificationBell notif={notif} onNavigate={onNavigate} />);
     await userEvent.click(screen.getByRole('button', { name: /Thông báo/ }));
-    expect(screen.getByRole('menu', { name: 'Thông báo gần đây' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Thông báo gần đây' })).toBeInTheDocument();
     expect(screen.getByText('Cần duyệt: EXP-01')).toBeInTheDocument();
     // Bam vao thong bao chua doc => markRead + dieu huong toi link noi bo.
     await userEvent.click(screen.getByRole('button', { name: /Chưa đọc: Cần duyệt/ }));
@@ -106,9 +106,49 @@ describe('NotificationBell', () => {
   it('dropdown dong khi bam ra ngoai va khi Escape', async () => {
     render(<NotificationBell notif={notifState()} onNavigate={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: /Thông báo/ }));
-    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('Escape dong panel va tra focus ve chuong', async () => {
+    render(<NotificationBell notif={notifState()} onNavigate={() => {}} />);
+    const bell = screen.getByRole('button', { name: /Thông báo/ });
+    await userEvent.click(bell);
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(bell);
+  });
+
+  it('mo panel bang ban phim: Enter tren chuong, ArrowDown di chuyen focus', async () => {
+    render(<NotificationBell notif={notifState()} onNavigate={() => {}} />);
+    const bell = screen.getByRole('button', { name: /Thông báo/ });
+    bell.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    // Chua co focus trong panel -> ArrowDown dua focus vao phan tu dau.
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: 'Đọc tất cả' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: /Chưa đọc: Cần duyệt/ })).toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(screen.getByRole('button', { name: /Xem tất cả thông báo/ })).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(screen.getByRole('button', { name: 'Đọc tất cả' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowUp}');
+    expect(screen.getByRole('button', { name: /Xem tất cả thông báo/ })).toHaveFocus();
+  });
+
+  it('danh dau da doc: nut bien mat nhung focus khong roi ve body', async () => {
+    const notif = notifState();
+    const { rerender } = render(<NotificationBell notif={notif} onNavigate={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: /Thông báo/ }));
+    const readBtn = screen.getByRole('button', { name: 'Đánh dấu đã đọc' });
+    readBtn.focus();
+    await userEvent.keyboard('{Enter}');
+    // markRead la mock: mo phong server da doc => dong thong bao khong con nut nay.
+    rerender(<NotificationBell notif={notifState({ items: [N2], unread: 0 })} onNavigate={() => {}} />);
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   });
 
   it('rong -> empty state, khong render danh sach', async () => {

@@ -1,10 +1,13 @@
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
 
 // Dung `localhost` (khong phai 127.0.0.1): Vite co the chi lang nghe IPv6 (::1),
 // khi do 127.0.0.1 bi tu choi ket noi con localhost van phan giai dung.
 const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://localhost:5173';
+
+// Phan tu co the focus trong drawer (dung cho focus trap va focus ban dau).
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // ---------------------------------------------------------------------------
 // Dieu huong marketing. MOI muc deu tro toi route hoac anchor CO THAT
@@ -47,8 +50,7 @@ const MOBILE_NAV = [
   { to: '/ho-tro', label: 'Hỗ trợ', icon: 'chat' },
 ];
 
-const FOOTER = [
-  {
+const FOOTER = [  {
     h: 'Sản phẩm',
     links: [
       { label: 'Nền tảng', to: '/nen-tang' },
@@ -76,8 +78,9 @@ const FOOTER = [
 ];
 
 /**
- * Menu con: mo bang hover (chuot) va bang click/Enter (ban phim).
- * Escape + click ngoai deu dong. aria-expanded / aria-controls day du.
+ * Menu con (disclosure, KHONG phai menu ARIA vi noi dung chi la cac link):
+ * mo bang hover (chuot that), bang click/tap, va bang Enter/Space tren trigger.
+ * aria-expanded / aria-controls luon phan anh dung trang thai that.
  */
 function NavMenu({ label, items, id, onNavigate }) {
   // Tach "dang hover" khoi "da ghim bang click": neu dung chung mot state thi
@@ -87,8 +90,26 @@ function NavMenu({ label, items, id, onNavigate }) {
   const open = hovered || pinned;
   const wrapRef = useRef(null);
   const triggerRef = useRef(null);
+  const popRef = useRef(null);
+  // Chi mo bang hover tren thiet bi co chuot that. Tren man hinh cam ung,
+  // mouseenter duoc ban ra ngay truoc cu tap -> menu se "mo lai" ngay sau khi
+  // nguoi dung vua dong no.
+  const canHoverRef = useRef(false);
+  // Sau khi nguoi dung bam trigger de DONG menu, khong cho hover mo lai cho
+  // toi khi chuot roi ra ngoai (neu khong menu trong nhu khong phan hoi click).
+  const suppressHoverRef = useRef(false);
 
-  const close = () => { setPinned(false); setHovered(false); };
+  const close = useCallback(() => { setPinned(false); setHovered(false); }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(hover: hover) and (pointer: fine)');
+    canHoverRef.current = mq.matches;
+    const onChange = (e) => { canHoverRef.current = e.matches; };
+    if (mq.addEventListener) { mq.addEventListener('change', onChange); return () => mq.removeEventListener('change', onChange); }
+    mq.addListener(onChange); // Safari cu
+    return () => mq.removeListener(onChange);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -106,14 +127,56 @@ function NavMenu({ label, items, id, onNavigate }) {
       document.removeEventListener('mousedown', onDoc);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, close]);
+
+  // Tab ra khoi vung menu => dong. Neu khong, menu mo mai va che noi dung ben duoi
+  // trong khi focus da di tiep sang phan tu khac.
+  function onBlur(e) {
+    if (wrapRef.current && e.relatedTarget && !wrapRef.current.contains(e.relatedTarget)) close();
+  }
+
+  function onTriggerClick() {
+    if (open) {
+      suppressHoverRef.current = true;
+      close();
+    } else {
+      setPinned(true);
+    }
+  }
+
+  // Phim mui ten trong vung menu: ArrowDown tu trigger vao link dau tien,
+  // ArrowDown/Up di chuyen giua cac link, Home/End toi dau/cuoi.
+  function onWrapKeyDown(e) {
+    if (!open || !popRef.current) return;
+    if (e.key === 'Tab') return;
+    const links = Array.from(popRef.current.querySelectorAll('a[href], button:not([disabled])'));
+    if (!links.length) return;
+    const idx = links.indexOf(document.activeElement);
+    let next = null;
+    if (e.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % links.length;
+    else if (e.key === 'ArrowUp') next = idx <= 0 ? links.length - 1 : idx - 1;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = links.length - 1;
+    if (next == null) return;
+    e.preventDefault();
+    links[next].focus();
+  }
+
+  const go = () => { close(); onNavigate?.(); };
 
   return (
     <div
       className={'nav-menu' + (open ? ' is-open' : '')}
       ref={wrapRef}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onBlur={onBlur}
+      onKeyDown={onWrapKeyDown}
+      onMouseEnter={() => { if (canHoverRef.current && !suppressHoverRef.current) setHovered(true); }}
+      onMouseLeave={() => {
+        suppressHoverRef.current = false;
+        // Dang dieu huong bang ban phim trong menu thi khong dong vi chuot roi ra.
+        if (wrapRef.current && wrapRef.current.contains(document.activeElement)) return;
+        setHovered(false);
+      }}
     >
       <button
         ref={triggerRef}
@@ -121,12 +184,12 @@ function NavMenu({ label, items, id, onNavigate }) {
         className="nav-trigger"
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setPinned((p) => !p)}
+        onClick={onTriggerClick}
       >
         {label}
         <Icon name="chevronDown" size={14} className="nav-caret" />
       </button>
-      <div className="nav-pop" id={id} hidden={!open}>
+      <div className="nav-pop" id={id} ref={popRef} hidden={!open}>
         {items.map((it) => {
           const inner = (
             <>
@@ -138,9 +201,9 @@ function NavMenu({ label, items, id, onNavigate }) {
             </>
           );
           return it.to ? (
-            <Link key={it.label} to={it.to} className="nav-pop-item" onClick={() => { setOpen(false); onNavigate?.(); }}>{inner}</Link>
+            <Link key={it.label} to={it.to} className="nav-pop-item" onClick={go}>{inner}</Link>
           ) : (
-            <a key={it.label} href={it.href} className="nav-pop-item" onClick={() => { setOpen(false); onNavigate?.(); }}>{inner}</a>
+            <a key={it.label} href={it.href} className="nav-pop-item" onClick={go}>{inner}</a>
           );
         })}
       </div>
@@ -148,10 +211,16 @@ function NavMenu({ label, items, id, onNavigate }) {
   );
 }
 
+
 export default function Layout({ children }) {
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const loc = useLocation();
+  const menuBtnRef = useRef(null);
+  const drawerRef = useRef(null);
+  // true khi drawer dong VI DOI ROUTE: luc do khong duoc tra focus ve nut menu
+  // (focus phai o noi dung moi), va cung khong duoc "nhay" ve trigger cu.
+  const routeCloseRef = useRef(false);
 
   useEffect(() => {
     let raf = 0;
@@ -163,8 +232,9 @@ export default function Layout({ children }) {
     return () => { window.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); };
   }, []);
 
-  // Doi route -> dong drawer
-  useEffect(() => { setDrawer(false); }, [loc.pathname]);
+  // Doi route -> dong drawer. Danh dau de effect focus biet day KHONG phai
+  // nguoi dung chu dong dong: khong gianh lai focus sau khi da dieu huong.
+  useEffect(() => { routeCloseRef.current = true; setDrawer(false); }, [loc.pathname]);
 
   // Scroll toi hash khi dieu huong tu trang khac (React Router khong tu scroll)
   useEffect(() => {
@@ -174,15 +244,52 @@ export default function Layout({ children }) {
     }
   }, [loc]);
 
-  // Khoa scroll nen khi drawer mo + dong bang Esc (dialog phai thoat duoc bang ban phim)
+  /* Drawer di dong = dialog modal that su:
+     - khoa scroll nen, don dep o CUNG mot cleanup (khong de body bi khoa lai);
+     - dua focus vao drawer khi mo, giu focus ben trong (Tab / Shift+Tab vong);
+     - Escape dong; khi dong thi tra focus ve nut da mo no.
+     effect chi phu thuoc `drawer` nen listener khong bi dang ky trung. */
   useEffect(() => {
-    document.body.style.overflow = drawer ? 'hidden' : '';
     if (!drawer) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setDrawer(false); };
+    routeCloseRef.current = false; // lan dong nay la do nguoi dung, khong phai do route
+    const opener = document.activeElement && document.activeElement !== document.body
+      ? document.activeElement
+      : menuBtnRef.current;
+    const panel = drawerRef.current;
+    document.body.style.overflow = 'hidden';
+
+    const focusables = () => Array.from(panel ? panel.querySelectorAll(FOCUSABLE) : []);
+    // Focus phan tu dau tien phu hop (nut dong) thay vi ca drawer.
+    focusables()[0]?.focus();
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); setDrawer(false); return; }
+      if (e.key !== 'Tab' || !panel) return;
+      const f = focusables();
+      if (!f.length) return;
+      const first = f[0]; const last = f[f.length - 1];
+      const inside = panel.contains(document.activeElement);
+      if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener('keydown', onKey);
+
     return () => {
       document.body.style.overflow = '';
       document.removeEventListener('keydown', onKey);
+      // Dong do doi route: khong gianh focus ve trigger. Neu focus da mat (link
+      // vua bam da bi go khoi DOM) thi chuyen focus toi noi dung moi.
+      if (routeCloseRef.current) {
+        routeCloseRef.current = false;
+        if (!document.activeElement || document.activeElement === document.body) {
+          const main = document.getElementById('main');
+          if (main) main.focus();
+        }
+        return;
+      }
+      // Tra focus ve noi da mo drawer de nguoi dung ban phim khong mat ngu canh.
+      if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
+      else menuBtnRef.current?.focus();
     };
   }, [drawer]);
 
@@ -212,10 +319,12 @@ export default function Layout({ children }) {
             <a className="ui-btn btn-ghost ui-btn-sm hide-sm" href={ERP_URL} target="_blank" rel="noreferrer">Đăng nhập</a>
             <Link className="ui-btn btn-primary ui-btn-sm" to="/#demo">Đăng ký tư vấn</Link>
             <button
+              ref={menuBtnRef}
               type="button"
               className="icon-btn menu-toggle"
               aria-label={drawer ? 'Đóng menu' : 'Mở menu'}
               aria-expanded={drawer}
+              aria-controls="site-drawer"
               onClick={() => setDrawer((d) => !d)}
             >
               <Icon name={drawer ? 'close' : 'menu'} size={22} />
@@ -227,7 +336,7 @@ export default function Layout({ children }) {
       {drawer ? (
         <>
           <div className="site-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-          <div className="site-drawer" role="dialog" aria-modal="true" aria-label="Menu">
+          <div id="site-drawer" ref={drawerRef} className="site-drawer" role="dialog" aria-modal="true" aria-label="Menu">
             <div className="site-drawer-head">
               <span className="brand brand-dark">BizOps<span className="brand-ai">AI</span></span>
               <button type="button" className="icon-btn" aria-label="Đóng menu" onClick={() => setDrawer(false)}>
@@ -252,7 +361,7 @@ export default function Layout({ children }) {
         </>
       ) : null}
 
-      <main id="main">{children}</main>
+      <main id="main" tabIndex={-1}>{children}</main>
 
       <footer className="site-footer">
         <div className="container site-footer-inner">

@@ -73,7 +73,7 @@ export default function FinanceTab({ toast }) {
   }
 
   if (loading && !data) return (<><PageHeader title="Tài chính" desc="Đang tải công nợ và giao dịch…" /><LoadingState /></>);
-  if (error && !data) return (<><PageHeader title="Tài chính" actions={<button className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !data) return (<><PageHeader title="Tài chính" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const { debts, txs, held } = data || { debts: [], txs: [], held: [] };
   const recv = debts.filter((x) => x.type === 'receivable');
@@ -96,10 +96,10 @@ export default function FinanceTab({ toast }) {
         desc="Công nợ, thanh toán, đối soát và nhập sao kê. Thanh toán là nghiệp vụ ghi sổ — luôn xác nhận trước khi gửi."
         actions={(
           <span className="btn-row">
-            <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('remind-all').catch((e) => toast(friendlyErr(e), 'err'))}>Nhắc tất cả</button>
-            <button className="btn small ghost" disabled={m.busy} onClick={() => m.run('reconcile').catch((e) => toast(friendlyErr(e), 'err'))}>Chạy đối soát</button>
-            <button className="btn small ghost" onClick={loadKpi}>Chỉ số</button>
-            <button className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>
+            <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('remind-all').catch((e) => toast(friendlyErr(e), 'err'))}>Nhắc tất cả</button>
+            <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('reconcile').catch((e) => toast(friendlyErr(e), 'err'))}>Chạy đối soát</button>
+            <button type="button" className="btn small ghost" onClick={loadKpi}>Chỉ số</button>
+            <button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>
           </span>
         )}
       />
@@ -132,7 +132,7 @@ export default function FinanceTab({ toast }) {
               { key: 'remain', head: 'Còn lại', align: 'right', render: (d) => <b>{fmtVND(remainOf(d))}</b> },
               { key: 'due', head: 'Hạn trả', render: (d) => (d.due_date || '—') + (d.due_date ? ' · ' + timeLeft(d.due_date) : '') },
               { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
-              { key: 'act', head: '', render: (d) => <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'remind', payload: d })}>Nhắc nợ</button> },
+              { key: 'act', head: '', render: (d) => <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'remind', payload: d })}>Nhắc nợ</button> },
             ]}
             rows={recv.slice(0, 30)} keyOf={(d) => d.id}
             empty={{ title: 'Không có công nợ phải thu', hint: 'Đơn mới tạo sẽ sinh khoản phải thu tại đây.' }} />
@@ -170,8 +170,8 @@ export default function FinanceTab({ toast }) {
             { key: 'status', head: 'Trạng thái', render: (h) => <StatusBadge value={h.status} /> },
             { key: 'act', head: 'Thao tác', render: (h) => (
               <span className="btn-row">
-                <button className="btn small ghost" disabled={m.busy || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
-                <button className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'refund-held', payload: { id: h.id, bankRef: h.bank_ref } })}>Đánh dấu đã hoàn</button>
+                <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
+                <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'refund-held', payload: { id: h.id, bankRef: h.bank_ref } })}>Đánh dấu đã hoàn</button>
               </span>
             ) },
           ]}
@@ -206,7 +206,7 @@ export default function FinanceTab({ toast }) {
               { key: 'act', head: 'Thao tác', render: (x) => (
                 <span className="btn-row">
                   <input aria-label={`Mã đơn cho giao dịch ${x.bank_ref}`} className="input" style={{ width: 110, minHeight: 32 }} type="number" min="1" placeholder="Mã đơn" value={manualOrder['tx' + x.id] || ''} onChange={(e) => setManualOrder((s) => ({ ...s, ['tx' + x.id]: e.target.value }))} />
-                  <button className="btn small ghost" disabled={m.busy || !manualOrder['tx' + x.id]} onClick={() => setConfirm({ kind: 'match', payload: { txId: x.id, orderId: manualOrder['tx' + x.id], bankRef: x.bank_ref } })}>Ghép</button>
+                  <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder['tx' + x.id]} onClick={() => setConfirm({ kind: 'match', payload: { txId: x.id, orderId: manualOrder['tx' + x.id], bankRef: x.bank_ref } })}>Ghép</button>
                 </span>
               ) },
             ]}
