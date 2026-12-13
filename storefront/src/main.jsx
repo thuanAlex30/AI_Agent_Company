@@ -31,6 +31,8 @@ import './styles/landing.css';
 import './styles/motion.css';
 import './styles/premium.css';
 import './styles/three.css';
+// Button Experience 2.0: nap CUOI de thang cac rule min-height cu.
+import './styles/buttons.css';
 import App from './App.jsx';
 
 const container = document.getElementById('root');

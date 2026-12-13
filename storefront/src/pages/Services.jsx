@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getServices, postServiceReq } from '../services/api.js';
 import Button from '../components/ui/Button.jsx';
@@ -25,6 +25,9 @@ export default function Services({ toast }) {
   const [ferr, setFerr] = useState({});
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
+  // Khóa đồng bộ chống gửi lặp: `busy` là state nên hai cú click trong cùng một
+  // tick đều đọc giá trị cũ (false) và sẽ gửi hai yêu cầu báo giá trùng.
+  const sendingRef = useRef(false);
 
   usePageMeta('Dịch vụ (demo F&B)', 'Gói dịch vụ mẫu trong khu demo F&B — dữ liệu minh họa.');
 
@@ -58,8 +61,10 @@ export default function Services({ toast }) {
 
   async function submit(ev) {
     ev.preventDefault();
+    if (sendingRef.current) return;
     setDone(null);
     if (!validate()) return;
+    sendingRef.current = true;
     setBusy(true);
     try {
       const slot = f.slot_date && f.slot_time ? `${f.slot_date} ${f.slot_time}` : '';
@@ -75,6 +80,7 @@ export default function Services({ toast }) {
     } catch (ex) {
       toast && toast(friendlyOrderError(ex));
     } finally {
+      sendingRef.current = false;
       setBusy(false);
     }
   }

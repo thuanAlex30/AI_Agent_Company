@@ -192,12 +192,27 @@ export default function App() {
   const searchRef = useRef(null);
 
   // [U5] Toast loi khong tu tat (can doc het) + co nut dong tay; toast ok tu tat sau 4,5s.
+  // Timer duoc theo doi de huy khi unmount / khi nguoi dung dong tay (khong ro ri).
+  const toastTimers = useRef(new Map());
+  useEffect(() => {
+    const map = toastTimers.current;
+    return () => { map.forEach((t) => clearTimeout(t)); map.clear(); };
+  }, []);
   function toast(msg, kind) {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, msg, kind }]);
-    if (kind !== 'err') setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
+    if (kind !== 'err') {
+      toastTimers.current.set(id, setTimeout(() => {
+        toastTimers.current.delete(id);
+        setToasts((t) => t.filter((x) => x.id !== id));
+      }, 4500));
+    }
   }
-  function dismissToast(id) { setToasts((t) => t.filter((x) => x.id !== id)); }
+  function dismissToast(id) {
+    const timer = toastTimers.current.get(id);
+    if (timer) { clearTimeout(timer); toastTimers.current.delete(id); }
+    setToasts((t) => t.filter((x) => x.id !== id));
+  }
   function renderToasts() {
     return (
       <div id="toast" aria-live="polite" aria-atomic="false">
@@ -425,6 +440,7 @@ export default function App() {
           title={TITLES[tab] || 'BizOps AI'}
           activeLabel={activeLabel}
           onMenu={() => setNavOpen((v) => !v)}
+          menuOpen={navOpen}
           user={user}
           role={role}
           onLogout={logout}

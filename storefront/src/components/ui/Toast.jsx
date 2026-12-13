@@ -9,16 +9,25 @@ const ICONS = { success: 'check', error: 'alert', info: 'info' };
 export function ToastProvider({ children, defaultDuration = 4000 }) {
   const [items, setItems] = useState([]);
   const seq = useRef(0);
+  // Timer tu dong dong phai duoc huy khi provider unmount, neu khong se ro ri
+  // timer va goi setState tren component da bi go (React StrictMode remount).
+  const timers = useRef(new Map());
+  useEffect(() => {
+    const map = timers.current;
+    return () => { map.forEach((t) => clearTimeout(t)); map.clear(); };
+  }, []);
 
   const dismiss = useCallback((id) => {
-    setItems((t) => t.filter((x) => x.id !== id));
+    const t = timers.current.get(id);
+    if (t) { clearTimeout(t); timers.current.delete(id); }
+    setItems((x) => x.filter((i) => i.id !== id));
   }, []);
 
   const push = useCallback((message, opts = {}) => {
     const id = ++seq.current;
     const duration = opts.duration ?? defaultDuration;
     setItems((t) => [...t, { id, message, tone: opts.tone || 'info', action: opts.action || null }]);
-    if (duration > 0) setTimeout(() => dismiss(id), duration);
+    if (duration > 0) timers.current.set(id, setTimeout(() => dismiss(id), duration));
     return id;
   }, [dismiss, defaultDuration]);
 

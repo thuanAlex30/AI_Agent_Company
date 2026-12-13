@@ -1,0 +1,66 @@
+/* =========================================================================
+   BUTTON EXPERIENCE 2.0 — Public Storefront (Next-Gen Premium AI)
+   -------------------------------------------------------------------------
+   File này được nạp CUỐI (sau styles.css / landing.css / premium.css) vì
+   nhiều rule cũ đặt min-height 32px cho control nhỏ và chúng sẽ thắng nếu
+   khai báo ở file nạp trước.
+
+   Nội dung:
+   1. Vùng chạm 44x44 trên cảm ứng / màn hình hẹp (WCAG 2.2 AA).
+   2. Trạng thái đầy đủ cho control dạng link đội lốt nút.
+   3. Nhóm nút responsive, không tràn ngang.
+   4. Tôn trọng prefers-reduced-motion cho riêng control.
+   ========================================================================= */
+
+/* ---------- 1. Vùng chạm tối thiểu ---------- */
+@media (pointer: coarse), (max-width: 640px) {
+  .quickq button,
+  .xbtn,
+  .toast-action,
+  .toast-close,
+  .ui-qty-btn,
+  .ui-tab,
+  .nav-trigger,
+  .icon-btn,
+  .chip { min-height: 44px; }
+  .xbtn,
+  .toast-close,
+  .icon-btn { min-width: 44px; justify-content: center; }
+  .ui-qty-btn { width: 44px; }
+}
+
+/* ---------- 2. Link đội lốt nút: đủ trạng thái như nút thật ---------- */
+a.ui-btn,
+.ui-btn {
+  /* Chữ không bị cắt khi nhãn dài trên màn hẹp. */
+  text-wrap: balance;
+}
+a.ui-btn:active:not(.disabled):not([aria-disabled="true"]) { transform: translateY(1px); }
+a.ui-btn.btn-primary:hover:not(.disabled):not([aria-disabled="true"]) {
+  background: var(--accent-700);
+}
+
+/* ---------- 3. Nhóm nút: xuống dòng thay vì tràn ---------- */
+@media (max-width: 640px) {
+  .row > .ui-btn,
+  .row > a.ui-btn,
+  .row > button.ui-btn { flex: 1 1 auto; }
+  .ui-btn-xl { width: 100%; }
+  .ui-panel-foot { flex-wrap: wrap; }
+  .ui-panel-foot .ui-btn { flex: 1 1 auto; }
+  .cart-total .row > * { flex: 1 1 auto; }
+}
+
+/* ---------- 4. Chuyển động: tắt hẳn khi người dùng yêu cầu ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn,
+  .ui-btn svg,
+  .icon-btn,
+  .ui-qty-btn,
+  .chip { transition: none !important; }
+  .ui-btn:active,
+  a.ui-btn:active,
+  .icon-btn:active { transform: none !important; }
+  .ui-btn:hover svg.is-arrow,
+  .ui-btn:hover svg.is-lead { transform: none !important; }
+}

@@ -36,7 +36,7 @@ export default class ErrorBoundary extends Component {
           <div>{String(error.message || error)}</div>
           <div className="alert-code">Chuyển sang tab khác hoặc tải lại trang. Các tab còn lại vẫn hoạt động.</div>
         </div>
-        <button className="btn small ghost" onClick={() => this.setState({ error: null })}>Thử lại</button>
+        <button type="button" className="btn small ghost" onClick={() => this.setState({ error: null })}>Thử lại</button>
       </div>
     );
   }

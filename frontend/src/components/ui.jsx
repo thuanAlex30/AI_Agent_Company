@@ -117,7 +117,7 @@ export function ErrorState({ error, onRetry }) {
         <div>{errText(error)}</div>
         {error && error.code && <div className="alert-code">Mã lỗi: {String(error.code)}</div>}
       </div>
-      {onRetry && <button className="btn small ghost" onClick={onRetry}><Icon name="refresh" size={14} />Thử lại</button>}
+      {onRetry && <button type="button" className="btn small ghost" onClick={onRetry}><Icon name="refresh" size={14} />Thử lại</button>}
     </div>
   );
 }
@@ -368,8 +368,9 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
         <div className="dlg-body">{typeof body === 'string' ? <p>{body}</p> : body}</div>
         <div className="dlg-foot">
           <button ref={cancelRef} type="button" className="btn ghost" onClick={close} disabled={busy}>Hủy</button>
-          <button ref={okRef} type="button" className={'btn' + (danger ? ' danger' : '')} onClick={onConfirm} disabled={busy}>
-            {busy ? 'Đang gửi…' : confirmLabel}
+          <button ref={okRef} type="button" className={'btn' + (danger ? ' danger' : '')} onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
+            {busy && <span className="spinner" aria-hidden="true" />}
+            {confirmLabel}
           </button>
         </div>
       </div>
@@ -615,22 +616,35 @@ export function Timeline({ items }) {
   );
 }
 
-/* ---------- Mutation hook ---------- */
+/* ---------- Mutation hook ----------
+   Chống gửi lặp bằng KHÓA REF, không bằng state `busy`: hai cú click trong cùng
+   một tick đều đọc `busy === false` (setState chưa áp dụng) và sẽ gửi 2 request.
+   Ref đổi giá trị đồng bộ nên chỉ request đầu tiên đi qua. `busy` vẫn được giữ
+   để giao diện hiển thị trạng thái đang chạy. */
 export function useMutation(fn) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  async function run(...args) {
-    if (busy) return;
+  const lockRef = useRef(false);
+  const aliveRef = useRef(true);
+  // Dat lai true trong effect: StrictMode chay setup -> cleanup -> setup, neu
+  // cleanup gan false ma setup khong gan lai true thi busy se khong bao gio tat.
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);
+
+  const run = useCallback(async (...args) => {
+    if (lockRef.current) return undefined;
+    lockRef.current = true;
     setBusy(true);
     setError(null);
     try {
       return await fn(...args);
     } catch (e) {
-      setError(e);
+      if (aliveRef.current) setError(e);
       throw e;
     } finally {
-      setBusy(false);
+      lockRef.current = false;
+      if (aliveRef.current) setBusy(false);
     }
-  }
+  }, [fn]);
+
   return { run, busy, error, setError };
 }

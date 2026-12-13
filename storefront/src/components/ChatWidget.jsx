@@ -91,7 +91,7 @@ export default function ChatWidget() {
   return (
     <>
       <div className="fab">
-        <button type="button" aria-label={open ? 'Đóng chat hỗ trợ' : 'Mở chat hỗ trợ'} onClick={() => setOpen((o) => !o)}>
+        <button type="button" aria-label={open ? 'Đóng chat hỗ trợ' : 'Mở chat hỗ trợ'} aria-expanded={open} aria-controls="chat-panel" onClick={() => setOpen((o) => !o)}>
           <Icon name={open ? 'close' : 'chat'} size={24} />
         </button>
         <button type="button" className="secondary" aria-label="Lên đầu trang" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>
@@ -100,7 +100,7 @@ export default function ChatWidget() {
       </div>
 
       {open ? (
-        <div className="chatbox" role="dialog" aria-label="Chat hỗ trợ">
+        <div className="chatbox" id="chat-panel" role="dialog" aria-label="Chat hỗ trợ">
           <header>
             <span>Trợ lý BizOps AI (demo) {busy ? '· đang trả lời…' : '· online'}</span>
             <button type="button" className="xbtn" aria-label="Đóng chat" onClick={() => setOpen(false)}>

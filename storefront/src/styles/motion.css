@@ -300,9 +300,16 @@
 }
 .btn-primary:active, .ui-btn.btn-primary:active { transform: translate3d(0, 0, 0); }
 
-/* Icon mũi tên trong CTA: nhích sang khi hover (gợi "đi tới"). */
+/* Icon mũi tên trong CTA: nhích sang khi hover (gợi "đi tới").
+   Button.jsx gan class `is-arrow` cho iconRight, `is-lead` cho icon dau. */
 .ui-btn svg, .btn svg { transition: transform 260ms var(--ease-out); }
-.ui-btn:hover svg.is-arrow { transform: translate3d(3px, 0, 0); }
+.ui-btn:hover:not(.is-disabled) svg.is-arrow { transform: translate3d(3px, 0, 0); }
+.ui-btn:hover:not(.is-disabled) svg.is-lead { transform: scale(1.08); }
+@media (prefers-reduced-motion: reduce) {
+  .ui-btn svg, .btn svg { transition: none; }
+  .ui-btn:hover:not(.is-disabled) svg.is-arrow,
+  .ui-btn:hover:not(.is-disabled) svg.is-lead { transform: none; }
+}
 
 /* -------------------------------------------------------------------------
    9. HEADER / NAV TRANSITION

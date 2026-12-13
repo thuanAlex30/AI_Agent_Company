@@ -181,7 +181,7 @@ export default function CeoTab({ toast, user }) {
             </p>
           </div>
           <div className="exec-hero-actions">
-            <button className="btn ghost small" onClick={reload} disabled={refreshing}>
+            <button type="button" className="btn ghost small" onClick={reload} disabled={refreshing} aria-busy={refreshing || undefined}>
               <Icon name="refresh" size={14} />{refreshing ? 'Đang đồng bộ…' : 'Làm mới'}
             </button>
           </div>
@@ -215,7 +215,7 @@ export default function CeoTab({ toast, user }) {
       )}
 
       {errors && errors.filter((e) => e && e.status !== 403).slice(0, 1).map((e, i) => (
-        <div className="alert err" role="alert" key={i}><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{friendlyErr(e)}</div><button className="btn small ghost" onClick={reload}>Thử lại</button></div>
+        <div className="alert err" role="alert" key={i}><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{friendlyErr(e)}</div><button type="button" className="btn small ghost" onClick={reload}>Thử lại</button></div>
       ))}
 
       {/* ---------- Executive workspace ---------- */}

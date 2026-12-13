@@ -8,5 +8,7 @@ import './styles/tokens.css';
 import './styles/motion.css';
 import './styles.css';
 import './styles/luxury.css';
+// Button Experience 2.0: lop nang cap sau luxury.css de giu dung thu tu uu tien.
+import './styles/buttons.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);

@@ -80,13 +80,26 @@ const FOOTER = [
  * Escape + click ngoai deu dong. aria-expanded / aria-controls day du.
  */
 function NavMenu({ label, items, id, onNavigate }) {
-  const [open, setOpen] = useState(false);
+  // Tach "dang hover" khoi "da ghim bang click": neu dung chung mot state thi
+  // chuot da hover (menu mo) roi click se toggle ve false -> menu dong ngay.
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hovered || pinned;
   const wrapRef = useRef(null);
+  const triggerRef = useRef(null);
+
+  const close = () => { setPinned(false); setHovered(false); };
 
   useEffect(() => {
     if (!open) return undefined;
-    const onDoc = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    const onDoc = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) close(); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      // Dong bang Esc: tra focus ve trigger, neu khong focus dang o trong popup
+      // se roi ve <body> va nguoi dung ban phim mat vi tri.
+      close();
+      triggerRef.current?.focus();
+    };
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -99,15 +112,16 @@ function NavMenu({ label, items, id, onNavigate }) {
     <div
       className={'nav-menu' + (open ? ' is-open' : '')}
       ref={wrapRef}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
       <button
+        ref={triggerRef}
         type="button"
         className="nav-trigger"
         aria-expanded={open}
         aria-controls={id}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setPinned((p) => !p)}
       >
         {label}
         <Icon name="chevronDown" size={14} className="nav-caret" />
@@ -160,10 +174,16 @@ export default function Layout({ children }) {
     }
   }, [loc]);
 
-  // Khoa scroll nen khi drawer mo
+  // Khoa scroll nen khi drawer mo + dong bang Esc (dialog phai thoat duoc bang ban phim)
   useEffect(() => {
     document.body.style.overflow = drawer ? 'hidden' : '';
-    return () => { document.body.style.overflow = ''; };
+    if (!drawer) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setDrawer(false); };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = '';
+      document.removeEventListener('keydown', onKey);
+    };
   }, [drawer]);
 
   return (
@@ -207,7 +227,7 @@ export default function Layout({ children }) {
       {drawer ? (
         <>
           <div className="site-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
-          <div className="site-drawer" role="dialog" aria-label="Menu">
+          <div className="site-drawer" role="dialog" aria-modal="true" aria-label="Menu">
             <div className="site-drawer-head">
               <span className="brand brand-dark">BizOps<span className="brand-ai">AI</span></span>
               <button type="button" className="icon-btn" aria-label="Đóng menu" onClick={() => setDrawer(false)}>

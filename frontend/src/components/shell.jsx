@@ -71,7 +71,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals, notif, onNavigate }) {
+export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen = false, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef(null);
 
@@ -91,7 +91,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, user, role
 
   return (
     <header className="erp-top">
-      <button className="icon-btn menu-btn" onClick={onMenu} aria-label="Mở menu điều hướng" aria-controls="app-sidebar">
+      <button type="button" className="icon-btn menu-btn" onClick={onMenu} aria-label="Mở menu điều hướng" aria-controls="app-sidebar" aria-expanded={menuOpen}>
         <Icon name="menu" size={18} />
       </button>
 

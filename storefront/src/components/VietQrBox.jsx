@@ -33,7 +33,7 @@ export default function VietQrBox({ vietqr, code, amount, onCopy, copied }) {
         <strong>{vietqr.content || code}</strong>
       </div>
       {onCopy ? (
-        <button type="button" className="ui-btn btn-ghost btn-sm" onClick={() => onCopy(vietqr.content || code)}>
+        <button type="button" className="ui-btn btn-ghost ui-btn-sm" onClick={() => onCopy(vietqr.content || code)}>
           {copied ? 'Đã sao chép' : 'Sao chép nội dung'}
         </button>
       ) : null}

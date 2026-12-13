@@ -25,6 +25,25 @@
 .ui-btn-lg { min-height: 52px; padding: 0 var(--s-5); font-size: var(--fs-md); border-radius: var(--r-md); }
 .ui-btn-full { width: 100%; }
 
+/* Button Experience 2.0 — thang size mo rong + variant bo sung.
+   Giu .ui-btn-sm/.ui-btn-lg cu de khong pha vo noi dang dung. */
+.ui-btn-xs { min-height: 30px; padding: 0 var(--s-2); font-size: var(--fs-xs); border-radius: var(--r-sm); }
+.ui-btn-xl { min-height: 60px; padding: 0 var(--s-6); font-size: var(--fs-lg); border-radius: var(--r-md); font-weight: 700; }
+.ui-btn-icon { padding-inline: var(--s-3); }
+.ui-btn-icon.ui-btn-sm { padding-inline: var(--s-2); }
+.ui-btn[aria-busy="true"] { cursor: progress; pointer-events: none; }
+.ui-btn:disabled, .ui-btn.is-disabled { opacity: .55; cursor: not-allowed; transform: none; }
+
+/* Link đội lốt nút (a.ui-btn): phải có đủ trạng thái disabled/hover như nút thật,
+   nếu không CTA "Thanh toán" ở trang Giỏ khi hết hàng trông vẫn bấm được. */
+a.ui-btn { text-decoration: none; }
+a.ui-btn.disabled,
+a.ui-btn[aria-disabled="true"] {
+  opacity: .55; cursor: not-allowed; pointer-events: none;
+  box-shadow: none;
+}
+a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2px; }
+
 .btn-primary {
   background: var(--accent-600); color: #fff;
   box-shadow: 0 1px 2px rgba(37, 99, 235, .25), 0 6px 16px -8px rgba(37, 99, 235, .6);
@@ -36,6 +55,16 @@
 .btn-subtle:hover:not(.is-disabled) { background: var(--surface-3); }
 .btn-link { background: transparent; color: var(--accent-600); padding-inline: var(--s-1); min-height: 32px; }
 .btn-link:hover:not(.is-disabled) { text-decoration: underline; }
+
+/* Variant bo sung cho Button Experience 2.0 */
+.btn-outline { background: transparent; color: var(--accent-700); border-color: var(--accent-600); }
+.btn-outline:hover:not(.is-disabled) { background: var(--accent-100); border-color: var(--accent-700); }
+.btn-danger { background: var(--err); color: #fff; box-shadow: 0 1px 2px rgba(185, 28, 28, .25); }
+.btn-danger:hover:not(.is-disabled) { background: #991B1B; }
+.btn-success { background: var(--ok); color: #fff; }
+.btn-success:hover:not(.is-disabled) { background: #166534; }
+.btn-icon { background: transparent; color: var(--ink-600); border-color: transparent; padding-inline: var(--s-2); }
+.btn-icon:hover:not(.is-disabled) { background: var(--surface-2); color: var(--ink-900); }
 
 /* Spinner */
 .spinner {

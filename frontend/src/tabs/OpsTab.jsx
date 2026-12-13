@@ -104,8 +104,8 @@ export default function OpsTab({ toast }) {
               <FormField label="SKU"><input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU" /></FormField>
               <FormField label="Số lượng"><input className="input" style={{ width: 110 }} value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
               <span className="btn-row" style={{ marginBottom: 8 }}>
-                <button className="btn" disabled={m.busy || !sku.trim()} onClick={() => setConfirm({ kind: 'in', payload: { sku: sku.trim(), qty } })}>Nhập kho</button>
-                <button className="btn ghost" disabled={m.busy || !sku.trim()} onClick={() => setConfirm({ kind: 'out', payload: { sku: sku.trim(), qty } })}>Xuất kho</button>
+                <button type="button" className="btn" disabled={m.busy || !sku.trim()} onClick={() => setConfirm({ kind: 'in', payload: { sku: sku.trim(), qty } })}>Nhập kho</button>
+                <button type="button" className="btn ghost" disabled={m.busy || !sku.trim()} onClick={() => setConfirm({ kind: 'out', payload: { sku: sku.trim(), qty } })}>Xuất kho</button>
               </span>
             </form>
           </SectionCard>

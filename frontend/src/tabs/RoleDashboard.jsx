@@ -290,7 +290,7 @@ export default function RoleDashboard({ user, toast }) {
             </p>
           </div>
           <div className="exec-hero-actions">
-            <button className="btn ghost small" onClick={reload} disabled={refreshing}>
+            <button type="button" className="btn ghost small" onClick={reload} disabled={refreshing} aria-busy={refreshing || undefined}>
               <Icon name="refresh" size={14} />{refreshing ? 'Đang đồng bộ…' : 'Làm mới'}
             </button>
           </div>

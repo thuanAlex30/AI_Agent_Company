@@ -1,0 +1,187 @@
+/* =========================================================================
+   BUTTON EXPERIENCE 2.0 — Internal ERP (Luxury Enterprise Classic)
+   -------------------------------------------------------------------------
+   Lớp nâng cấp cho `.btn` / `.icon-btn` đã có. Không thay thế styles.css hay
+   luxury.css mà bổ sung: đủ 8 trạng thái tương tác, thang size XS-XL, các
+   variant còn thiếu (outline / success / warning / link / floating), vòng
+   focus nhất quán và vùng chạm tối thiểu trên cảm ứng.
+
+   Ngôn ngữ: navy + ivory + champagne gold. Chuyển động ngắn (<= 180ms), không
+   nảy, không glow quá mức. Chỉ dùng token của tokens.css.
+   ========================================================================= */
+
+/* ---------- 1. Nền tảng chung ---------- */
+.btn {
+  position: relative;
+  isolation: isolate;
+  /* Đủ 44px khi là thiết bị cảm ứng, giữ 40px trên chuột cho nhịp bảng dày. */
+  min-height: var(--btn-h);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Khi bàn phím focus mà nút đang disabled: vẫn thấy vòng focus để biết vị trí. */
+.btn:disabled:focus-visible { outline-style: dashed; }
+
+/* Đang gửi: giữ nguyên kích thước, không nhận thêm click, nhưng KHÔNG mờ như
+   disabled vĩnh viễn (nút vẫn "sống", chỉ đang xử lý). */
+.btn[aria-busy="true"] {
+  cursor: progress;
+  pointer-events: none;
+}
+.btn[aria-busy="true"]:disabled { opacity: .8; }
+
+/* ---------- 2. Spinner: chiếm đúng chỗ của icon, chữ không nhảy ---------- */
+.btn .spinner,
+.icon-btn .spinner {
+  width: 14px; height: 14px; flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: bz-spin .7s linear infinite;
+}
+.btn.small .spinner { width: 12px; height: 12px; border-width: 1.6px; }
+@keyframes bz-spin { to { transform: rotate(360deg); } }
+
+/* ---------- 3. Thang size XS / SM / MD / LG / XL ---------- */
+/* .small giữ tương thích với API cũ; .btn-xs/.btn-lg/.btn-xl là phần bổ sung. */
+.btn.btn-xs { min-height: 26px; padding: 2px 8px;  font-size: var(--fs-2xs); gap: 4px; border-radius: var(--r-xs); }
+.btn.small  { min-height: 32px; padding: 5px 11px; font-size: var(--fs-xs);  gap: 5px; border-radius: var(--r-xs); }
+.btn.btn-lg { min-height: 46px; padding: 11px 22px; font-size: var(--fs-body); gap: 8px; }
+.btn.btn-xl { min-height: 54px; padding: 14px 30px; font-size: var(--fs-h3); gap: 10px; letter-spacing: -.01em; }
+
+/* ---------- 4. Variant: giấy, viền, trong suốt, thành công, cảnh báo ---------- */
+/* Outline — "con dấu rỗng": nền giấy, viền navy, chữ navy. */
+.btn.outline {
+  background: var(--surface);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  box-shadow: none;
+}
+.btn.outline:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-1);
+}
+
+/* Ghost hiện tại đã có nền giấy; thêm biến thể ghost thật (trong suốt) cho
+   các hàng bảng dày và thanh công cụ để không lặp lại khối trắng. */
+.btn.quiet {
+  background: transparent;
+  color: var(--ink-600);
+  border-color: transparent;
+  box-shadow: none;
+}
+.btn.quiet:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--ink-900);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.btn.success { background: linear-gradient(180deg, #12855C, var(--ok)); border-color: rgba(4, 62, 42, .42); color: #fff; }
+.btn.success:hover:not(:disabled) { background: #075C3F; box-shadow: 0 4px 14px -4px rgba(10, 110, 76, .5); }
+
+.btn.warn { background: linear-gradient(180deg, #A96A10, var(--warn)); border-color: rgba(84, 48, 0, .42); color: #fff; }
+.btn.warn:hover:not(:disabled) { background: #6E4005; box-shadow: 0 4px 14px -4px rgba(138, 82, 8, .45); }
+
+/* Link button: hành vi nút (không phải link), dáng chữ có gạch chân. */
+.btn.link {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--accent);
+  padding-inline: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.btn.link:hover:not(:disabled) { background: transparent; color: var(--accent-strong); box-shadow: none; }
+
+/* Nút icon đứng riêng trong toolbar: cùng chiều cao với .btn nhỏ. */
+.btn.icon-only { padding-inline: 9px; }
+.btn.icon-only.small { padding-inline: 7px; }
+.btn.icon-only.btn-xs { padding-inline: 5px; }
+
+/* ---------- 5. Nút nổi (Floating Action) ---------- */
+.btn-fab {
+  position: fixed;
+  right: max(20px, env(safe-area-inset-right, 0px));
+  bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  z-index: var(--z-sticky);
+  width: 52px; height: 52px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(16, 48, 127, .35);
+  border-radius: var(--r-pill);
+  background: linear-gradient(180deg, #3472FF, var(--accent));
+  color: #fff; cursor: pointer;
+  box-shadow: var(--shadow-3);
+  transition: transform var(--dur-1) var(--ease), box-shadow var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
+}
+.btn-fab:hover { background: linear-gradient(180deg, #2A66F5, var(--accent-strong)); box-shadow: var(--shadow-pop); }
+.btn-fab:active { transform: translateY(1px) scale(.97); }
+
+/* ---------- 6. Icon button: vùng chạm & trạng thái ---------- */
+.icon-btn {
+  position: relative;
+  border-radius: var(--r-sm);
+  -webkit-tap-highlight-color: transparent;
+}
+.icon-btn:active:not(:disabled) { transform: scale(.95); }
+.icon-btn:disabled { opacity: .42; cursor: not-allowed; }
+/* .tiny (22px) chỉ dùng trong danh sách thông báo đã có ngữ cảnh dòng;
+   trên cảm ứng mở rộng vùng chạm bằng pseudo-element để vẫn đạt 44px. */
+.icon-btn.tiny::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 44px; height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+/* ---------- 7. Nhóm nút & phân tách ---------- */
+.btn-group { display: inline-flex; align-items: stretch; }
+.btn-group > .btn { border-radius: 0; }
+.btn-group > .btn:first-child { border-start-start-radius: var(--r-sm); border-end-start-radius: var(--r-sm); }
+.btn-group > .btn:last-child { border-start-end-radius: var(--r-sm); border-end-end-radius: var(--r-sm); }
+.btn-group > .btn + .btn { margin-inline-start: -1px; }
+
+.btn-row { align-items: center; }
+/* Nhóm hành động trong bảng: không để nút xuống dòng lệch trục dọc. */
+.tbl .btn-row { flex-wrap: nowrap; }
+
+/* ---------- 8. Cảm ứng: mọi nút đạt 44px, chữ không bị cắt ---------- */
+@media (pointer: coarse) {
+  .btn, .btn.small, .btn.btn-xs { min-height: 44px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .icon-btn.tiny { width: 40px; height: 40px; }
+}
+/* Mobile hẹp: nhóm hành động xuống dòng thay vì tràn ngang. */
+@media (max-width: 640px) {
+  .page-actions, .panel-actions { width: 100%; }
+  .page-actions .btn-row, .panel-actions .btn-row { flex-wrap: wrap; }
+  .btn { white-space: normal; text-align: center; }
+  .btn-xl, .btn.btn-xl { width: 100%; }
+  .btn-fab { right: 14px; bottom: 14px; }
+}
+
+/* ---------- 9. Chuyển động: tôn trọng prefers-reduced-motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .btn, .icon-btn, .btn-fab { transition: none !important; }
+  .btn:active:not(:disabled),
+  .icon-btn:active:not(:disabled),
+  .btn-fab:active { transform: none !important; }
+  .btn .spinner, .icon-btn .spinner { animation-duration: 1.6s; }
+}
+
+/* ---------- 10. Độ tương phản: chữ trên nền màu đạt WCAG AA ---------- */
+/* Ghost trên nền ivory: ink-700 (#1F2C42) trên surface (#FFFDFA) ~ 13:1.
+   Danger dùng #FFF trên #A81E13 ~ 7.7:1. Success/warn đã chọn tông đủ tối. */
+.btn:disabled { color: var(--ink-500); }
+.btn.ghost:disabled { background: var(--surface-2); }
