@@ -1,32 +1,34 @@
 # Graph Report - Du_An_2026  (2026-12-13)
 
 ## Corpus Check
-- cluster-only mode — file stats not available
+- 614 files · ~612,441 words
+- Verdict: corpus is large enough that graph structure adds value.
+- Unclassified: 42 file(s) not represented in the graph (top: (none) 10, .csv 10, .example 7)
 
 ## Summary
-- 3306 nodes · 8008 edges · 190 communities (167 shown, 23 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 466 edges (avg confidence: 0.84)
+- 4508 nodes · 10324 edges · 235 communities (198 shown, 37 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 576 edges (avg confidence: 0.84)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2a82d4b8`
+- Built from commit: `7ef85336`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
-- backend/src/server.js
-- dialect-regression.test.js
+- hooks.test.js
+- get
 - ai.js
-- scope.js
-- ref_node_assert
+- backend/src/server.js
+- test-bootstrap.test.js
 - DataTable
 - common/auth.js
 - AppError
 - legacy-root-app/src/server.js
 - puppeteer-core
-- get
+- ponytail-band-import.js
 - verify.js
-- orders.js
+- gate6-money.test.js
 - ref_fs
 - finance/service.js
 - runSkill
@@ -38,17 +40,17 @@
 - Icon
 - common/db.js
 - ref_react
-- db-privilege.test.js
+- ref_node_fs
 - phase5.test.jsx
 - Icon
-- ref_os
+- ref_child_process
 - provision-service.js
 - brain/cskh.js
 - migrate.js
 - all
 - notifications-stream.test.js
-- catalog.js
-- ref_child_process
+- time.js
+- exp-mount.cjs
 - public.js
 - ui.jsx
 - usePageMeta
@@ -63,12 +65,12 @@
 - gen-audit-matrices.cjs
 - run
 - Button
-- ref_path
+- run.py
 - storefront/package.json
 - backend/package.json
 - notify.js
 - button-smoke-21.mjs
-- createOrder
+- uninstall.test.js
 - Lookup.jsx
 - agent_svc/docs/contract/manifest.json
 - backend/docs/contract/manifest.json
@@ -76,10 +78,10 @@
 - docs/contract/manifest.json
 - agent_svc/package.json
 - diagnose.js
-- approvals.js
-- eslint
+- tasks.py
+- devDependencies
 - l8-revenue-single-source.test.js
-- subset-fonts.py
+- pathlib
 - initScheduler
 - css-audit.cjs
 - security.js
@@ -89,8 +91,8 @@
 - limiters.js
 - worker.js
 - backend
-- scripts
-- s3s4-chat-auth.test.js
+- band-import.test.js
+- check-rule-copies.js
 - build-variant.cjs
 - css-lab.cjs
 - css-lab2.cjs
@@ -109,10 +111,10 @@
 - gen-art.cjs
 - layout-scale.cjs
 - pct-lab.cjs
-- rule-bisect.cjs
+- ponytail-runtime.js
 - shell-bisect.cjs
 - gate3-deploy.test.js
-- routes/auth.js
+- newCsrfToken
 - migrate
 - env
 - check-bundle.cjs
@@ -121,33 +123,33 @@
 - bisect-html.cjs
 - bisect-layout.cjs
 - dom-css-split.cjs
-- scripts
+- register.tsx
 - gen-rbac-matrix.cjs
-- harden-permissions.cjs
+- judge.py
 - s1-agent-keys.test.js
 - serve-gzip.cjs
 - ab-html.cjs
-- exp-floor.cjs
+- workerReceipt
 - exp-font.cjs
-- exp-font2.cjs
+- metrics.ts
 - exp-shell.cjs
 - font-stack-lab.cjs
-- lh-ab.cjs
-- serve-bisect.cjs
+- cursor-hooks.test.js
+- ponytail-config.js
 - serve-dir.cjs
-- phase4.test.js
+- ledger.js
 - split-module-permissions.cjs
-- lookup.js
+- pi-extension/index.js
 - services
 - agent
 - ci.yml
 - jobs
 - audit-pg-fk.cjs
 - lh-median.cjs
-- eval-retrieval.js
+- board.ts
 - route-preload-lab.cjs
-- rbac-escalation.test.js
-- reconcile.test.js
+- ponytail/package.json
+- threads.js
 - healthcheck
 - frontend
 - backup
@@ -155,30 +157,30 @@
 - steps
 - postgres
 - ab-lab.cjs
-- approval-scope-order.test.js
-- phase5.test.js
+- gateway.js
+- __init__.py
 - scripts
 - FakeEventSource
 - seed-dates.cjs
-- lighthouse.cjs
+- answer.py
 - ab-lab2.cjs
 - ab-robust.cjs
 - art-lab.cjs
 - css-lab5.cjs
 - tbt-median.cjs
-- sync-table-ownership.cjs
-- l5-lookup-remain.test.js
+- publish
+- band.test.tsx
 - postgres
 - FakeEventSource
 - ui-check.cjs
-- scripts
-- a11y-check.cjs
+- band-ledger.test.js
+- behavior.yaml
 - phase-ab.cjs
 - recalc-lab.cjs
 - shell-ab.cjs
 - task-attr.cjs
-- variant-lab.cjs
-- sync-approval-matrix.cjs
+- promptfooconfig.gpt-newest.yaml
+- iam.test.js
 - verification.js
 - ref_crypto
 - ab-build.cjs
@@ -188,7 +190,7 @@
 - cv-cls-lab.cjs
 - cv-lab.cjs
 - floor-check.cjs
-- font-swap-lab.cjs
+- promptfooconfig.yaml
 - react-mount-lab.cjs
 - trace-tbt.cjs
 - restore-drill.sh
@@ -196,13 +198,56 @@
 - steps
 - bench.cjs
 - motion.jsx
-- bisect-css.cjs
+- promptfooconfig.gemini.yaml
 - cdp-metrics.cjs
 - font-fit.cjs
 - lcp-elements.cjs
-- lcp-size.cjs
+- ponytail.mjs
 - backup.sh
 - backup-loop.sh
+- band-import-forks.test.js
+- correctness.js
+- migrate.js
+- tasks.js
+- import-reader.js
+- openclaw-skills.test.js
+- record
+- gemini-extension.test.js
+- hermes-plugin.test.js
+- commands.test.js
+- hooks-windows.test.js
+- exp-attr.cjs
+- accounts.js
+- compare.py
+- qoder-plugin.test.js
+- marketplace.json
+- plugin.yaml
+- copilot-plugin.test.js
+- legacy-root-app/src/db.js
+- fcp-lab.cjs
+- behavior.test.js
+- loc.test.js
+- pi-extension/package.json
+- modules/cskh.js
+- font-late-lab.cjs
+- font-metrics.py
+- scripts
+- agent/agent.js
+- diag-stack.cjs
+- upload.js
+- package.json
+- reconciliation.js
+- check-overlap.cjs
+- cpu-profile.cjs
+- font-layout-lab.cjs
+- lcp-debug.cjs
+- trace-deep.cjs
+- trace-invalidation.cjs
+- @playwright/test
+- FUNDING.yml
+- ponytail-statusline.sh script
+- opencode.json
+- vite@^5.4.0
 
 ## God Nodes (most connected - your core abstractions)
 1. `get()` - 125 edges
@@ -217,88 +262,93 @@
 10. `insertedId()` - 46 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `dotenv@^16.4.5` --declares--> `dotenv`  [EXTRACTED]
-  agent_svc/package.json → backend/package.json
-- `dotenv@^16.4.5` --declares--> `dotenv`  [EXTRACTED]
-  archive/legacy-root-app/package.json → backend/package.json
-- `eslint@^9.39.5` --declares--> `eslint`  [EXTRACTED]
-  agent_svc/package.json → backend/package.json
-- `@eslint/js@^9.39.5` --declares--> `@eslint/js`  [EXTRACTED]
-  agent_svc/package.json → backend/package.json
-- `globals@^17.15.0` --declares--> `globals`  [EXTRACTED]
-  agent_svc/package.json → backend/package.json
+- `csvRow()` --indirect_call--> `csvField()`  [INFERRED]
+  _external/ponytail/hooks/ponytail-band-import.js → _external/ponytail/hooks/band/ledger.js
+- `createPiHarness()` --calls--> `ponytailExtension()`  [EXTRACTED]
+  _external/ponytail/pi-extension/test/extension.test.js → _external/ponytail/pi-extension/index.js
+- `aUser()` --calls--> `get()`  [EXTRACTED]
+  backend/tests/ai-hardening.test.js → backend/src/common/db.js
+- `onhand()` --calls--> `get()`  [EXTRACTED]
+  backend/tests/race-concurrency.test.js → backend/src/common/db.js
+- `reqStr()` --calls--> `AppError`  [EXTRACTED]
+  backend/src/modules/ai/tools.js → backend/src/common/errors.js
 
 ## Import Cycles
-- 2-file cycle: `backend/src/modules/finance/service.js -> backend/src/modules/sales/service.js -> backend/src/modules/finance/service.js`
+- 2-file cycle: `_external/ponytail/hooks/band/threads.js -> _external/ponytail/hooks/ponytail-band-import.js -> _external/ponytail/hooks/band/threads.js`
+- 2-file cycle: `_external/ponytail/hooks/band/ledger.js -> _external/ponytail/hooks/band/threads.js -> _external/ponytail/hooks/band/ledger.js`
+- 2-file cycle: `_external/ponytail/hooks/band/ledger.js -> _external/ponytail/hooks/ponytail-band-import.js -> _external/ponytail/hooks/band/ledger.js`
 - 2-file cycle: `backend/src/modules/sales/service.js -> backend/src/modules/supply/service.js -> backend/src/modules/sales/service.js`
+- 2-file cycle: `backend/src/modules/finance/service.js -> backend/src/modules/sales/service.js -> backend/src/modules/finance/service.js`
 - 2-file cycle: `backend/src/modules/governance/approvals.js -> backend/src/modules/sales/service.js -> backend/src/modules/governance/approvals.js`
+- 3-file cycle: `_external/ponytail/hooks/band/ledger.js -> _external/ponytail/hooks/band/threads.js -> _external/ponytail/hooks/ponytail-band-import.js -> _external/ponytail/hooks/band/ledger.js`
+- 3-file cycle: `_external/ponytail/hooks/band/ledger.js -> _external/ponytail/hooks/ponytail-band-import.js -> _external/ponytail/hooks/band/threads.js -> _external/ponytail/hooks/band/ledger.js`
 - 3-file cycle: `backend/src/modules/finance/service.js -> backend/src/modules/sales/service.js -> backend/src/modules/supply/service.js -> backend/src/modules/finance/service.js`
 
-## Communities (190 total, 23 thin omitted)
+## Communities (235 total, 37 thin omitted)
 
-### Community 0 - "backend/src/server.js"
+### Community 0 - "hooks.test.js"
 Cohesion: 0.03
-Nodes (75): router, router, router, router, router, router, router, router (+67 more)
+Nodes (66): assert, band(), bandFlag, claudeEnv, claudeFlag, codebuddyConfigDir, codebuddyEnv, codebuddyHome (+58 more)
 
-### Community 1 - "dialect-regression.test.js"
-Cohesion: 0.05
-Nodes (58): query(), createPO(), receivePO(), assert, bcrypt, fs, S, test (+50 more)
+### Community 1 - "get"
+Cohesion: 0.02
+Nodes (202): logoutAll(), revokeSession(), get(), qmarksToPg(), query(), run(), roi(), app (+194 more)
 
 ### Community 2 - "ai.js"
-Cohesion: 0.06
-Nodes (58): qmarksToPg(), tx(), withForUpdate(), canAccessDept(), FAIL_THRESHOLD, health(), interruptAgentTasks(), reconcile() (+50 more)
+Cohesion: 0.13
+Nodes (23): canAccessDept(), canRun(), FAIL_THRESHOLD, health(), interruptAgentTasks(), reconcile(), recordFailure(), recordSuccess() (+15 more)
 
-### Community 3 - "scope.js"
-Cohesion: 0.10
-Nodes (49): actorId(), authenticate(), requirePerm(), CODES, errorHandler(), fail(), mapDbError(), ok() (+41 more)
-
-### Community 4 - "ref_node_assert"
+### Community 3 - "backend/src/server.js"
 Cohesion: 0.05
-Nodes (45): userPermissions(), assert, test, assert, row, test, assert, test (+37 more)
+Nodes (68): filterEmployeeRow(), CODES, errorHandler(), fail(), mapDbError(), ok(), warn(), onApprovalCreated() (+60 more)
+
+### Community 4 - "test-bootstrap.test.js"
+Cohesion: 0.25
+Nodes (6): assert, BACKEND_DIR, fs, path, { spawn }, test
 
 ### Community 5 - "DataTable"
 Cohesion: 0.17
 Nodes (43): fmtVND(), LegalTab, ConfirmDialog(), DataTable(), ErrorState(), FormField(), LoadingState(), PageHeader() (+35 more)
 
 ### Community 6 - "common/auth.js"
-Cohesion: 0.06
-Nodes (52): ACCOUNT_STATUS_OK, adminResetPassword(), assertAccountUsable(), AUTH_CACHE_TTL_MS, _authCache, authCacheGet(), authCacheInvalidate(), authCacheSet() (+44 more)
+Cohesion: 0.05
+Nodes (67): main(), ACCOUNT_STATUS_OK, adminResetPassword(), assertAccountUsable(), assertPasswordRotated(), AUTH_CACHE_TTL_MS, _authCache, authCacheGet() (+59 more)
 
 ### Community 7 - "AppError"
-Cohesion: 0.11
-Nodes (43): origQuery, { Pool }, writeAudit(), assertPasswordRotated(), setUserRole(), AppError, employeeIdByCode(), markDebtCancelled() (+35 more)
+Cohesion: 0.05
+Nodes (110): writeAudit(), actorId(), insertedId(), toSqlDateTime(), AppError, resolveResourceDept(), setBusinessScope(), employeeIdByCode() (+102 more)
 
 ### Community 8 - "legacy-root-app/src/server.js"
-Cohesion: 0.05
-Nodes (34): departments, overview(), Database, fs, getDb(), path, chatReply(), fallback() (+26 more)
+Cohesion: 0.16
+Nodes (11): buildReminderMessage(), classifyDebts(), app, cors, cron, db, express, multer (+3 more)
 
 ### Community 9 - "puppeteer-core"
-Cohesion: 0.04
-Nodes (27): puppeteer, ROUTES, puppeteer, ROUTES, puppeteer, CPU, puppeteer, CPU (+19 more)
+Cohesion: 0.05
+Nodes (23): GROUPS, puppeteer, puppeteer, ROUTES, puppeteer, CPU, puppeteer, puppeteer (+15 more)
 
-### Community 10 - "get"
-Cohesion: 0.07
-Nodes (44): logout(), revokeSession(), get(), run(), canRun(), ensureAgents(), logRejected(), aUser() (+36 more)
+### Community 10 - "ponytail-band-import.js"
+Cohesion: 0.08
+Nodes (48): importUsageRef(), alreadyRecorded(), cacheWrites(), combinedMessages(), combineUsage(), completeSplit(), coverSharedPrices(), { createHash } (+40 more)
 
 ### Community 11 - "verify.js"
 Cohesion: 0.05
 Nodes (40): approval, byMod(), ciFile, ciJobs, ciSrc, enums, files, fin (+32 more)
 
-### Community 12 - "orders.js"
-Cohesion: 0.09
-Nodes (37): checksum(), crypto, isValidBusinessCode(), newBusinessCode(), newLookupCode(), randChars(), insertedId(), resolveResourceDept() (+29 more)
+### Community 12 - "gate6-money.test.js"
+Cohesion: 0.27
+Nodes (10): checksum(), crypto, isValidBusinessCode(), newBusinessCode(), newLookupCode(), randChars(), assert, mkCustomer() (+2 more)
 
 ### Community 13 - "ref_fs"
-Cohesion: 0.05
-Nodes (30): fs, path, t, fs, puppeteer, fs, path, puppeteer (+22 more)
+Cohesion: 0.02
+Nodes (83): APP_VERSION, AXE, path, puppeteer, ROUTES, fs, path, t (+75 more)
 
 ### Community 14 - "finance/service.js"
-Cohesion: 0.09
-Nodes (35): BASE_PRODUCTS, main(), businessDayVN(), norm(), todayVN(), businessDayVN(), seedDateValues(), seedDailyEvents() (+27 more)
+Cohesion: 0.12
+Nodes (30): norm(), todayVN(), scopedList(), buildReminderMessage(), cashflow(), classifyDebts(), constGateExpense(), dbConn() (+22 more)
 
 ### Community 15 - "runSkill"
-Cohesion: 0.07
-Nodes (24): AGENTS, BY_KEY, get(), action(), finding(), HUMAN_ONLY, KNOWN_TOOLS, metric() (+16 more)
+Cohesion: 0.05
+Nodes (30): AGENTS, BY_KEY, get(), action(), finding(), HUMAN_ONLY, KNOWN_TOOLS, metric() (+22 more)
 
 ### Community 16 - "frontend/src/App.jsx"
 Cohesion: 0.06
@@ -313,8 +363,8 @@ Cohesion: 0.08
 Nodes (35): react-router-dom, AiAgent, App(), Cart, Catalog, ChatWidget, Checkout, Confirm (+27 more)
 
 ### Community 19 - "agent_svc/src/db.js"
-Cohesion: 0.10
-Nodes (35): writeAudit(), createTicketFor(), addRating(), createTicket(), csat(), fs, listSLA(), loadSlaHours() (+27 more)
+Cohesion: 0.08
+Nodes (42): writeAudit(), createTicketFor(), addRating(), createTicket(), csat(), fs, listSLA(), loadSlaHours() (+34 more)
 
 ### Community 20 - "RoleDashboard.jsx"
 Cohesion: 0.10
@@ -325,16 +375,16 @@ Cohesion: 0.13
 Nodes (31): AiCoreVisual(), pickQuality(), prefersReduced(), CtaBand(), Eyebrow(), FeatureCard(), FlowStep(), ProblemRow() (+23 more)
 
 ### Community 22 - "common/db.js"
-Cohesion: 0.08
-Nodes (32): asNumericId(), findByIdOrCode(), isExpired(), NO_ID_TABLES, normalizeIdParam(), normalizeParamsForSql(), nowPlusMinutesISO(), NUMERIC_ID_COLUMNS (+24 more)
+Cohesion: 0.06
+Nodes (43): origQuery, { Pool }, asNumericId(), findByIdOrCode(), isExpired(), NO_ID_TABLES, normalizeIdParam(), normalizeParamsForSql() (+35 more)
 
 ### Community 23 - "ref_react"
 Cohesion: 0.13
 Nodes (24): ART, ProductCard(), Badge(), TONES, PriceTag(), QuantityInput(), Skeleton(), SkeletonCard() (+16 more)
 
-### Community 24 - "db-privilege.test.js"
-Cohesion: 0.07
-Nodes (21): assert, compose, fs, path, rolesSql, ROOT, test, assert (+13 more)
+### Community 24 - "ref_node_fs"
+Cohesion: 0.04
+Nodes (34): assert, compose, fs, path, rolesSql, ROOT, test, assert (+26 more)
 
 ### Community 25 - "phase5.test.jsx"
 Cohesion: 0.13
@@ -344,41 +394,41 @@ Nodes (17): healthRoute(), ME_STAFF, N1, N2, Drawer(), columns, Host(), rows (+9
 Cohesion: 0.11
 Nodes (24): NotificationsTab, Icon(), NAV_ICON, PATHS, CATEGORY_ICON, categoryIcon(), NotificationBell(), NotificationRow() (+16 more)
 
-### Community 27 - "ref_os"
-Cohesion: 0.06
-Nodes (22): DIST, fs, ORIG, path, ROOT, run(), { spawn }, run() (+14 more)
+### Community 27 - "ref_child_process"
+Cohesion: 0.02
+Nodes (69): run(), DIST, fs, ORIG, path, ROOT, run(), { spawn } (+61 more)
 
 ### Community 28 - "provision-service.js"
-Cohesion: 0.11
-Nodes (27): fs, path, buildReport(), fileNameFor(), filterAccounts(), LINE, row(), safe() (+19 more)
+Cohesion: 0.18
+Nodes (16): activateAccount(), bcrypt, crypto, emailForEmployee(), hashToken(), looksLikeTestResidue(), provisionEmployees(), randomTempPassword() (+8 more)
 
 ### Community 29 - "brain/cskh.js"
-Cohesion: 0.15
-Nodes (28): buildDebtContext(), chatReply(), detectComplaint(), detectDebt(), detectLegal(), detectLegalStrong(), detectPersonalDebt(), detectPolicy() (+20 more)
+Cohesion: 0.11
+Nodes (34): buildDebtContext(), chatReply(), detectComplaint(), detectDebt(), detectLegal(), detectLegalStrong(), detectPersonalDebt(), detectPolicy() (+26 more)
 
 ### Community 30 - "migrate.js"
-Cohesion: 0.12
-Nodes (22): { AsyncLocalStorage }, buildPoolConfig(), closePool(), createPool(), describeConfig(), getPool(), hasConfig(), ping() (+14 more)
+Cohesion: 0.23
+Nodes (10): { AsyncLocalStorage }, buildPoolConfig(), closePool(), createPool(), describeConfig(), getPool(), hasConfig(), ping() (+2 more)
 
 ### Community 31 - "all"
-Cohesion: 0.10
-Nodes (15): bcrypt, crypto, fs, path, fs, LINE, path, walk() (+7 more)
+Cohesion: 0.14
+Nodes (6): bcrypt, crypto, fs, path, walk(), APPLY
 
 ### Community 32 - "notifications-stream.test.js"
-Cohesion: 0.10
-Nodes (25): isSessionStillValid(), closeAll(), closeUser(), connectionCount(), createSubscriber(), publish(), removeSubscriber(), rooms (+17 more)
-
-### Community 33 - "catalog.js"
-Cohesion: 0.11
-Nodes (23): filterEmployeeRow(), loadRoles(), nowVN(), addMinutes(), isExpired(), nowMinutesVN(), toDate(), vnParts() (+15 more)
-
-### Community 34 - "ref_child_process"
 Cohesion: 0.07
-Nodes (20): { execFileSync }, fs, MAIN, orig, path, ROOT, STRATEGIES, fs (+12 more)
+Nodes (36): BASE_PRODUCTS, isSessionStillValid(), all(), flushOutbox(), closeAll(), closeUser(), connectionCount(), createSubscriber() (+28 more)
+
+### Community 33 - "time.js"
+Cohesion: 0.14
+Nodes (16): businessDayVN(), nowVN(), addMinutes(), businessDayVN(), isExpired(), nowMinutesVN(), toDate(), vnParts() (+8 more)
+
+### Community 34 - "exp-mount.cjs"
+Cohesion: 0.20
+Nodes (7): { execFileSync }, fs, MAIN, orig, path, ROOT, STRATEGIES
 
 ### Community 35 - "public.js"
-Cohesion: 0.14
-Nodes (24): cases, guardReply(), isSalaryAsk(), extractContact(), extractOrderCode(), fs, guardPublic(), loadPublicChunks() (+16 more)
+Cohesion: 0.08
+Nodes (31): cases, ALT, cases, K, misses, guardReply(), isSalaryAsk(), extractContact() (+23 more)
 
 ### Community 36 - "ui.jsx"
 Cohesion: 0.11
@@ -398,7 +448,7 @@ Nodes (24): Field(), Input(), Select(), Textarea(), Stepper(), Checkout(), next(
 
 ### Community 40 - "orchestrator.js"
 Cohesion: 0.11
-Nodes (24): agentStatus(), claimEvents(), createPlan(), crypto, delegatePlan(), EVENT_LEASE_MINUTES, EVENT_TO_ISSUE, finishEvent() (+16 more)
+Nodes (26): agentStatus(), claimEvents(), createPlan(), crypto, delegatePlan(), ensureAgents(), EVENT_LEASE_MINUTES, EVENT_TO_ISSUE (+18 more)
 
 ### Community 41 - "api"
 Cohesion: 0.18
@@ -409,16 +459,16 @@ Cohesion: 0.08
 Nodes (23): added, afterSet, beforeSet, blocks, byTable, cyclic, deps, fs (+15 more)
 
 ### Community 43 - "frontend/package.json"
-Cohesion: 0.10
-Nodes (23): dependencies, react@^18.3.1, react-dom@^18.3.1, three@^0.169.0, description, devDependencies, jsdom@^25.0.1, @playwright/test@^1.66.0 (+15 more)
+Cohesion: 0.19
+Nodes (12): dependencies, react@^18.3.1, react-dom@^18.3.1, three@^0.169.0, description, react, react-dom, three (+4 more)
 
 ### Community 44 - "routes/chat.js"
-Cohesion: 0.13
-Nodes (20): clientKey(), anyKeyEq(), cfg, checkInternalKey(), checkPublicKey(), crypto, _dflt, FORBIDDEN (+12 more)
+Cohesion: 0.07
+Nodes (36): app, clientKey(), express, helmet, internalLimiter, rateLimit, brief(), fs (+28 more)
 
 ### Community 45 - "legacy-root-app/package.json"
-Cohesion: 0.11
-Nodes (23): dependencies, better-sqlite3@^11.0.0, cors@^2.8.5, csv-parse@^5.5.3, express@^4.19.2, node-cron@^3.0.3, openai@^4.47.1, description (+15 more)
+Cohesion: 0.14
+Nodes (19): dependencies, cors@^2.8.5, csv-parse@^5.5.3, dotenv@^16.4.5, express@^4.19.2, multer@^1.4.5-lts.1, node-cron@^3.0.3, openai@^4.47.1 (+11 more)
 
 ### Community 46 - "gen-audit-matrices.cjs"
 Cohesion: 0.09
@@ -432,17 +482,17 @@ Nodes (24): steps, steps, runs-on, steps, frontend, pg-integration, storefront, 
 Cohesion: 0.18
 Nodes (13): ErrorBoundary, Button(), SIZES, VARIANTS, EmptyState(), ErrorState(), OfflineBanner(), StateHeading() (+5 more)
 
-### Community 49 - "ref_path"
-Cohesion: 0.13
-Nodes (17): app, APP_VERSION, express, helmet, internalLimiter, rateLimit, brief(), fs (+9 more)
+### Community 49 - "run.py"
+Cohesion: 0.08
+Nodes (26): _cli_call(), aggregate(), _base_cmd(), chat_code_loc(), _claude_version(), code_stats(), _count(), _git() (+18 more)
 
 ### Community 50 - "storefront/package.json"
-Cohesion: 0.11
-Nodes (22): @vitejs/plugin-react@^4.3.1, @vitejs/plugin-react, @fontsource/be-vietnam-pro, lighthouse, dependencies, react@^18.3.1, react-router-dom@^6.22.0, three@^0.169.0 (+14 more)
+Cohesion: 0.06
+Nodes (36): @fontsource/be-vietnam-pro, lighthouse, dependencies, react@^18.3.1, react-dom@^18.3.1, react-router-dom@^6.22.0, three@^0.169.0, description (+28 more)
 
 ### Community 51 - "backend/package.json"
-Cohesion: 0.12
-Nodes (21): multer@^1.4.5-lts.1, dependencies, bcryptjs@^2.4.3, cookie-parser@^1.4.7, cors@^2.8.5, express@^4.19.2, helmet@^7.1.0, jsonwebtoken@^9.0.2 (+13 more)
+Cohesion: 0.05
+Nodes (47): dependencies, bcryptjs@^2.4.3, cookie-parser@^1.4.7, cors@^2.8.5, csv-parse@^7.0.3, dotenv@^16.4.5, express@^4.19.2, express-rate-limit@^7.2.0 (+39 more)
 
 ### Community 52 - "notify.js"
 Cohesion: 0.18
@@ -452,9 +502,9 @@ Nodes (20): CATEGORIES, cleanText(), dbAll(), filterByPreferences(), fs, loadRol
 Cohesion: 0.09
 Nodes (16): acc, bell, drawer, erpMenuBtn, errors, firstItem, menuBtn, panel (+8 more)
 
-### Community 54 - "createOrder"
-Cohesion: 0.10
-Nodes (18): createOrder(), bigOrder(), admin(), assert, bigOrder(), cust(), fs, path (+10 more)
+### Community 54 - "uninstall.test.js"
+Cohesion: 0.04
+Nodes (44): BUDGET, buildMap(), { execFileSync }, fs, LANG, listFiles(), namesIn(), path (+36 more)
 
 ### Community 55 - "Lookup.jsx"
 Cohesion: 0.23
@@ -469,48 +519,44 @@ Cohesion: 0.10
 Nodes (19): conventions, cham_cong, co_duyet, dso, retention, sla_hours, timezone, win_rate (+11 more)
 
 ### Community 58 - "common/logger.js"
-Cohesion: 0.15
-Nodes (19): logger, als, append(), { AsyncLocalStorage }, currentRequestId(), ensureDir(), error(), fs (+11 more)
+Cohesion: 0.16
+Nodes (16): logger, als, append(), { AsyncLocalStorage }, currentRequestId(), ensureDir(), error(), fs (+8 more)
 
 ### Community 59 - "docs/contract/manifest.json"
 Cohesion: 0.10
 Nodes (19): conventions, cham_cong, co_duyet, dso, retention, sla_hours, timezone, win_rate (+11 more)
 
 ### Community 60 - "agent_svc/package.json"
-Cohesion: 0.13
-Nodes (18): dependencies, dotenv@^16.4.5, express@^4.19.2, express-rate-limit@^7.2.0, helmet@^7.1.0, pg@^8.12.0, description, express (+10 more)
+Cohesion: 0.09
+Nodes (29): dependencies, dotenv@^16.4.5, express@^4.19.2, express-rate-limit@^7.2.0, helmet@^7.1.0, pg@^8.12.0, description, devDependencies (+21 more)
 
 ### Community 61 - "diagnose.js"
-Cohesion: 0.22
+Cohesion: 0.24
 Nodes (17): sinceVN(), arAging(), campaignRoi(), collectSignals(), diagnose(), diagnoseCash(), diagnoseItIncident(), diagnoseRevenue() (+9 more)
 
-### Community 62 - "approvals.js"
-Cohesion: 0.24
-Nodes (17): onApprovalCreated(), assignApprovalScope(), canDecide(), contractExtraLegalApplies(), extraLevelsFor(), fs, levelForAmount(), levelForContract() (+9 more)
+### Community 62 - "tasks.py"
+Cohesion: 0.09
+Nodes (28): _contained(), _fail(), _find(), _find_class(), _import(), _import_pkg(), _ok(), _py() (+20 more)
 
-### Community 63 - "eslint"
+### Community 63 - "devDependencies"
 Cohesion: 0.14
-Nodes (17): devDependencies, eslint@^9.39.5, @eslint/js@^9.39.5, globals@^17.15.0, supertest@^7.3.1, devDependencies, eslint@^9.39.5, @eslint/js@^9.39.5 (+9 more)
+Nodes (14): devDependencies, eslint@^9.39.5, @eslint/js@^9.39.5, globals@^17.15.0, jsdom@^25.0.1, @testing-library/react@^16.1.0, @testing-library/user-event@^14.5.2, @vitejs/plugin-react@^4.3.1 (+6 more)
 
 ### Community 64 - "l8-revenue-single-source.test.js"
-Cohesion: 0.15
-Nodes (12): businessDayVN(), nowVN(), sinceVN(), todayVN(), tzParts(), getOverview(), safe(), assert (+4 more)
-
-### Community 65 - "subset-fonts.py"
-Cohesion: 0.16
-Nodes (4): build(), read_font(), main(), read_chars()
+Cohesion: 0.25
+Nodes (5): assert, fs, path, ROOT, test
 
 ### Community 66 - "initScheduler"
-Cohesion: 0.17
-Nodes (12): info(), cleanupRefreshTokens(), cron, { execFile }, initScheduler(), path, withLeader(), assert (+4 more)
+Cohesion: 0.09
+Nodes (21): info(), cleanupRefreshTokens(), cron, { execFile }, initScheduler(), path, withLeader(), emitEvent() (+13 more)
 
 ### Community 67 - "css-audit.cjs"
 Cohesion: 0.13
 Nodes (14): codeText, dead, deadBytes, DIST, fs, html, live, m (+6 more)
 
 ### Community 68 - "security.js"
-Cohesion: 0.20
-Nodes (13): parseBearerLocal(), apiLimiter, changePasswordLimiter, chatLimiter, clientIp(), crypto, CSRF_EXEMPT_PATHS, CSRF_SAFE_METHODS (+5 more)
+Cohesion: 0.15
+Nodes (19): requestIp(), apiLimiter, applySecurity(), changePasswordLimiter, chatLimiter, clientIp(), cors, crypto (+11 more)
 
 ### Community 69 - "exp-sweep.cjs"
 Cohesion: 0.15
@@ -521,12 +567,12 @@ Cohesion: 0.15
 Nodes (12): args, collectTestFiles(), walk(), files, fs, path, pre, res (+4 more)
 
 ### Community 71 - "backend/src/config.js"
-Cohesion: 0.19
-Nodes (10): jwtSecret(), anyKeyEq(), cfg, checkInternalKey(), checkPublicKey(), crypto, _dflt, FORBIDDEN (+2 more)
+Cohesion: 0.18
+Nodes (11): jwtSecret(), anyKeyEq(), cfg, checkInternalKey(), checkPublicKey(), crypto, _dflt, FORBIDDEN (+3 more)
 
 ### Community 72 - "limiters.js"
-Cohesion: 0.19
-Nodes (11): clientSignature(), ensurePublicFingerprint(), publicKey(), publicLimiter, ensureFp(), makeKey(), publicChatLimiter, publicLimiter (+3 more)
+Cohesion: 0.17
+Nodes (13): clientSignature(), ensurePublicFingerprint(), publicKey(), publicLimiter, express, router, ensureFp(), makeKey() (+5 more)
 
 ### Community 73 - "worker.js"
 Cohesion: 0.29
@@ -536,13 +582,13 @@ Nodes (12): claimTask(), executorFor(), hasOpenFallback(), LEASE_MINUTES, MAX_AT
 Cohesion: 0.15
 Nodes (13): condition, build, cap_drop, depends_on, environment, ports, read_only, restart (+5 more)
 
-### Community 75 - "scripts"
-Cohesion: 0.15
-Nodes (13): scripts, bench, build, check:bundle, check:ui, dev, e2e:browser, e2e:idempotency (+5 more)
+### Community 75 - "band-import.test.js"
+Cohesion: 0.05
+Nodes (38): allWrites, assert, at(), cliPrompt, early, env, fs, largeResult (+30 more)
 
-### Community 76 - "s3s4-chat-auth.test.js"
-Cohesion: 0.17
-Nodes (8): assert, test, assert, fs, path, test, assert, test
+### Community 76 - "check-rule-copies.js"
+Cohesion: 0.05
+Nodes (37): jobs, test, windows-hooks, name, on, pull_request, push, workflow_call (+29 more)
 
 ### Community 77 - "build-variant.cjs"
 Cohesion: 0.17
@@ -589,8 +635,8 @@ Cohesion: 0.22
 Nodes (6): globals, js, globals, js, eslint-plugin-react-hooks@^7.1.1, eslint-plugin-react-hooks
 
 ### Community 88 - "src/logger.js"
-Cohesion: 0.31
-Nodes (10): logPub(), append(), ensureDir(), error(), fs, info(), line(), LOG_DIR (+2 more)
+Cohesion: 0.36
+Nodes (9): append(), ensureDir(), error(), fs, info(), line(), LOG_DIR, path (+1 more)
 
 ### Community 89 - "bisect-font.cjs"
 Cohesion: 0.20
@@ -616,21 +662,21 @@ Nodes (8): card(), DIST, fs, mk(), path, puppeteer, raw, styleM
 Cohesion: 0.18
 Nodes (7): BODY, fs, path, puppeteer, raw, ROOT, VARIANTS
 
-### Community 95 - "rule-bisect.cjs"
-Cohesion: 0.18
-Nodes (7): BODY, fs, path, puppeteer, raw, ROOT, RULES
+### Community 95 - "ponytail-runtime.js"
+Cohesion: 0.09
+Nodes (32): activate(), claudeDir, { execFileSync }, finish(), fs, path, settingsPath, getClaudeDir() (+24 more)
 
 ### Community 96 - "shell-bisect.cjs"
 Cohesion: 0.18
 Nodes (7): BODY, fs, path, puppeteer, raw, ROOT, VARIANTS
 
 ### Community 97 - "gate3-deploy.test.js"
-Cohesion: 0.20
-Nodes (9): applySecurity(), cors, helmet, resolveTrustProxy(), assert, fs, path, ROOT (+1 more)
+Cohesion: 0.29
+Nodes (5): assert, fs, path, ROOT, test
 
-### Community 98 - "routes/auth.js"
-Cohesion: 0.27
-Nodes (10): loginLimiter, loginUserLimiter, newCsrfToken(), authBody(), cookieOptions(), csrfCookieOptions(), express, isBearerMode() (+2 more)
+### Community 98 - "newCsrfToken"
+Cohesion: 0.40
+Nodes (5): newCsrfToken(), cookieOptions(), csrfCookieOptions(), issueCsrf(), secureFlag()
 
 ### Community 99 - "migrate"
 Cohesion: 0.18
@@ -664,17 +710,17 @@ Nodes (8): bodyM, DIST, fs, path, puppeteer, raw, styleM, variants
 Cohesion: 0.20
 Nodes (7): BODY, CASES, fs, path, puppeteer, raw, ROOT
 
-### Community 107 - "scripts"
-Cohesion: 0.20
-Nodes (10): scripts, lint, migrate, seed:demo, seed:storefront, start, test, test:pg (+2 more)
+### Community 107 - "register.tsx"
+Cohesion: 0.10
+Nodes (35): addedLines(), addTokens(), callsIn(), inProject(), isTestCommand(), mainModel(), percent(), sessionTitle() (+27 more)
 
 ### Community 108 - "gen-rbac-matrix.cjs"
 Cohesion: 0.20
 Nodes (8): fs, out, path, ROLE_LIST, roles, ROOT, rows, TABS
 
-### Community 109 - "harden-permissions.cjs"
-Cohesion: 0.20
-Nodes (9): APPLY, doc, FILE, fs, MGMT, NEW_PERMS, path, REPLACED (+1 more)
+### Community 109 - "judge.py"
+Cohesion: 0.14
+Nodes (16): main(), parse_complete(), _rank_ok(), run(), one(), selftest(), selftest_offline(), submission() (+8 more)
 
 ### Community 110 - "s1-agent-keys.test.js"
 Cohesion: 0.20
@@ -688,17 +734,17 @@ Nodes (7): fs, http, MIME, path, PORT, ROOT, zlib
 Cohesion: 0.22
 Nodes (6): fs, path, puppeteer, RAW, ROUNDS, VARIANTS
 
-### Community 113 - "exp-floor.cjs"
-Cohesion: 0.22
-Nodes (7): DIST, fs, ORIG, path, ROOT, run(), { spawn }
+### Community 113 - "workerReceipt"
+Cohesion: 0.16
+Nodes (31): appendRange(), clockTurn(), collectAgentTurns(), collectUsage(), eventId(), finalCostRecord(), forkInfo(), interactivePrompt() (+23 more)
 
 ### Community 114 - "exp-font.cjs"
 Cohesion: 0.22
 Nodes (7): DIST, fs, ORIG, path, ROOT, run(), { spawn }
 
-### Community 115 - "exp-font2.cjs"
-Cohesion: 0.22
-Nodes (7): DIST, fs, ORIG, path, ROOT, { spawn }, variants
+### Community 115 - "metrics.ts"
+Cohesion: 0.10
+Nodes (27): DEF_PATH_ENV, DEF_PATHS, definitionRules(), DEFS, extensions, GREP_DEFS, Col, csvColumns (+19 more)
 
 ### Community 116 - "exp-shell.cjs"
 Cohesion: 0.22
@@ -708,29 +754,29 @@ Nodes (8): DIST, { execFileSync }, fs, ORIG, path, puppeteer, ROOT, SHELL_ONLY
 Cohesion: 0.22
 Nodes (6): fs, path, puppeteer, raw, ROOT, VARIANTS
 
-### Community 118 - "lh-ab.cjs"
-Cohesion: 0.22
-Nodes (6): fs, os, path, ROOT, RUNS, { spawn }
+### Community 118 - "cursor-hooks.test.js"
+Cohesion: 0.09
+Nodes (24): isShellSafe(), fs, hooksPath(), install(), isPonytailHook(), os, path, ponytailEntries() (+16 more)
 
-### Community 119 - "serve-bisect.cjs"
-Cohesion: 0.22
-Nodes (6): fs, path, puppeteer, raw, ROOT, VARIANTS
+### Community 119 - "ponytail-config.js"
+Cohesion: 0.10
+Nodes (24): configWriteTarget(), fs, getConfigDir(), getConfigPath(), getHideStatus(), getQoderDir(), getQuietStartup(), normalizeConfigMode() (+16 more)
 
 ### Community 120 - "serve-dir.cjs"
 Cohesion: 0.22
 Nodes (7): fs, http, MIME, path, PORT, ROOT, zlib
 
-### Community 121 - "phase4.test.js"
-Cohesion: 0.25
-Nodes (7): assert, bcrypt, ensureStock(), request, S, test, tokenOf()
+### Community 121 - "ledger.js"
+Cohesion: 0.17
+Nodes (26): adoptTask(), atomicWrite(), csvField(), discardStaleWrites(), { execFileSync }, fs, fullKeyRow(), headerOf() (+18 more)
 
 ### Community 122 - "split-module-permissions.cjs"
 Cohesion: 0.22
 Nodes (8): APPLY, doc, FILE, fs, MGMT, NEW_PERMS, path, ROOT
 
-### Community 123 - "lookup.js"
-Cohesion: 0.22
-Nodes (4): publicLookupLimiter, crypto, express, router
+### Community 123 - "pi-extension/index.js"
+Cohesion: 0.14
+Nodes (19): isDeactivationCommand(), normalizeMode(), normalizePersistedMode(), RUNTIME_MODES, filterSkillBodyForMode(), fs, getFallbackInstructions(), getPonytailInstructions() (+11 more)
 
 ### Community 124 - "services"
 Cohesion: 0.22
@@ -756,21 +802,21 @@ Nodes (8): fs, lines, order, path, seenTables, src, stmts, violations
 Cohesion: 0.22
 Nodes (7): fs, path, ROOT, ROUTES, runLighthouse(), RUNS, { spawn }
 
-### Community 130 - "eval-retrieval.js"
-Cohesion: 0.25
-Nodes (4): ALT, cases, K, misses
+### Community 130 - "board.ts"
+Cohesion: 0.12
+Nodes (20): RFC-4180, Activity, boardHtml(), costSummary(), day(), esc(), json(), PALETTE (+12 more)
 
 ### Community 131 - "route-preload-lab.cjs"
 Cohesion: 0.29
 Nodes (7): DIST, fs, path, puppeteer, ROUNDS, routeChunk(), run()
 
-### Community 132 - "rbac-escalation.test.js"
-Cohesion: 0.29
-Nodes (6): assert, bcrypt, mkUser(), request, S, test
+### Community 132 - "ponytail/package.json"
+Cohesion: 0.08
+Nodes (25): author, name, url, bugs, url, description, exports, ./plugin (+17 more)
 
-### Community 133 - "reconcile.test.js"
-Cohesion: 0.29
-Nodes (7): assert, fs, path, request, SPECS, test, tokenKetToan()
+### Community 133 - "threads.js"
+Cohesion: 0.14
+Nodes (22): activity(), applyDesktop(), csvMinutes(), desktopChats(), duration(), entries(), fs, indexThreads() (+14 more)
 
 ### Community 134 - "healthcheck"
 Cohesion: 0.54
@@ -796,13 +842,13 @@ Nodes (8): POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, env, image, options, p
 Cohesion: 0.33
 Nodes (6): NAMES, PATCHES, patchHtml(), puppeteer, ROUNDS, runOne()
 
-### Community 141 - "approval-scope-order.test.js"
-Cohesion: 0.33
-Nodes (6): assert, fs, login(), request, S, test
+### Community 141 - "gateway.js"
+Cohesion: 0.12
+Nodes (20): crypto, deriveIdempotencyKey(), execute(), HUMAN_ONLY, openFallback(), parseJson(), recordAction(), targetDeptFor() (+12 more)
 
-### Community 142 - "phase5.test.js"
-Cohesion: 0.33
-Nodes (6): assert, bcrypt, loginAs(), mkUser(), request, test
+### Community 142 - "__init__.py"
+Cohesion: 0.18
+Nodes (15): build_injected_context(), _config_dir(), _default_mode(), _fallback_instructions(), _filter_skill_body_for_mode(), _handle_mode_command(), _make_skill_command_handler(), handler() (+7 more)
 
 ### Community 143 - "scripts"
 Cohesion: 0.29
@@ -812,9 +858,9 @@ Nodes (7): scripts, build, dev, preview, test, test:e2e, test:watch
 Cohesion: 0.29
 Nodes (5): file, fs, path, sql, toks
 
-### Community 146 - "lighthouse.cjs"
-Cohesion: 0.29
-Nodes (6): CATEGORIES, fs, path, ROUTES, runLighthouse(), { spawn }
+### Community 146 - "answer.py"
+Cohesion: 0.16
+Nodes (14): _cells(), _fixed_diff(), _gate_ok(), judge_reply(), main(), _pair_call(), pairwise(), one() (+6 more)
 
 ### Community 147 - "ab-lab2.cjs"
 Cohesion: 0.33
@@ -836,13 +882,13 @@ Nodes (3): CSS_PATCH, puppeteer, ROUNDS
 Cohesion: 0.33
 Nodes (3): puppeteer, ROUTES, RUNS
 
-### Community 152 - "sync-table-ownership.cjs"
-Cohesion: 0.33
-Nodes (5): FILES, fs, path, RESOURCE_DEPT, ROOT
+### Community 152 - "publish"
+Cohesion: 0.10
+Nodes (20): jobs, publish, test, name, on, push, workflow_dispatch, permissions (+12 more)
 
-### Community 153 - "l5-lookup-remain.test.js"
-Cohesion: 0.40
-Nodes (5): assert, lookup(), request, S, test
+### Community 153 - "band.test.tsx"
+Cohesion: 0.13
+Nodes (15): duration(), elapsed(), fmtTokens(), CSV_HEADER, markdown(), NO_TOKENS, per(), Snapshot (+7 more)
 
 ### Community 154 - "postgres"
 Cohesion: 0.33
@@ -852,13 +898,13 @@ Nodes (6): environment, image, ports, restart, volumes, postgres
 Cohesion: 0.33
 Nodes (5): fs, path, puppeteer, ROUTES, WIDTHS
 
-### Community 158 - "scripts"
-Cohesion: 0.40
-Nodes (5): scripts, eval, lint, start, test
+### Community 158 - "band-ledger.test.js"
+Cohesion: 0.10
+Nodes (12): assert, fs, os, path, test, assert, fs, helper (+4 more)
 
-### Community 159 - "a11y-check.cjs"
-Cohesion: 0.40
-Nodes (4): AXE, path, puppeteer, ROUTES
+### Community 159 - "behavior.yaml"
+Cohesion: 0.11
+Nodes (18): metric, type, value, max_tokens, temperature, defaultTest, assert, description (+10 more)
 
 ### Community 160 - "phase-ab.cjs"
 Cohesion: 0.50
@@ -876,13 +922,25 @@ Nodes (3): puppeteer, ROUNDS, V
 Cohesion: 0.40
 Nodes (3): INTEREST, puppeteer, RUNS
 
-### Community 165 - "sync-approval-matrix.cjs"
-Cohesion: 0.40
-Nodes (4): FILES, fs, path, ROOT
+### Community 164 - "promptfooconfig.gpt-newest.yaml"
+Cohesion: 0.11
+Nodes (18): metric, type, value, max_completion_tokens, max_tokens, temperature, defaultTest, assert (+10 more)
+
+### Community 165 - "iam.test.js"
+Cohesion: 0.18
+Nodes (14): fs, path, fs, LINE, path, buildReport(), fileNameFor(), filterAccounts() (+6 more)
 
 ### Community 166 - "verification.js"
 Cohesion: 0.90
 Nodes (4): buildVerification(), hasRealEvidence(), parseJson(), verifyByTool()
+
+### Community 167 - "ref_crypto"
+Cohesion: 0.17
+Nodes (7): APPLY, bcrypt, crypto, fs, path, crypto, http
+
+### Community 175 - "promptfooconfig.yaml"
+Cohesion: 0.11
+Nodes (17): metric, type, value, max_tokens, temperature, defaultTest, assert, description (+9 more)
 
 ### Community 177 - "trace-tbt.cjs"
 Cohesion: 0.50
@@ -904,25 +962,141 @@ Nodes (4): storefront-browser-e2e, runs-on, services, steps
 Cohesion: 0.83
 Nodes (3): CountUp(), prefersReduced(), useParallax()
 
+### Community 183 - "promptfooconfig.gemini.yaml"
+Cohesion: 0.11
+Nodes (17): metric, type, value, maxOutputTokens, temperature, defaultTest, assert, description (+9 more)
+
+### Community 187 - "ponytail.mjs"
+Cohesion: 0.22
+Nodes (14): getDefaultMode(), __dirname, frontmatterField(), parseCommandFile(), parseSkillFile(), persistMode(), readCommands(), readMode() (+6 more)
+
+### Community 190 - "band-import-forks.test.js"
+Cohesion: 0.14
+Nodes (14): assert, at(), child, finish(), fixture(), board(), fs, os (+6 more)
+
+### Community 191 - "correctness.js"
+Cohesion: 0.14
+Nodes (10): CHECKS, correctnessTimeoutMs(), exec(), { execSync }, fs, os, path, python() (+2 more)
+
+### Community 192 - "migrate.js"
+Cohesion: 0.21
+Nodes (13): bcrypt, crypto, fileChecksum(), fileVersion(), fs, MIG_DIR, migrate(), migrationFiles() (+5 more)
+
+### Community 193 - "tasks.js"
+Cohesion: 0.20
+Nodes (13): addEvidence(), addHours(), assertTransition(), createTask(), crypto, listTasks(), newCode(), scanSlaBreaches() (+5 more)
+
+### Community 194 - "import-reader.js"
+Cohesion: 0.22
+Nodes (9): detectFormat(), ImportFileError, matrixToRecords(), MAX_BYTES, MAX_ROWS, normalizeCell(), { parse }, path (+1 more)
+
+### Community 195 - "openclaw-skills.test.js"
+Cohesion: 0.23
+Nodes (11): DESCRIPTIONS, fs, NAMES, outPath(), path, render(), ROOT, sourceBody() (+3 more)
+
+### Community 196 - "record"
+Cohesion: 0.21
+Nodes (10): csvField(), csvRow(), legacyTaskKey(), resume(), savedTests(), testCounts(), totalTokens(), webhookRequest() (+2 more)
+
+### Community 197 - "gemini-extension.test.js"
+Cohesion: 0.18
+Nodes (11): assert, fs, loadManifest(), path, read(), REUSED_COMMANDS, REUSED_SKILLS, root (+3 more)
+
+### Community 198 - "hermes-plugin.test.js"
+Cohesion: 0.18
+Nodes (11): assert, commands, fs, os, path, python(), pythonExe(), root (+3 more)
+
+### Community 199 - "commands.test.js"
+Cohesion: 0.18
+Nodes (10): assert, commands, debtCopies, debtSamples, fs, path, piSource, root (+2 more)
+
+### Community 200 - "hooks-windows.test.js"
+Cohesion: 0.18
+Nodes (8): assert, fs, HOST_PLUGIN_MANIFESTS, os, path, root, { spawn, execFileSync, execSync }, test
+
+### Community 201 - "exp-attr.cjs"
+Cohesion: 0.20
+Nodes (7): DIST, fs, ORIG, path, ROOT, run(), { spawn }
+
+### Community 202 - "accounts.js"
+Cohesion: 0.31
+Nodes (7): ACCOUNTS, cache, latestPasswordFile(), loadPasswords(), passwordFor(), ROOT, login()
+
+### Community 203 - "compare.py"
+Cohesion: 0.33
+Nodes (3): load(), main(), sign_p()
+
+### Community 204 - "qoder-plugin.test.js"
+Cohesion: 0.22
+Nodes (6): assert, fs, path, root, SKILL_DIRS, test
+
+### Community 205 - "marketplace.json"
+Cohesion: 0.25
+Nodes (7): description, name, owner, name, url, plugins, $schema
+
+### Community 206 - "plugin.yaml"
+Cohesion: 0.25
+Nodes (7): author, description, name, provides_commands, provides_hooks, provides_skills, version
+
+### Community 207 - "copilot-plugin.test.js"
+Cohesion: 0.25
+Nodes (6): assert, fs, path, REQUIRED_COMMAND_FILES, root, test
+
+### Community 208 - "legacy-root-app/src/db.js"
+Cohesion: 0.33
+Nodes (6): better-sqlite3@^11.0.0, Database, fs, getDb(), path, better-sqlite3
+
+### Community 209 - "fcp-lab.cjs"
+Cohesion: 0.29
+Nodes (5): fs, path, puppeteer, ROUNDS, VARIANTS
+
+### Community 210 - "behavior.test.js"
+Cohesion: 0.29
+Nodes (3): CHECKS, assert, test
+
+### Community 211 - "loc.test.js"
+Cohesion: 0.33
+Nodes (3): assert, cases, test
+
+### Community 212 - "pi-extension/package.json"
+Cohesion: 0.33
+Nodes (5): name, private, scripts, test, type
+
+### Community 213 - "modules/cskh.js"
+Cohesion: 0.60
+Nodes (4): chatReply(), fallback(), OpenAI, SCRIPTS
+
+### Community 214 - "font-late-lab.cjs"
+Cohesion: 0.40
+Nodes (3): puppeteer, ROUNDS, V
+
+### Community 216 - "scripts"
+Cohesion: 0.50
+Nodes (4): scripts, dev, init-db, start
+
+### Community 220 - "package.json"
+Cohesion: 0.67
+Nodes (3): dependencies, openai@^4.104.0, openai
+
 ## Knowledge Gaps
-- **4 isolated node(s):** `ADR-0013`, `ADR-0017`, `PGPASSWORD`, `PGPASSWORD`
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 1625 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **23 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **5 isolated node(s):** `RFC-4180`, `PGPASSWORD`, `PGPASSWORD`, `ADR-0017`, `ADR-0013`
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 2251 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **37 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `puppeteer-core` connect `puppeteer-core` to `route-preload-lab.cjs`, `ab-lab.cjs`, `ref_fs`, `ab-lab2.cjs`, `ab-robust.cjs`, `art-lab.cjs`, `css-lab5.cjs`, `tbt-median.cjs`, `ui-check.cjs`, `a11y-check.cjs`, `phase-ab.cjs`, `recalc-lab.cjs`, `shell-ab.cjs`, `task-attr.cjs`, `variant-lab.cjs`, `ab-build.cjs`, `arch-ab.cjs`, `bisect-css2.cjs`, `bisect-tbt.cjs`, `cv-cls-lab.cjs`, `cv-lab.cjs`, `floor-check.cjs`, `font-swap-lab.cjs`, `react-mount-lab.cjs`, `trace-tbt.cjs`, `storefront/package.json`, `bench.cjs`, `bisect-css.cjs`, `cdp-metrics.cjs`, `font-fit.cjs`, `lcp-elements.cjs`, `lcp-size.cjs`, `css-lab.cjs`, `css-lab2.cjs`, `css-lab3.cjs`, `css-lab4.cjs`, `hero-lab.cjs`, `shell-lab.cjs`, `bisect-font.cjs`, `layout-scale.cjs`, `pct-lab.cjs`, `rule-bisect.cjs`, `shell-bisect.cjs`, `bisect-html.cjs`, `bisect-layout.cjs`, `dom-css-split.cjs`, `ab-html.cjs`, `exp-shell.cjs`, `font-stack-lab.cjs`, `serve-bisect.cjs`, `ci.yml`?**
-  _High betweenness centrality (0.273) - this node is a cross-community bridge._
-- **What connects `ADR-0013`, `ADR-0017`, `PGPASSWORD` to the rest of the system?**
-  _4 weakly-connected nodes found - possible missing edges._
-- **Should `backend/src/server.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.02971285892634207 - nodes in this community are weakly interconnected._
+- **Why does `puppeteer-core` connect `puppeteer-core` to `route-preload-lab.cjs`, `ab-lab.cjs`, `ref_fs`, `ab-lab2.cjs`, `ab-robust.cjs`, `art-lab.cjs`, `css-lab5.cjs`, `tbt-median.cjs`, `ui-check.cjs`, `phase-ab.cjs`, `recalc-lab.cjs`, `shell-ab.cjs`, `task-attr.cjs`, `ab-build.cjs`, `arch-ab.cjs`, `bisect-css2.cjs`, `bisect-tbt.cjs`, `cv-cls-lab.cjs`, `cv-lab.cjs`, `floor-check.cjs`, `react-mount-lab.cjs`, `trace-tbt.cjs`, `storefront/package.json`, `bench.cjs`, `cdp-metrics.cjs`, `font-fit.cjs`, `lcp-elements.cjs`, `css-lab.cjs`, `css-lab2.cjs`, `css-lab3.cjs`, `css-lab4.cjs`, `fcp-lab.cjs`, `hero-lab.cjs`, `shell-lab.cjs`, `font-late-lab.cjs`, `bisect-font.cjs`, `diag-stack.cjs`, `layout-scale.cjs`, `check-overlap.cjs`, `cpu-profile.cjs`, `font-layout-lab.cjs`, `lcp-debug.cjs`, `pct-lab.cjs`, `shell-bisect.cjs`, `trace-deep.cjs`, `trace-invalidation.cjs`, `bisect-html.cjs`, `bisect-layout.cjs`, `dom-css-split.cjs`, `ab-html.cjs`, `exp-shell.cjs`, `font-stack-lab.cjs`, `ci.yml`?**
+  _High betweenness centrality (0.229) - this node is a cross-community bridge._
+- **What connects `RFC-4180`, `PGPASSWORD`, `PGPASSWORD` to the rest of the system?**
+  _5 weakly-connected nodes found - possible missing edges._
+- **Should `hooks.test.js` be split into smaller, more focused modules?**
+  _Cohesion score 0.029850746268656716 - nodes in this community are weakly interconnected._
 - **Why does `react-router-dom` connect `storefront/src/App.jsx` to `usePageMeta`, `Home.jsx`, `Checkout.jsx`, `Button`, `storefront/package.json`, `Icon`, `Lookup.jsx`, `ref_react`?**
-  _High betweenness centrality (0.158) - this node is a cross-community bridge._
-- **Should `dialect-regression.test.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.04701962236208811 - nodes in this community are weakly interconnected._
-- **Why does `bcryptjs` connect `common/auth.js` to `backend/src/server.js`, `dialect-regression.test.js`, `notifications-stream.test.js`, `rbac-escalation.test.js`, `get`, `approval-scope-order.test.js`, `phase5.test.js`, `backend/package.json`, `phase4.test.js`, `provision-service.js`, `migrate.js`, `all`?**
-  _High betweenness centrality (0.063) - this node is a cross-community bridge._
+  _High betweenness centrality (0.153) - this node is a cross-community bridge._
+- **Should `get` be split into smaller, more focused modules?**
+  _Cohesion score 0.018071713147410358 - nodes in this community are weakly interconnected._
+- **Why does `vitest` connect `phase5.test.jsx` to `ui.jsx`, `test/setup.js`, `frontend/package.json`, `RoleDashboard.jsx`, `ref_node_fs`, `devDependencies`?**
+  _High betweenness centrality (0.031) - this node is a cross-community bridge._
 - **Should `ai.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.056314699792960665 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.12643678160919541 - nodes in this community are weakly interconnected._
