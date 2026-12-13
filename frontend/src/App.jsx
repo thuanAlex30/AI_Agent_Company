@@ -34,6 +34,8 @@ export const GROUPS = [
     items: [
       // RBAC-09: dashboard theo vai, chi can dang nhap (khong doi quyen doc module cu the).
       { id: 'role', label: 'Tổng quan', need: [] },
+      // AI Control Tower: trung tam dieu hanh AI (can quyen xem dashboard dieu hanh).
+      { id: 'ai', label: 'AI Control Tower', need: ['executive.dashboard.read'] },
       // Thong bao: chi can dang nhap (server chi tra thong bao cua chinh minh).
       { id: 'notifications', label: 'Thông báo', need: [] },
       { id: 'ceo', label: 'CEO', need: ['executive.dashboard.read'] },
@@ -70,6 +72,7 @@ export const GROUPS = [
 
 export const TITLES = {
   role: 'Tổng quan',
+  ai: 'AI Control Tower',
   notifications: 'Thông báo',
   ceo: 'Tổng quan CEO', sales: 'Kinh doanh', finance: 'Tài chính', ops: 'Kho & Vận hành',
   cskh: 'Chăm sóc khách hàng', marketing: 'Marketing', hr: 'Nhân sự', it: 'Công nghệ',
@@ -130,8 +133,10 @@ export function resolveTab(cur, perms, role) {
 }
 
 const RoleDashboard = lazy(() => import('./tabs/RoleDashboard.jsx'));
+const AiControlTower = lazy(() => import('./tabs/AiControlTower.jsx'));
 
 const TAB_VIEW = {
+  ai: AiControlTower,
   ceo: CeoTab, sales: SalesTab, finance: FinanceTab, ops: OpsTab, cskh: CskhTab,
   marketing: MarketingTab, hr: HrTab, it: ItTab, legal: LegalTab, qa: QaTab,
   product: ProductTab, approvals: ApprovalsTab,

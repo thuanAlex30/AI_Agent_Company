@@ -13,6 +13,7 @@ const hrRoutes = require('./routes/hr');
 const helpdeskRoutes = require('./routes/helpdesk');
 const marketingRoutes = require('./routes/marketing');
 const overviewRoutes = require('./routes/overview');
+const aiRoutes = require('./routes/ai');
 const notificationRoutes = require('./routes/notifications');
 const publicCatalog = require('./public/catalog');
 const publicOrders = require('./public/orders');
@@ -106,6 +107,7 @@ app.use('/api', hrRoutes);
 app.use('/api', helpdeskRoutes);
 app.use('/api', marketingRoutes);
 app.use('/api', overviewRoutes);
+app.use('/api', aiRoutes);
 app.use('/api', notificationRoutes);
 
 app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Khong tim thay API' } }));
@@ -116,6 +118,10 @@ if (require.main === module) {
   if (process.env.DISABLE_CRON !== '1') {
     try { require('./common/scheduler').initScheduler(); } catch (e) { console.error('scheduler fail', e.message); }
   }
+  // Dang ky 12 Department AI + Central Orchestrator vao ai_agents (idempotent).
+  require('./modules/ai/orchestrator').ensureAgents()
+    .then((r) => console.log('AI agents:', r))
+    .catch((e) => console.error('AI agent register fail', e.message));
   const server = app.listen(PORT, () => console.log(`Backend chay tai http://localhost:${PORT}`));
   // OPS (Phase 3): graceful shutdown. Docker/Compose gui SIGTERM khi redeploy;
   // khong bat SIGTERM => process bi kill ngay => request dang chay bi cat giua

@@ -59,4 +59,6 @@ export const NAV_ICON = {
   ceo: 'overview', sales: 'sales', marketing: 'marketing', cskh: 'cskh', ops: 'ops',
   finance: 'finance', product: 'product', qa: 'qa', approvals: 'approvals',
   hr: 'hr', it: 'it', legal: 'legal',
+  // AI Control Tower: trung tam dieu hanh AI.
+  ai: 'spark', role: 'overview', notifications: 'bell',
 };

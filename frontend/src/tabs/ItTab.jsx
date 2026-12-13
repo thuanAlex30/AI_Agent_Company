@@ -42,7 +42,7 @@ export default function ItTab({ toast }) {
         <KpiCard label="Incident mở" value={health?.open ?? '—'} hint="status chưa resolved" icon="it" tone={Number(health?.open) > 0 ? 'warn' : 'ok'} />
         <KpiCard label="P1 đang mở" value={health?.p1_open ?? '—'} hint="sự cố nghiêm trọng nhất" icon="alert" tone={Number(health?.p1_open) > 0 ? 'err' : 'ok'} />
         <KpiCard label="MTTR" value={health?.mttr_min != null ? health.mttr_min + ' phút' : '—'} hint="thời gian khắc phục TB" icon="clock" />
-        <KpiCard label="Uptime (ước tính)" value={health?.uptime_estimate != null ? health.uptime_estimate + '%' : '—'} hint="ước tính từ API, không phải SLA" icon="chart" />
+        <KpiCard label="Uptime" value={health?.uptime_estimate != null ? health.uptime_estimate + '%' : 'Chưa đo'} hint="chưa có monitoring thật" icon="chart" />
       </div>
       {health?.note && <p className="muted">{health.note} — uptime là ước tính từ API, không phải SLA cam kết.</p>}
 

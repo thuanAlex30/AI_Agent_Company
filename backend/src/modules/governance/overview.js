@@ -121,7 +121,10 @@ async function getOverview(conn, user) {
   if (want('finance')) {
     out.finance = await safe(async () => {
       const financeService = require('../finance/service');
-      return financeService.financeKpis(c);
+      // P0-05: truyen `user` de KPI tai chinh cung bi loc theo phong ban.
+      // Truoc day goi financeKpis(c) khong user => bat ke ai (ke toan phong ban
+      // A) cung doc duoc AR / doanh thu / thu chi TOAN CONG TY qua overview.
+      return financeService.financeKpis(c, internal ? null : user);
     });
   } else {
     out.finance = HIDDEN;
@@ -189,18 +192,19 @@ async function getOverview(conn, user) {
     out.product = HIDDEN;
   }
 
-  // agent_suggestion: 5 viec co RACI + api + deadline
-  // PHASE 1 (Gate 1): khong dung try/catch rong — cac phep Number()/push khong nem loi,
-  // dung if thuan de de doc va khong nuot loi.
+  // agent_suggestion: viec can lam THAT, moi viec co RACI + api + deadline.
+  // P0-05: KHONG duoc doan noi dung.
+  //   - Truoc day: `ar > 0` => "Thu hoi AR qua han" (sai: no chua den han cung
+  //     kich hoat) va khi thieu du lieu thi DAP THEM "Kiem ke dinh ky" cho du 5
+  //     dong => 5 viec trong nhu day du nhung 3 viec la gia.
+  //   - Nay: chi dua vao khoan QUA HAN that / ton kho that / SLA that..., va tra
+  //     ve DUNG so viec tim thay (co the it hon 5, co the 0).
   const suggestions = [];
-  if (Number(out.finance?.ar || 0) > 0) suggestions.push({ title: 'Thu hoi AR qua han', why: `AR con ${Number(out.finance.ar).toLocaleString('vi-VN')}d`, raci: { R: 'accountant', A: 'cfo' }, api: 'POST /api/debts/remind-all', deadline: 'hom nay 17h' });
+  if (Number(out.finance?.ar_overdue || 0) > 0) suggestions.push({ title: 'Thu hoi AR qua han', why: `${out.finance.ar_overdue_count || 0} khoan qua han, con ${Number(out.finance.ar_overdue).toLocaleString('vi-VN')}d`, raci: { R: 'accountant', A: 'cfo' }, api: 'POST /api/debts/remind-all', deadline: 'hom nay 17h' });
   if (Number(out.ops?.stock_low || 0) > 0) suggestions.push({ title: 'Nhap bu ton kho do', why: `${out.ops.stock_low} SKU duoi nguong`, raci: { R: 'warehouse', A: 'coo' }, api: 'POST /api/stock/in', deadline: 'trong 48h' });
   if (Number(out.cskh?.sla_breach || 0) > 0) suggestions.push({ title: 'Xu ly ticket tre SLA', why: `${out.cskh.sla_breach} ticket breach`, raci: { R: 'cskh', A: 'manager' }, api: 'GET /api/cskh/sla', deadline: 'trong 4h' });
   if (Number(out.ceo?.approvals_pending || 0) > 0) suggestions.push({ title: 'Duyet chung tu ton', why: `${out.ceo.approvals_pending} approval pending`, raci: { R: 'manager', A: 'ceo' }, api: 'POST /api/approvals/:id/decide', deadline: 'hom nay' });
   if (Number(out.marketing?.leads || 0) > 0) suggestions.push({ title: 'Cham lead moi', why: `${out.marketing.leads} leads can cham`, raci: { R: 'sales', A: 'manager' }, api: 'POST /api/leads/:id/convert', deadline: 'trong 24h' });
-  while (suggestions.length < 5) {
-    suggestions.push({ title: 'Kiem ke dinh ky', why: 'Duy tri van hanh on dinh', raci: { R: 'staff', A: 'manager' }, api: 'GET /api/departments/overview', deadline: 'cuoi tuan' });
-  }
   out.agent_suggestion = suggestions.slice(0, 5);
   out.generated_at = new Date().toISOString();
   out.scope = { role: s.role, dept: s.userDept, depts: s.allDepts ? 'ALL' : s.depts };
@@ -218,11 +222,18 @@ function dailyBrief(ov) {
   L.push(`# Daily Brief — ${String(ov.generated_at || '').slice(0, 10)}`);
   L.push(``);
   L.push(`- Doanh thu 30d: ${Number(ov.sales?.revenue30d || 0).toLocaleString('vi-VN')}d | Don: ${ov.sales?.orders30d ?? 0} | Win-rate: ${ov.sales?.win_rate ?? 0}% | Retention: ${ov.sales?.retention ?? 0}%`);
-  L.push(`- AR: ${Number(ov.finance?.ar || 0).toLocaleString('vi-VN')}d | DSO: ${ov.finance?.dso ?? 0} ngay | Ton kho do: ${ov.ops?.stock_low ?? 0} | Ticket tre SLA: ${ov.cskh?.sla_breach ?? 0}`);
+  // P0-05: AR tong KHONG phai AR qua han. In ro tung phan de nguoi doc khong
+  // tuong "con no" la "no xau". DSO khong biet (thieu doanh thu) in "—" thay vi 0.
+  const f = ov.finance || {};
+  const anyAr = f.ar_total != null || f.ar != null;
+  L.push(`- AR: ${anyAr ? Number(f.ar_total ?? f.ar ?? 0).toLocaleString('vi-VN') : '?'}d (qua han ${Number(f.ar_overdue || 0).toLocaleString('vi-VN')}d, den han 7 ngay ${Number(f.ar_due_soon || 0).toLocaleString('vi-VN')}d) | DSO: ${f.dso == null ? '—' : f.dso + ' ngay'} | Ton kho do: ${ov.ops?.stock_low ?? 0} | Ticket tre SLA: ${ov.cskh?.sla_breach ?? 0}`);
   L.push(`- Nhan su: ${ov.hr?.headcount ?? 0} (present hom nay ${ov.hr?.present_today ?? 0}, turnover 30d ${ov.hr?.turnover_30d ?? 0}%) | QA fail: ${ov.qa?.fail ?? 0} | IT mo: ${ov.it?.open ?? 0}`);
   L.push(``);
-  L.push(`## 5 viec hom nay`);
-  (ov.agent_suggestion || []).slice(0, 5).forEach((s, i) => {
+  const jobs = (ov.agent_suggestion || []).slice(0, 5);
+  L.push(`## Viec hom nay (${jobs.length})`);
+  // Khong dong nao = khong co viec that su can lam (khong bao gio pad cho du 5).
+  if (!jobs.length) L.push(`_Khong phat hien viec can xu ly tu du lieu hien tai._`);
+  jobs.forEach((s, i) => {
     L.push(`${i + 1}. ${s.title} — ${s.why} (R:${s.raci?.R}/A:${s.raci?.A}, ${s.api}, han: ${s.deadline})`);
   });
   L.push(``);

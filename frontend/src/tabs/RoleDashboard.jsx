@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { api, fmtVND } from '../api.js';
+import { api, fmtVND, timeLeft } from '../api.js';
 import { useQuery } from '../hooks/useApi.js';
 import {
   BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero,
@@ -209,6 +209,24 @@ export default function RoleDashboard({ user, toast }) {
   const blocks = useMemo(() => blocksFor(role), [role]);
   const { data, loading, refreshing, error, reload } = useQuery(() => loadRoleDashboard(blocks), [blocks]);
   const [range] = useState('30d');
+  // P1-02: viec AI giao cho toi / AI dang lam thay toi / cho toi tiep quan.
+  // 403 (khong co quyen xem AI) => an khoi, khong lam sap dashboard.
+  const ai = useQuery(async () => {
+    try { return await api('/api/ai/me'); } catch (e) { if (e && e.status === 403) return null; throw e; }
+  }, []);
+  const aiData = ai.data || null;
+  const [takingId, setTakingId] = useState(null);
+
+  async function takeover(id) {
+    setTakingId(id);
+    try {
+      await api(`/api/ai/fallback/${id}/takeover`, { method: 'POST', body: JSON.stringify({ note: 'Nhan vien tiep quan tu workspace' }) });
+      if (toast) toast('Đã tiếp quản công việc', 'ok');
+      ai.reload(); reload();
+    } catch (e) {
+      if (toast) toast(e.message || 'Không tiếp quản được', 'err');
+    } finally { setTakingId(null); }
+  }
 
   if (!blocks.length) {
     return (
@@ -263,8 +281,22 @@ export default function RoleDashboard({ user, toast }) {
       });
     }
   }
+  // P1-02: viec AI giao cho toi (qua han la muc do loi) + cho toi tiep quan.
+  const aiSummary = (ai.data && ai.data.summary) || {};
+  if (Number(aiSummary.overdue) > 0) {
+    priorities.push({ key: 'ai_overdue', tone: 'err', icon: 'clock', label: 'Việc AI giao quá hạn', value: Number(aiSummary.overdue), unit: 'việc' });
+  } else if (Number(aiSummary.mine_open) > 0) {
+    priorities.push({ key: 'ai_tasks', tone: 'warn', icon: 'spark', label: 'Việc AI giao cho tôi', value: Number(aiSummary.mine_open), unit: 'việc' });
+  }
+  if (Number(aiSummary.takeover) > 0) {
+    priorities.push({ key: 'ai_takeover', tone: 'err', icon: 'alert', label: 'Cần tôi tiếp quản', value: Number(aiSummary.takeover), unit: 'mục' });
+  }
 
   const focus = focusForRole(role);
+  const aiSum = (aiData && aiData.summary) || {};
+  const myAiTasks = (aiData && aiData.tasks) || [];
+  const aiDoing = (aiData && aiData.ai_doing) || [];
+  const takeoverItems = (aiData && aiData.takeover) || [];
 
   return (
     <>
@@ -311,6 +343,76 @@ export default function RoleDashboard({ user, toast }) {
           </>
         )}
       </section>
+
+      {/* ================= 1b. VIỆC AI ĐIỀU HÀNH CHO TÔI (P1-02) ============ */}
+      {aiData && takeoverItems.length > 0 && (
+        <SectionCard
+          title="Cần tôi tiếp quản"
+          desc="AI không xử lý được, vượt quyền tự động hoặc đã mất kết nối. Tiếp quản xong, AI sẽ đối soát lại và không ghi đè kết quả của tôi."
+          actions={<span className="badge warn">{takeoverItems.length} mục</span>}
+        >
+          <DataTable
+            caption="Hàng đợi tiếp quản"
+            keyOf={(r) => String(r.id)}
+            columns={[
+              { key: 'task_code', head: 'Việc', render: (r) => r.task_code || (r.task_id ? `#${r.task_id}` : '—') },
+              { key: 'agent_key', head: 'Từ AI', render: (r) => <code>{r.agent_key || '—'}</code> },
+              { key: 'reason', head: 'Lý do' },
+              { key: 'severity', head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} tone={r.severity === 'urgent' || r.severity === 'high' ? 'err' : 'warn'} /> },
+              {
+                key: 'action', head: '', render: (r) => (
+                  <button type="button" className="btn small" disabled={takingId === r.id} onClick={() => takeover(r.id)}>
+                    {takingId === r.id ? 'Đang nhận…' : 'Tiếp quản'}
+                  </button>
+                ),
+              },
+            ]}
+            rows={takeoverItems}
+            empty={<EmptyState title="Không có việc chờ tiếp quản" icon="check" />}
+          />
+        </SectionCard>
+      )}
+
+      {aiData && myAiTasks.length > 0 && (
+        <SectionCard
+          title="Việc AI giao cho tôi"
+          desc="Ưu tiên, hạn SLA và cách xác minh do AI đặt ra. Chỉ được đóng khi có bằng chứng."
+        >
+          <DataTable
+            caption="Nhiệm vụ của tôi"
+            keyOf={(r) => String(r.id)}
+            columns={[
+              { key: 'code', head: 'Mã' },
+              { key: 'objective', head: 'Mục tiêu' },
+              { key: 'priority', head: 'Ưu tiên', render: (r) => <StatusBadge value={r.priority} tone={r.priority === 'urgent' || r.priority === 'high' ? 'err' : 'neutral'} /> },
+              { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
+              { key: 'sla_due_at', head: 'Hạn SLA', render: (r) => (r.sla_due_at ? timeLeft(r.sla_due_at) : '—') },
+            ]}
+            rows={myAiTasks}
+            empty={<EmptyState title="Chưa có việc nào" />}
+          />
+        </SectionCard>
+      )}
+
+      {aiData && aiDoing.length > 0 && (
+        <SectionCard
+          title="AI đang xử lý thay tôi"
+          desc={`Công việc phòng ${aiData.dept_code || 'của tôi'} do AI đảm nhiệm. Không cần tôi làm lại trừ khi được yêu cầu tiếp quản.`}
+        >
+          <DataTable
+            caption="AI đang làm"
+            keyOf={(r) => String(r.id)}
+            columns={[
+              { key: 'code', head: 'Mã' },
+              { key: 'objective', head: 'Mục tiêu' },
+              { key: 'assignee_agent', head: 'Agent', render: (r) => <code>{r.assignee_agent}</code> },
+              { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
+            ]}
+            rows={aiDoing}
+            empty={<EmptyState title="AI không có việc đang chạy" />}
+          />
+        </SectionCard>
+      )}
 
       {!visible.length && (
         <EmptyState

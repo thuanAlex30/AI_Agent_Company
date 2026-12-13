@@ -18,10 +18,18 @@ const VALID_ROLES = [
 const PRIVILEGED_ROLES = new Set(['owner', 'ceo', 'cfo', 'director', 'coo']);
 
 /** Vai trò mặc định theo phòng ban (khi chức danh không phải quản lý). */
+// P0-06: ánh xạ phòng ban -> vai trò CHỈ trong CÙNG miền nghiệp vụ.
+//   LỖI CŨ: marketing -> 'sales' => nhân viên Marketing thừa hưởng orders.write /
+//   leads.write / customers.write của Sales (vượt miền, không phải quyền của họ).
+//   Nay marketing -> 'staff' (quyền tối thiểu, scope vẫn theo phòng ban của họ
+//   qua employees.dept_code). Vai 'marketing' là role chỉ-phòng-ban, chưa gán
+//   được cho tài khoản (users.role CHECK) => không dùng để map.
+//   Các phòng ban khác giữ ánh xạ cùng miền: supply -> warehouse (kho),
+//   finance -> accountant (kế toán), cskh -> cskh, legal -> legal, hr -> hr.
 const DEPT_ROLE = {
   ceo: 'ceo',
   sales: 'sales',
-  marketing: 'sales',
+  marketing: 'staff',
   cskh: 'cskh',
   ops: 'staff',
   supply: 'warehouse',

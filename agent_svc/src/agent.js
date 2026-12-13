@@ -1,21 +1,30 @@
-// agent.js — gop 12 skills + brief (khong cron; scheduler backend goi qua HTTP)
+// agent.js — lop Department AI Agents cua agent_svc.
+// 12 skill (key/run) chay tren runtime chung; brief la bao cao dieu hanh co cau truc.
+// Khong cron o day: scheduler backend goi qua HTTP.
 const fs = require('fs');
 const path = require('path');
-const ov = require('./overview');
 
 async function runAll(conn) {
   const dir = path.join(__dirname, 'skills');
   const out = {};
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js') && !x.startsWith('_'))) {
     const skill = require(path.join(dir, f));
     try { out[skill.key] = await skill.run(conn); }
     catch (e) { out[skill.key] = { status: 'error', message: String(e.message).slice(0, 120) }; }
   }
   return out;
 }
+
+/** Brief dieu hanh co cau truc (finding + hanh dong + thieu du lieu), khong chi KPI. */
 async function brief(conn) {
-  const data = await ov.getOverview(conn);
-  return ov.dailyBrief(data);
+  const { briefMarkdown } = require('./agents');
+  return briefMarkdown(conn);
 }
 
-module.exports = { runAll, brief };
+/** Chay 1 hoac nhieu agent cu the (dung cho API /agents/:key). */
+async function runAgents(conn, opts = {}) {
+  const { runAgents: run } = require('./agents');
+  return run(conn, opts);
+}
+
+module.exports = { runAll, brief, runAgents };

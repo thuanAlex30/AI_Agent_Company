@@ -1,0 +1,235 @@
+'use strict';
+// gateway.js — TOOL EXECUTION GATEWAY: noi duy nhat AI duoc phep cham vao nghiep vu.
+//
+// Luong 1 lan thuc thi:
+//   1. Xac dinh agent THAT tu registry (khong tin `agentKey` do prompt gui).
+//   2. Xac dinh chu so huu thuc thi cua tool (phong ban nao phai lam) =>
+//      khong cho CEO AI tu lam viec cua Supply AI, phai giao viec.
+//   3. policy.decide(): RBAC cua NGUOI uy quyen + han muc + Level 3 + pham vi.
+//   4. Neu bi chan => ghi ai_actions(status=denied|requires_human) + mo
+//      ai_fallback cho nguoi (Level 3 khong bao gio tu lam).
+//   5. Neu duoc phep => chay tool VAO CUNG TRANSACTION voi viec ghi ai_actions
+//      (bang chung khong the tach roi ket qua), idempotent theo key on dinh.
+//   6. Xac minh lai ban ghi vua ghi tu DB that (khong tin output cua tool).
+//
+// KHONG: khong cho agent sinh SQL, khong cho model truyen actor/role, khong
+// tu mo rong quyen khi bi chan.
+
+const crypto = require('crypto');
+const { AppError } = require('../../common/errors');
+const db = require('../../common/db');
+const registry = require('./registry');
+const policy = require('./policy');
+const { getTool } = require('./tools');
+
+/**
+ * Tool => phong ban PHAI thuc thi (chu so huu nghiep vu).
+ * null = tool dieu phoi dung chung, ai co quyen cung dung duoc trong pham vi.
+ * Day la rang buoc CUA CODE, khong phai loi nhac trong prompt.
+ */
+const TOOL_OWNER_DEPT = {
+  'overview.read': null,
+  'agent.status': null,
+  'task.list': null,
+  'task.create': null,
+  'task.assign': null,
+  'task.progress': null,
+  'notification.send': null,
+  'reminder.send': null,          // Finance/CSKH deu hop le (scope theo cong no)
+  'approval.request': null,
+  'po.create': 'supply',
+  'qa.record': 'qa',
+  'it.incident_update': 'it',
+  'sop.create': null,            // theo args.dept_code (policy kiem pham vi)
+  'sop.update': null,
+};
+
+/** Nhung tool CHI de nguoi lam: AI khong bao gio chay du quyen. */
+const HUMAN_ONLY = new Set([...policy.NEVER_AUTONOMOUS]);
+
+function parseJson(v) {
+  if (v == null) return null;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(v); } catch { return null; }
+}
+
+/** Key idempotency ON DINH: cung task+tool+args => cung key (retry khong nhan doi). */
+function deriveIdempotencyKey({ agentKey, tool, taskId, args }) {
+  const h = crypto.createHash('sha256').update(JSON.stringify(args || {})).digest('hex').slice(0, 16);
+  return `ai:${agentKey}:${tool}:${taskId || 'notask'}:${h}`.slice(0, 200);
+}
+
+/** Phong ban dich cua hanh dong, suy ra tu NGHIA cua tool (khong tu prompt). */
+function targetDeptFor(tool, args = {}) {
+  const owner = TOOL_OWNER_DEPT[tool];
+  if (owner) return owner;
+  if (tool === 'sop.create' || tool === 'sop.update') return args.dept_code || null;
+  return null;
+}
+
+async function recordAction(c, row) {
+  const r = await c.run(
+    `INSERT INTO ai_actions(agent_key,task_id,tool,actor_type,delegated_user,autonomy_level,
+       policy_decision,input,output,status,error,idempotency_key,executed_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [row.agent_key, row.task_id || null, row.tool, row.actor_type || 'ai', row.delegated_user || null,
+      row.autonomy_level || 1,
+      row.policy_decision ? JSON.stringify(row.policy_decision) : null,
+      row.input ? JSON.stringify(row.input).slice(0, 20000) : null,
+      row.output ? JSON.stringify(row.output).slice(0, 20000) : null,
+      row.status, row.error ? String(row.error).slice(0, 1000) : null,
+      row.idempotency_key, row.executed_at || null]
+  );
+  const id = db.insertedId(r, 'ai_actions');
+  return id;
+}
+
+/** Xac minh ban ghi vua tao bang cach doc lai tu DB (bang chung that, khong suy dien).
+ *  Loi truy van KHONG duoc lam rollback hanh dong da thanh cong: tra verified:false. */
+async function verifyEntity(c, entity) {
+  if (!entity || !entity.type || entity.id == null) return null;
+  if (!/^[a-z_][a-z0-9_]*$/.test(String(entity.type))) return { verified: false, reason: 'entity type khong hop le' };
+  const idCol = entity.type === 'products' ? 'sku' : 'id';
+  try {
+    const row = await c.get(`SELECT ${idCol} AS id FROM ${entity.type} WHERE ${idCol}=?`, [entity.id]);
+    return { verified: !!row, entity: entity.type, id: entity.id };
+  } catch (e) {
+    return { verified: false, entity: entity.type, id: entity.id, reason: String(e.message || e).slice(0, 200) };
+  }
+}
+
+/** Mo hang doi nguoi tiep quan (khong danh dau task "xong gia"). */
+async function openFallback(c, { taskId, agentKey, reason, severity = 'high', payload = null }) {
+  const r = await c.run(
+    "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,?,'open',?)",
+    [taskId || null, agentKey || null, String(reason).slice(0, 500), severity, payload ? JSON.stringify(payload).slice(0, 4000) : null]
+  );
+  return db.insertedId(r, 'ai_fallback');
+}
+
+/**
+ * THUC THI 1 TOOL qua gateway.
+ * @param {object} p
+ * @param {string} p.agentKey  agent do HE THONG gan (routes/orchestrator), khong tu prompt
+ * @param {string} p.tool
+ * @param {object} p.actor     nguoi dung that da xac thuc { id, role, dept_code, username }
+ * @param {object} [p.args]
+ * @param {number} [p.taskId]
+ * @param {string} [p.idempotencyKey]
+ * @param {boolean} [p.selfRequested]  de xuat nay do chinh actor tao ra
+ */
+async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false }) {
+  const agent = registry.getAgent(agentKey);          // nem 404 neu agent la
+  const name = String(tool || '').trim();
+  const toolImpl = getTool(name);                      // nem 403 neu tool khong ton tai
+  const key = idempotencyKey ? String(idempotencyKey).slice(0, 200) : deriveIdempotencyKey({ agentKey: agent.key, tool: name, taskId, args });
+
+  const targetDept = targetDeptFor(name, args);
+  let spec = { mutates: true };
+  try { spec = policy.getToolSpec(name); } catch { spec = { mutates: true }; }
+  const decision = policy.decide({
+    agentKey: agent.key, tool: name, actor, args,
+    context: { agentDept: agent.dept, targetDept, selfRequested },
+  });
+
+  // --- Chinh sach o muc CODE: chu so huu nghiep vu -------------------------
+  let ownerBlock = null;
+  const ownerDept = TOOL_OWNER_DEPT[name];
+  if (ownerDept) {
+    const deptAgent = registry.agentForDept(ownerDept);
+    if (!deptAgent) ownerBlock = `Khong co agent cho phong ban ${ownerDept}`;
+    else if (agent.key !== deptAgent.key && agent.key !== 'orchestrator') {
+      ownerBlock = `Tool ${name} thuoc ${ownerDept} AI (${deptAgent.key}) — agent ${agent.key} khong duoc thay the`;
+    } else if (agent.key === 'orchestrator') {
+      ownerBlock = `Central AI khong tu thuc thi nghiep vu ${ownerDept} — phai giao task cho ${deptAgent.key}`;
+    }
+  }
+  if (ownerBlock) {
+    decision.allow = false;
+    decision.reason = ownerBlock;
+    decision.requiresHuman = false;
+  }
+  if (HUMAN_ONLY.has(name)) { decision.allow = false; decision.requiresHuman = true; decision.level = 3; }
+
+  // --- Task (neu co) phai dang mo + du muc tu chu --------------------------
+  let task = null;
+  if (taskId != null) {
+    task = await db.get('SELECT * FROM ai_tasks WHERE id=?', [taskId]);
+    if (!task) throw new AppError('NOT_FOUND', `Khong tim thay task ${taskId}`, 404);
+    if (['completed', 'cancelled', 'failed'].includes(String(task.status))) {
+      throw new AppError('VALIDATION', `Task ${task.code} da dong (${task.status})`, 400);
+    }
+    if (Number(task.autonomy_level || 1) < Number(decision.level || 1)) {
+      decision.allow = false;
+      decision.requiresHuman = true;
+      decision.reason = `Task ${task.code} chi duoc muc tu chu ${task.autonomy_level}, hanh dong can level ${decision.level}`;
+    }
+    if (spec.mutates && !task.assignee_agent && !task.assignee_user && actor?.id) {
+      // task chua co nguoi phu trach: gan mac dinh theo pham vi phong ban
+      task = await require('./tasks').assign(db, task.id, {
+        agentKey: agent.key, userId: null, actor: agent.key, actorType: 'ai', note: 'gateway gan agent thuc thi',
+      });
+    }
+  }
+
+  if (!decision.allow) {
+    const status = decision.requiresHuman ? 'requires_human' : 'denied';
+    let fallbackId = null;
+    try {
+      await db.tx(async (c) => {
+        const prior = await c.get('SELECT id FROM ai_actions WHERE idempotency_key=?', [key]);
+        if (prior) return;
+        await recordAction(c, {
+          agent_key: agent.key, task_id: taskId, tool: name, actor_type: 'ai', delegated_user: actor?.id,
+          autonomy_level: decision.level || 1, policy_decision: decision, input: args,
+          output: null, status, error: decision.reason, idempotency_key: key,
+        });
+        if (decision.requiresHuman) {
+          fallbackId = await openFallback(c, {
+            taskId, agentKey: agent.key, reason: decision.reason, severity: 'high',
+            payload: { tool: name, args, actor: actor?.id || null },
+          });
+        }
+      });
+    } catch (e) {
+      // Da co action cung key (retry) => khong mo fallback trung.
+      if (String(e.code) !== 'DUPLICATE' && !/unique/i.test(String(e.message))) throw e;
+    }
+    return { ok: false, status, requiresHuman: !!decision.requiresHuman, reason: decision.reason, level: decision.level, fallbackId };
+  }
+
+  // --- Thuc thi + ghi so cung 1 transaction --------------------------------
+  const out = await db.tx(async (c) => {
+    const prior = await c.get('SELECT * FROM ai_actions WHERE idempotency_key=?', [key]);
+    if (prior) return { deduped: true, actionId: prior.id, output: parseJson(prior.output), status: prior.status };
+
+    const ctx = {
+      conn: c, actor, agentKey: agent.key, taskId, level: decision.level,
+      args: { ...args, idempotency_key: args.idempotency_key || key },
+    };
+    const result = await toolImpl.run(ctx, args);   // loi => rollback ca tx
+    const output = result && result.output !== undefined ? result.output : result;
+    // XAC MINH tu DB that, khong tin output cua tool.
+    const verification = result && result.entity ? await verifyEntity(c, result.entity) : null;
+    const actionId = await recordAction(c, {
+      agent_key: agent.key, task_id: taskId, tool: name, actor_type: 'ai', delegated_user: actor?.id,
+      autonomy_level: decision.level || 1, policy_decision: decision, input: args,
+      output: output == null ? null : { result: output, verification }, status: 'executed',
+      idempotency_key: key, executed_at: new Date().toISOString(),
+    });
+    // Ghi bang chung vao task de buoc VERIFY co du lieu that.
+    if (taskId != null && spec.mutates) {
+      await require('./tasks').addEvidence(c, taskId, {
+        action_id: actionId, tool: name, agent: agent.key,
+        output_summary: JSON.stringify(output || {}).slice(0, 500), verification,
+      }, { actor: agent.key, actorType: 'ai', note: `thuc thi ${name}` });
+    }
+    return { deduped: false, actionId, output, verification, status: 'executed' };
+  });
+  return { ok: true, ...out, level: decision.level };
+}
+
+module.exports = {
+  execute, TOOL_OWNER_DEPT, HUMAN_ONLY, deriveIdempotencyKey, targetDeptFor,
+  openFallback, verifyEntity, parseJson,
+};

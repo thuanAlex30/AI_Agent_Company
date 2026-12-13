@@ -56,8 +56,18 @@ async function health(conn) {
   const open = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE status IN ('open','fixing')");
   const p1 = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE severity='p1' AND status IN ('open','fixing')");
   const mttr = await c.get('SELECT AVG(mttr_min) a FROM it_incidents WHERE mttr_min IS NOT NULL');
-  // uptime uoc tinh (ghi chu ro): tru 0.1% moi p1 mo + 0.01% moi incident mo
-  const uptime = Math.max(90, 100 - Number(p1?.c || 0) * 0.5 - Number(open?.c || 0) * 0.05);
-  return { open: Number(open?.c || 0), p1_open: Number(p1?.c || 0), mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null, uptime_estimate: Math.round(uptime * 100) / 100, note: 'uptime uoc tinh tu incidents (khong phai monitoring that)' };
+  // P0-05: KHONG bia nang luc he thong.
+  //   Truoc day: `uptime = Math.max(90, 100 - p1*0.5 - open*0.05)` — cong thuc
+  //   tuy tien, san 90%, khong do gi ca => mot con so trong nhu "uptime that".
+  //   Du lieu that hien co chi la: so incident mo, so p1, MTTR. Uptime can
+  //   monitoring/lich su downtime (khong co trong DB) => tra null + giai thich,
+  //   de UI hien "—" thay vi mot so gia.
+  return {
+    open: Number(open?.c || 0),
+    p1_open: Number(p1?.c || 0),
+    mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null,
+    uptime_estimate: null,
+    note: 'Chua co du lieu uptime that (can monitoring). Chi so "mo" dem tu incident dang open/fixing, MTTR tu mttr_min.',
+  };
 }
 module.exports = { list, create, setStatus, health, IT_FLOW, assertIncidentTransition };

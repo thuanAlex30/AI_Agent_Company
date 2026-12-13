@@ -77,8 +77,26 @@ function initScheduler() {
         const { run, businessDayVN } = require('./db');
         const r = await run("UPDATE sop_tasks SET status='overdue' WHERE status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < ?", [businessDayVN()]);
         if (r.changes) logger.info('cron 5p: sop overdue', { changes: r.changes });
+        // AI ORCHESTRATOR TICK (event-driven, khong chi dua vao cron): xu ly su
+        // kien dieu hanh, thuc thi task qua gateway, quet SLA, day realtime.
+        // Gop vao nhip 5 phut co san de KHONG them cron moi (giu dung 5 cron VN).
+        const orchestrator = require('../modules/ai/orchestrator');
+        const aiTasks = require('../modules/ai/tasks');
+        const worker = require('../modules/ai/worker');
+        const realtime = require('../modules/ai/realtime');
+        const out = await orchestrator.runOnce({ limit: Number(process.env.AI_MAX_EVENTS_PER_RUN || 20) });
+        // EXECUTE/VERIFY: task da giao chay qua gateway voi danh tinh uy quyen,
+        // chi 'completed' khi xac minh duoc tu DB.
+        const work = await worker.runOnce({ limit: Number(process.env.AI_MAX_TASKS_PER_RUN || 10) });
+        const sla = await aiTasks.scanSlaBreaches();
+        // P1-03: vong doi AI (giao viec / can tiep quan / phuc hoi) vao
+        // Notification Center qua SSE. Idempotent => khong spam.
+        const pushed = await realtime.pumpAiNotifications();
+        if (out.claimed || work.claimed || sla.checked || pushed.tasks || pushed.fallback || pushed.recovery) {
+          logger.info('cron AI tick', { ...out, work, sla, pushed });
+        }
       });
-    } catch (e) { logger.error('cron sop fail', { msg: e.message }); }
+    } catch (e) { logger.error('cron sop/AI tick fail', { msg: e.message }); }
   }, { timezone: 'Asia/Ho_Chi_Minh' });
 
   // OPS-04: backup KHONG chay trong container backend nua.
@@ -98,17 +116,53 @@ function initScheduler() {
   }
 
   cron.schedule('5 8 * * *', async () => {
+    const url = process.env.AGENT_URL || 'http://localhost:3100';
+    const key = require('./config').AGENT_INTERNAL_KEY;
     try {
       // brief qua agent_svc (HTTP) — backend khong giu rule/LLM, chi lap lich
-      const url = process.env.AGENT_URL || 'http://localhost:3100';
-      const cfgKeys = require('./config');
-      const key = cfgKeys.AGENT_INTERNAL_KEY;
       const r = await fetch(url + '/brief', { headers: { 'x-agent-key': key } });
       const body = await r.json().catch(() => ({}));
       if (body.ok) logger.info('cron 8h05: brief tu agent', { len: String(body.data?.markdown || '').length });
       else logger.error('cron brief agent fail', { status: r.status });
     } catch (e) { logger.error('cron brief fail', { msg: e.message }); }
+
+    // P0-08: brief phai co HANH DONG, khong chi la van ban. Lay bao cao dieu
+    // hanh co cau truc (finding + hanh dong de xuat) va ghi thanh su kien
+    // dieu hanh de Central AI tao plan/task. Loi o day khong lam hong brief.
+    try {
+      const ar = await fetch(url + '/agents', { headers: { 'x-agent-key': key } });
+      const ab = await ar.json().catch(() => ({}));
+      if (!ab.ok) {
+        logger.error('cron agents brief fail', { status: ar.status });
+      } else {
+        const orc = require('../modules/ai/orchestrator');
+        const agents = ab.data?.agents || {};
+        let queued = 0;
+        for (const [k, a] of Object.entries(agents)) {
+          if (!a || !['critical', 'attention'].includes(a.status)) continue;
+          const ev = await orc.emitEvent({
+            event_type: 'agent_finding', entity_type: 'ai_agents', entity_id: null, dept_code: a.dept || null,
+            payload: { agent: k, status: a.status, findings: (a.findings || []).slice(0, 5), actions: (a.actions || []).slice(0, 5) },
+            dedupe_key: `agent_finding:${k}:${require('./db').todayVN()}`,
+          });
+          if (ev && ev.queued) queued += 1;
+        }
+        logger.info('cron 8h05: agent brief -> events', { queued, summary: ab.data?.summary || null });
+      }
+    } catch (e2) { logger.error('cron agents brief fail', { msg: e2.message }); }
+
+    // Central AI tao ke hoach dieu hanh va giao viec that (plan -> task).
+    try {
+      await withLeader(async () => {
+        const out = await require('../modules/ai/orchestrator').seedDailyEvents();
+        logger.info('cron 8h05: AI ke hoach dieu hanh', out);
+      });
+    } catch (e) { logger.error('cron AI plan fail', { msg: e.message }); }
   }, { timezone: 'Asia/Ho_Chi_Minh' });
+
+  // AI ORCHESTRATOR TICK (event-driven, khong chi dua vao cron): xu ly su kien
+  // dieu hanh + quet SLA. Cron chi la nhip; su kien duoc day tu nghiep vu.
+  // Da GOP vao cron 5 phut o tren de khong them cron moi (dung 5 cron VN).
 
   // Phase 2 (P1-12) + Phase 8 (C6): don refresh_tokens (dieu kien dung chieu).
   cron.schedule('30 3 * * *', async () => {

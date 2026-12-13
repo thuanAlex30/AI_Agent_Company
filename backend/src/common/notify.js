@@ -258,6 +258,14 @@ async function onApprovalDecided(conn, { approval, decision, deciderUsername, no
 
 /** Ticket CSKH moi => bao cho CSKH trong phong ban. */
 async function onTicketCreated(conn, { ticket, actorUsername }) {
+  // AI OS: su kien dieu hanh khac voi thong bao nguoi dung.
+  try {
+    require('../modules/ai/orchestrator').emitEvent({
+      event_type: 'ticket_created', entity_type: 'tickets', entity_id: ticket.id, dept_code: 'cskh',
+      payload: { code: ticket.code || null, priority: ticket.priority || null },
+      dedupe_key: `ticket_created:${ticket.id}`,
+    }).catch(() => {});
+  } catch { /* best-effort */ }
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
   const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['tickets', ticket.id]);
   const recipients = await resolveRecipients(conn, { permission: 'cskh.tickets.read', deptCode: rd ? rd.dept_code : 'cskh' });
@@ -291,6 +299,15 @@ async function onOrderEvent(conn, { order, event, actorUsername }) {
   const recipients = await resolveRecipients(conn, { permission: 'orders.read', deptCode: rd ? rd.dept_code : 'sales' });
   const okEvent = event === 'approved' || event === 'rejected' || event === 'created' || event === 'paid';
   if (!okEvent) return { ids: [], userIds: [] };
+  // AI OS: thong bao cho NGUOI va su kien cho CENTRAL AI la 2 thu khac nhau.
+  // Su kien dieu hanh ghi vao ai_events (dedupe), khong lam hong nghiep vu neu loi.
+  try {
+    require('../modules/ai/orchestrator').emitEvent({
+      event_type: 'order_' + event, entity_type: 'orders', entity_id: order.id,
+      dept_code: rd ? rd.dept_code : 'sales', payload: { code: order.code || null, amount: order.amount ?? null },
+      dedupe_key: `order_${event}:${order.id}:${event === 'paid' ? (order.amount ?? '') : ''}`,
+    }).catch(() => {});
+  } catch { /* best-effort */ }
   return notify(conn, recipients, {
     eventType: 'order.' + event, category: 'order',
     priority: event === 'rejected' ? 'high' : 'normal',
@@ -303,6 +320,16 @@ async function onOrderEvent(conn, { order, event, actorUsername }) {
 
 /** Cong no den han / qua han => bao cho tai chinh trong scope. */
 async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
+  // AI OS: qua han la tin hieu dieu hanh (Central AI se chan doan dong tien).
+  if (kind === 'overdue') {
+    try {
+      require('../modules/ai/orchestrator').emitEvent({
+        event_type: 'debt_overdue', entity_type: 'debts', entity_id: debt.id, dept_code: 'finance',
+        payload: { code: debt.code || null, amount: debt.amount ?? null },
+        dedupe_key: `debt_overdue:${debt.id}`,
+      }).catch(() => {});
+    } catch { /* best-effort */ }
+  }
   const recipients = await resolveRecipients(conn, { permission: 'finance.read', deptCode: 'finance' });
   return notify(conn, recipients, {
     eventType: 'debt.' + kind, category: 'order',
@@ -316,6 +343,15 @@ async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
 
 /** Ton kho thap => bao cho kho trong scope. */
 async function onStockLow(conn, { product, stock, threshold }) {
+  // AI OS: ton kho thap la su kien dieu hanh (Supply AI chan doan + de xuat mua).
+  try {
+    require('../modules/ai/orchestrator').emitEvent({
+      event_type: 'stock_low', entity_type: 'products', entity_id: product.id || null, dept_code: 'supply',
+      payload: { sku: product.sku, stock, threshold },
+      // dedupe theo SKU + nguong: cung 1 SKU het hang nhieu lan khong spam.
+      dedupe_key: `stock_low:${product.sku}:${require('./db').todayVN()}`,
+    }).catch(() => {});
+  } catch { /* best-effort */ }
   const recipients = await resolveRecipients(conn, { permission: 'products.read', deptCode: 'supply' });
   return notify(conn, recipients, {
     eventType: 'stock.low', category: 'inventory', priority: 'normal',

@@ -21,6 +21,14 @@ auth.test.js,auth1,auth1: login dung admin/Admin@123 tra access+refresh,Business
 auth.test.js,auth2,auth2: login sai mat khau -> AUTH 401,Security / authorization (negative),negative,,assert.rejects/throws 401
 auth.test.js,auth3,auth3: refresh xoay vong; refresh cu bi thu hoi,Security / authorization (negative),negative,,assert.rejects/throws
 auth.test.js,auth4,auth4: sai 5 lan -> khoa 15p; RBAC warehouse khong debts-write,Business workflow,positive,,assert gia tri
+db-privilege.test.js,roles.sql,roles.sql: tao ca 2 role va khong cap superuser,Business workflow,positive,,assert gia tri
+db-privilege.test.js,roles.sql,roles.sql: agent BI THU HOI quyen tren du lieu nhay cam,Business workflow,positive,,assert gia tri
+db-privilege.test.js,roles.sql,roles.sql: agent KHONG duoc co GRANT ALL hay quyen ghi tren bang tai chinh,Business workflow,positive,,assert gia tri
+db-privilege.test.js,roles.sql,roles.sql: agent KHONG co quyen tren orders (chi SELECT),Business workflow,positive,,assert gia tri
+db-privilege.test.js,roles.sql,roles.sql: co view che PII va agent chi doc view do,Business workflow,positive,,assert gia tri
+db-privilege.test.js,compose,compose: agent dung role agent_ro; KHONG dung PG_USER toan quyen,Business workflow,positive,,assert gia tri
+db-privilege.test.js,compose,compose: backend van dung role rieng va khong share mat khau agent,Business workflow,positive,,assert gia tri
+db-privilege.test.js,compose,compose: agent co hardening container (read-only; no-new-privileges),Business workflow,positive,,assert gia tri
 dialect-regression.test.js,pgr01,pgr01: withReturning KHONG them RETURNING id cho bang khong co cot id,Scope / data isolation,positive,,assert gia tri
 dialect-regression.test.js,pgr01,pgr01: targetTable phai doc dung bang dich cho INSERT/UPDATE/DELETE,Business workflow,positive,,assert gia tri
 dialect-regression.test.js,pgr04,pgr04: chuoi khong phai ID -> chuan hoa thanh null cho cot BIGINT,Business workflow,positive,,assert gia tri
@@ -61,7 +69,7 @@ gate5-inventory.test.js,g5-1,g5-1: huy don combo hoan dung SKU thanh phan (A3),B
 gate5-inventory.test.js,g5-2,g5-2: hoan kho theo ledger; khong hoan 2 lan (A3),Business workflow,positive,,assert gia tri
 gate5-inventory.test.js,g5-3,g5-3: dong trung SKU + idempotency key tru dung tong (A5),Business workflow,positive,,assert gia tri
 gate5-inventory.test.js,g5-4,g5-4: adjust am khong day ton kho xuong am (A6),Security / authorization (negative),negative,,assert.rejects/throws 409
-gate5-inventory.test.js,g5-5,g5-5: receivePO goi lap khong nhan doi ton kho/cong no (A7),Business calculation,positive,,assert gia tri
+gate5-inventory.test.js,g5-5,g5-5: receivePO goi lap khong nhan doi ton kho/cong no (A7),Security / authorization (negative),negative,,assert.rejects/throws 409
 gate6-money.test.js,g6-1,g6-1: khong thu tien tren cong no da huy / da tra du (A8),Security / authorization (negative),negative,,assert.rejects/throws 400
 gate6-money.test.js,g6-2,g6-2: hoan tien mo lai trang thai cong no (A8),Business calculation,positive,,assert gia tri
 gate6-money.test.js,g6-3,g6-3: huy don khong ghi de cong no da tra du; khong dung payable (A8),Business calculation,positive,,assert gia tri
@@ -77,13 +85,15 @@ gate8-ops.test.js,g8-6,g8-6: data/.gitkeep + .gitignore + Dockerfile (D3; D7; D9
 gate8-ops.test.js,g8-7,g8-7: 3 ban contract giong het nhau (D8),Business workflow,positive,,assert gia tri
 gate8-ops.test.js,g8-8,g8-8: enforceDept FAIL-CLOSED; subtree tu contract (D11),Security / authorization (negative),negative,,assert.rejects/throws 403
 gate9-acceptance.test.js,g9-1,g9-1: vong doi O2C day du -> hoan tat (delivered + paid),Business workflow,positive,,assert gia tri
-gate9-acceptance.test.js,g9-2,g9-2: vong doi P2P day du (PO -> receive -> payable -> tra tien),Business workflow,positive,,assert gia tri
+gate9-acceptance.test.js,g9-2,g9-2: vong doi P2P day du (PO -> receive -> payable -> tra tien),Security / authorization (negative),negative,,assert.rejects/throws 409
 gate9-acceptance.test.js,g9-3,g9-3: truc giao hang di theo van don; khong tut cap (A2/A12),Business workflow,positive,,assert gia tri
 gate9-acceptance.test.js,g9-4,g9-4: bat bien I1..I8 khong vi pham tren du lieu sau nghiem thu,Business workflow,positive,,assert gia tri
 gate9-acceptance.test.js,g9-5,g9-5: don da tu choi khong bi van don day trang thai,Business workflow,positive,,assert gia tri
 gate9-acceptance.test.js,g9-6,g9-6: scope nguoi that (fail-closed) — sale khong doc phong ban khac,Security / authorization (negative),negative,,assert.rejects/throws 403
 hr.test.js,hr1,hr1: cham ho bi chan 403,Security / authorization (negative),negative,,assert.rejects/throws 403
 hr.test.js,hr2,hr2: hr duoc cham ho + payroll loc luong voi sales,Business workflow,positive,,assert gia tri
+iam-account-status.test.js,IAM-01,IAM-01: account_status quyet dinh dang nhap duoc hay khong,Business workflow,positive,,assert gia tri
+iam-account-status.test.js,IAM-02,IAM-02: mat khau tam chi cho doi mat khau / dang xuat / xem phien,Security / authorization (negative),negative,,403
 iam.test.js,role-mapping,role-mapping: chi tra ve vai tro hop le theo schema,Scope / data isolation,positive,,assert gia tri
 iam.test.js,role-mapping,role-mapping: khong tu cap quyen dac quyen cho chuc danh thuong,Scope / data isolation,positive,,assert gia tri
 iam.test.js,username,username: duy nhat; khong dau tieng Viet; on dinh,Business workflow,positive,,assert gia tri
@@ -132,6 +142,14 @@ l7-cashflow-classify.test.js,l7b,l7b: cashflow cung phan loai do (thu/chi theo l
 l8-revenue-single-source.test.js,l8a,l8a: APPROVED_REVENUE_SQL loai don pending_approval,Business workflow,positive,,assert gia tri
 l8-revenue-single-source.test.js,l8b,l8b: agent_svc dung CUNG dinh nghia (khong tu viet),Business workflow,positive,,assert gia tri
 l8-revenue-single-source.test.js,l8c,l8c: route /sales/kpi dung dinh nghia chung,Business calculation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: ket noi van SONG sau khi mo (khong bi cleanup ngay),Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: chi nhan thong bao cua CHINH MINH (khong lo sang user khac),Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: nhieu tab cung user -> tat ca deu nhan,Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,,hub.closeUser tra ve SO KET NOI THAT (loi cu: luon tra 0),Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: logout dong stream cua user do,Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: server shutdown dong het; khong de lai subscriber,Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: reconnect voi Last-Event-ID phat lai thong bao bi lo,Scope / data isolation,positive,,assert gia tri
+notifications-stream.test.js,SSE,SSE: user bi khoa -> heartbeat dong ket noi (kiem tra phien dinh ky),Scope / data isolation,positive,,assert gia tri
 notifications.test.js,notify,notify: tao thong bao dung nguoi nhan; day outbox va phat SSE,Scope / data isolation,positive,,assert gia tri
 notifications.test.js,notify,notify: idempotency — cung key khong tao trung,Scope / data isolation,positive,,assert gia tri
 notifications.test.js,notify,notify: khong gui cho nguoi khac room (co lap theo user id),Scope / data isolation,positive,,assert gia tri
@@ -144,11 +162,22 @@ notifications.test.js,API,API: loc unread + category; category sai -> 400,Securi
 notifications.test.js,,approval moi: nguoi duyet hop le nhan thong bao; nguoi de xuat khong,Scope / data isolation,positive,,assert gia tri
 notifications.test.js,approval,approval: nguoi ngoai phong ban khong nhan thong bao (scope),Scope / data isolation,positive,,assert gia tri
 notifications.test.js,hub,hub: publish chi toi ket noi cua dung user; closeUser dong het,Business workflow,positive,,assert gia tri
+notifications.test.js,,order moi: chi phong ban cua don nhan thong bao; khong lo sang phong khac,Scope / data isolation,positive,,assert gia tri
 order-stock-debt.test.js,o2c1,o2c1: createOrder tru kho + sinh receivable + shipment,Business workflow,positive,,assert gia tri
 order-stock-debt.test.js,o2c2,o2c2: trung Idempotency-Key khong tao don moi,Business workflow,positive,,assert gia tri
 order-stock-debt.test.js,o2c3,o2c3: thanh toan du -> paid; cancel sau paid bi chan,Security / authorization (negative),negative,,assert.rejects/throws
 order-stock-debt.test.js,o2c4,o2c4: refund hoan kho + payments am + debt cancelled,Business workflow,positive,,assert gia tri
 order-stock-debt.test.js,o2c5,o2c5: cancel don chua payment -> cancelled + hoan kho + debt cancelled,Business workflow,positive,,assert gia tri
+order-timeline.test.js,buildTimeline,buildTimeline: TACH 2 truc giao hang va thanh toan (khong gop 1 dieu kien),Business workflow,positive,,assert gia tri
+order-timeline.test.js,buildTimeline,buildTimeline: co nhanh xu ly don huy / hoan tien,Business workflow,positive,,assert gia tri
+order-timeline.test.js,buildTimeline,buildTimeline: khong con dung bien `idx` gop (da tach shipIdx),Business workflow,positive,,assert gia tri
+order-timeline.test.js,lookup,lookup: so sanh contact dung timingSafeEqual (khong lo tien to qua timing),Business workflow,positive,,assert gia tri
+order-timeline.test.js,lookup,lookup: cam cache du lieu ca nhan (no-store + Vary),Business workflow,positive,,assert gia tri
+order-timeline.test.js,lookup,lookup: uu tien header X-Contact hon query string,Business workflow,positive,,assert gia tri
+order-timeline.test.js,,storefront api: khong dua PII vao query string,Business workflow,positive,,assert gia tri
+order-timeline.test.js,security,security: rate-limit key KHONG dua vao User-Agent (bypass duoc),Business workflow,positive,,assert gia tri
+order-timeline.test.js,restore-drill,restore-drill: chan tuyet doi drill tren database chinh,Business workflow,positive,,assert gia tri
+order-timeline.test.js,backup,backup: verify that bai phai exit != 0 (khong bao thanh cong gia),Business workflow,positive,,assert gia tri
 overview.test.js,ov1,ov1: du 12 keys + 5 suggestions RACI,Business workflow,positive,,assert gia tri
 overview.test.js,ov2,ov2: drop 1 bang skill loi khong sap overview,Business workflow,positive,,assert gia tri
 overview.test.js,ov3,ov3: brief doc 2 phut (<400 tu; co 5 viec),Business workflow,positive,,assert gia tri
@@ -177,6 +206,15 @@ phase6.test.js,p603,p603: quyet dinh RBAC 403 duoc log kem user/role/dept/resour
 phase6.test.js,p604,p604: moi request deu co header X-Request-Id,Business workflow,positive,,assert gia tri
 phase6.test.js,p605,p605: /api/health + /api/ready cung version config.APP_VERSION,Business workflow,positive,,assert gia tri
 phase6.test.js,p606,p606: 3 ban contract (root/backend/agent_svc) giong het nhau,Business workflow,positive,,assert gia tri
+pii-log.test.js,logger,logger: che khoa PII theo ten truong,Business workflow,positive,,assert gia tri
+pii-log.test.js,logger,logger: che PII long trong chuoi (thong bao loi),Business workflow,positive,,assert gia tri
+pii-log.test.js,logger,logger: KHONG che nham ma nghiep vu,Business workflow,positive,,assert gia tri
+pii-log.test.js,logger,logger: giu nguyen du lieu debug hop le,Business workflow,positive,,assert gia tri
+pii-log.test.js,logger,logger: che PII long sau (object nested),Business workflow,positive,,assert gia tri
+pii-log.test.js,logger,logger: dong log thuc su khong chua PII,Business workflow,positive,,assert gia tri
+pii-log.test.js,lookup,lookup: response rieng tu phai cam cache o MOI truong hop,Business workflow,positive,,assert gia tri
+pii-log.test.js,security,security: CORS phai cho phep header tra cuu (neu khong trinh duyet chan),Business calculation,positive,,assert gia tri
+pii-log.test.js,shutdown,shutdown: dong SSE TRUOC khi dong server (neu khong se treo toi het han),Business workflow,positive,,assert gia tri
 public-read.test.js,pub1,pub1: GET /api/public/products tra 4 mon; khong lo cost/ton so,Business workflow,positive,,assert gia tri
 public-read.test.js,pub2,pub2: search khong dau + filter category + sort gia,Business workflow,positive,,assert gia tri
 public-read.test.js,pub3,pub3: chi tiet slug + combo_items; slug an 404,Business workflow,positive,,assert gia tri
@@ -198,6 +236,17 @@ race-concurrency.test.js,tx03,tx03: nhieu payment nho song song — tong paid kh
 race-concurrency.test.js,tx04,tx04: retry cung idempotency_key chi ghi 1 lan,Business workflow,positive,,assert gia tri
 race-concurrency.test.js,tx04,tx04: retry cung idempotency_key tren don — chi tao 1 don,Business workflow,positive,,assert gia tri
 race-concurrency.test.js,tx02,tx02: hai moveStock out song song — ton kho khong am,Business workflow,positive,,assert gia tri
+rbac-escalation.test.js,escalation,escalation: khong the tu nang role qua body hay query,Scope / data isolation,positive,,assert gia tri
+rbac-escalation.test.js,escalation,escalation: staff khong goi duoc API quan tri IAM,Security / authorization (negative),negative,,403
+rbac-escalation.test.js,escalation,escalation: HR khong tu cap quyen CEO cho chinh minh,Security / authorization (negative),negative,,403
+rbac-escalation.test.js,cross-module,cross-module: sales khong ghi du lieu tai chinh,Scope / data isolation,positive,,assert gia tri
+rbac-escalation.test.js,cross-module,cross-module: warehouse khong sua nhan su,Scope / data isolation,positive,,assert gia tri
+rbac-escalation.test.js,cross-module,cross-module: warehouse khong doc chung tu ke toan,Scope / data isolation,positive,,assert gia tri
+rbac-escalation.test.js,cross-module,cross-module: staff khong doc tai chinh toan doanh nghiep,Scope / data isolation,positive,,assert gia tri
+rbac-escalation.test.js,scope,scope: manager phong ban khac khong doc duoc luong (field filter),Scope / data isolation,positive,,assert gia tri
+rbac-escalation.test.js,auth,auth: khong co token => 401 tren moi API bao mat,Security / authorization (negative),negative,,401
+rbac-escalation.test.js,auth,auth: token gia mao bi tu choi,Business workflow,positive,,assert gia tri
+rbac-escalation.test.js,scope,scope: user A khong doc thong bao cua user B (IDOR),Scope / data isolation,positive,,assert gia tri
 rbac-negative.test.js,neg1,neg1: moi role bi tu choi module ngoai pham vi,Business workflow,positive,,assert gia tri
 rbac-negative.test.js,neg2,neg2: role khong ton tai / khong co role -> tu choi (fail-closed),Business workflow,positive,,assert gia tri
 rbac-negative.test.js,neg3,neg3: permission khong ton tai trong contract -> tu choi,Business workflow,positive,,assert gia tri

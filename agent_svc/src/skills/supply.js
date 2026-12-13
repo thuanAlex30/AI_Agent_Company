@@ -1,6 +1,5 @@
 async function run(conn) {
-  const ov = require('../overview');
-  const d = await ov.getOverview(conn);
-  return d.supply;
+  const { runSkill } = require('./_shared');
+  return runSkill('supply', conn);
 }
 module.exports = { key: 'supply', run };

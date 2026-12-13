@@ -368,14 +368,39 @@ async function financeKpis(conn, user = null) {
   const arRows = user
     ? await scope.scopedList(c, user, 'debts', "SELECT d.* FROM debts d WHERE d.type='receivable' AND d.status IN ('open','overdue')")
     : await c.query("SELECT * FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
-  const ar = arRows.reduce((s, r) => s + (Number(r.amount) - Number(r.paid)), 0);
+  // P0-05 (sua loi quyet dinh): truoc day chi co MOT so `ar` = tong phai thu, va
+  // noi khac dung `ar > 0` de ket luan "co no qua han" => SAI: mot khoan chua den
+  // han cung lam ar > 0. Nay tach ro theo due_date (classifyDebts, cung dinh nghia
+  // voi man hinh cong no):
+  //   ar_total    — tong con phai thu (moi khoan con mo)
+  //   ar_overdue  — THUC SU qua han (due_date < hom nay)
+  //   ar_due_soon — den han trong 7 ngay toi (can nhac truoc, chua xau)
+  //   ar_not_due  — chua den han
+  // `ar` giu lai = ar_total de khong pha vo API/UI da dung.
+  const today = todayVN();
+  const classified = classifyDebts(arRows, today);
+  const soonDays = Number(process.env.AR_DUE_SOON_DAYS || 7);
+  let arTotal = 0, arOverdue = 0, arDueSoon = 0, arNotDue = 0, arOverdueCount = 0;
+  for (const d of classified) {
+    if (d.bucket === 'paid' || d.bucket === 'cancelled') continue;
+    const remain = Number(d.remain) || 0;
+    if (remain <= 0) continue;
+    arTotal += remain;
+    if (String(d.bucket).startsWith('overdue')) { arOverdue += remain; arOverdueCount += 1; continue; }
+    const due = d.due_date ? String(d.due_date).slice(0, 10) : null;
+    const daysLeft = due ? Math.floor((new Date(due) - new Date(String(today).slice(0, 10))) / 86400000) : null;
+    if (daysLeft != null && daysLeft <= soonDays) arDueSoon += remain;
+    else arNotDue += remain; // khong co due_date => khong the coi la qua han
+  }
   // PHASE 4 (A10): doanh thu chi tinh don DA DUYET.
   const revSql = `SELECT o.amount FROM orders o WHERE o.order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`;
   const revRows = user
     ? await scope.scopedList(c, user, 'orders', revSql, [sinceVN(30)])
     : await c.query(revSql, [sinceVN(30)]);
   const rev30 = revRows.reduce((s, r) => s + Number(r.amount || 0), 0);
-  const dso = rev30 > 0 ? ar / (rev30 / 30) : 0;
+  // DSO = AR / (doanh thu 30 ngay / 30). Khong co doanh thu => KHONG BIET
+  // (null), khong duoc tra 0 (0 ngay doc nhu "thu tien sieu tot").
+  const dso = rev30 > 0 ? arTotal / (rev30 / 30) : null;
   const paySql = `SELECT p.paid_at, p.amount, p.debt_id, p.expense_id, d.type AS debt_type
     FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC`;
   const payRows = user ? await scope.scopedList(c, user, 'payments', paySql) : await c.query(paySql);
@@ -384,7 +409,12 @@ async function financeKpis(conn, user = null) {
     if (p.debt_id != null && String(p.debt_type) === 'receivable') thu += Number(p.amount) || 0;
     if (p.expense_id != null || (p.debt_id != null && String(p.debt_type) === 'payable')) chi += Number(p.amount) || 0;
   }
-  return { ar, revenue30d: rev30, dso: Math.round(dso * 10) / 10, thu, chi };
+  return {
+    ar: arTotal, ar_total: arTotal, ar_overdue: arOverdue, ar_overdue_count: arOverdueCount,
+    ar_due_soon: arDueSoon, ar_not_due: arNotDue,
+    dso: dso == null ? null : Math.round(dso * 10) / 10,
+    revenue30d: rev30, thu, chi,
+  };
 }
 
 async function cashflow(conn, user = null) {

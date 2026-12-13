@@ -80,6 +80,17 @@ app.get('/skills', internalLimiter, async (req, res) => {
     return ok(res, await agent.runAll(null));
   } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
 });
+// Chay 1 hoac nhieu agent chuyen mon: /agents?only=finance,sales
+// Tra ve finding + hanh dong de xuat (agent_svc READ-ONLY, khong tu thuc thi).
+app.get('/agents', internalLimiter, async (req, res) => {
+  try {
+    if (!cfg.checkInternalKey(req.headers['x-agent-key'])) {
+      return res.status(401).json({ ok: false, error: { code: 'AUTH', message: 'Agent key khong hop le' } });
+    }
+    const only = req.query.only ? String(req.query.only).split(',').map((s) => s.trim()).filter(Boolean) : null;
+    return ok(res, await agent.runAgents(null, only ? { only } : {}));
+  } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
+});
 
 app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Khong tim thay agent API' } }));
 

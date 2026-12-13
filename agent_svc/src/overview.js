@@ -66,12 +66,26 @@ async function getOverview(conn) {
   });
 
   out.finance = await safe(async () => {
-    const ar = await c.get("SELECT COALESCE(SUM(amount-paid),0) s FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
+    // P0-05: tach AR qua han / chua den han (truoc day gop lam mot so `ar`).
+    const rs = await c.query("SELECT amount, paid, due_date, status FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
+    const today = todayVN();
+    let arTotal = 0, arOverdue = 0, arDueSoon = 0, arNotDue = 0, arOverdueCount = 0;
+    for (const d of rs) {
+      const remain = Number(d.amount) - Number(d.paid);
+      if (!(remain > 0)) continue;
+      arTotal += remain;
+      const due = d.due_date ? String(d.due_date).slice(0, 10) : null;
+      if (due && due < today) { arOverdue += remain; arOverdueCount += 1; continue; }
+      const daysLeft = due ? Math.floor((new Date(due) - new Date(today)) / 86400000) : null;
+      if (daysLeft != null && daysLeft <= 7) arDueSoon += remain;
+      else arNotDue += remain;
+    }
     const rev = await c.get('SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
     const rev30 = Number(rev?.s || 0);
-    const dso = rev30 > 0 ? Number(ar?.s || 0) / (rev30 / 30) : 0;
+    // Khong biet DSO khi chua co doanh thu 30 ngay => null (khong tra 0).
+    const dso = rev30 > 0 ? arTotal / (rev30 / 30) : null;
     const cash = await c.get('SELECT COALESCE(SUM(CASE WHEN debt_id IS NOT NULL THEN amount ELSE 0 END),0) thu, COALESCE(SUM(CASE WHEN expense_id IS NOT NULL THEN amount ELSE 0 END),0) chi FROM payments');
-    return { ar: Number(ar?.s || 0), revenue30d: rev30, dso: Math.round(dso * 10) / 10, thu: Number(cash?.thu || 0), chi: Number(cash?.chi || 0) };
+    return { ar: arTotal, ar_total: arTotal, ar_overdue: arOverdue, ar_overdue_count: arOverdueCount, ar_due_soon: arDueSoon, ar_not_due: arNotDue, revenue30d: rev30, dso: dso == null ? null : Math.round(dso * 10) / 10, thu: Number(cash?.thu || 0), chi: Number(cash?.chi || 0) };
   });
 
   out.hr = await safe(async () => {
@@ -88,8 +102,9 @@ async function getOverview(conn) {
     const open = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE status IN ('open','fixing')");
     const p1 = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE severity='p1' AND status IN ('open','fixing')");
     const mttr = await c.get('SELECT AVG(mttr_min) a FROM it_incidents WHERE mttr_min IS NOT NULL');
-    const uptime = Math.max(90, 100 - Number(p1?.c || 0) * 0.5 - Number(open?.c || 0) * 0.05);
-    return { open: Number(open?.c || 0), p1_open: Number(p1?.c || 0), mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null, uptime_estimate: Math.round(uptime * 100) / 100, note: 'uptime uoc tinh tu incidents (khong phai monitoring that)' };
+    // P0-05: bo cong thuc uptime tu nghi ra (truoc day Math.max(90, 100 - ...)).
+    // Khong co du lieu monitoring => null, khong bia con so.
+    return { open: Number(open?.c || 0), p1_open: Number(p1?.c || 0), mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null, uptime_estimate: null, note: 'Chua co du lieu uptime that (can monitoring).' };
   });
 
   out.legal = await safe(async () => {
@@ -114,15 +129,12 @@ async function getOverview(conn) {
   });
 
   const suggestions = [];
-  // PHASE 1 (Gate 1): khong dung try/catch rong — cac phep Number()/push khong nem loi.
-  if (Number(out.finance?.ar || 0) > 0) suggestions.push({ title: 'Thu hoi AR qua han', why: `AR con ${Number(out.finance.ar).toLocaleString('vi-VN')}d`, raci: { R: 'accountant', A: 'cfo' }, api: 'POST /api/debts/remind-all', deadline: 'hom nay 17h' });
+  // P0-05: chi dua tren so lieu THAT (khong pad cho du 5).
+  if (Number(out.finance?.ar_overdue || 0) > 0) suggestions.push({ title: 'Thu hoi AR qua han', why: `${out.finance.ar_overdue_count || 0} khoan qua han, con ${Number(out.finance.ar_overdue).toLocaleString('vi-VN')}d`, raci: { R: 'accountant', A: 'cfo' }, api: 'POST /api/debts/remind-all', deadline: 'hom nay 17h' });
   if (Number(out.ops?.stock_low || 0) > 0) suggestions.push({ title: 'Nhap bu ton kho do', why: `${out.ops.stock_low} SKU duoi nguong`, raci: { R: 'warehouse', A: 'coo' }, api: 'POST /api/stock/in', deadline: 'trong 48h' });
   if (Number(out.cskh?.sla_breach || 0) > 0) suggestions.push({ title: 'Xu ly ticket tre SLA', why: `${out.cskh.sla_breach} ticket breach`, raci: { R: 'cskh', A: 'manager' }, api: 'GET /api/cskh/sla', deadline: 'trong 4h' });
   if (Number(out.ceo?.approvals_pending || 0) > 0) suggestions.push({ title: 'Duyet chung tu ton', why: `${out.ceo.approvals_pending} approval pending`, raci: { R: 'manager', A: 'ceo' }, api: 'POST /api/approvals/:id/decide', deadline: 'hom nay' });
   if (Number(out.marketing?.leads || 0) > 0) suggestions.push({ title: 'Cham lead moi', why: `${out.marketing.leads} leads can cham`, raci: { R: 'sales', A: 'manager' }, api: 'POST /api/leads/:id/convert', deadline: 'trong 24h' });
-  while (suggestions.length < 5) {
-    suggestions.push({ title: 'Kiem ke dinh ky', why: 'Duy tri van hanh on dinh', raci: { R: 'staff', A: 'manager' }, api: 'GET /api/departments/overview', deadline: 'cuoi tuan' });
-  }
   out.agent_suggestion = suggestions.slice(0, 5);
   out.generated_at = new Date().toISOString();
   return out;
@@ -133,7 +145,7 @@ function dailyBrief(ov) {
   L.push(`# Daily Brief — ${String(ov.generated_at || '').slice(0, 10)}`);
   L.push(``);
   L.push(`- Doanh thu 30d: ${Number(ov.sales?.revenue30d || 0).toLocaleString('vi-VN')}d | Don: ${ov.sales?.orders30d ?? 0} | Win-rate: ${ov.sales?.win_rate ?? 0}% | Retention: ${ov.sales?.retention ?? 0}%`);
-  L.push(`- AR: ${Number(ov.finance?.ar || 0).toLocaleString('vi-VN')}d | DSO: ${ov.finance?.dso ?? 0} ngay | Ton kho do: ${ov.ops?.stock_low ?? 0} | Ticket tre SLA: ${ov.cskh?.sla_breach ?? 0}`);
+  L.push(`- AR: ${Number(ov.finance?.ar_total ?? ov.finance?.ar ?? 0).toLocaleString('vi-VN')}d (qua han ${Number(ov.finance?.ar_overdue || 0).toLocaleString('vi-VN')}d) | DSO: ${ov.finance?.dso == null ? '—' : ov.finance.dso + ' ngay'} | Ton kho do: ${ov.ops?.stock_low ?? 0} | Ticket tre SLA: ${ov.cskh?.sla_breach ?? 0}`);
   L.push(`- Nhan su: ${ov.hr?.headcount ?? 0} (present hom nay ${ov.hr?.present_today ?? 0}, turnover 30d ${ov.hr?.turnover_30d ?? 0}%) | QA fail: ${ov.qa?.fail ?? 0} | IT mo: ${ov.it?.open ?? 0}`);
   L.push(``);
   L.push(`## 5 viec hom nay`);
