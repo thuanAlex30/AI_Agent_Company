@@ -142,7 +142,7 @@ function initScheduler() {
           if (!a || !['critical', 'attention'].includes(a.status)) continue;
           const ev = await orc.emitEvent({
             event_type: 'agent_finding', entity_type: 'ai_agents', entity_id: null, dept_code: a.dept || null,
-            payload: { agent: k, status: a.status, findings: (a.findings || []).slice(0, 5), actions: (a.actions || []).slice(0, 5) },
+            payload: { agent: k, status: a.status, findings: (a.findings || []).slice(0, 5), reasoning: a.reasoning || null, actions: (a.actions || []).slice(0, 5) },
             dedupe_key: `agent_finding:${k}:${require('./db').todayVN()}`,
           });
           if (ev && ev.queued) queued += 1;

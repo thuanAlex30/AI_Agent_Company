@@ -53,10 +53,10 @@
     "semantic_hash": "58e76a48c09fa9e6bd76e80bb255d038"
   },
   "agent_svc/package.json": {
-    "mtime": 1796953914.1404798,
-    "seen": 1797150633.7403686,
-    "ast_hash": "c8938ca06e4c8a1f3086864ae63258cb",
-    "semantic_hash": "c8938ca06e4c8a1f3086864ae63258cb"
+    "mtime": 1797160081.0288763,
+    "seen": 1797170593.3247635,
+    "ast_hash": "35b7e128a9dac05ae1a0abe5e8b4948e",
+    "semantic_hash": ""
   },
   "agent_svc/scripts/eval-chat.js": {
     "mtime": 1793897185.7472215,
@@ -107,9 +107,9 @@
     "semantic_hash": "635e96211ec6667990cdee8455b1d597"
   },
   "agent_svc/src/agents/runtime.js": {
-    "mtime": 1797159732.6496508,
-    "seen": 1797159919.910259,
-    "ast_hash": "7029822f89d3239110945b69f743bba9",
+    "mtime": 1797160114.8765395,
+    "seen": 1797170593.3247635,
+    "ast_hash": "6fd573fe5d788abcdae0f7777c44879e",
     "semantic_hash": ""
   },
   "agent_svc/src/audit.js": {
@@ -1205,10 +1205,10 @@
     "semantic_hash": "f2df785a1f21609200953cc377978ac6"
   },
   "backend/src/common/scheduler.js": {
-    "mtime": 1797144279.1113446,
-    "seen": 1797150633.7811189,
-    "ast_hash": "baf08912e7842327ea308b5d5112edcd",
-    "semantic_hash": "baf08912e7842327ea308b5d5112edcd"
+    "mtime": 1797169781.637307,
+    "seen": 1797170593.3497162,
+    "ast_hash": "9f08035801f63cbf3cdb220e3f0fd4c7",
+    "semantic_hash": ""
   },
   "backend/src/common/scope.js": {
     "mtime": 1797130791.402351,
@@ -1283,10 +1283,10 @@
     "semantic_hash": "c73f86674eab1e0379089167a04502c3"
   },
   "backend/src/modules/ai/orchestrator.js": {
-    "mtime": 1797146986.5644076,
-    "seen": 1797150633.7811189,
-    "ast_hash": "cb867faefeba1af42758e3e2c7731237",
-    "semantic_hash": "cb867faefeba1af42758e3e2c7731237"
+    "mtime": 1797169784.850927,
+    "seen": 1797170593.352289,
+    "ast_hash": "fc6480933f4537607acb433971992995",
+    "semantic_hash": ""
   },
   "backend/src/modules/ai/policy.js": {
     "mtime": 1797141580.8382342,
@@ -1553,10 +1553,10 @@
     "semantic_hash": "2a8551bb3bc55f6724e02663d2ed5437"
   },
   "backend/tests/ai-hardening.test.js": {
-    "mtime": 1797147713.4052963,
-    "seen": 1797150633.796871,
-    "ast_hash": "01319a99f8545b76590ca4e55738aadc",
-    "semantic_hash": "01319a99f8545b76590ca4e55738aadc"
+    "mtime": 1797169963.227499,
+    "seen": 1797170593.3573015,
+    "ast_hash": "ccc0c7ba1483f78112cfb749d8975cb3",
+    "semantic_hash": ""
   },
   "backend/tests/approval-scope-order.test.js": {
     "mtime": 1796902269.1599162,
@@ -3499,9 +3499,9 @@
     "semantic_hash": ""
   },
   "agent_svc/tests/department-reasoning.test.js": {
-    "mtime": 1797159748.1223712,
-    "seen": 1797159919.9263675,
-    "ast_hash": "19d7ba161a7d0665c0077dfd8340c97b",
+    "mtime": 1797160013.7035265,
+    "seen": 1797170593.327421,
+    "ast_hash": "700df5cdcca3f8b2a3a087cc88358b7b",
     "semantic_hash": ""
   },
   "package.json": {
@@ -4902,11 +4902,17 @@
     "ast_hash": "a5e11b8e3dbd6eb169e16440c18c22ab",
     "semantic_hash": ""
   },
+  "docs/AUTONOMOUS_AI_V13_IMPLEMENTATION_REPORT.md": {
+    "mtime": 1797170472.825142,
+    "seen": 1797170593.4075758,
+    "ast_hash": "47581ee03a28bed02e21a3224324d9e9",
+    "semantic_hash": ""
+  },
   "agent_svc/package-lock.json": {
-    "mtime": 1796953913.6053016,
-    "seen": 1797150633.8607056,
-    "ast_hash": "c6e44e1a1832972ca7714ce83d98d1fe",
-    "semantic_hash": "c6e44e1a1832972ca7714ce83d98d1fe"
+    "mtime": 1797160081.0766609,
+    "seen": 1797170593.427316,
+    "ast_hash": "a51baad0dd5a96f708d3ab7c3a77af63",
+    "semantic_hash": ""
   },
   "backend/package-lock.json": {
     "mtime": 1796954355.9381647,
@@ -4921,8 +4927,8 @@
     "semantic_hash": "9f449254f64b6557e50716d8a95d3895"
   },
   "package-lock.json": {
-    "mtime": 1797159787.0556858,
-    "seen": 1797159919.9749398,
+    "mtime": 1797160022.4747932,
+    "seen": 1797170593.427316,
     "ast_hash": "28479c790c62b77009a0bac042bced0f",
     "semantic_hash": ""
   },

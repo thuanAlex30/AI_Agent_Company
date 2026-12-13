@@ -17,6 +17,7 @@ const worker = require('../src/modules/ai/worker');
 const { resolveExecutorAgent } = require('../src/modules/ai/gateway-identity');
 const { assertAiScope } = require('../src/modules/ai/scope-guard');
 const registry = require('../src/modules/ai/registry');
+const orchestrator = require('../src/modules/ai/orchestrator');
 
 const uniq = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`.toUpperCase();
 
@@ -25,6 +26,34 @@ async function aUser(role) {
   assert.ok(u, `can user role ${role} trong seed`);
   return { ...u, dept_code: null };
 }
+
+test('reasoning: department reasoning is persisted in the Central AI plan diagnosis', async () => {
+  const reasoning = {
+    summary: 'Low win-rate finding requires review.', confidence: 0.7,
+    missing_information: ['campaign attribution'], risks: ['Incomplete context'],
+    evidence_codes: ['low_win_rate'], model: 'mock-model',
+  };
+  const planPayload = { agent: 'sales', status: 'attention', findings: [{ code: 'low_win_rate', message: 'Win rate fell', severity: 'medium' }], reasoning, actions: [] };
+  let storedDiagnosis;
+  const conn = {
+    run: async (sql, params) => {
+      if (sql.startsWith('INSERT INTO ai_plans')) {
+        storedDiagnosis = JSON.parse(params[4]);
+        return { lastInsertRowid: 1 };
+      }
+      return { lastInsertRowid: 1 };
+    },
+    get: async () => ({ id: 1, code: 'PLAN-TEST' }),
+  };
+  const originalTx = db.tx;
+  db.tx = async (fn) => fn(conn);
+  try {
+    await orchestrator.handleAgentFinding({ id: 1, payload: planPayload, dept_code: 'sales' });
+    assert.deepEqual(storedDiagnosis.reasoning, reasoning);
+  } finally {
+    db.tx = originalTx;
+  }
+});
 
 test('sec1: khong gia danh agent ngoai phong ban (agent_key tu body bi bo qua)', async () => {
   const sale = await aUser('sales');

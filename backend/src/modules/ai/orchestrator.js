@@ -297,7 +297,7 @@ async function handleAgentFinding(ev) {
     const plan = await createPlan(c, {
       objective: `Xu ly phat hien tu ${agentKey || 'agent'}: ${String(findings[0]?.message || payload.status || '').slice(0, 200)}`,
       dept_code: dept,
-      diagnosis: { agent: agentKey, status: payload.status || null, findings: findings.slice(0, 5) },
+      diagnosis: { agent: agentKey, status: payload.status || null, findings: findings.slice(0, 5), reasoning: payload.reasoning || null },
       decision: { action: actions.length ? 'delegate' : 'needs_human', reason: actions.length ? 'Agent de xuat hanh dong' : 'Chi co phat hien, chua co hanh dong' },
       trigger_event_id: ev.id, status: 'running', autonomy_level: 1,
     });
