@@ -343,16 +343,21 @@ async function scopedList(conn, user, table, baseSql, params = []) {
   const fm = fromRe.exec(baseSql);
   const alias = (fm && fm[1] && !/^(where|order|group|limit|join|left|inner|on|and|or)$/i.test(fm[1])) ? fm[1] : table;
 
+  // Alias CO DINH cho resource_dept, va khac alias cua bang chinh.
+  // Truoc day alias cung la 'd' => "SELECT d.* FROM debts d" sinh ra
+  // "JOIN resource_dept d ON ... d.record_id=d.id" => PostgreSQL loi
+  // "table name d specified more than once" => moi list co scope deu 500.
+  const rd = alias.toLowerCase() === 'rd_scope' ? 'rd_scope2' : 'rd_scope';
   let sql = baseSql;
   // 1. JOIN resource_dept (neu chua co).
-  if (!/\bJOIN\s+resource_dept\s+d\b/i.test(sql)) {
+  if (!/\bJOIN\s+resource_dept\b/i.test(sql)) {
     sql = sql.replace(
       fromRe,
-      (m) => `${m} JOIN resource_dept d ON d.table_name='${table}' AND d.record_id=${alias}.id`
+      (m) => `${m} JOIN resource_dept ${rd} ON ${rd}.table_name='${table}' AND ${rd}.record_id=${alias}.id`
     );
   }
   // 2. Them dieu kien dept vao WHERE (dau tien).
-  const cond = `d.dept_code IN (${ph})`;
+  const cond = `${rd}.dept_code IN (${ph})`;
   if (/\bWHERE\b/i.test(sql)) {
     sql = sql.replace(/\bWHERE\b/i, (m) => `${m} ${cond} AND`);
   } else {

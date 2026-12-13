@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
+import ChangePassword from './components/ChangePassword.jsx';
 import { AppSidebar, CommandBar } from './components/shell.jsx';
 import { Icon, NAV_ICON } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
@@ -186,6 +187,10 @@ export default function App() {
     try { return localStorage.getItem('bizops.sidebar.collapsed') === '1'; } catch { return false; }
   });
   const [reloadKey, setReloadKey] = useState(0);
+  // IAM-02: mat khau tam chua doi => backend chan moi module nghiep vu (403
+  // PASSWORD_CHANGE_REQUIRED). UI phai hien man doi mat khau thay vi dashboard
+  // toan loi 403.
+  const [mustChange, setMustChange] = useState(false);
   const [search, setSearch] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -242,6 +247,7 @@ export default function App() {
       setUser(data.user);
       setPerms(data.permissions || []);
       setScope(data.scope || null);
+      setMustChange(data.must_change_password === true);
       const role = data.user && data.user.role;
       const permsIn = data.permissions || [];
       setTab((cur) => {
@@ -252,6 +258,7 @@ export default function App() {
       setUser(null);
       setPerms([]);
       setScope(null);
+      setMustChange(false);
       setTab(null);
     } finally {
       setBooting(false);
@@ -270,6 +277,7 @@ export default function App() {
         setUser(data.user);
         setPerms(permsIn);
         setScope(data.scope || null);
+        setMustChange(data.must_change_password === true);
         setTab((cur) => {
           // Dung resolveTab: xu ly ca truong hop cur = null (lan dang nhap dau).
           return resolveTab(cur, permsIn, roleIn);
@@ -303,12 +311,21 @@ export default function App() {
     return () => { alive = false; };
   }, []);
 
+  // IAM-02: api.js phat su kien nay khi backend tra 403 PASSWORD_CHANGE_REQUIRED
+  // (mat khau tam chua doi) => chuyen sang man doi mat khau thay vi 403 hang loat.
+  useEffect(() => {
+    function onMustChange() { setMustChange(true); }
+    window.addEventListener('auth:password-change-required', onMustChange);
+    return () => window.removeEventListener('auth:password-change-required', onMustChange);
+  }, []);
+
   // Nghe `auth:expired` (api.js phát khi refresh thất bại).
   useEffect(() => {
     function onExpired() {
       setUser(null);
       setPerms([]);
       setScope(null);
+      setMustChange(false);
       setTab(null);
       setSearch('');
       toast('Phiên đăng nhập đã hết, vui lòng đăng nhập lại', 'err');
@@ -382,6 +399,7 @@ export default function App() {
     setUser(null);
     setPerms([]);
     setScope(null);
+    setMustChange(false);
     setTab(null);
     setSearch('');
     setNavOpen(false);
@@ -444,6 +462,22 @@ export default function App() {
     );
   }
 
+  // IAM-02: dang nhap thanh cong nhung con mat khau tam => chi cho doi mat khau.
+  if (mustChange) {
+    return (
+      <div className="auth-shell">
+        <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
+        <main id="main" className="auth-main">
+          <ChangePassword
+            toast={toast}
+            onDone={() => { setMustChange(false); setUser(null); setPerms([]); setScope(null); setTab(null); }}
+          />
+        </main>
+        {renderToasts()}
+      </div>
+    );
+  }
+
   const canDecide = perms.includes('approvals.decide');
   const scopeText = scope
     ? (scope.all_depts ? 'toàn công ty' : (scope.depts === 'ALL' ? 'toàn công ty' : (scope.depts || []).join(', ')))
@@ -498,7 +532,7 @@ export default function App() {
           scopePill={scope && (
             <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">
               <Icon name="building" size={12} />
-              {scope.dept_code || scope.dept || '—'} · {scopeText || '—'}
+              {scope.user_dept || scope.dept_code || scope.dept || '—'} · {scopeText || '—'}
             </span>
           )}
           actions={(

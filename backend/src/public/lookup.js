@@ -85,8 +85,13 @@ async function buildTimeline(orderId, orderStatus, order = null) {
     };
   }
 
-  const delivered = shipIdx >= 3 && (ful === 'delivered' || (ship && ship.status === 'done')
-    || ['paid', 'partial', 'done'].includes(orderStatus));
+  // delivered = truc GIAO HANG xong. Fallback theo cot `status` cu CHI khi don
+  // chua co fulfillment_status. Truoc day dieu kien `['paid','partial','done']`
+  // ap dung ca khi da co fulfillment_status => don MOI TRA TIEN (chua giao) bi
+  // bao "da giao". Thanh toan khong duoc suy ra giao hang.
+  const delivered = shipIdx >= 3 && (ful
+    ? (ful === 'delivered' || (ship && ship.status === 'done'))
+    : (['paid', 'partial', 'done'].includes(orderStatus) || (ship && ship.status === 'done')));
   const paid = pay === 'paid' || isRefunded;
   const complete = delivered && paid;
 

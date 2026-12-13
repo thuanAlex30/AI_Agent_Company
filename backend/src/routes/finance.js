@@ -163,7 +163,8 @@ router.post('/debts', requireScoped('debts.write'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 router.post('/debts/remind-all', requirePerm('debts.write'), async (req, res) => {
-  try { return ok(res, await tx((conn) => financeService.remindAll(conn, req.user.username))); }
+  // SCOPE: chi nhac no trong pham vi phong ban cua nguoi goi (truoc day toan cong ty).
+  try { return ok(res, await tx((conn) => financeService.remindAll(conn, req.user.username, req.user))); }
   catch (e) { return fail(res, e); }
 });
 router.post('/debts/:id/remind', requirePerm('debts.write'), async (req, res) => {
@@ -182,6 +183,15 @@ router.post('/payments', requireScoped('payments.write'), async (req, res) => {
     // Phase 3 (P0-4): kiem tra scope don truoc khi ghi payment.
     if (req.body.order_id) {
       await assertBusinessScope(null, req.user, 'orders', req.body.order_id);
+    }
+    // IDOR: debt/expense duoc tra tien cung phai thuoc scope (truoc day chi
+    // kiem tra order_id => ke toan phong ban A tra tien cho cong no/chi phi
+    // cua phong ban B chi bang cach gui debt_id/expense_id).
+    if (req.body.debt_id) {
+      await assertBusinessScope(null, req.user, 'debts', req.body.debt_id);
+    }
+    if (req.body.expense_id) {
+      await assertBusinessScope(null, req.user, 'expenses', req.body.expense_id);
     }
     const out = await tx((conn) => financeService.recordPayment(conn, {
       debt_id: req.body.debt_id || null, expense_id: req.body.expense_id || null,
@@ -232,7 +242,8 @@ router.post('/expenses', requireScoped('expenses.write'), async (req, res) => {
 });
 
 router.get('/finance/kpis', requirePerm('finance.read'), async (req, res) => {
-  try { return ok(res, await financeService.financeKpis(null)); }
+  // Scope trong service: KPI theo phong ban nguoi xem (khong lo AR toan cong ty).
+  try { return ok(res, await financeService.financeKpis(null, req.user)); }
   catch (e) { return fail(res, e); }
 });
 router.get('/reminders', requireScoped('finance.read'), async (req, res) => {
@@ -276,7 +287,7 @@ router.post('/budgets', requireScoped('budgets.write'), async (req, res) => {
 // Biet them route doc (de verify.js phan anh dung code dang song).
 router.get('/finance/cashflow', requireScoped('finance.read'), async (req, res) => {
   try {
-    const rows = await tx((conn) => financeService.cashflow(conn));
+    const rows = await tx((conn) => financeService.cashflow(conn, req.user));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -287,15 +298,41 @@ router.get('/finance/cashflow', requireScoped('finance.read'), async (req, res) 
 router.get('/unallocated-payments', requireScoped('finance.read'), async (req, res) => {
   try {
     const status = req.query.status ? String(req.query.status) : null;
-    const sql = status
-      ? 'SELECT * FROM unallocated_payments WHERE status=? ORDER BY id DESC LIMIT 200'
-      : 'SELECT * FROM unallocated_payments ORDER BY id DESC LIMIT 200';
-    const rows = await all(sql, status ? [status] : []);
     const s = resolveScope(req.user);
     res.setHeader('X-Scope-Depts', s.allDepts ? 'ALL' : s.depts.join(','));
-    return ok(res, rows);
+    // FAIL-CLOSED: tien chua phan bo thuoc phong ban cua DON ma no se duoc gan vao.
+    // Truoc day route doc TOAN BO bang cho moi vai co finance.read => ke toan
+    // phong ban A thay so tien cua don phong ban B.
+    if (!s.allDepts && (s.denied || !s.depts.length)) return ok(res, []);
+    const cond = status ? ' AND u.status=?' : '';
+    const tail = status ? [status] : [];
+    if (s.allDepts) {
+      return ok(res, await all(
+        `SELECT u.* FROM unallocated_payments u WHERE 1=1${cond} ORDER BY u.id DESC LIMIT 200`, tail));
+    }
+    const ph = s.depts.map(() => '?').join(',');
+    return ok(res, await all(
+      `SELECT u.* FROM unallocated_payments u
+         JOIN resource_dept d ON d.table_name='orders' AND d.record_id=u.order_id
+        WHERE d.dept_code IN (${ph})${cond} ORDER BY u.id DESC LIMIT 200`,
+      [...s.depts, ...tail]));
   } catch (e) { return fail(res, e); }
 });
+
+/**
+ * Khoan tien chua phan bo khong co cot dept_code: phong ban duoc suy ra tu
+ * DON dich (resource_dept). Neu don chua co dong scope (du lieu cu / tao truc
+ * tiep tu webhook), dung fallback 'finance' — dung quy uoc DEPT_RULES cua bang
+ * `transactions`/`unallocated_payments`. Khong bao gio bo qua kiem tra.
+ */
+async function assertUnallocatedScope(conn, user, row) {
+  const db = conn && typeof conn.get === 'function' ? conn : require('../common/db');
+  if (row && row.order_id) {
+    const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['orders', row.order_id]);
+    if (rd && rd.dept_code) return enforceDept(user, rd.dept_code, `orders#${row.order_id}`);
+  }
+  return enforceDept(user, 'finance', 'tien chua phan bo');
+}
 
 // Danh dau da hoan tien cho khach (ke toan thuc hien chuyen khoan).
 router.post('/unallocated-payments/:id/mark-refunded', requireScoped('payments.write'), async (req, res) => {
@@ -306,6 +343,8 @@ router.post('/unallocated-payments/:id/mark-refunded', requireScoped('payments.w
         ? await c.lock('SELECT * FROM unallocated_payments WHERE id=?', [req.params.id])
         : await c.get('SELECT * FROM unallocated_payments WHERE id=?', [req.params.id]);
       if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay khoan tien cho phan bo', 404);
+      // IDOR: thanh toan duoc xu ly theo phong ban cua don lien quan.
+      await assertUnallocatedScope(c, req.user, u);
       if (!['held', 'refund_queued'].includes(String(u.status))) {
         throw new AppError('VALIDATION', `Khong the hoan tien khoan dang o trang thai ${u.status}`, 400);
       }
@@ -332,6 +371,8 @@ router.post('/unallocated-payments/:id/allocate', requireScoped('payments.write'
         ? await c.lock('SELECT * FROM unallocated_payments WHERE id=?', [req.params.id])
         : await c.get('SELECT * FROM unallocated_payments WHERE id=?', [req.params.id]);
       if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay khoan tien cho phan bo', 404);
+      // IDOR: ca khoan tien NGUON lan don DICH deu phai thuoc scope nguoi goi.
+      await assertUnallocatedScope(c, req.user, u);
       if (String(u.status) !== 'held') throw new AppError('VALIDATION', 'Chi phan bo duoc khoan dang giu (held)', 400);
       const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
       if (!debt) throw new AppError('VALIDATION', 'Don dich chua co cong no phai thu', 400);

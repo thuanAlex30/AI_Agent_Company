@@ -38,7 +38,7 @@ function authCacheGet(uid) {
   return e;
 }
 function authCacheSet(uid, row) {
-  _authCache.set(Number(uid), { at: Date.now(), av: Number(row.auth_version || 1), locked_until: row.locked_until || null });
+  _authCache.set(Number(uid), { at: Date.now(), av: Number(row.auth_version || 1), locked_until: row.locked_until || null, account_status: row.account_status || null, must_change_password: row.must_change_password === true });
 }
 function authCacheInvalidate(uid) { _authCache.delete(Number(uid)); }
 // UTC ISO cho khoa/thoi han (khong dung gio VN).
@@ -60,8 +60,7 @@ function parseUtc(v) {
   const d = new Date(s.replace(' ', 'T') + 'Z');
   return isNaN(d.getTime()) ? null : d;
 }
-// Phase 2 (P1-13): access token rut ngan 30p (truoc 8h) + refresh tu dong o FE.
-// ACCESS_TTL (dung dang "30m") hoac ACCESS_TTL_MINUTES (dung dang so phut).
+// Phase 2 (P1-13): access token rut ngan 30p (truoc 8h) + refresh tu dong o FE.// ACCESS_TTL (dung dang "30m") hoac ACCESS_TTL_MINUTES (dung dang so phut).
 const ACCESS_TTL_MINUTES = Number(process.env.ACCESS_TTL_MINUTES || 0) || null;
 const ACCESS_TTL = process.env.ACCESS_TTL
   || (ACCESS_TTL_MINUTES ? `${ACCESS_TTL_MINUTES}m` : '30m');
@@ -88,6 +87,54 @@ const MAX_SESSIONS = Number(
 function actorId(user) {
   const id = Number(user && user.id);
   return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * IAM-01: trang thai tai khoan (`users.account_status`, migration 013).
+ *
+ * `pending`  = da provisioning nhung CHUA kich hoat (chua dat mat khau that).
+ * `locked`   = bi quan tri khoa (khac `locked_until` tam thoi cua brute-force).
+ * `disabled` = da nghi viec / bi vo hieu hoa.
+ *
+ * Chi `active` (hoac NULL o DB cu chua backfill) duoc dang nhap. FAIL-CLOSED:
+ * gia tri la khong dang nhap duoc, khong doan "co le van duoc".
+ */
+const ACCOUNT_STATUS_OK = new Set(['active', '']);
+function assertAccountUsable(user) {
+  const st = String((user && user.account_status) || '').trim().toLowerCase();
+  if (ACCOUNT_STATUS_OK.has(st)) return true;
+  if (st === 'pending') {
+    throw new AppError('AUTH', 'Tai khoan chua kich hoat — vui long dung link kich hoạt da gui', 401);
+  }
+  if (st === 'locked') throw new AppError('AUTH', 'Tai khoan da bi khoa boi quan tri', 401);
+  if (st === 'disabled') throw new AppError('AUTH', 'Tai khoan da bi vo hieu hoa', 401);
+  throw new AppError('AUTH', 'Tai khoan khong o trang thai hoat dong', 401);
+}
+
+/**
+ * IAM-02: `users.must_change_password` (migration 013).
+ *
+ * Mat khau tam (provisioning / admin reset / demo activate) phai duoc doi o lan
+ * dang nhap dau. Truoc day cot nay chi duoc GHI, khong ai DOC => tai khoan van
+ * dung binh thuong voi mat khau tam (co the da lo qua file/report).
+ *
+ * Nhung duong dan duoc phep khi con co: doi mat khau, dang xuat, xem thong tin
+ * phien cua chinh minh. Moi module nghiep vu bi chan bang 403 co ma rieng de
+ * frontend dieu huong sang man doi mat khau.
+ */
+const MUST_CHANGE_ALLOW = new Set([
+  '/api/auth/change-password', '/api/auth/logout', '/api/auth/logout-all',
+  '/api/auth/me', '/api/auth/sessions', '/api/auth/refresh',
+]);
+function assertPasswordRotated(user, reqPath = '') {
+  if (!user || user.must_change_password !== true) return true;
+  const p = String(reqPath || '').split('?')[0];
+  if (MUST_CHANGE_ALLOW.has(p)) return true;
+  // Thong bao cua chinh minh van doc duoc (khong phai du lieu nghiep vu).
+  if (p.startsWith('/api/notifications')) return true;
+  // Thu hoi 1 phien cua chinh minh cung phai lam duoc (bảo mật khi nghi bi lo).
+  if (/^\/api\/auth\/sessions\/\d+$/.test(p)) return true;
+  throw new AppError('FORBIDDEN', 'Bat buoc doi mat khau tam truoc khi tiep tuc', 403, { code: 'PASSWORD_CHANGE_REQUIRED' });
 }
 
 function signAccess(user) {
@@ -233,6 +280,12 @@ async function login(username, password, req = null) {
   if (user.locked_until && parseUtc(user.locked_until) && parseUtc(user.locked_until) > new Date()) {
     throw new AppError('AUTH', `Tai khoan bi khoa tam thoi, thu lai sau ${LOCK_MINUTES} phut`, 401);
   }
+  // IAM-01: `users.account_status` (migration 013) la trang thai TAI KHOAN do
+  // quan tri dat: active | pending | locked | disabled. Truoc day cot nay chi
+  // duoc doc de bao cao, KHONG ai chan dang nhap => tai khoan `disabled`/
+  // `pending` (chua kich hoat, chua dat mat khau) van dang nhap duoc bang mat
+  // khau cu. Chan ngay tai login, fail-closed voi moi gia tri la khac 'active'.
+  assertAccountUsable(user);
   await run('UPDATE users SET failed_attempts=0, failed_window_start=NULL, locked_until=NULL WHERE id=?', [user.id]);
   try { await run('UPDATE login_throttles SET fails=0, window_start=NULL, locked_until=NULL WHERE username=? AND ip=?', [uname.toLowerCase(), ip]); } catch { /* best-effort */ }
   const access = signAccess(user);
@@ -357,6 +410,8 @@ async function refresh(refreshToken, req = null) {
     if (_lu && _lu > new Date()) {
       throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi', 401);
     }
+    // IAM-01: tai khoan bi vo hieu hoa/khoa thi KHONG duoc cap access token moi.
+    assertAccountUsable(user);
     const access = signAccess(user);
     const next = crypto.randomBytes(32).toString('hex');
     const r = await c.run(
@@ -440,14 +495,17 @@ async function bumpAuthVersion(userId) {
 async function loadAuthContext(userId, employeeCode) {
   const db = require('./db');
   const cached = authCacheGet(userId);
-  let av, lockedUntil;
+  let av, lockedUntil, accountStatus, mustChangePassword;
   if (cached) {
-    av = cached.av; lockedUntil = cached.locked_until;
+    av = cached.av; lockedUntil = cached.locked_until; accountStatus = cached.account_status;
+    mustChangePassword = cached.must_change_password;
   } else {
-    const u = await db.get('SELECT auth_version, locked_until FROM users WHERE id=?', [userId]);
+    const u = await db.get('SELECT auth_version, locked_until, account_status, must_change_password FROM users WHERE id=?', [userId]);
     if (!u) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
     av = Number(u.auth_version || 1);
     lockedUntil = u.locked_until || null;
+    accountStatus = u.account_status || null;
+    mustChangePassword = u.must_change_password === true;
     authCacheSet(userId, u);
   }
   let deptCode = null;
@@ -459,7 +517,7 @@ async function loadAuthContext(userId, employeeCode) {
       logger.warn('resolve dept_code that bai', { employee_code: employeeCode, msg: e.message });
     }
   }
-  return { av, lockedUntil, deptCode };
+  return { av, lockedUntil, deptCode, accountStatus, mustChangePassword };
 }
 
 /**
@@ -476,9 +534,11 @@ async function isSessionStillValid(userId, tokenAv) {
     const db = require('./db');
     // Bo qua cache: kiem tra dinh ky 25s/lan nen di thang DB la chap nhan duoc,
     // va cache 15s co the lam stream song them 15s sau khi bi thu hoi.
-    const u = await db.get('SELECT auth_version, locked_until FROM users WHERE id=?', [Number(userId)]);
+    const u = await db.get('SELECT auth_version, locked_until, account_status FROM users WHERE id=?', [Number(userId)]);
     if (!u) return false;                       // tai khoan da bi xoa
     if (u.locked_until && new Date(u.locked_until).getTime() > Date.now()) return false;
+    // IAM-01: stream phai dong khi tai khoan bi vo hieu hoa/khoa.
+    if (!ACCOUNT_STATUS_OK.has(String(u.account_status || '').trim().toLowerCase())) return false;
     if (tokenAv != null && Number(u.auth_version || 1) !== Number(tokenAv)) return false;
     return true;
   } catch {
@@ -524,7 +584,7 @@ async function changePassword(userId, oldPassword, newPassword) {
   if (sameAsOld) throw new AppError('VALIDATION', 'Mat khau moi khong duoc trung mat khau cu', 400, { fields: ['new_password'] });
   const hash = await bcrypt.hash(pw, 10);
   await db.tx(async (c) => {
-    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, uid]);
+    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, must_change_password=FALSE, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, uid]);
     await c.run(
       "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='password_change' WHERE user_id=? AND revoked IS NOT TRUE",
       [uid]
@@ -590,7 +650,9 @@ async function adminResetPassword(targetId, newPassword, actorUsername) {
   if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
   const hash = await bcrypt.hash(pw, 10);
   await db.tx(async (c) => {
-    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, rid]);
+    // IAM-02: mat khau do quan tri dat lai la mat khau TAM => buoc doi o lan
+    // dang nhap ke tiep (nguoi dung cuoi khong giu mat khau do admin biet).
+    await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, must_change_password=TRUE, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, rid]);
     await c.run(
       "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='password_change' WHERE user_id=? AND revoked IS NOT TRUE",
       [rid]
@@ -620,20 +682,30 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (cam o p
   } catch {
     return next(new AppError('AUTH', 'Token het han hoac khong hop le', 401));
   }
-  req.user = { id: p.sub, username: p.username, role: p.role, employee_code: p.employee_code };
+  // av phai duoc truyen tiep: SSE stream dung req.user.av de kiem tra dinh ky
+  // (isSessionStillValid). Thieu av => kiem tra version bi bo qua => stream song
+  // mai sau khi doi mat khau / doi role / khoa tai khoan.
+  req.user = { id: p.sub, username: p.username, role: p.role, employee_code: p.employee_code, av: p.av };
   // Phase 2 (P1-13) + B9: auth_version — doi mat khau / doi role / khoa user
   // => token cu 401 NGAY. Fail-closed: loi DB => 503, khong next().
   try {
     const ctx = await loadAuthContext(p.sub, req.user.employee_code);
     if (ctx.deptCode) req.user.dept_code = ctx.deptCode;
+    if (ctx.mustChangePassword === true) req.user.must_change_password = true;
     const lu = parseUtc(ctx.lockedUntil);
     if (lu && lu > new Date()) {
       return next(new AppError('AUTH', 'Tai khoan bi khoa tam thoi', 401));
     }
+    // IAM-01: access token dang song nhung tai khoan da bi `disabled`/`locked`/
+    // `pending` => tu choi ngay (khong doi token het han).
+    assertAccountUsable({ account_status: ctx.accountStatus });
     if (p.av !== undefined && Number(p.av) !== Number(ctx.av)) {
       logger.warn('access token bi vohieu hoa (auth_version thay doi)', { user_id: p.sub });
       return next(new AppError('AUTH', 'Token het han hoac khong hop le', 401));
     }
+    // IAM-02: mat khau tam chua doi => chan moi module nghiep vu (tru doi mat khau
+    // / dang xuat / xem phien cua chinh minh).
+    assertPasswordRotated({ must_change_password: ctx.mustChangePassword === true }, req.originalUrl || req.url);
   } catch (e) {
     if (e instanceof AppError) return next(e);
     logger.warn('auth_version check fail (fail-closed 503)', { msg: e.message });
@@ -693,6 +765,8 @@ module.exports = {
   login, refresh, logout, logoutAll, authenticate, requirePerm, filterEmployeeRow,
   userPermissions, signAccess, verifyAccess, actorId, deviceLabel, listSessions, revokeSession,
   bumpAuthVersion, changePassword, checkPasswordPolicy, setUserRole, lockUser, adminResetPassword,
+  assertAccountUsable,
+  assertPasswordRotated,
   loadAuthContext, authCacheInvalidate, isSessionStillValid,
   ACCESS_TTL, ACCESS_TTL_MINUTES, REFRESH_DAYS, MAX_SESSIONS,
   LOCK_MINUTES, LOCK_THRESHOLD, LOCK_WINDOW_MINUTES, VALID_ROLES,

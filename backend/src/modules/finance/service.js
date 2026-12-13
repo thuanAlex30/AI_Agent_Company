@@ -319,10 +319,17 @@ async function remindDebt(conn, debtId, actor) {
   return { debt_id: debtId, sent_date: today, message: msg };
 }
 
-async function remindAll(conn, actor) {
+async function remindAll(conn, actor, user = null) {
   const db = require('../../common/db');
   const c = dbConn(conn, db);
-  const rows = await c.query("SELECT * FROM debts WHERE type='receivable' AND status IN ('open','overdue') AND paid < amount");
+  // PHAM VI: khi nguoi dung bam "Nhac tat ca", chi nhac no thuoc scope cua ho.
+  // Truoc day chay toan cong ty => ke toan phong ban A gui nhac no cho KH cua
+  // phong ban B (guier sai nguoi + lo thong tin). Cron/scheduler goi khong co
+  // `user` => van toan he thong (hanh vi chu dong cua he thong).
+  const base = "SELECT d.* FROM debts d WHERE d.type='receivable' AND d.status IN ('open','overdue') AND d.paid < d.amount";
+  const rows = user
+    ? await require('../../common/scope').scopedList(c, user, 'debts', base)
+    : await c.query(base);
   let sent = 0, skipped = 0;
   const errors = [];
   for (const d of rows) {
@@ -351,30 +358,47 @@ async function markOverdue(conn) {
   return { changes: r.changes || 0 };
 }
 
-async function financeKpis(conn) {
+async function financeKpis(conn, user = null) {
   const db = require('../../common/db');
   const c = dbConn(conn, db);
-  const ar = await c.get("SELECT COALESCE(SUM(amount-paid),0) s FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
+  const scope = require('../../common/scope');
+  // PHAM VI: KPI tai chinh cung phai theo phong ban cua nguoi xem. Truoc day
+  // route chi co requirePerm('finance.read') => ke toan phong ban A doc AR /
+  // doanh thu / thu chi cua TOAN CONG TY.
+  const arRows = user
+    ? await scope.scopedList(c, user, 'debts', "SELECT d.* FROM debts d WHERE d.type='receivable' AND d.status IN ('open','overdue')")
+    : await c.query("SELECT * FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
+  const ar = arRows.reduce((s, r) => s + (Number(r.amount) - Number(r.paid)), 0);
   // PHASE 4 (A10): doanh thu chi tinh don DA DUYET.
-  const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
-  const rev30 = Number(rev?.s || 0);
-  const dso = rev30 > 0 ? Number(ar?.s || 0) / (rev30 / 30) : 0;
-  const cash = await c.get(`SELECT
-    COALESCE(SUM(CASE WHEN p.debt_id IS NOT NULL AND d.type='receivable' THEN p.amount ELSE 0 END),0) thu,
-    COALESCE(SUM(CASE WHEN p.expense_id IS NOT NULL OR d.type='payable' THEN p.amount ELSE 0 END),0) chi
-    FROM payments p LEFT JOIN debts d ON d.id = p.debt_id`);
-  return { ar: Number(ar?.s || 0), revenue30d: rev30, dso: Math.round(dso * 10) / 10, thu: Number(cash?.thu || 0), chi: Number(cash?.chi || 0) };
+  const revSql = `SELECT o.amount FROM orders o WHERE o.order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`;
+  const revRows = user
+    ? await scope.scopedList(c, user, 'orders', revSql, [sinceVN(30)])
+    : await c.query(revSql, [sinceVN(30)]);
+  const rev30 = revRows.reduce((s, r) => s + Number(r.amount || 0), 0);
+  const dso = rev30 > 0 ? ar / (rev30 / 30) : 0;
+  const paySql = `SELECT p.paid_at, p.amount, p.debt_id, p.expense_id, d.type AS debt_type
+    FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC`;
+  const payRows = user ? await scope.scopedList(c, user, 'payments', paySql) : await c.query(paySql);
+  let thu = 0, chi = 0;
+  for (const p of payRows) {
+    if (p.debt_id != null && String(p.debt_type) === 'receivable') thu += Number(p.amount) || 0;
+    if (p.expense_id != null || (p.debt_id != null && String(p.debt_type) === 'payable')) chi += Number(p.amount) || 0;
+  }
+  return { ar, revenue30d: rev30, dso: Math.round(dso * 10) / 10, thu, chi };
 }
 
-async function cashflow(conn) {
+async function cashflow(conn, user = null) {
   const db = require('../../common/db');
   const Time = require('../../common/time');
+  const scope = require('../../common/scope');
   const c = dbConn(conn, db);
   // PHASE 1A (C5): gom theo businessDayVN(paid_at) o APP (JS), khong group bang SQL.
   // Ly do: paid_at la TIMESTAMPTZ tren PG (driver tra Date) nhung TEXT 'YYYY-MM-DD HH:mm:ss'
   // tren SQLite — GROUP BY substr(...) lech ngay VN (02:00 VN van tinh ngay hom truoc UTC).
   // Time.businessDayVN hieu ca 2 dang qua Time.toDate => dong nhat 2 dialect.
-  const rows = await c.query('SELECT p.paid_at, p.debt_id, p.expense_id, p.amount, d.type AS debt_type FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC LIMIT 5000');
+  const sql = 'SELECT p.paid_at, p.debt_id, p.expense_id, p.amount, d.type AS debt_type FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC';
+  // PHAM VI: dong tien cung phai loc theo phong ban nguoi xem (nhu financeKpis).
+  const rows = user ? await scope.scopedList(c, user, 'payments', sql) : await c.query(sql + ' LIMIT 5000');
   const agg = new Map();
   for (const r of rows) {
     const day = Time.businessDayVN(r.paid_at || new Date(), 0);

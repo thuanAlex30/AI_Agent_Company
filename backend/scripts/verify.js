@@ -172,7 +172,8 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
         bad.push(`${f}:${i + 1} [${tag}] ${code.slice(0, 110)}`);
         break;
       }
-      if (/\bPRAGMA\b/i.test(code) && !/common\/db\.js$/.test(rel)) {
+      // HTTP header `Pragma: no-cache` khong phai SQL pragma (vd res.setHeader('Pragma', ...)).
+      if (/\bPRAGMA\b/i.test(code) && !/common\/db\.js$/.test(rel) && !/['"]Pragma['"]/i.test(code)) {
         bad.push(`${f}:${i + 1} [PRAGMA] ${code.slice(0, 110)}`);
       }
     });

@@ -97,6 +97,11 @@ export async function api(path, opts = {}, _retry = true) {
     const err = new Error((body.error && body.error.message) || ('HTTP ' + res.status));
     err.code = body.error && body.error.code;
     err.status = res.status;
+    // IAM-02: mat khau tam chua doi => app phai chuyen sang man doi mat khau,
+    // khong phai hien 403 kho hieu o tung tab.
+    if (err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:password-change-required'));
+    }
     throw err;
   }
   return body.data;
@@ -131,6 +136,9 @@ export async function apiUpload(path, formData, opts = {}, _retry = true) {
     const err = new Error((body.error && body.error.message) || ('HTTP ' + res.status));
     err.code = body.error && body.error.code;
     err.status = res.status;
+    if (err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:password-change-required'));
+    }
     throw err;
   }
   return body.data;

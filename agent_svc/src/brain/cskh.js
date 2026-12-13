@@ -249,22 +249,42 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     // Neu co customer_id kem theo ma SDT khong khop KH do => tu choi (chong IDOR).
     let customer = null;
     const ph = phone || extractPhone(message);
-    if (ph) {
-      for (const v of phoneVariants(ph)) {
-        customer = await c.get('SELECT * FROM customers WHERE phone=?', [v]);
-        if (customer) break;
+    // LEAST PRIVILEGE: o production agent chay bang role `agent_ro`, role nay
+    // KHONG duoc doc `customers` / `debts` (xem db/roles.sql). Truoc day truy van
+    // loi quyen => 500 ra UI chat. Gio: khong tra duoc thi tra loi lich su va
+    // chuyen CSKH, khong bao gio lo so lieu khi khong xac thuc duoc.
+    try {
+      if (ph) {
+        for (const v of phoneVariants(ph)) {
+          customer = await c.get('SELECT * FROM customers WHERE phone=?', [v]);
+          if (customer) break;
+        }
+        if (!customer && customer_id) {
+          const byId = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
+          if (byId && normContactForDebt(byId.phone) && normContactForDebt(byId.phone) === normContactForDebt(ph)) customer = byId;
+        }
       }
-      if (!customer && customer_id) {
-        const byId = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
-        if (byId && normContactForDebt(byId.phone) && normContactForDebt(byId.phone) === normContactForDebt(ph)) customer = byId;
-      }
+    } catch (dbErr) {
+      try { require('../logger').warn('cskh debt lookup khong doc duoc DB (quyen?)', { msg: String((dbErr && dbErr.message) || dbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
+      const reply = 'Em chưa tra cứu được công nợ tại kênh này ạ. Anh/chị vui lòng liên hệ CSKH để được hỗ trợ ngay.';
+      await logPair(c, { customer_id: null, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
+      return { reply, intent: 'debt_unavailable', category: 'policy_inquiry', sources: [], needsReview: true, createTicket: false };
     }
     if (!customer) {
       const reply = 'Em chào anh/chị, để tra cứu công nợ vui lòng cho em xin SĐT đã mua hàng để xác thực ạ.';
       await logPair(c, { customer_id: null, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
       return { reply, intent: 'debt_unverified', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
     }
-    const ctx = await buildDebtContext(c, customer);
+    let ctx;
+    try {
+      ctx = await buildDebtContext(c, customer);
+    } catch (dbErr) {
+      // agent_ro khong co quyen doc `debts` -> tra loi lich su thay vi 500.
+      try { require('../logger').warn('cskh debt context khong doc duoc DB (quyen?)', { msg: String((dbErr && dbErr.message) || dbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
+      const reply = 'Em chưa tra cứu được công nợ tại kênh này ạ. Anh/chị vui lòng liên hệ CSKH để được hỗ trợ ngay.';
+      await logPair(c, { customer_id: customer.id, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
+      return { reply, intent: 'debt_unavailable', category: 'policy_inquiry', sources: [], needsReview: true, createTicket: false };
+    }
     if (!ctx.debts.length) {
       const reply = `Em kiểm tra SĐT của mình không còn công nợ mở nào ạ. Mình cần hỗ trợ thêm gì không ạ?${cite}`;
       await logPair(c, { customer_id: customer.id, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });

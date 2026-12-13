@@ -152,6 +152,7 @@ router.get('/me', authenticate, async (req, res) => {
       user: req.user,
       permissions: userPermissions(req.user.role),
       dept_code: req.user.dept_code || null,
+      must_change_password: req.user.must_change_password === true,
       scope: {
         role: s.role,
         dept: s.dept,

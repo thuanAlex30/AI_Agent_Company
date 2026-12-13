@@ -5,7 +5,7 @@ const { get, tx, insertedId } = require('../common/db');
 const { reqStr, reqIntPos, reqCode } = require('../common/validate');
 const {
   assertBusinessScope,
-  requireScoped, scopedList, setBusinessScope, resolveResourceDept,
+  requireScoped, scopedList, setBusinessScope, resolveResourceDept, enforceDept,
   parsePagination, setPaginationHeaders, paginateSql,
 } = require('../common/scope');
 const { writeAudit } = require('../common/audit');
@@ -15,6 +15,20 @@ const salesService = require('../modules/sales/service');
 
 const router = express.Router();
 router.use(authenticate);
+
+/**
+ * IDOR GHI: `owner_employee_id` do client gui phai thuoc pham vi cua nguoi goi.
+ * Tra ve id da validate (hoac null neu khong gui).
+ */
+async function assertOwnerInScope(conn, user, ownerEmployeeId) {
+  if (ownerEmployeeId == null || ownerEmployeeId === '') return null;
+  const id = Number(ownerEmployeeId);
+  if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION', 'owner_employee_id khong hop le', 400);
+  const emp = await conn.get('SELECT id, dept_code FROM employees WHERE id=?', [id]);
+  if (!emp) throw new AppError('NOT_FOUND', 'Khong tim thay nhan vien', 404);
+  enforceDept(user, emp.dept_code, 'nhan vien');
+  return id;
+}
 
 // Phase 3 (P0-5): moi list doc qua scopedList (JOIN resource_dept) — KHONG
 // doc toan bo du lieu cong ty rồi loc o JS.
@@ -37,11 +51,14 @@ router.post('/customers', requireScoped('customers.write'), async (req, res) => 
     // GOV-01: ghi du lieu + audit trong CUNG transaction.
     // Phase 3: ghi resource_dept trong CUNG transaction (fail-closed scope).
     const out = await tx(async (c) => {
+      // IDOR GHI: owner_employee_id do client gui => phai thuoc scope nguoi goi,
+      // neu khong se tao KH "cua" phong ban khac (hoac ngoai phong ban).
+      const ownerId = await assertOwnerInScope(c, req.user, req.body.owner_employee_id);
       const r = await c.run('INSERT INTO customers(code,name,phone,type,owner_employee_id) VALUES(?,?,?,?,?)',
-        [code, name, phone || null, type, req.body.owner_employee_id || null]);
+        [code, name, phone || null, type, ownerId]);
       const id = insertedId(r, 'customers');
-      const dept = await resolveResourceDept(c, 'customers', { ownerEmployeeId: req.body.owner_employee_id || null });
-      await setBusinessScope(c, 'customers', id, dept, req.body.owner_employee_id || null);
+      const dept = await resolveResourceDept(c, 'customers', { ownerEmployeeId: ownerId });
+      await setBusinessScope(c, 'customers', id, dept, ownerId);
       await writeAudit(c, req.user.username, 'create', 'customers', id, null, { code, name, dept });
       return { id, code };
     });
@@ -74,7 +91,7 @@ router.post('/leads', requireScoped('leads.write'), async (req, res) => {
     const out = await tx(async (c) => {
       // Phase 3: lead thuoc ve nhan vien tao (owner) — khong cho client
       // chi dinh owner_employee_id bat ky (chong IDOR ghi vao phong ban khac).
-      const ownerId = req.body.owner_employee_id || null;
+      const ownerId = await assertOwnerInScope(c, req.user, req.body.owner_employee_id);
       const r = await c.run('INSERT INTO leads(name,phone,source,stage,owner_employee_id) VALUES(?,?,?,?,?)',
         [name, phone, req.body.source || null, 'new', ownerId]);
       const id = insertedId(r, 'leads');
@@ -106,6 +123,8 @@ router.post('/quotes', requireScoped('quotes.write'), async (req, res) => {
     const code = reqCode(req.body, 'code');
     const amount = reqIntPos(req.body, 'amount');
     const out = await tx(async (c) => {
+      // IDOR: KH duoc gan vao bao gia phai thuoc scope nguoi goi.
+      if (req.body.customer_id) await assertBusinessScope(c, req.user, 'customers', req.body.customer_id);
       const r = await c.run('INSERT INTO quotes(code,lead_id,customer_id,amount,status,created_by) VALUES(?,?,?,?,?,?)',
         [code, req.body.lead_id || null, req.body.customer_id || null, amount, 'draft', actorId(req.user)]);
       const id = insertedId(r, 'quotes');
@@ -132,6 +151,8 @@ router.post('/contracts', requireScoped('quotes.write'), async (req, res) => {
     const amount = reqIntPos(req.body, 'amount');
     const customer_id = reqIntPos(req.body, 'customer_id');
     const out = await tx(async (c) => {
+      // IDOR: KH cua hop dong phai thuoc scope nguoi goi.
+      await assertBusinessScope(c, req.user, 'customers', customer_id);
       const r = await c.run('INSERT INTO contracts(code,customer_id,quote_id,amount,status,created_by) VALUES(?,?,?,?,?,?)',
         [code, customer_id, req.body.quote_id || null, amount, 'draft', actorId(req.user)]);
       const id = insertedId(r, 'contracts');
