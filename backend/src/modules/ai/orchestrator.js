@@ -24,9 +24,20 @@ const tasks = require('./tasks');
 
 const MAX_EVENTS_PER_RUN = Number(process.env.AI_MAX_EVENTS_PER_RUN || 20);
 const MAX_ATTEMPTS = Number(process.env.AI_EVENT_MAX_ATTEMPTS || 5);
+const EVENT_LEASE_MINUTES = Number(process.env.AI_EVENT_LEASE_MINUTES || 15);
 
-function newPlanCode() {
-  const d = new Date();
+/**
+ * Chan doan co biet ket qua khong. "Khong biet" (thieu du lieu / chua co
+ * playbook) KHONG duoc coi la binh thuong.
+ */
+function isUnknownDiagnosis(d) {
+  if (!d) return true;
+  if (d.severity === 'unknown') return true;
+  if (d.is_problem === null || d.is_problem === undefined) return true;
+  return false;
+}
+
+function newPlanCode() {  const d = new Date();
   const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
   return `PLAN-${ymd}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
@@ -40,7 +51,8 @@ const EVENT_TO_ISSUE = {
   stock_low: 'stock_out_risk',
   ticket_created: null,
   sla_breach: 'sla_breach',
-  it_incident: 'sla_breach',
+  // Su co IT la van de HA TANG, khong phai SLA khach hang: playbook rieng.
+  it_incident: 'it_incident',
   qa_failure: null,
   risk_created: null,
   purchase_order: null,
@@ -68,24 +80,38 @@ async function emitEvent({ event_type, entity_type = null, entity_id = null, dep
   }
 }
 
+/**
+ * Claim event nguyen tu co LEASE: event dang processing qua han duoc thu hoi
+ * (process chet / restart khong de event ket vinh vien).
+ */
 async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
-  // Claim nguyen tu: UPDATE ... RETURNING de 2 instance khong cung xu ly 1 event.
+  const now = new Date().toISOString();
+  const until = new Date(Date.now() + EVENT_LEASE_MINUTES * 60000).toISOString();
+  // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done').
+  await db.run(
+    "UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=COALESCE(last_error,'lease het han') WHERE status='processing' AND locked_until IS NOT NULL AND locked_until < ?",
+    [now]
+  );
+  // 2. Claim nguyen tu: UPDATE ... RETURNING de 2 instance khong cung xu ly 1 event.
   const rows = await db.query(
-    `UPDATE ai_events SET status='processing', attempts=attempts+1
-      WHERE id IN (SELECT id FROM ai_events WHERE status='pending' ORDER BY id LIMIT ${Number(limit) || 20})
-      RETURNING *`
+    `UPDATE ai_events SET status='processing', attempts=attempts+1, locked_until=?, locked_by=?
+      WHERE id IN (SELECT id FROM ai_events WHERE status='pending' ORDER BY id
+                   LIMIT ${Number(limit) || 20} FOR UPDATE SKIP LOCKED)
+      RETURNING *`,
+    [until, `pid:${process.pid}`]
   );
   return rows || [];
 }
 
 async function finishEvent(id, { ok, error = null }) {
   if (ok) {
-    await db.run("UPDATE ai_events SET status='done', processed_at=?, last_error=NULL WHERE id=?", [new Date().toISOString(), id]);
+    await db.run("UPDATE ai_events SET status='done', processed_at=?, last_error=NULL, locked_until=NULL, locked_by=NULL WHERE id=?", [new Date().toISOString(), id]);
     return;
   }
   const ev = await db.get('SELECT attempts FROM ai_events WHERE id=?', [id]);
   const dead = Number(ev?.attempts || 0) >= MAX_ATTEMPTS;
-  await db.run('UPDATE ai_events SET status=?, last_error=? WHERE id=?', [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id]);
+  await db.run("UPDATE ai_events SET status=?, last_error=?, locked_until=NULL, locked_by=NULL WHERE id=?",
+    [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id]);
   if (dead) {
     // Het thu lai => dua vao hang doi nguoi, khong im lang mat su kien.
     await db.run("INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,'normal','open',?)",
@@ -112,6 +138,12 @@ async function createPlan(conn, { objective, dept_code = null, diagnosis = null,
 /**
  * Chuyen chan doan thanh viec THAT SU: moi nguyen nhan -> 1 task co nguoi/agent
  * chiu trach nhiem, han, cach xac minh.
+ *
+ * Phan loai (§IV.2):
+ *   A. Co the tu thuc thi  : co tool + du lieu + quyen + cach xac minh -> worker.
+ *   B. Can AI phan tich    : giao agent phu hop, KHONG dua vao worker thuc thi tool.
+ *   C. Can con nguoi       : nhan su that qua workforce.pickAssignee hoac fallback.
+ * Khong bao gio tao task "queued" khong co nguoi/agent phu trach.
  */
 async function delegatePlan(conn, plan, diagnosis) {
   const created = [];
@@ -119,17 +151,35 @@ async function delegatePlan(conn, plan, diagnosis) {
   for (const rc of causes) {
     const dept = registry.DEPARTMENT_AGENTS.some((a) => a.dept === rc.dept) ? rc.dept : 'ceo';
     const agent = registry.agentForDept(dept);
-    // Uu tien AI agent; neu can con nguoi thi tim nhan su that trong phong ban.
+
+    // Xac dinh executor theo to chuc THAT, khong doan.
     let assigneeUser = null;
+    let assigneeAgent = agent ? agent.key : null;
+    let kind = 'analysis';                    // B: AI phan tich
+    if (rc.tool && rc.verifiable) kind = 'execution';   // A: co tool + xac minh
     if (!agent || rc.confidence === 'low' || rc.needs_human === true) {
+      // C: can nguoi that trong phong ban; khong co ai => fallback, KHONG tao
+      // task "queued" mo coi.
       const pick = await workforce.pickAssignee(conn, { dept_code: dept }).catch(() => null);
-      assigneeUser = pick && pick.user_id ? pick.user_id : null;
+      if (pick && pick.user_id) { assigneeUser = pick.user_id; assigneeAgent = null; kind = 'human'; }
+    }
+    if (!assigneeUser && !assigneeAgent) {
+      // Khong co executor: mo hang doi nguoi va khong tao task gia "dang chay".
+      await conn.run(
+        "INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,?,'open',?)",
+        [dept, `Khong co nguoi/agent phu trach: ${String(rc.cause || '').slice(0, 200)}`,
+          diagnosis.severity === 'high' ? 'high' : 'normal', JSON.stringify({ plan: plan.code, cause: rc.cause }).slice(0, 2000)]
+      );
+      continue;
     }
     const t = await tasks.createTask(conn, {
       objective: String(rc.cause || 'Xu ly nguyen nhan').slice(0, 2000),
-      instructions: JSON.stringify({ plan: plan.code, evidence: rc.evidence || null, confidence: rc.confidence || null }).slice(0, 8000),
+      instructions: JSON.stringify({
+        plan: plan.code, evidence: rc.evidence || null, confidence: rc.confidence || null,
+        tool: rc.tool || null, args: rc.args || null, kind,
+      }).slice(0, 8000),
       dept_code: dept,
-      assignee_agent: agent ? agent.key : null,
+      assignee_agent: assigneeAgent,
       assignee_user: assigneeUser,
       priority: diagnosis.severity === 'high' ? 'high' : (diagnosis.severity === 'medium' ? 'normal' : 'low'),
       plan_id: plan.id,
@@ -140,7 +190,7 @@ async function delegatePlan(conn, plan, diagnosis) {
       idempotency_key: `plan:${plan.id}:cause:${crypto.createHash('sha1').update(String(rc.cause)).digest('hex').slice(0, 12)}`,
       created_by_agent: 'orchestrator',
     });
-    created.push({ task_id: t.id, code: t.code, dept, agent: agent ? agent.key : null, user: assigneeUser, cause: rc.cause });
+    created.push({ task_id: t.id, code: t.code, dept, agent: assigneeAgent, user: assigneeUser, kind, cause: rc.cause });
   }
   return created;
 }
@@ -181,9 +231,12 @@ async function handleEvent(ev) {
 
   // DECIDE: chi lap ke hoach khi THAT SU co van de (is_problem) hoac du lieu thieu
   // du de ket luan (thi moi can nguoi/them du lieu) — khong tao task voi van de gia.
+  //
+  // KHONG duoc coi "khong biet" la "binh thuong": diagnosis.unknownData() bao when
+  // severity='unknown', is_problem=null hoac co note "khong doc duoc/chua co playbook".
   const isProblem = diagnosis.is_problem === true;
-  const unknown = diagnosis.severity === 'unknown' || diagnosis.note;
-  if (!isProblem) {
+  const unknown = isUnknownDiagnosis(diagnosis);
+  if (!isProblem && !unknown) {
     return db.tx(async (c) => {
       const plan = await createPlan(c, {
         objective: `Kiem tra ${issue}: khong thay van de`,
@@ -335,9 +388,9 @@ async function agentStatus(conn) {
 
 /** Seed su kien dieu hanh hang ngay tu du lieu THAT (idempotent theo ngay). */
 async function seedDailyEvents() {
+  const db = require('../../common/db');
   const day = db.todayVN();
   const seeds = [];
-  const db = require('../../common/db');
 
   // 1) Cong no qua han THAT SU (khong phai AR > 0).
   const od = await db.get("SELECT COUNT(*) c, SUM(amount-paid) s FROM debts WHERE status='open' AND due_date IS NOT NULL AND due_date < ?", [day]);

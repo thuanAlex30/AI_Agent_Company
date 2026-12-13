@@ -43,9 +43,26 @@ function finding({ code, severity = 'medium', message, evidence = null, dept = n
 }
 
 /**
+ * Kiem tra toi thieu tham so cua tool TRUOC khi de xuat (fail-closed):
+ * de xuat "po.create" voi amount null se bi backend tu choi, nhung tot hon la
+ * khong bao gio de xuat hanh dong thieu du lieu ngay tu agent.
+ */
+const REQUIRED_ARGS = {
+  'po.create': (a) => Number.isFinite(Number(a.amount)) && Number(a.amount) > 0 && a.amount !== null,
+  'task.create': (a) => !!(a.objective && String(a.objective).trim()),
+  'notification.send': (a) => Array.isArray(a.user_ids) && a.user_ids.length > 0,
+  'qa.record': (a) => !!(a.ref_type && a.ref_id != null && a.result),
+  'it.incident_update': (a) => !!(a.id != null && a.status),
+  'sop.create': (a) => !!(a.dept_code && a.title),
+  'sop.update': (a) => !!(a.id != null && a.status),
+  'approval.request': (a) => !!(a.ref_type && a.ref_id != null),
+};
+
+/**
  * De xuat hanh dong. FAIL-CLOSED:
  *  - tool ngoai allowlist cua agent => bo, ghi reason.
  *  - tool human-only => bat buoc requires_human, khong duoc chay tu dong.
+ *  - thieu tham so bat buoc => bo (khong de xuat hanh dong khong the chay).
  */
 function action(def, { tool, args = {}, why = '', level = 1 }) {
   const allowed = new Set(def.tools || []);
@@ -54,6 +71,10 @@ function action(def, { tool, args = {}, why = '', level = 1 }) {
   }
   if (!allowed.has(tool) && !HUMAN_ONLY.has(tool)) {
     return { dropped: true, tool, reason: `agent ${def.key} khong duoc dung tool ${tool}` };
+  }
+  const check = REQUIRED_ARGS[tool];
+  if (check && !check(args || {})) {
+    return { dropped: true, tool, reason: `thieu tham so bat buoc cho ${tool}` };
   }
   const requires_human = HUMAN_ONLY.has(tool);
   return {
@@ -75,7 +96,17 @@ async function runAgent(def, ctx) {
   const dataGaps = [];
   const kpis = {};
 
-  const push = (f) => { if (f) findings.push(f); };
+  const push = (f) => {
+    if (!f) return;
+    // Phat hien thuoc phong ban KHAC la handoff, khong phai van de cua agent nay:
+    // van giu (de dieu phoi), nhung ghi ro de khong quy sai trach nhiem.
+    if (f.dept && def.dept && f.dept !== def.dept) {
+      findings.push({ ...f, handoff: true, owner_dept: f.dept, reported_by: def.key });
+      dataGaps.push({ kind: 'cross_dept_finding', dept: f.dept, code: f.code, reason: `do ${def.key} phat hien, thuoc ${f.dept}` });
+      return;
+    }
+    findings.push(f);
+  };
   const propose = (a) => {
     const r = action(def, a);
     if (r && r.dropped) dataGaps.push({ kind: 'action_dropped', tool: r.tool, reason: r.reason });
@@ -86,9 +117,11 @@ async function runAgent(def, ctx) {
   await def.diagnose({ ...ctx, push, propose, gap, kpis, metric, finding });
 
   const worst = findings.reduce((w, f) => (SEV_RANK[f.severity] > SEV_RANK[w] ? f.severity : w), 'info');
-  const status = findings.length === 0
-    ? (dataGaps.length ? 'unknown' : 'ok')
-    : (worst === 'critical' || worst === 'high' ? 'critical' : (worst === 'medium' ? 'attention' : 'ok'));
+  // 'unknown' KHONG duoc coi la 'ok': khong biet thi can du lieu, khong phai binh thuong.
+  const status = worst === 'critical' || worst === 'high' ? 'critical'
+    : worst === 'medium' ? 'attention'
+      : findings.length === 0 ? (dataGaps.length ? 'unknown' : 'ok')
+        : 'ok';
 
   return {
     key: def.key, dept: def.dept, mission: def.mission,

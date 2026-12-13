@@ -1,0 +1,153 @@
+'use strict';
+// ai-hardening.test.js — 3 nhom smoke check muc tieu cua dot hardening (khong phai suite day du).
+//
+//  1. Security        : khong gia danh agent, khong truy cap cheo phong ban, khong vuot quyen tool.
+//  2. Task lifecycle  : verification rong khong the hoan thanh task; task cha khong dong khi task con mo.
+//  3. Execution/recovery: worker khong thuc thi trung; human takeover cap nhat trang thai nhat quan.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('./setup');
+
+const db = require('../src/common/db');
+const tasks = require('../src/modules/ai/tasks');
+const gateway = require('../src/modules/ai/gateway');
+const policy = require('../src/modules/ai/policy');
+const failover = require('../src/modules/ai/failover');
+const worker = require('../src/modules/ai/worker');
+const { resolveExecutorAgent } = require('../src/modules/ai/gateway-identity');
+const { assertAiScope } = require('../src/modules/ai/scope-guard');
+const registry = require('../src/modules/ai/registry');
+
+const uniq = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`.toUpperCase();
+
+async function aUser(role) {
+  const u = await db.get('SELECT id, username, role FROM users WHERE role=? AND account_status=? ORDER BY id LIMIT 1', [role, 'active']);
+  assert.ok(u, `can user role ${role} trong seed`);
+  return { ...u, dept_code: null };
+}
+
+test('sec1: khong gia danh agent ngoai phong ban (agent_key tu body bi bo qua)', async () => {
+  const sale = await aUser('sales');
+  // Nguoi phong ban sales khong duoc chay nhu agent cua supply.
+  await assert.rejects(
+    () => resolveExecutorAgent(db, sale, { requestedAgent: 'supply' }),
+    (e) => e.status === 403,
+    'sales khong duoc dieu khien Supply AI'
+  );
+  // Khong co agent_key va task_id => tu choi ro rang, khong mac dinh orchestrator.
+  await assert.rejects(() => resolveExecutorAgent(db, sale, {}), (e) => e.status === 400);
+});
+
+test('sec2: task cua phong ban khac khong doc duoc (IDOR doi ID)', async () => {
+  const sale = await aUser('sales');
+  assert.throws(() => assertAiScope(sale, 'supply', 'ai_tasks#1'), (e) => e.status === 403);
+  assert.throws(() => assertAiScope(sale, null, 'ai_tasks#1'), (e) => e.status === 403, 'khong ro phong ban => fail-closed');
+});
+
+test('sec3: quyen tool theo RBAC + Level 3 khong tu chay', async () => {
+  // staff khong co quyen payments.write => tool tien bi tu choi.
+  const staff = { id: 8, role: 'staff', dept_code: 'qa', username: 'staff' };
+  const d = policy.decide({ agentKey: 'finance', tool: 'finance.record_payment', actor: staff, args: { amount: 1000 } });
+  assert.equal(d.allow, false);
+  // Du CEO cung khong tu duyet.
+  const ceo = await aUser('ceo');
+  const d2 = policy.decide({ agentKey: 'finance', tool: 'approval.decide', actor: { ...ceo, dept_code: 'ceo' }, args: {} });
+  assert.equal(d2.allow, false);
+  assert.equal(d2.requiresHuman, true);
+});
+
+test('life1: verification rong khong the hoan thanh task', async () => {
+  const t = await tasks.createTask(db, { objective: 'Smoke: xac minh rong', dept_code: 'qa', idempotency_key: uniq('SMOKE-EMPTY') });
+  await db.run("UPDATE ai_tasks SET status='in_progress' WHERE id=?", [t.id]);
+  // {} khong phai bang chung: khong co action/bang chung => khong vao duoc trang thai xac minh.
+  await assert.rejects(() => tasks.transition(db, t.id, 'verification_pending', {}), (e) => e.status === 400);
+  await db.run("UPDATE ai_tasks SET status='verification_pending' WHERE id=?", [t.id]);
+  // verified:true do client tu gui KHONG duoc chap nhan.
+  await assert.rejects(
+    () => tasks.transition(db, t.id, 'completed', { verification: { verified: true, verified_by: 1 } }),
+    (e) => e.status === 400
+  );
+  const row = await db.get('SELECT status FROM ai_tasks WHERE id=?', [t.id]);
+  assert.notEqual(row.status, 'completed');
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+});
+
+test('life2: task cha khong hoan thanh khi task con con mo', async () => {
+  const parent = await tasks.createTask(db, { objective: 'Smoke: parent', dept_code: 'qa', idempotency_key: uniq('SMOKE-PARENT') });
+  const child = await tasks.createTask(db, { objective: 'Smoke: child', dept_code: 'qa', parent_task_id: parent.id, idempotency_key: uniq('SMOKE-CHILD') });
+  await db.run("UPDATE ai_tasks SET status='verification_pending' WHERE id=?", [parent.id]);
+  await assert.rejects(
+    () => tasks.transition(db, parent.id, 'completed', {
+      verification: { verified: true, source: 'backend', method: 'test', verified_at: new Date().toISOString() },
+    }),
+    (e) => e.status === 400 && /task con/i.test(e.message)
+  );
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id IN (?,?)", [parent.id, child.id]);
+});
+
+test('life3: task.progress khong nhan `verification` do client gui', async () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/modules/ai/tools.js'), 'utf8');
+  assert.ok(!/verification:\s*args\.verification/.test(src), 'tools.js khong duoc dung args.verification');
+  const routeSrc = require('fs').readFileSync(require('path').join(__dirname, '../src/routes/ai.js'), 'utf8');
+  assert.ok(!/req\.body\.verification/.test(routeSrc), 'routes/ai.js khong duoc doc req.body.verification');
+});
+
+test('exec1: worker claim nguyen tu — 2 worker khong cung chay 1 task', async () => {
+  const agent = registry.DEPARTMENT_AGENTS.find((a) => a.dept === 'qa') || registry.DEPARTMENT_AGENTS[0];
+  const u = await aUser('ceo');
+  const t = await tasks.createTask(db, {
+    objective: 'Smoke: claim', dept_code: agent.dept, assignee_agent: agent.key, assignee_user: u.id,
+    idempotency_key: uniq('SMOKE-CLAIM'),
+  });
+  const first = await worker.claimTask(t.id);
+  const second = await worker.claimTask(t.id);
+  assert.ok(first, 'lan claim dau thanh cong');
+  assert.equal(second, null, 'lan claim thu 2 bi tu choi (dang co lease)');
+  // Lease het han => thu hoi duoc va chay lai duoc.
+  await db.run('UPDATE ai_tasks SET claim_expires_at=? WHERE id=?', [new Date(Date.now() - 60000).toISOString(), t.id]);
+  const reclaimed = await worker.reclaimExpiredLeases();
+  assert.ok(reclaimed.reclaimed >= 1);
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+});
+
+test('exec2: human takeover nhat quan + khong tiep quan 2 lan', async () => {
+  const u = await aUser('ceo');
+  const t = await tasks.createTask(db, { objective: 'Smoke: takeover', dept_code: 'ceo', idempotency_key: uniq('SMOKE-TAKEOVER') });
+  const r = await db.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status) VALUES(?,?,?,'high','open') RETURNING id", [t.id, 'orchestrator', 'smoke']);
+  const fbId = r.lastInsertRowid;
+  const out = await db.tx((c) => failover.takeOver(c, fbId, { ...u, dept_code: 'ceo' }, 'smoke'));
+  assert.equal(out.status, 'taken_over');
+  assert.equal(Number(out.assigned_user), Number(u.id));
+  const taskRow = await db.get('SELECT assignee_user FROM ai_tasks WHERE id=?', [t.id]);
+  assert.equal(Number(taskRow.assignee_user), Number(u.id), 'task duoc giao cho nguoi tiep quan');
+  // Nguoi khac tiep quan lai => 409 (khong ghi de).
+  const u2 = await aUser('owner');
+  await assert.rejects(() => db.tx((c) => failover.takeOver(c, fbId, { ...u2, dept_code: 'ceo' })), (e) => e.status === 409);
+  // Nguoi khong co quyen takeover => 403.
+  const staff = await aUser('staff');
+  const r2 = await db.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status) VALUES(?,?,?,'normal','open') RETURNING id", [t.id, 'qa', 'smoke2']);
+  await assert.rejects(() => db.tx((c) => failover.takeOver(c, r2.lastInsertRowid, { ...staff, dept_code: 'qa' })), (e) => e.status === 403);
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+  await db.run('DELETE FROM ai_fallback WHERE id IN (?,?)', [fbId, r2.lastInsertRowid]);
+});
+
+test('exec3: reconcile KHONG lay lai viec nguoi da tiep quan', async () => {
+  const u = await aUser('ceo');
+  const t = await tasks.createTask(db, { objective: 'Smoke: reconcile', dept_code: 'ceo', assignee_agent: 'ceo', idempotency_key: uniq('SMOKE-REC') });
+  await db.run("UPDATE ai_tasks SET status='interrupted', assignee_user=? WHERE id=?", [u.id, t.id]);
+  const out = await failover.reconcile('ceo');
+  const row = await db.get('SELECT status FROM ai_tasks WHERE id=?', [t.id]);
+  assert.equal(row.status, 'interrupted', 'khong lay lai task cua nguoi');
+  assert.ok(out.keptHuman >= 1);
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+});
+
+test('exec4: gateway khong cho agent thay the chu so huu nghiep vu', async () => {
+  const ceo = await aUser('ceo');
+  const out = await gateway.execute({
+    agentKey: 'ceo', tool: 'po.create', actor: { ...ceo, dept_code: 'ceo' },
+    args: { amount: 100000, code: uniq('PO-SMOKE') },
+  });
+  assert.equal(out.ok, false);
+  assert.match(String(out.reason), /supply|Central AI/i);
+});

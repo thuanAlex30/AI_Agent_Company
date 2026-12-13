@@ -449,6 +449,84 @@
     "users.write": [
       "ceo",
       "owner"
+    ],
+    "ai.agents.read": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "hr",
+      "leader",
+      "manager",
+      "owner"
+    ],
+    "ai.execute": [
+      "accountant",
+      "ceo",
+      "cfo",
+      "coo",
+      "cskh",
+      "director",
+      "hr",
+      "leader",
+      "legal",
+      "manager",
+      "owner",
+      "sales",
+      "staff",
+      "warehouse"
+    ],
+    "ai.orchestrate": [
+      "ceo",
+      "owner"
+    ],
+    "ai.reconcile": [
+      "ceo",
+      "coo",
+      "director",
+      "owner"
+    ],
+    "ai.takeover": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "leader",
+      "manager",
+      "owner"
+    ],
+    "ai.tasks.read": [
+      "accountant",
+      "ceo",
+      "cfo",
+      "coo",
+      "cskh",
+      "director",
+      "hr",
+      "leader",
+      "legal",
+      "manager",
+      "owner",
+      "sales",
+      "staff",
+      "warehouse"
+    ],
+    "ai.tasks.verify": [
+      "ceo",
+      "cfo",
+      "coo",
+      "director",
+      "leader",
+      "manager",
+      "owner"
+    ],
+    "ai.tasks.write": [
+      "ceo",
+      "coo",
+      "director",
+      "leader",
+      "manager",
+      "owner"
     ]
   },
   "notes": [

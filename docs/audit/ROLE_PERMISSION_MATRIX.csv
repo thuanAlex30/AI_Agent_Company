@@ -1,4 +1,12 @@
 permission,granted_role_count,assignable_role_count,owner,ceo,coo,cfo,director,manager,leader,legal,hr,accountant,warehouse,sales,cskh,staff,marketing,it,qa,product,account_assignable,role_scope_documented,notes
+ai.agents.read,8,8,Y,Y,Y,Y,Y,Y,Y,,Y,,,,,,,,,,YES,YES,
+ai.execute,14,14,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,,,,,YES,YES,
+ai.orchestrate,2,2,Y,Y,,,,,,,,,,,,,,,,,YES,YES,
+ai.reconcile,4,4,Y,Y,Y,,Y,,,,,,,,,,,,,,YES,YES,
+ai.takeover,7,7,Y,Y,Y,Y,Y,Y,Y,,,,,,,,,,,,YES,YES,
+ai.tasks.read,14,14,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,,,,,YES,YES,
+ai.tasks.verify,7,7,Y,Y,Y,Y,Y,Y,Y,,,,,,,,,,,,YES,YES,
+ai.tasks.write,6,6,Y,Y,Y,,Y,Y,Y,,,,,,,,,,,,YES,YES,
 approvals.decide,7,7,Y,Y,,Y,Y,Y,Y,Y,,,,,,,,,,,YES,YES,
 approvals.read,9,9,Y,Y,,Y,Y,Y,Y,Y,Y,Y,,,,,,,,,YES,YES,
 approvals.request,13,13,Y,Y,,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,Y,,,,,YES,YES,

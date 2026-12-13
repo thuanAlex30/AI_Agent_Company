@@ -1,4 +1,14 @@
 test_file,test_case_id,test_name,category,positive_or_negative,role_or_subject,assertion_evidence
+ai-hardening.test.js,sec1,sec1: khong gia danh agent ngoai phong ban (agent_key tu body bi bo qua),Security / authorization (negative),negative,,assert.rejects/throws 403 400
+ai-hardening.test.js,sec2,sec2: task cua phong ban khac khong doc duoc (IDOR doi ID),Security / authorization (negative),negative,,assert.rejects/throws 403
+ai-hardening.test.js,sec3,sec3: quyen tool theo RBAC + Level 3 khong tu chay,Scope / data isolation,positive,,assert gia tri
+ai-hardening.test.js,life1,life1: verification rong khong the hoan thanh task,Security / authorization (negative),negative,,assert.rejects/throws 400
+ai-hardening.test.js,life2,life2: task cha khong hoan thanh khi task con con mo,Security / authorization (negative),negative,,assert.rejects/throws 400
+ai-hardening.test.js,life3,life3: task.progress khong nhan `verification` do client gui,Business workflow,positive,,assert gia tri
+ai-hardening.test.js,exec1,exec1: worker claim nguyen tu — 2 worker khong cung chay 1 task,Scope / data isolation,positive,,assert gia tri
+ai-hardening.test.js,exec2,exec2: human takeover nhat quan + khong tiep quan 2 lan,Security / authorization (negative),negative,,assert.rejects/throws 403 409
+ai-hardening.test.js,exec3,exec3: reconcile KHONG lay lai viec nguoi da tiep quan,Scope / data isolation,positive,,assert gia tri
+ai-hardening.test.js,exec4,exec4: gateway khong cho agent thay the chu so huu nghiep vu,Scope / data isolation,positive,,assert gia tri
 approval-scope-order.test.js,l2a,l2a: nguong duyet don doc tu approval-matrix (khong hardcode 50tr),Business calculation,positive,,assert gia tri
 approval-scope-order.test.js,l2b,l2b: approval cua don co resource_dept (tao tu createOrder),Scope / data isolation,positive,,assert gia tri
 approval-scope-order.test.js,l2c,l2c: HTTP duyet don >= nguong -> approved; released_at; kho bi tru,Business calculation,positive,,assert gia tri

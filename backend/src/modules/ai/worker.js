@@ -10,15 +10,24 @@
 //   - Bien moi truong AI_EXECUTOR_USER chi duoc dung khi QUAN TRI he thong cau hinh
 //     tuong minh (van qua day du policy: RBAC, pham vi, han muc, Level 3).
 //
-// Khong: khong danh dau task 'completed' khi chua xac minh; khong chay lai hanh
-// dong da thuc thi (gateway idempotent theo key); khong tu tang muc tu chu.
+// CLAIM/LEASE (P1):
+//   - Moi task duoc CLAIM bang UPDATE co dieu kien (chi 1 worker thang) + lease
+//     `claim_expires_at`; worker chet => lease het han => worker khac tiep tuc.
+//   - Retry co gioi han + backoff (`attempts`, `next_retry_at`); het luot => fallback.
+//   - Khong chay lai hanh dong da thuc thi (gateway idempotent theo key on dinh).
+//
+// Khong: khong danh dau task 'completed' khi chua xac minh; khong tu tang muc tu chu.
 
+const os = require('os');
 const db = require('../../common/db');
 const logger = require('../../common/logger');
 const gateway = require('./gateway');
 const tasks = require('./tasks');
 
 const RUNNABLE = "('assigned','accepted','in_progress')";
+const LEASE_MINUTES = Number(process.env.AI_TASK_LEASE_MINUTES || 10);
+const MAX_ATTEMPTS = Number(process.env.AI_TASK_MAX_ATTEMPTS || 3);
+const INSTANCE = `${os.hostname()}:${process.pid}`;
 
 function parseInstructions(raw) {
   if (!raw) return null;
@@ -53,6 +62,63 @@ async function hasOpenFallback(taskId) {
 }
 
 /**
+ * CLAIM nguyen tu 1 task: chi worker nao UPDATE duoc dong (status con mo va
+ * lease da het/chua co) moi duoc chay. Tra null neu worker khac dang giu.
+ */
+async function claimTask(id) {
+  const until = new Date(Date.now() + LEASE_MINUTES * 60000).toISOString();
+  const r = await db.run(
+    `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=?, attempts=COALESCE(attempts,0)+1, updated_at=?
+      WHERE id=? AND status IN ${RUNNABLE}
+        AND (claim_expires_at IS NULL OR claim_expires_at < ?)
+        AND (next_retry_at IS NULL OR next_retry_at <= ?)`,
+    [INSTANCE, until, new Date().toISOString(), id, new Date().toISOString(), new Date().toISOString()]
+  );
+  if (!Number(r?.changes || 0)) return null;
+  return db.get('SELECT * FROM ai_tasks WHERE id=?', [id]);
+}
+
+async function releaseClaim(id) {
+  await db.run('UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL WHERE id=?', [id]);
+}
+
+/**
+ * Ghi nhan loi: retry co backoff den max, het luot => fallback cho nguoi
+ * (khong de task ket trong in_progress, khong retry vo han).
+ */
+async function noteFailure(task, reason, { retryable = true } = {}) {
+  const attempts = Number(task.attempts || 1);
+  const msg = String(reason || '').slice(0, 500);
+  if (retryable && attempts < MAX_ATTEMPTS) {
+    const backoffMin = Math.min(60, Math.pow(2, attempts)); // 2, 4, 8... phut
+    const next = new Date(Date.now() + backoffMin * 60000).toISOString();
+    await db.run(
+      "UPDATE ai_tasks SET status=CASE WHEN status='in_progress' THEN 'assigned' ELSE status END, next_retry_at=?, last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?",
+      [next, msg, new Date().toISOString(), task.id]
+    );
+    return { retry_at: next, attempts };
+  }
+  await db.run('UPDATE ai_tasks SET last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?',
+    [msg, new Date().toISOString(), task.id]);
+  if (!(await hasOpenFallback(task.id))) {
+    await db.run(
+      "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,'high','open',?)",
+      [task.id, task.assignee_agent, `Task that bai sau ${attempts} lan: ${msg}`.slice(0, 400),
+        JSON.stringify({ last_error: msg, attempts }).slice(0, 3000)]
+    );
+  }
+  // Dua task sang trang thai nguoi xu ly. Thu 'escalated' truoc (hop le tu
+  // assigned/accepted/queued/blocked...), neu state machine khong cho thi 'failed'.
+  for (const st of ['escalated', 'failed']) {
+    try {
+      await tasks.transition(db, task.id, st, { actor: 'worker', actorType: 'system', note: `het luot thu lai: ${msg}`.slice(0, 300) });
+      break;
+    } catch (e) { logger.warn('worker escalate fail', { task: task.id, to: st, msg: String(e.message).slice(0, 150) }); }
+  }
+  return { fallback: true, attempts };
+}
+
+/**
  * Thuc thi 1 task. Tra {task_id, code, status, action_id?, verification?, reason?}.
  */
 async function runTask(task) {
@@ -76,6 +142,7 @@ async function runTask(task) {
         );
       });
     }
+    await releaseClaim(task.id);
     return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'thieu danh tinh uy quyen' };
   }
 
@@ -97,27 +164,39 @@ async function runTask(task) {
 
   if (!out.ok) {
     // Bi chan boi policy / can nguoi: KHONG danh dau that bai gia, de hang doi nguoi.
+    await releaseClaim(task.id);
+    if (out.status === 'denied' && !out.requiresHuman) {
+      // Bi tu choi vi quyen/du lieu => khong retry mu quang (se lap vo ich).
+      await db.run('UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?', [String(out.reason || '').slice(0, 500), new Date().toISOString(), task.id]);
+    }
     return { task_id: task.id, code: task.code, status: out.status, reason: out.reason };
   }
 
-  // VERIFY: bang chung doc lai tu DB (gateway.verifyEntity), khong tin output tool.
+  // VERIFY: bang chung doc lai tu DB (gateway.verifyEntity + verification.js),
+  // khong tin output tool, khong tin `verified` do AI khai.
   const verified = out.verification ? out.verification.verified === true : null;
   if (verified === true) {
     await tasks.transition(db, task.id, 'verification_pending', {
       actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'da thuc thi, cho xac minh',
     });
-    const done = await tasks.transition(db, task.id, 'completed', {
-      actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'xac minh tu DB: ban ghi ton tai',
-      verification: {
-        verified: true, by: 'gateway.verifyEntity', action_id: out.actionId,
-        entity: out.verification.entity, entity_id: out.verification.id, at: new Date().toISOString(),
-      },
-    });
+    let done;
+    try {
+      const verification = await tasks.buildVerification(db, task.id, { actor, method: 'gateway.verifyEntity' });
+      done = await tasks.transition(db, task.id, 'completed', {
+        actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'xac minh tu DB: ban ghi ton tai',
+        verification,
+      });
+    } catch (e) {
+      // Xac minh that bai => KHONG hoan thanh. Retry co gioi han / fallback.
+      const r = await noteFailure({ ...task, attempts: task.attempts }, e.message, { retryable: true });
+      return { task_id: task.id, code: task.code, status: 'unverified', action_id: out.actionId, reason: String(e.message).slice(0, 200), ...r };
+    }
     await db.run(
       'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
       [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }).slice(0, 4000),
         `Hoan thanh ${tool} va xac minh tu DB`]
     );
+    await releaseClaim(task.id);
     return { task_id: task.id, code: task.code, status: done.status, action_id: out.actionId, verification: 'db' };
   }
 
@@ -126,26 +205,51 @@ async function runTask(task) {
     actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
     note: verified === false ? 'canh bao: khong tim thay ban ghi sau thuc thi' : 'tool khong tra ve doi tuong de xac minh',
   });
+  await releaseClaim(task.id);
   return { task_id: task.id, code: task.code, status: 'verification_pending', action_id: out.actionId, verification: verified };
+}
+
+/**
+ * Thu hoi lease het han cua worker da chet: task quay ve trang thai cho chay lai
+ * (khong de ket `in_progress` mai mai). Khong lay viec nguoi da tiep quan.
+ */
+async function reclaimExpiredLeases() {
+  const now = new Date().toISOString();
+  const r = await db.run(
+    `UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, status=CASE WHEN status='in_progress' THEN 'assigned' ELSE status END, updated_at=?
+      WHERE claim_expires_at IS NOT NULL AND claim_expires_at < ?
+        AND status IN ${RUNNABLE}
+        AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))`,
+    [now, now]
+  );
+  return { reclaimed: Number(r?.changes || 0) };
 }
 
 /** 1 vong: chay toi da `limit` task dang mo (goi tu cron hoac API). */
 async function runOnce({ limit = 10 } = {}) {
-  const rows = await db.query(
-    `SELECT * FROM ai_tasks WHERE status IN ${RUNNABLE} AND assignee_agent IS NOT NULL
+  const reclaim = await reclaimExpiredLeases();
+  const candidates = await db.query(
+    `SELECT id FROM ai_tasks WHERE status IN ${RUNNABLE} AND assignee_agent IS NOT NULL
+       AND (claim_expires_at IS NULL OR claim_expires_at < ?)
+       AND (next_retry_at IS NULL OR next_retry_at <= ?)
       ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, id
-      LIMIT ${Math.min(Math.max(Number(limit) || 10, 1), 50)}`
+      LIMIT ${Math.min(Math.max(Number(limit) || 10, 1), 50)}`,
+    [new Date().toISOString(), new Date().toISOString()]
   );
   const results = [];
-  for (const t of rows) {
+  for (const cand of candidates) {
+    // Claim truoc khi chay: 2 worker dong thoi khong the cung thuc thi 1 task.
+    const t = await claimTask(cand.id);
+    if (!t) continue;
     try {
       results.push(await runTask(t));
     } catch (e) {
       logger.error('ai task worker fail', { task: t.id, msg: String(e.message).slice(0, 300) });
+      try { await noteFailure(t, e.message, { retryable: true }); } catch (e2) { await releaseClaim(t.id).catch(() => {}); void e2; }
       results.push({ task_id: t.id, code: t.code, status: 'error', reason: String(e.message).slice(0, 200) });
     }
   }
-  return { claimed: rows.length, results };
+  return { claimed: results.length, reclaimed: reclaim.reclaimed, results };
 }
 
-module.exports = { runOnce, runTask, executorFor, parseInstructions };
+module.exports = { runOnce, runTask, executorFor, parseInstructions, claimTask, reclaimExpiredLeases, LEASE_MINUTES, MAX_ATTEMPTS };

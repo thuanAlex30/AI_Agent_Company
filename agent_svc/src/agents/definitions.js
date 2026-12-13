@@ -148,11 +148,10 @@ const AGENTS = [
         push({ code: 'stock_low', severity: low >= 5 ? 'high' : 'medium', dept: 'supply',
           message: `${low} SKU duoi nguong ton`, evidence: { stock_low: low, po_open: po } });
         // PO level 2: phai qua gateway (RBAC + han muc + scope), agent chi de xuat.
-        propose({ tool: 'po.create', level: 2, why: 'Nhap bu ton kho duoi nguong',
-          args: { code: null, amount: null,
-            note: 'Can nguoi/AI xac dinh so luong va gia truoc khi tao PO — agent khong bia so tien' } });
+        // KHONG de xuat po.create khi chua co so luong + gia that: amount null se
+        // bi gateway tu choi, va de xuat nhu vay la "giai dieu hanh gia".
         propose({ tool: 'task.create', why: 'Kiem tra nhu cau truoc khi mua',
-          args: { objective: `Kiem tra nhu cau cho ${low} SKU duoi nguong va de xuat so luong`, dept_code: 'supply', priority: 'high',
+          args: { objective: `Kiem tra nhu cau cho ${low} SKU duoi nguong va de xuat so luong + gia`, dept_code: 'supply', priority: 'high',
             verification_method: 'co de xuat mua hang co so luong + gia tu du lieu', idempotency_key: `stock-low:${low}` } });
       }
       if (po != null && po >= 10) push({ code: 'po_backlog', severity: 'medium', dept: 'supply', message: `${po} PO dang mo`, evidence: { po_open: po } });

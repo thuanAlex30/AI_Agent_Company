@@ -29,3 +29,9 @@ css-dead.json
 # Playwright E2E artifacts
 frontend/test-results/
 frontend/playwright-report/
+
+# Du lieu nhay cam / bao cao sinh ra trong qua trinh van hanh (khong commit lai)
+tmp_demo/
+docs/Bàn_giao/
+backend/scripts/_tmp_probe.cjs
+verify-baseline.txt

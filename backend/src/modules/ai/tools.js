@@ -42,20 +42,32 @@ const TOOLS = {
   },
   'task.list': {
     async run(ctx, args) {
+      const { resolveScope, enforceDept } = require('../../common/scope');
+      const s = resolveScope(ctx.actor);
+      // Khong duoc doc task toan cong ty khi khong co quyen toan cuc.
+      if (args.dept_code) enforceDept(ctx.actor, args.dept_code, 'dept_code');
+      if (args.assignee_user && Number(args.assignee_user) !== Number(ctx.actor?.id) && !s.allDepts) {
+        throw new AppError('FORBIDDEN', 'Chi duoc xem task cua chinh minh', 403);
+      }
       const rows = await require('./tasks').listTasks(ctx.conn, {
         status: optStr(args.status, 40), dept_code: optStr(args.dept_code, 40),
         assignee_user: args.assignee_user || null, assignee_agent: optStr(args.assignee_agent, 40),
         limit: args.limit || 100,
       });
-      return { output: rows, entity: { type: 'ai_tasks', id: null } };
+      // Loc lai theo pham vi that (ke ca khi khong truyen dept_code).
+      const visible = s.allDepts ? rows : rows.filter((r) => r.dept_code && s.depts.includes(String(r.dept_code)));
+      return { output: visible, entity: { type: 'ai_tasks', id: null } };
     },
   },
   'event.list': {
     async run(ctx, args) {
+      const { deptScopeWhere } = require('./scope-guard');
       const status = optStr(args.status, 20);
       const lim = Math.min(Math.max(Number(args.limit) || 50, 1), 200);
+      const cond = deptScopeWhere(ctx.actor, { includeNull: true });
       const rows = await ctx.conn.query(
-        `SELECT * FROM ai_events WHERE (? IS NULL OR status=?) ORDER BY id DESC LIMIT ${lim}`, [status, status]);
+        `SELECT * FROM ai_events WHERE (? IS NULL OR status=?) AND ${cond.sql} ORDER BY id DESC LIMIT ${lim}`,
+        [status, status, ...cond.params]);
       return { output: rows, entity: { type: 'ai_events', id: null } };
     },
   },
@@ -63,11 +75,25 @@ const TOOLS = {
   // ---------------- DIEU PHOI / VIEV VIEC (Level 1) ----------------
   'task.create': {
     async run(ctx, args) {
+      const { canAccessDept, enforceDept } = require('../../common/scope');
+      const dept = optStr(args.dept_code, 40);
+      // Khong duoc tao viec ngoai pham vi phong ban minh dieu phoi.
+      if (dept) enforceDept(ctx.actor, dept, 'dept_code');
+      // Giao cho nguoi khac phai trong cung pham vi va la tai khoan that.
+      let assigneeUser = args.assignee_user ? Number(args.assignee_user) : null;
+      if (assigneeUser) {
+        const u = await ctx.conn.get('SELECT u.id, u.role, u.account_status, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?', [assigneeUser]);
+        if (!u) throw new AppError('VALIDATION', 'assignee_user khong ton tai', 400);
+        if (String(u.account_status || 'active') !== 'active') throw new AppError('VALIDATION', 'assignee_user khong hoat dong', 400);
+        if (u.dept_code && !canAccessDept(ctx.actor, u.dept_code)) {
+          throw new AppError('FORBIDDEN', `Khong duoc giao viec cho nhan su phong ban ${u.dept_code}`, 403);
+        }
+      }
       const t = await require('./tasks').createTask(ctx.conn, {
         objective: reqStr(args.objective, 'objective'),
-        dept_code: optStr(args.dept_code, 40),
+        dept_code: dept,
         assignee_agent: optStr(args.assignee_agent, 40),
-        assignee_user: args.assignee_user ? Number(args.assignee_user) : null,
+        assignee_user: assigneeUser,
         priority: args.priority || 'normal',
         due_at: args.due_at || null,
         plan_id: args.plan_id || ctx.planId || null,
@@ -85,7 +111,18 @@ const TOOLS = {
   },
   'task.assign': {
     async run(ctx, args) {
-      const t = await require('./tasks').assign(ctx.conn, Number(args.task_id), {
+      const taskId = Number(args.task_id);
+      const target = await ctx.conn.get('SELECT id, dept_code FROM ai_tasks WHERE id=?', [taskId]);
+      if (!target) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
+      if (target.dept_code) require('../../common/scope').enforceDept(ctx.actor, target.dept_code, `ai_tasks#${taskId}`);
+      if (args.user_id) {
+        const u = await ctx.conn.get('SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?', [Number(args.user_id)]);
+        if (!u) throw new AppError('VALIDATION', 'user_id khong ton tai', 400);
+        if (u.dept_code && !require('../../common/scope').canAccessDept(ctx.actor, u.dept_code)) {
+          throw new AppError('FORBIDDEN', `Khong duoc giao viec cho nhan su phong ban ${u.dept_code}`, 403);
+        }
+      }
+      const t = await require('./tasks').assign(ctx.conn, taskId, {
         agentKey: optStr(args.agent_key, 40), userId: args.user_id ? Number(args.user_id) : null,
         actor: ctx.agentKey || 'orchestrator', actorType: 'ai', note: optStr(args.note, 500),
       });
@@ -101,9 +138,18 @@ const TOOLS = {
         await tasks.addEvidence(ctx.conn, id, args.evidence, { actor: ctx.agentKey || 'orchestrator', actorType: 'ai' });
       }
       if (args.status) {
-        const t = await tasks.transition(ctx.conn, id, String(args.status), {
-          actor: ctx.agentKey || 'orchestrator', actorType: 'ai', note: optStr(args.note, 500),
-          verification: args.verification || null,
+        const to = String(args.status);
+        // Xac minh do BACKEND tao (khong nhan `args.verification` tu AI/client).
+        const verification = to === 'completed'
+          ? await require('./verification').buildVerification(ctx.conn, id, {
+            actor: ctx.actor,
+            // Hanh dong hien tai chua duoc ghi so (gateway ghi SAU khi tool chay):
+            // mo ta do backend tao tu ten tool + args, khong phai `verified` cua client.
+            action: { tool: 'task.progress', input: JSON.stringify({ status: to, task_id: id }), output: null },
+          })
+          : null;
+        const t = await tasks.transition(ctx.conn, id, to, {
+          actor: ctx.agentKey || 'orchestrator', actorType: 'ai', note: optStr(args.note, 500), verification,
         });
         return { output: t, entity: { type: 'ai_tasks', id } };
       }
@@ -115,8 +161,19 @@ const TOOLS = {
   'notification.send': {
     async run(ctx, args) {
       const notify = require('../../common/notify');
-      const recipients = Array.isArray(args.user_ids) ? args.user_ids.map(Number) : [];
+      const { canAccessDept } = require('../../common/scope');
+      const recipients = Array.isArray(args.user_ids) ? [...new Set(args.user_ids.map(Number).filter((x) => Number.isInteger(x) && x > 0))] : [];
       if (!recipients.length) throw new AppError('VALIDATION', 'user_ids bat buoc', 400);
+      // Khong duoc gui thong bao tuy tien cho nguoi ngoai pham vi.
+      const ph = recipients.map(() => '?').join(',');
+      const rows = await ctx.conn.query(
+        `SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id IN (${ph})`, recipients);
+      if (rows.length !== recipients.length) throw new AppError('VALIDATION', 'user_ids co tai khoan khong ton tai', 400);
+      for (const r of rows) {
+        if (r.dept_code && !canAccessDept(ctx.actor, r.dept_code)) {
+          throw new AppError('FORBIDDEN', `Khong duoc gui thong bao cho nhan su phong ban ${r.dept_code}`, 403);
+        }
+      }
       const key = optStr(args.idempotency_key, 200) || `ai:${ctx.agentKey}:${Date.now()}`;
       const out = await notify.notify(ctx.conn, recipients, {
         eventType: args.event_type || 'ai_notice',
@@ -133,7 +190,12 @@ const TOOLS = {
   'reminder.send': {
     async run(ctx, args) {
       const fin = require('../finance/service');
+      const { canAccessDept } = require('../../common/scope');
+      // Nhac no thuoc nghiep vu tai chinh: agent phai thuoc phong ban duoc phep.
+      if (!canAccessDept(ctx.actor, 'finance')) throw new AppError('FORBIDDEN', 'Chi nguoi co pham vi tai chinh duoc nhac no', 403);
       if (args.debt_id) {
+        const d = await ctx.conn.get('SELECT id FROM debts WHERE id=?', [Number(args.debt_id)]);
+        if (!d) throw new AppError('NOT_FOUND', 'Khong tim thay khoan no', 404);
         const r = await fin.remindDebt(ctx.conn, Number(args.debt_id), ctx.agentKey || 'ai');
         return { output: r, entity: { type: 'reminder_log', id: null } };
       }
@@ -147,8 +209,15 @@ const TOOLS = {
     async args_schema() { return { code: 'string?', supplier_id: 'number?', amount: 'number>0', need_date: 'date?' }; },
     async run(ctx, args) {
       const supply = require('../supply/service');
+      // Khong tao PO bang du lieu thieu hoac gia tu bia (§VI).
+      if (args.amount == null || args.amount === '') throw new AppError('VALIDATION', 'amount bat buoc (khong duoc null)', 400);
       const amount = Number(args.amount);
-      if (!(amount > 0)) throw new AppError('VALIDATION', 'amount > 0', 400);
+      if (!Number.isFinite(amount) || !(amount > 0)) throw new AppError('VALIDATION', 'amount phai la so > 0', 400);
+      // Nha cung cap phai ton tai that neu co chi dinh.
+      if (args.supplier_id != null) {
+        const sup = await ctx.conn.get('SELECT id FROM suppliers WHERE id=?', [Number(args.supplier_id)]);
+        if (!sup) throw new AppError('VALIDATION', 'supplier_id khong ton tai', 400);
+      }
       const code = optStr(args.code, 40) || `PO-AI-${Date.now().toString(36).toUpperCase()}`;
       const r = await supply.createPO(ctx.conn, {
         code, supplier_id: args.supplier_id ? Number(args.supplier_id) : null, amount,
@@ -209,9 +278,12 @@ const TOOLS = {
   'sop.update': {
     async run(ctx, args) {
       const { writeAudit } = require('../../common/audit');
+      const { enforceDept } = require('../../common/scope');
       const id = Number(args.id);
       const old = await ctx.conn.get('SELECT * FROM sop_tasks WHERE id=?', [id]);
       if (!old) throw new AppError('NOT_FOUND', 'Khong tim thay SOP task', 404);
+      // Khong cap nhat SOP cua phong ban ngoai pham vi.
+      if (old.dept_code) enforceDept(ctx.actor, old.dept_code, `sop_tasks#${id}`);
       const status = reqStr(args.status, 'status', 20);
       if (!['todo', 'doing', 'done', 'overdue'].includes(status)) throw new AppError('VALIDATION', 'status SOP khong hop le', 400);
       await ctx.conn.run('UPDATE sop_tasks SET status=?, updated_at=? WHERE id=?', [status, new Date().toISOString(), id]);

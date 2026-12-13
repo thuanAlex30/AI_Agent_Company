@@ -42,6 +42,11 @@ async function recordSuccess(agentKey) {
   return db.tx(async (c) => {
     const row = await c.get('SELECT * FROM ai_agents WHERE key=?', [agentKey]);
     if (!row) return { agent: agentKey, tracked: false };
+    // Agent bi TAT boi quan tri: thanh cong khong duoc tu bat lai.
+    if (row.status === 'disabled') {
+      await c.run('UPDATE ai_agents SET last_heartbeat_at=?, updated_at=? WHERE key=?', [new Date().toISOString(), new Date().toISOString(), agentKey]);
+      return { agent: agentKey, circuit: row.circuit_state, disabled: true };
+    }
     const openedAt = row.opened_at ? new Date(row.opened_at).getTime() : 0;
     const cooled = !openedAt || Date.now() - openedAt >= RESET_MS;
     if (row.circuit_state === 'half_open' || (row.circuit_state === 'open' && cooled)) {
@@ -53,7 +58,13 @@ async function recordSuccess(agentKey) {
   });
 }
 
-/** Agent co duoc chay khong (circuit breaker). */
+/**
+ * Agent co duoc chay khong (circuit breaker).
+ *
+ * HALF-OPEN chi cho DUNG 1 request thu: chuyen open -> half_open bang UPDATE co
+ * dieu kien (nguyen tu). Neu nhieu request cung thay 'open' nhu truoc day thi
+ * tat ca cung chay "thu" => dong loat vao agent dang loi.
+ */
 async function canRun(agentKey) {
   const row = await db.get('SELECT circuit_state, opened_at, status FROM ai_agents WHERE key=?', [agentKey]);
   if (!row) return { allowed: true, reason: 'agent chua dang ky (chay lan dau)' };
@@ -61,7 +72,17 @@ async function canRun(agentKey) {
   if (row.circuit_state === 'open') {
     const openedAt = row.opened_at ? new Date(row.opened_at).getTime() : 0;
     if (Date.now() - openedAt < RESET_MS) return { allowed: false, reason: 'circuit open (cho phuc hoi)' };
+    // Gianh quyen thu: chi 1 request doi duoc open -> half_open.
+    const claimed = await db.run(
+      "UPDATE ai_agents SET circuit_state='half_open', updated_at=? WHERE key=? AND circuit_state='open' AND opened_at=?",
+      [new Date().toISOString(), agentKey, row.opened_at]
+    );
+    if (!Number(claimed?.changes || 0)) return { allowed: false, reason: 'circuit half-open: request khac dang thu' };
     return { allowed: true, halfOpen: true, reason: 'circuit half-open: thu 1 lan' };
+  }
+  if (row.circuit_state === 'half_open') {
+    // Da co request thu khac dang chay.
+    return { allowed: false, reason: 'circuit half-open: dang co 1 lan thu' };
   }
   return { allowed: true, reason: row.circuit_state };
 }
@@ -91,17 +112,52 @@ async function interruptAgentTasks(c, agentKey, reason) {
   return n;
 }
 
-/** Nguoi tiep quan 1 muc trong hang doi fallback. */
+/**
+ * Nguoi tiep quan 1 muc trong hang doi fallback.
+ *
+ * Bat bien (§V.3):
+ *   - Chi nguoi co quyen (`ai.takeover`) VA dung pham vi phong ban duoc tiep quan.
+ *   - Fallback phai con `open`; tiep quan 2 lan => chi 1 nguoi thang (UPDATE co dieu kien).
+ *   - Cap nhat fallback + task trong CUNG transaction, dong bo lich su event.
+ *   - AI KHONG lay lai viec nguoi da tiep quan (reconcile kiem tra assignee_user).
+ */
 async function takeOver(conn, id, user, note = null) {
   const c = conn && conn.run ? conn : db;
+  const { AppError } = require('../../common/errors');
+  const { canAccessDept, resolveScope } = require('../../common/scope');
+  const policy = require('./policy');
+  if (!user || !user.id) throw new AppError('AUTH', 'Chua dang nhap', 401);
+  if (!policy.roleHas(user.role, 'ai.takeover')) {
+    throw new AppError('FORBIDDEN', `Vai ${user.role} khong co quyen tiep quan`, 403);
+  }
   const row = await c.get('SELECT * FROM ai_fallback WHERE id=?', [id]);
-  if (!row) { const { AppError } = require('../../common/errors'); throw new AppError('NOT_FOUND', 'Khong tim thay muc fallback', 404); }
-  if (row.status !== 'open') return row; // idempotent
-  await c.run("UPDATE ai_fallback SET status='taken_over', assigned_user=?, payload=COALESCE(payload,'{}') WHERE id=?", [user?.id || null, id]);
+  if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay muc fallback', 404);
+  if (row.status !== 'open') {
+    // Idempotent CHI khi chinh nguoi do da tiep quan; nguoi khac => 409.
+    if (row.status === 'taken_over' && Number(row.assigned_user) === Number(user.id)) return row;
+    throw new AppError('CONFLICT', `Muc fallback da duoc xu ly (${row.status})`, 409);
+  }
+  const task = row.task_id ? await c.get('SELECT * FROM ai_tasks WHERE id=?', [row.task_id]) : null;
+  const dept = task ? task.dept_code : null;
+  const s = resolveScope(user);
+  if (!s.allDepts && dept && !canAccessDept(user, dept)) {
+    throw new AppError('FORBIDDEN', `Muc fallback thuoc phong ban ${dept} ngoai pham vi cua ban`, 403);
+  }
+  if (!s.allDepts && !dept && row.assigned_user != null && Number(row.assigned_user) !== Number(user.id)) {
+    throw new AppError('FORBIDDEN', 'Muc fallback da chi dinh cho nguoi khac', 403);
+  }
+  // Cap nhat NGUYEN TU: 2 nguoi tiep quan dong thoi => chi 1 thang.
+  const claim = await c.run(
+    "UPDATE ai_fallback SET status='taken_over', assigned_user=?, resolution_note=? WHERE id=? AND status='open'",
+    [user.id, note ? String(note).slice(0, 500) : null, id]
+  );
+  if (!Number(claim?.changes || 0)) throw new AppError('CONFLICT', 'Muc fallback vua duoc nguoi khac tiep quan', 409);
   if (row.task_id) {
-    await c.run('UPDATE ai_tasks SET assignee_user=?, updated_at=? WHERE id=?', [user?.id || null, new Date().toISOString(), row.task_id]);
+    const t = await c.get('SELECT * FROM ai_tasks WHERE id=?', [row.task_id]);
+    await c.run('UPDATE ai_tasks SET assignee_user=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?',
+      [user.id, new Date().toISOString(), row.task_id]);
     await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,'human',?)",
-      [row.task_id, 'interrupted', 'assigned', user?.username || 'human', String(note || 'Nguoi tiep quan tu fallback').slice(0, 300)]);
+      [row.task_id, t ? t.status : null, t ? t.status : 'assigned', user.username || 'human', String(note || 'Nguoi tiep quan tu fallback').slice(0, 300)]);
   }
   return c.get('SELECT * FROM ai_fallback WHERE id=?', [id]);
 }
@@ -122,18 +178,28 @@ async function reconcile(agentKey = null) {
          FROM ai_tasks t WHERE ${where} ORDER BY t.id LIMIT 200`, params);
     let requeued = 0, keptHuman = 0;
     for (const t of rows) {
-      // Nguoi da tiep quan => KHONG lay lai.
+      // Nguoi da tiep quan => KHONG lay lai (fallback open/taken_over hoac da co assignee_user).
       if (Number(t.fallback_open || 0) > 0 || t.assignee_user) { keptHuman += 1; continue; }
       try {
-        await c.run("UPDATE ai_tasks SET status='queued', assignee_agent=NULL, updated_at=? WHERE id=? AND status='interrupted'", [new Date().toISOString(), t.id]);
+        // Chi doi khi van con interrupted va KHONG co nguoi (kiem tra lai trong cau lenh).
+        const r = await c.run(
+          `UPDATE ai_tasks SET status='queued', assignee_agent=NULL, claimed_by=NULL, claim_expires_at=NULL, updated_at=?
+            WHERE id=? AND status='interrupted' AND assignee_user IS NULL
+              AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))`,
+          [new Date().toISOString(), t.id]
+        );
+        if (!Number(r?.changes || 0)) { keptHuman += 1; continue; }
         await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,'orchestrator','ai','phuc hoi: dua ve queued sau doi soat')",
           [t.id, 'interrupted', 'queued']);
         requeued += 1;
       } catch (e) { logger.warn('reconcile task fail', { task: t.id, msg: String(e.message).slice(0, 150) }); }
     }
-    // Su kien 'dead' => dua lai ve pending de xu ly sau phuc hoi (dedupe_key giu nguyen
-    // => neu da xu ly xong thi khong tao trung).
-    const ev = await c.run("UPDATE ai_events SET status='pending', attempts=0 WHERE status='dead'");
+    // Su kien 'dead' => thu lai MOT lan sau phuc hoi (khong reset attempts ve 0:
+    // neu reset se thanh vong lap retry vo han; dedupe_key giu nguyen nen khong
+    // tao plan/task trung).
+    const ev = await c.run(
+      "UPDATE ai_events SET status='pending', attempts=GREATEST(COALESCE(attempts,0)-1,0), locked_until=NULL, locked_by=NULL WHERE status='dead'"
+    );
     return { checked: rows.length, requeued, keptHuman, eventsRequeued: Number(ev.changes || 0) };
   });
 }

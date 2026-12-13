@@ -55,7 +55,15 @@ function parseJson(v) {
 
 /** Key idempotency ON DINH: cung task+tool+args => cung key (retry khong nhan doi). */
 function deriveIdempotencyKey({ agentKey, tool, taskId, args }) {
-  const h = crypto.createHash('sha256').update(JSON.stringify(args || {})).digest('hex').slice(0, 16);
+  // Sap xep key cua args de thu tu khong lam doi hash (retry se bi coi la action moi).
+  const stable = (v) => {
+    if (Array.isArray(v)) return v.map(stable);
+    if (v && typeof v === 'object') {
+      return Object.keys(v).sort().reduce((o, k) => { o[k] = stable(v[k]); return o; }, {});
+    }
+    return v;
+  };
+  const h = crypto.createHash('sha256').update(JSON.stringify(stable(args || {}))).digest('hex').slice(0, 16);
   return `ai:${agentKey}:${tool}:${taskId || 'notask'}:${h}`.slice(0, 200);
 }
 
@@ -84,15 +92,40 @@ async function recordAction(c, row) {
   return id;
 }
 
-/** Xac minh ban ghi vua tao bang cach doc lai tu DB (bang chung that, khong suy dien).
- *  Loi truy van KHONG duoc lam rollback hanh dong da thanh cong: tra verified:false. */
+/**
+ * Xac minh ban ghi vua tao bang cach doc lai tu DB (bang chung that, khong suy dien).
+ * Khong chi kiem "ton tai": moi loai nghiep vu co dieu kien that (vd PO phai co
+ * amount > 0), neu khong se coi ban ghi rong/vo nghia la da hoan thanh.
+ * Loi truy van KHONG duoc lam rollback hanh dong da thanh cong: tra verified:false.
+ */
 async function verifyEntity(c, entity) {
   if (!entity || !entity.type || entity.id == null) return null;
   if (!/^[a-z_][a-z0-9_]*$/.test(String(entity.type))) return { verified: false, reason: 'entity type khong hop le' };
   const idCol = entity.type === 'products' ? 'sku' : 'id';
   try {
-    const row = await c.get(`SELECT ${idCol} AS id FROM ${entity.type} WHERE ${idCol}=?`, [entity.id]);
-    return { verified: !!row, entity: entity.type, id: entity.id };
+    switch (entity.type) {
+      case 'purchase_orders': {
+        const po = await c.get('SELECT id, code, amount, status FROM purchase_orders WHERE id=?', [entity.id]);
+        const amountOk = po && Number(po.amount) > 0;
+        return { verified: !!po && amountOk, entity: entity.type, id: entity.id, reason: po && !amountOk ? 'PO amount khong hop le (<=0)' : undefined };
+      }
+      case 'it_incidents': {
+        const row = await c.get('SELECT id, status FROM it_incidents WHERE id=?', [entity.id]);
+        return { verified: !!row, entity: entity.type, id: entity.id, status: row ? row.status : null };
+      }
+      case 'qa_checks': {
+        const row = await c.get('SELECT id, result FROM qa_checks WHERE id=?', [entity.id]);
+        return { verified: !!row, entity: entity.type, id: entity.id, result: row ? row.result : null };
+      }
+      case 'ai_tasks': {
+        const row = await c.get('SELECT id, status FROM ai_tasks WHERE id=?', [entity.id]);
+        return { verified: !!row, entity: entity.type, id: entity.id, status: row ? row.status : null };
+      }
+      default: {
+        const row = await c.get(`SELECT ${idCol} AS id FROM ${entity.type} WHERE ${idCol}=?`, [entity.id]);
+        return { verified: !!row, entity: entity.type, id: entity.id };
+      }
+    }
   } catch (e) {
     return { verified: false, entity: entity.type, id: entity.id, reason: String(e.message || e).slice(0, 200) };
   }
@@ -158,6 +191,15 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
     if (!task) throw new AppError('NOT_FOUND', `Khong tim thay task ${taskId}`, 404);
     if (['completed', 'cancelled', 'failed'].includes(String(task.status))) {
       throw new AppError('VALIDATION', `Task ${task.code} da dong (${task.status})`, 400);
+    }
+    // Agent thuc thi phai dung agent duoc giao task (khong muon quyen cua agent khac).
+    if (task.assignee_agent && String(task.assignee_agent) !== String(agent.key)) {
+      throw new AppError('FORBIDDEN', `Task ${task.code} duoc giao cho ${task.assignee_agent}, khong phai ${agent.key}`, 403);
+    }
+    // Pham vi: agent chi thao tac task trong phong ban so huu (tru orchestrator dieu phoi).
+    const { canAccessDept } = require('../../common/scope');
+    if (task.dept_code && agent.key !== 'orchestrator' && !canAccessDept({ role: actor?.role, dept_code: actor?.dept_code }, task.dept_code) && !canAccessDept({ role: actor?.role, dept_code: agent.dept }, task.dept_code)) {
+      throw new AppError('FORBIDDEN', `Task ${task.code} thuoc phong ban ${task.dept_code} ngoai pham vi`, 403);
     }
     if (Number(task.autonomy_level || 1) < Number(decision.level || 1)) {
       decision.allow = false;

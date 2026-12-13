@@ -104,7 +104,8 @@ async function createTask(conn, {
 
 /**
  * Chuyen trang thai theo state machine. Ghi lich su.
- * `completed` bat buoc co verification_result (xac minh tu du lieu that).
+ * `completed` bat buoc co verification_result do BACKEND tao (buildVerification),
+ * khong nhan object xac minh do client/AI tu khai.
  */
 async function transition(conn, id, toStatus, { actor = 'system', actorType = 'ai', note = null, payload = null, verification = null } = {}) {
   const db = require('../../common/db');
@@ -116,9 +117,29 @@ async function transition(conn, id, toStatus, { actor = 'system', actorType = 'a
   if (!task) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
   assertTransition(task.status, toStatus);
   if (task.status === toStatus) return task; // idempotent
-  if (toStatus === 'completed' && task.requires_verification) {
-    const vr = verification || task.verification_result;
-    if (!vr) throw new AppError('VALIDATION', 'Task can xac minh truoc khi hoan thanh (khong danh dau xong gia)', 400);
+  // Vao trang thai xac minh chi khi THAT SU co gi de xac minh (hanh dong da thuc
+  // thi hoac bang chung da ghi) — khong nhan object rong.
+  if (toStatus === 'verification_pending') {
+    const executed = await c.get("SELECT id FROM ai_actions WHERE task_id=? AND status='executed' LIMIT 1", [id]);
+    const hasEvidence = task.evidence && String(task.evidence) !== '{}' && String(task.evidence) !== 'null';
+    if (!executed && !hasEvidence) {
+      throw new AppError('VALIDATION', 'Khong the chuyen sang xac minh khi chua co hanh dong/bang chung', 400);
+    }
+  }
+  if (toStatus === 'completed') {
+    if (task.requires_verification) {
+      // Chi chap nhan bang chung do backend tao (buildVerification dat source).
+      if (!verification || verification.source !== 'backend' || verification.verified !== true) {
+        throw new AppError('VALIDATION', 'Task can xac minh tu backend truoc khi hoan thanh (khong danh dau xong gia)', 400);
+      }
+    }
+    // Task cha khong duoc dong khi con task con dang mo.
+    const openChild = await c.get(
+      "SELECT id, code FROM ai_tasks WHERE parent_task_id=? AND status NOT IN ('completed','cancelled') LIMIT 1", [id]
+    );
+    if (openChild) {
+      throw new AppError('VALIDATION', `Khong the hoan thanh task cha khi task con ${openChild.code} con mo`, 400);
+    }
   }
   const now = new Date().toISOString();
   const sets = ['status=?', 'updated_at=?'];
@@ -219,4 +240,5 @@ async function scanSlaBreaches(conn, { now = new Date().toISOString() } = {}) {
 module.exports = {
   TASK_FLOW, STATUSES, TERMINAL, assertTransition, slaHoursFor,
   createTask, transition, assign, addEvidence, listTasks, scanSlaBreaches,
+  buildVerification: (conn, id, opts) => require('./verification').buildVerification(conn, id, opts),
 };

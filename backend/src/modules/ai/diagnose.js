@@ -109,7 +109,14 @@ async function campaignRoi(c) {
 async function itIncidents(c) {
   const open = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE status IN ('open','fixing')");
   const p1 = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE severity='p1' AND status IN ('open','fixing')");
-  return { open: Number(open?.c || 0), p1_open: Number(p1?.c || 0) };
+  const p2 = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE severity='p2' AND status IN ('open','fixing')");
+  const aged = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE status IN ('open','fixing') AND created_at < ?", [sinceVN(2)]);
+  const mttr = await c.get('SELECT AVG(mttr_min) a FROM it_incidents WHERE mttr_min IS NOT NULL');
+  return {
+    open: Number(open?.c || 0), p1_open: Number(p1?.c || 0), p2_open: Number(p2?.c || 0),
+    older_than_2d: Number(aged?.c || 0),
+    mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null,
+  };
 }
 
 /**
@@ -147,8 +154,45 @@ async function diagnose(c, issue, signals = null) {
     case 'stock_out_risk': return diagnoseStock(s);
     case 'sla_breach': return diagnoseSla(s);
     case 'cash_gap': return diagnoseCash(s);
-    default: return { issue, severity: 'info', root_causes: [], ruled_out: [], actions: [], note: 'Chua co playbook chan doan cho van de nay' };
+    case 'it_incident': return diagnoseItIncident(s);
+    // Khong co playbook => KHONG duoc coi la binh thuong (noop). Tra 'unknown'
+    // de caller dua cho nguoi / thu thap them du lieu.
+    default: return {
+      issue, severity: 'unknown', is_problem: null, root_causes: [], ruled_out: [], actions: [],
+      note: `Chua co playbook chan doan cho "${issue}" — khong ket luan binh thuong`,
+    };
   }
+}
+
+/**
+ * IT INCIDENT — playbook rieng cua ha tang, KHONG phai SLA khach hang.
+ * P1/P2 dang mo = su co nghiem trong; su co ton lau => thieu nguoi/quy trinh.
+ */
+function diagnoseItIncident(s) {
+  const it = s.it || {};
+  if (it.error) {
+    return { issue: 'it_incident', severity: 'unknown', is_problem: null, root_causes: [], ruled_out: [], actions: [], note: 'Khong doc duoc su co IT: ' + it.error };
+  }
+  const causes = [];
+  const evidence = [];
+  if (it.p1_open > 0) {
+    causes.push({ cause: `${it.p1_open} su co P1 dang mo`, confidence: 'high', dept: 'it', evidence: { p1_open: it.p1_open, open: it.open } });
+    evidence.push({ metric: 'p1_open', value: it.p1_open, source: "it_incidents WHERE severity='p1'" });
+  }
+  if (it.p2_open > 0) causes.push({ cause: `${it.p2_open} su co P2 dang mo`, confidence: 'medium', dept: 'it', evidence: { p2_open: it.p2_open } });
+  if (it.older_than_2d > 0) causes.push({ cause: `${it.older_than_2d} su co ton > 2 ngay (quy trinh/thieu nguoi)`, confidence: 'medium', dept: 'it', evidence: { older_than_2d: it.older_than_2d, open: it.open } });
+  if (it.mttr_min != null && it.mttr_min > 240) causes.push({ cause: `MTTR ${it.mttr_min} phut > 4 gio`, confidence: 'medium', dept: 'it', evidence: { mttr_min: it.mttr_min } });
+  return {
+    issue: 'it_incident',
+    severity: it.p1_open > 0 ? 'high' : (it.open > 0 ? 'medium' : 'low'),
+    is_problem: it.open > 0,
+    finding: `${it.open} su co IT dang mo (P1 ${it.p1_open}, P2 ${it.p2_open}), MTTR ${it.mttr_min ?? 'n/a'} phut`,
+    root_causes: causes.length ? causes : [{ cause: 'Khong co su co IT dang mo', confidence: 'high', dept: 'it', evidence: it }],
+    ruled_out: it.open === 0 ? [{ hypothesis: 'Su co ha tang', evidence: 'khong co su co nao dang mo' }] : [],
+    actions: it.p1_open > 0 ? [{ title: 'Xu ly su co P1', agent: 'it', api: 'PATCH /api/it-incidents/:id', level: 2 }]
+      : (it.open > 0 ? [{ title: 'Xu ly su co IT dang mo', agent: 'it', api: 'PATCH /api/it-incidents/:id', level: 2 }] : []),
+    evidence,
+  };
 }
 
 function diagnoseRevenue(s) {
@@ -264,4 +308,4 @@ function diagnoseCash(s) {
   };
 }
 
-module.exports = { collectSignals, diagnose, revenueSplit, stockRisk, leadPipeline, arAging, campaignRoi };
+module.exports = { collectSignals, diagnose, revenueSplit, stockRisk, leadPipeline, arAging, campaignRoi, itIncidents, diagnoseItIncident };
