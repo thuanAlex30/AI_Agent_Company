@@ -229,8 +229,20 @@ docker compose exec backup bash scripts/restore-drill.sh
 | `APP_VERSION` | không | Version hiển thị (nguồn duy nhất qua `/api/health`) |
 | `BACKUP_CRON` `BACKUP_RETENTION_DAYS` | không | Lịch backup + retention (mặc định `0 3 * * *`, 14 ngày) |
 
-## 11. Quy trình release
+## 10b. Giới hạn khi scale ngang
 
+Các thành phần sau đang giữ trạng thái **trong bộ nhớ của một process**:
+
+| Thành phần | Vị trí | Hệ quả khi chạy nhiều instance |
+|---|---|---|
+| Rate limiter | `express-rate-limit` với `MemoryStore` mặc định | Mỗi instance đếm riêng ⇒ hạn mức thực tế nhân theo số instance; restart là reset bộ đếm. Muốn đúng phải dùng store chia sẻ (Redis). |
+| Notify hub (SSE) | `backend/src/common/notify-hub.js` (`rooms` là `Map`) | Sự kiện realtime chỉ tới client đang nối vào **cùng** instance; client ở instance khác không nhận. |
+| Auth cache | `backend/src/common/auth.js` (`_authCache`, TTL 15s) | Khoá/tắt tài khoản có thể trễ tối đa 15s trên instance khác (invalidate chỉ xoá cache của process hiện tại). |
+
+Chạy 1 instance (như compose hiện tại) thì không ảnh hưởng. Khi scale ngang cần
+thay bằng store chia sẻ hoặc chấp nhận các dung sai trên.
+
+## 11. Quy trình release
 1. `cd backend && npm run verify && npm test` — phải xanh toàn bộ.
 2. `cd agent_svc && npm test` — phải xanh.
 3. `npm run build` ở `frontend/` + `storefront/` (storefront còn phải qua `check:bundle`).
