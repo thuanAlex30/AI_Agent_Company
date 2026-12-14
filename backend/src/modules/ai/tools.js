@@ -66,7 +66,7 @@ const TOOLS = {
       const lim = Math.min(Math.max(Number(args.limit) || 50, 1), 200);
       const cond = deptScopeWhere(ctx.actor, { includeNull: true });
       const rows = await ctx.conn.query(
-        `SELECT * FROM ai_events WHERE (? IS NULL OR status=?) AND ${cond.sql} ORDER BY id DESC LIMIT ${lim}`,
+        `SELECT * FROM ai_events WHERE (?::text IS NULL OR status=?::text) AND ${cond.sql} ORDER BY id DESC LIMIT ${lim}`,
         [status, status, ...cond.params]);
       return { output: rows, entity: { type: 'ai_events', id: null } };
     },

@@ -26,7 +26,9 @@ const tasks = require('../modules/ai/tasks');
 const diagnoseLib = require('../modules/ai/diagnose');
 const { listTools } = require('../modules/ai/tools');
 const registry = require('../modules/ai/registry');
-const { assertAiScope, scopeParams, deptScopeWhere, taskScopeWhere, canAccessAgent } = require('../modules/ai/scope-guard');
+const { assertAiScope, scopeParams, deptScopeWhere, taskScopeWhere, canAccessAgent,
+  fallbackScopeWhere, actionScopeWhere, planScopeWhere, decisionScopeWhere,
+  findingScopeWhere, objectiveScopeWhere, learningScopeWhere } = require('../modules/ai/scope-guard');
 
 const router = express.Router();
 router.use(authenticate);
@@ -38,45 +40,53 @@ function actorOf(req) {
 }
 
 // --- Control Tower: tong quan 1 lan goi ------------------------------------
+// V15.2: MOI khoi trong response deu qua scope cua nguoi xem, cung mot quy tac
+// fail-closed (scope-guard). `dept_code IS NULL` KHONG duoc coi la cong khai:
+// chi hien khi co bang chung (owner/assignee cua ban ghi).
 router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const health = await failover.health();
-    const sp = scopeParams(req.user);
+    const contextLib = require('../modules/ai/context');
+    const health = await failover.health(null, req.user);
+    // 1 quy tac scope duy nhat cho ca request (reuse scope resolver, khong goi lai).
+    const sc = contextLib.scopeInfo(req.user);
     const scopeTask = taskScopeWhere(req.user);
-    const deptCond = sp.all ? { sql: 'TRUE', params: [] } : { sql: `dept_code IN (${sp.inList || "''"})`, params: sp.inParams };
+    const scopeFallback = fallbackScopeWhere(req.user);
+    const scopeAction = actionScopeWhere(req.user);
+    const scopePlan = planScopeWhere(req.user);
+    const scopeDecision = decisionScopeWhere(req.user);
+    const scopeFinding = findingScopeWhere(req.user);
     const [agents, openTasks, overdue, fallbackOpen, recentActions, denied, plans, brief, pendingDecisions, riskFindings, learningMetrics] = await Promise.all([
-      orchestrator.agentStatus(),
+      orchestrator.agentStatus(null, req.user),
       // Task chi trong pham vi nguoi xem (khong lo viec phong ban khac).
-      db.query(`SELECT * FROM ai_tasks WHERE ${scopeTask.sql} ORDER BY id DESC LIMIT 50`, scopeTask.params),
-      db.query(`SELECT COUNT(*) c FROM ai_tasks WHERE ${scopeTask.sql} AND sla_due_at IS NOT NULL AND sla_due_at < ? AND status NOT IN ('completed','cancelled','failed')`,
+      db.query(`SELECT * FROM ai_tasks t WHERE ${scopeTask.sql} ORDER BY t.id DESC LIMIT 50`, scopeTask.params),
+      db.query(`SELECT COUNT(*) c FROM ai_tasks t WHERE ${scopeTask.sql} AND t.sla_due_at IS NOT NULL AND t.sla_due_at < ? AND t.status NOT IN ('completed','cancelled','failed')`,
         [...scopeTask.params, new Date().toISOString()]),
-      db.query(`SELECT f.* FROM ai_fallback f LEFT JOIN ai_tasks t ON t.id=f.task_id
-                 WHERE f.status IN ('open','taken_over') AND (${scopeTask.sql})
-                 ORDER BY f.id DESC LIMIT 50`, scopeTask.params),
-      // Lich su hanh dong: agent_key thuoc phong ban, hoac actor chinh la nguoi xem.
-      db.query(`SELECT a.* FROM ai_actions a LEFT JOIN ai_tasks t ON t.id=a.task_id
-                 WHERE ${scopeTask.sql} OR a.delegated_user=? ORDER BY a.id DESC LIMIT 30`, [...scopeTask.params, req.user.id]),
-      db.query(`SELECT a.* FROM ai_actions a LEFT JOIN ai_tasks t ON t.id=a.task_id
-                 WHERE a.status IN ('denied','requires_human') AND (${scopeTask.sql} OR a.delegated_user=?)
-                 ORDER BY a.id DESC LIMIT 30`, [...scopeTask.params, req.user.id]),
-      db.query(`SELECT * FROM ai_plans WHERE ${deptCond.sql} OR dept_code IS NULL ORDER BY id DESC LIMIT 20`, deptCond.params),
+      // Fallback: khong co task/agent mapping => chi nguoi duoc giao xu ly thay.
+      db.query(`SELECT f.* FROM ai_fallback f WHERE f.status IN ('open','taken_over') AND ${scopeFallback.sql}
+                 ORDER BY f.id DESC LIMIT 50`, scopeFallback.params),
+      // Lich su hanh dong: task/agent thuoc phong ban, hoac actor chinh la nguoi xem.
+      db.query(`SELECT a.* FROM ai_actions a WHERE ${scopeAction.sql} ORDER BY a.id DESC LIMIT 30`, scopeAction.params),
+      db.query(`SELECT a.* FROM ai_actions a
+                 WHERE a.status IN ('denied','requires_human') AND ${scopeAction.sql}
+                 ORDER BY a.id DESC LIMIT 30`, scopeAction.params),
+      // Plan khong phong ban chi hien khi nguoi xem la assignee cua task trong plan.
+      db.query(`SELECT p.* FROM ai_plans p WHERE ${scopePlan.sql} ORDER BY p.id DESC LIMIT 20`, scopePlan.params),
       ov.getOverview(null, req.user),
       // Decision Center: quyet dinh dang cho nguoi (scope theo phong ban).
       db.query(`SELECT d.id, d.code, d.problem, d.dept_code, d.governance_level, d.priority_score, d.confidence, d.status, d.required_approval, d.created_at
                   FROM ai_decisions d
-                 WHERE d.status IN ('proposed','needs_human')
-                   AND (${deptCond.sql} OR d.dept_code IS NULL)
-                 ORDER BY d.priority_score DESC, d.id DESC LIMIT 50`, deptCond.params),
+                 WHERE d.status IN ('proposed','needs_human') AND ${scopeDecision.sql}
+                 ORDER BY d.priority_score DESC, d.id DESC LIMIT 50`, scopeDecision.params),
       // Risk Center: findings mau thuan / thieu bang chung gan day (scope phong ban).
       db.query(`SELECT f.id, f.dept_code, f.agent_key, f.finding, f.kind, f.confidence, f.conflict_group, f.observed_at
                   FROM ai_findings f
                  WHERE f.observed_at > ?
                    AND (f.conflict_group IS NOT NULL OR f.kind IN ('hypothesis','unknown','weak_inference'))
-                   AND ${deptScopeWhere(req.user, { column: 'f.dept_code', includeNull: true }).sql}
+                   AND ${scopeFinding.sql}
                  ORDER BY f.id DESC LIMIT 50`,
-        [new Date(Date.now() - 7 * 864e5).toISOString(), ...deptScopeWhere(req.user, { column: 'f.dept_code', includeNull: true }).params]),
-      require('../modules/ai/learning').metrics(db),
+        [new Date(Date.now() - 7 * 864e5).toISOString(), ...scopeFinding.params]),
+      require('../modules/ai/learning').metrics(db, { sc }),
     ]);
     return ok(res, {
       generated_at: new Date().toISOString(),
@@ -123,7 +133,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
 });
 
 router.get('/ai/agents', requirePerm('ai.agents.read'), async (req, res) => {
-  try { return ok(res, await orchestrator.agentStatus()); } catch (e) { return fail(res, e); }
+  try { return ok(res, await orchestrator.agentStatus(null, req.user)); } catch (e) { return fail(res, e); }
 });
 
 router.get('/ai/agents/:key', requirePerm('ai.agents.read'), async (req, res) => {
@@ -133,10 +143,18 @@ router.get('/ai/agents/:key', requirePerm('ai.agents.read'), async (req, res) =>
     if (!canAccessAgent(req.user, a)) {
       return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Agent ngoai pham vi phong ban cua ban' });
     }
-    const status = (await orchestrator.agentStatus()).find((x) => x.key === a.key);
-    const myTasks = await tasks.listTasks(null, { assignee_agent: a.key, limit: 50 });
-    const actions = await db.query('SELECT * FROM ai_actions WHERE agent_key=? ORDER BY id DESC LIMIT 20', [a.key]);
-    return ok(res, { agent: a, status, tasks: myTasks, actions });
+    const status = (await orchestrator.agentStatus(null, req.user)).find((x) => x.key === a.key);
+    // Task/action cua agent cung phai trong pham vi nguoi xem (khong lo du lieu
+    // cua agent dung chung cho phong ban khac).
+    const spA = scopeParams(req.user);
+    const taskRows = spA.all
+      ? await tasks.listTasks(null, { assignee_agent: a.key, limit: 50 })
+      : await db.query(`SELECT * FROM ai_tasks t WHERE t.assignee_agent=? AND ${taskScopeWhere(req.user).sql} ORDER BY t.id DESC LIMIT 50`,
+        [a.key, ...taskScopeWhere(req.user).params]);
+    const actionCond = actionScopeWhere(req.user);
+    const actions = await db.query(`SELECT * FROM ai_actions a WHERE a.agent_key=? AND ${actionCond.sql} ORDER BY a.id DESC LIMIT 20`,
+      [a.key, ...actionCond.params]);
+    return ok(res, { agent: a, status, tasks: taskRows, actions });
   } catch (e) { return fail(res, e); }
 });
 
@@ -305,13 +323,12 @@ router.post('/ai/execute', requirePerm('ai.execute'), async (req, res) => {
 router.get('/ai/actions', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const sp = scopeParams(req.user);
-    const scopeTask = taskScopeWhere(req.user);
+    const scopeAction = actionScopeWhere(req.user);
     const rows = await db.query(
-      `SELECT a.* FROM ai_actions a LEFT JOIN ai_tasks t ON t.id=a.task_id
-        WHERE (? IS NULL OR a.status=?) AND (${scopeTask.sql} OR a.delegated_user=?)
+      `SELECT a.* FROM ai_actions a
+        WHERE (?::text IS NULL OR a.status=?::text) AND ${scopeAction.sql}
         ORDER BY a.id DESC LIMIT 200`,
-      [req.query.status || null, req.query.status || null, ...scopeTask.params, req.user.id]);
+      [req.query.status || null, req.query.status || null, ...scopeAction.params]);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -320,11 +337,10 @@ router.get('/ai/actions', requirePerm('ai.tasks.read'), async (req, res) => {
 router.get('/ai/plans', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const sp = scopeParams(req.user);
-    const deptCond = sp.all ? { sql: 'TRUE', params: [] } : { sql: `dept_code IN (${sp.inList || "''"})`, params: sp.inParams };
+    const scopePlan = planScopeWhere(req.user);
     const rows = await db.query(
-      `SELECT * FROM ai_plans WHERE ${deptCond.sql} OR dept_code IS NULL ORDER BY id DESC LIMIT 100`,
-      deptCond.params);
+      `SELECT p.* FROM ai_plans p WHERE ${scopePlan.sql} ORDER BY p.id DESC LIMIT 100`,
+      scopePlan.params);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -370,19 +386,18 @@ router.get('/ai/brief', requirePerm('ai.tasks.read'), async (req, res) => {
 router.get('/ai/fallback', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const sp = scopeParams(req.user);
-    const scopeTask = taskScopeWhere(req.user);
+    const scopeFallback = fallbackScopeWhere(req.user);
     const rows = await db.query(
-      `SELECT f.* FROM ai_fallback f LEFT JOIN ai_tasks t ON t.id=f.task_id
-        WHERE (? IS NULL OR f.status=?) AND (${scopeTask.sql} OR f.assigned_user=?)
+      `SELECT f.* FROM ai_fallback f
+        WHERE (?::text IS NULL OR f.status=?::text) AND ${scopeFallback.sql}
         ORDER BY CASE f.severity WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, f.id DESC LIMIT 200`,
-      [req.query.status || null, req.query.status || null, ...scopeTask.params, req.user.id]);
+      [req.query.status || null, req.query.status || null, ...scopeFallback.params]);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
 
 router.get('/ai/health', requirePerm('ai.agents.read'), async (req, res) => {
-  try { return ok(res, await failover.health()); } catch (e) { return fail(res, e); }
+  try { return ok(res, await failover.health(null, req.user)); } catch (e) { return fail(res, e); }
 });
 
 router.post('/ai/fallback/:id/takeover', requirePerm('ai.takeover'), async (req, res) => {
@@ -444,24 +459,13 @@ router.get('/ai/intelligence', requirePerm('ai.tasks.read'), async (req, res) =>
       state: scopedState, maxDomains: Math.min(Number(req.query.max_domains) || 6, 12), sc: { ...sc, depts: depts || sc.depts || [] },
     });
     // Findings da luu: ai_findings.plan_id -> ai_plans.id (KHONG phai ai_tasks.id).
-    // Pham vi: plan/decision/finding phai thuoc phong ban nguoi xem. Finding
-    // khong gan phong ban nao chi hien voi nguoi co pham vi toan doanh nghiep.
+    // Pham vi: cung mot quy tac fail-closed (findingScopeWhere) - finding khong
+    // xac dinh duoc phong ban KHONG duoc hien.
     const spInt = scopeParams(req.user);
-    let stored;
-    if (spInt.all) {
-      stored = await db.query('SELECT * FROM ai_findings ORDER BY id DESC LIMIT 100');
-    } else if (!spInt.inParams.length) {
-      stored = [];
-    } else {
-      const ph = spInt.inList;
-      stored = await db.query(
-        `SELECT f.* FROM ai_findings f
-           LEFT JOIN ai_plans p ON p.id = f.plan_id
-           LEFT JOIN ai_decisions d ON d.id = f.decision_id
-          WHERE f.dept_code IN (${ph}) OR p.dept_code IN (${ph}) OR d.dept_code IN (${ph})
-          ORDER BY f.id DESC LIMIT 100`,
-        [...spInt.inParams, ...spInt.inParams, ...spInt.inParams]);
-    }
+    const scopeFinding = findingScopeWhere(req.user, { alias: 'f' });
+    const stored = spInt.all || spInt.inParams.length
+      ? await db.query(`SELECT f.* FROM ai_findings f WHERE ${scopeFinding.sql} ORDER BY f.id DESC LIMIT 100`, scopeFinding.params)
+      : [];
     return ok(res, { rca, summary: reasoning.explain(rca), stored, scope: rca.scope });
   } catch (e) { return fail(res, e); }
 });
@@ -470,15 +474,9 @@ router.get('/ai/intelligence', requirePerm('ai.tasks.read'), async (req, res) =>
 router.get('/ai/decisions', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const sp = scopeParams(req.user);
-    const params = [];
-    let scope = 'TRUE';
-    if (!sp.all) {
-      // Nguoi khong thuoc phong ban nao: chi thay quyet dinh toan cuc ma minh la owner.
-      if (!sp.inParams.length) { scope = '(d.dept_code IS NULL AND d.owner_user = ?)'; params.push(Number(req.user.id)); }
-      else { scope = `(d.dept_code IS NULL OR d.dept_code IN (${sp.inList}))`; params.push(...sp.inParams); }
-    }
-    const where = [scope];
+    const scopeDecision = decisionScopeWhere(req.user, { alias: 'd' });
+    const params = [...scopeDecision.params];
+    const where = [scopeDecision.sql];
     if (req.query.status) { where.push('d.status=?'); params.push(String(req.query.status)); }
     if (req.query.needs_approval === '1') where.push("d.required_approval = TRUE AND d.status IN ('proposed','needs_human')");
     const rows = await db.query(
@@ -518,14 +516,8 @@ router.post('/ai/decisions/:id/decide', requirePerm('ai.takeover'), async (req, 
 router.get('/ai/objectives', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const sp = scopeParams(req.user);
-    const params = [];
-    let scope = 'TRUE';
-    if (!sp.all) {
-      if (sp.inParams.length) { scope = `(dept_code IS NULL OR dept_code IN (${sp.inList}))`; params.push(...sp.inParams); }
-      else scope = 'dept_code IS NULL';
-    }
-    const rows = await db.query(`SELECT * FROM ai_objectives WHERE ${scope} ORDER BY id DESC LIMIT 100`, params);
+    const scopeObjective = objectiveScopeWhere(req.user);
+    const rows = await db.query(`SELECT * FROM ai_objectives o WHERE ${scopeObjective.sql} ORDER BY o.id DESC LIMIT 100`, scopeObjective.params);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -644,7 +636,7 @@ router.get('/ai/agents/:key/contract', requirePerm('ai.agents.read'), async (req
     const a = registry.getAgent(req.params.key);
     if (!a) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay agent' });
     if (!canAccessAgent(req.user, a)) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Agent ngoai pham vi phong ban cua ban' });
-    const status = (await orchestrator.agentStatus()).find((x) => x.key === a.key) || null;
+    const status = (await orchestrator.agentStatus(null, req.user)).find((x) => x.key === a.key) || null;
     return ok(res, { contract: registry.agentContract(a.key), status });
   } catch (e) { return fail(res, e); }
 });
@@ -652,8 +644,8 @@ router.get('/ai/agents/:key/contract', requirePerm('ai.agents.read'), async (req
 router.get('/ai/events', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const cond = deptScopeWhere(req.user, { includeNull: true });
-    const rows = await db.query(`SELECT * FROM ai_events WHERE ${cond.sql} ORDER BY id DESC LIMIT 200`, cond.params);
+    const scopeEvent = deptScopeWhere(req.user, { column: 'e.dept_code' });
+    const rows = await db.query(`SELECT e.* FROM ai_events e WHERE ${scopeEvent.sql} ORDER BY e.id DESC LIMIT 200`, scopeEvent.params);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -661,19 +653,10 @@ router.get('/ai/events', requirePerm('ai.tasks.read'), async (req, res) => {
 router.get('/ai/learnings', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    const sp = scopeParams(req.user);
-    const params = [];
-    let scope = 'TRUE';
-    if (!sp.all) {
-      if (!sp.inParams.length) return ok(res, []);
-      scope = `(t.assignee_user=? OR t.dept_code IN (${sp.inList}) OR p.dept_code IN (${sp.inList}))`;
-      params.push(req.user.id, ...sp.inParams, ...sp.inParams);
-    }
+    const scopeLearning = learningScopeWhere(req.user, { alias: 'l' });
     const rows = await db.query(
-      `SELECT l.* FROM ai_learnings l
-         LEFT JOIN ai_tasks t ON t.id=l.task_id
-         LEFT JOIN ai_plans p ON p.id=COALESCE(l.plan_id,t.plan_id)
-        WHERE ${scope} ORDER BY l.id DESC LIMIT 100`, params);
+      `SELECT l.* FROM ai_learnings l WHERE ${scopeLearning.sql} ORDER BY l.id DESC LIMIT 100`,
+      scopeLearning.params);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });

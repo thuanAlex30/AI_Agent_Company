@@ -149,7 +149,7 @@ function initScheduler() {
         // ben trong, nen nhieu vong chong nhau khong chay trung).
         let graphSync = null;
         try {
-          graphSync = await require('../modules/ai/business-graph').syncIncremental({ staleHours: 24 });
+          graphSync = await require('../modules/ai/business-graph').syncIncremental();
         } catch (e) { logger.warn('cron graph sync fail', { msg: String(e.message).slice(0, 150) }); }
         if (out.claimed || work.claimed || sla.checked || pushed.tasks || pushed.fallback || pushed.recovery
           || alerts.debt_due || alerts.debt_overdue || alerts.stock_low

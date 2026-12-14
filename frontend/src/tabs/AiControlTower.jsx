@@ -221,13 +221,21 @@ export default function AiControlTower({ toast }) {
   const tasks = data.tasks || {};
   const actions = data.actions || {};
   const fallback = data.fallback || [];
+  // V15.2: pham vi du lieu do BACKEND quyet dinh. Frontend chi HIEN THI dung
+  // pham vi do (khong tu mo rong, khong tu loc lai theo quyen doan tu ten role).
+  const healthScope = h.scope || null;
+  const learningScope = data.learning_center?.scope || null;
+  const scopeText = (s) => (!s ? null
+    : s.level === 'enterprise' ? 'Toàn doanh nghiệp'
+      : Array.isArray(s.depts) && s.depts.length ? `Phòng ban: ${s.depts.join(', ')}`
+        : 'Không có phạm vi phòng ban');
 
   return (
     <>
       <PageHeader
         title="AI Control Tower"
         eyebrow="AI Operating System"
-        desc="Trạng thái AI điều hành, việc đang chạy, hành động đã thực thi và hàng đợi tiếp quản của người."
+        desc={`Trạng thái AI điều hành, việc đang chạy, hành động đã thực thi và hàng đợi tiếp quản của người.${scopeText(healthScope) ? ` Phạm vi dữ liệu của bạn: ${scopeText(healthScope)}.` : ''}`}
         actions={(
           <span className="btn-row">
             <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('orchestrate').catch((e) => toast(friendlyErr(e), 'err'))}><Icon name="refresh" size={14} />Chạy 1 vòng</button>
@@ -325,9 +333,9 @@ export default function AiControlTower({ toast }) {
 
       {tab === 'workforce' && (
         <>
-          <SectionCard title="AI Workforce Center" desc="12 agent phòng ban: trạng thái, circuit, ngân sách token đọc từ DB.">
+          <SectionCard title="AI Workforce Center" desc="Agent trong phạm vi của bạn: trạng thái, circuit, ngân sách token đọc từ DB. Agent ngoài phạm vi không hiển thị chi tiết.">
             <div className="kpis" role="list" aria-label="Chỉ số lực lượng AI">
-              <KpiCard label="Agent" value={data.ai_workforce?.agents_total ?? 0} hint="đã khai báo trong registry" icon="team" tone="neutral" />
+              <KpiCard label="Agent" value={data.ai_workforce?.agents_total ?? 0} hint="trong phạm vi của bạn" icon="team" tone="neutral" />
               <KpiCard label="Hàng đợi" value={data.ai_workforce?.queue_depth ?? 0} hint="task chờ nhận" icon="refresh" tone="neutral" />
               <KpiCard label="Cần người" value={data.ai_workforce?.escalation_open ?? 0} hint="fallback đang mở" icon="alert" tone={(data.ai_workforce?.escalation_open ?? 0) ? 'warn' : 'ok'} />
             </div>
@@ -349,7 +357,12 @@ export default function AiControlTower({ toast }) {
       )}
 
       {tab === 'learning' && (
-        <SectionCard title="Learning Center" desc="Đo bằng kết quả thật trong DB — tỷ lệ null nghĩa là chưa đủ mẫu, không phải 0.">
+        <SectionCard title="Learning Center" desc={`Đo bằng kết quả thật trong DB — tỷ lệ null nghĩa là chưa đủ mẫu, không phải 0.${scopeText(learningScope) ? ` Phạm vi: ${scopeText(learningScope)}.` : ''}`}>
+          {learningScope && learningScope.level !== 'enterprise' && (
+            <p className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+              Các chỉ số dưới đây chỉ tính trên dữ liệu thuộc {scopeText(learningScope)} — không phải số liệu toàn doanh nghiệp.
+            </p>
+          )}
           <div className="kpis" role="list" aria-label="Chỉ số học">
             {[['execution_success_rate', 'Thực thi thành công'], ['verification_success_rate', 'Xác minh thành công'],
               ['decision_acceptance_rate', 'Quyết định được nhận'], ['diagnosis_accuracy', 'Chẩn đoán đúng'],
@@ -382,7 +395,7 @@ export default function AiControlTower({ toast }) {
       )}
 
       {tab === 'agents' && (
-        <SectionCard title="12 Department AI + Central Orchestrator" desc="Trạng thái lấy từ DB (không tự nhận 'online').">
+        <SectionCard title="Department AI + Central Orchestrator" desc="Trạng thái lấy từ DB (không tự nhận 'online'). Chỉ agent trong phạm vi phòng ban của bạn được hiển thị chi tiết.">
           <AgentGrid agents={data.agents} />
         </SectionCard>
       )}

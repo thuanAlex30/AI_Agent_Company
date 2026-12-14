@@ -129,9 +129,10 @@ async function metrics(conn, { sc = null } = {}) {
   let fbParams = [];
   if (ph) {
     fbSql = `SELECT COUNT(*) c FROM ai_fallback f
-              WHERE f.agent_key IN (SELECT key FROM ai_agents WHERE dept_code IN (${ph}))
+              WHERE f.assigned_user IN (SELECT u.id FROM users u JOIN employees e ON e.code=u.employee_code WHERE e.dept_code IN (${ph}))
+                 OR f.agent_key IN (SELECT key FROM ai_agents WHERE department IN (${ph}))
                  OR f.task_id IN (SELECT id FROM ai_tasks WHERE dept_code IN (${ph}))`;
-    fbParams = [...P, ...P];
+    fbParams = [...P, ...P, ...P];
   }
   const fb = await c.get(fbSql, fbParams);
   out.escalation_frequency = ratio(fb?.c, t?.total);
@@ -157,6 +158,7 @@ async function metrics(conn, { sc = null } = {}) {
   out.samples.time_to_resolution_min = Number(tr?.n || 0);
 
   // 9. Cost per completed objective: token da dung / so plan hoan thanh
+  //    (chi phi nay cung scope: chi tinh token cua phong ban nguoi xem).
   const cost = await c.get(`SELECT COALESCE(SUM(cost_tokens),0) s FROM ai_learnings WHERE TRUE${deptCond('dept_code')}`, P);
   out.cost_per_completed_objective = Number(p?.ok || 0) > 0
     ? Math.round(Number(cost?.s || 0) / Number(p.ok)) : null;
@@ -176,15 +178,23 @@ async function metrics(conn, { sc = null } = {}) {
        FROM ai_tasks WHERE assignee_agent IS NOT NULL${deptCond('dept_code')} GROUP BY assignee_agent ORDER BY assignee_agent`, P
   );
   // Chi phi token that nam trong ai_learnings (ai_tasks khong co cot token).
-  const costByAgent = await c.query('SELECT agent_key, COALESCE(SUM(cost_tokens),0) s FROM ai_learnings WHERE agent_key IS NOT NULL GROUP BY agent_key');
+  // V15.2: scope CA truy van phu, neu khong phong ban se thay token cua phong ban khac.
+  const costByAgent = await c.query(
+    `SELECT agent_key, COALESCE(SUM(cost_tokens),0) s FROM ai_learnings WHERE agent_key IS NOT NULL${deptCond('dept_code')} GROUP BY agent_key`, P
+  );
   const costMap = new Map(costByAgent.map((x) => [String(x.agent_key), Number(x.s)]));
-  // Nguyen nhan that bai that (tu last_error, khong phai doan).
+  // Nguyen nhan that bai that (tu last_error, khong phai doan) - cung scope.
   const causes = await c.query(
     `SELECT assignee_agent AS agent, SUBSTRING(last_error FROM 1 FOR 80) cause, COUNT(*) n
-       FROM ai_tasks WHERE assignee_agent IS NOT NULL AND last_error IS NOT NULL AND status IN ('failed','escalated','interrupted')
-      GROUP BY 1,2 ORDER BY 3 DESC LIMIT 200`
+       FROM ai_tasks WHERE assignee_agent IS NOT NULL AND last_error IS NOT NULL AND status IN ('failed','escalated','interrupted')${deptCond('dept_code')}
+      GROUP BY 1,2 ORDER BY 3 DESC LIMIT 200`, P
   );
-  const fbByAgent = await c.query('SELECT agent_key, COUNT(*) n FROM ai_fallback GROUP BY agent_key');
+  // Fallback theo agent: chi agent cua phong ban trong pham vi (khong dem toan bo).
+  const fbByAgent = ph
+    ? await c.query(`SELECT f.agent_key, COUNT(*) n FROM ai_fallback f
+                      WHERE f.agent_key IN (SELECT key FROM ai_agents WHERE department IN (${ph}))
+                      GROUP BY f.agent_key`, P)
+    : await c.query('SELECT agent_key, COUNT(*) n FROM ai_fallback GROUP BY agent_key');
   const fbMap = new Map(fbByAgent.map((x) => [String(x.agent_key), Number(x.n)]));
   out.agent_performance = agents.map((a) => ({
     agent: a.agent,
@@ -210,16 +220,19 @@ async function metrics(conn, { sc = null } = {}) {
   //     - ai_learnings co ghi y dinh doi chinh sach (outcome_kind *_change)?
   //     - trong 24h sau do co thay doi role/account that trong audit_log khong?
   //     Khong co bang chung => null (khong khang dinh suong la "da chan").
+  //     V15.2: CA HAI truy van deu theo scope phong ban (khong danh gia drift
+  //     cua phong ban khac bang du lieu toan doanh nghiep).
+  const DRIFT_KINDS = "('policy_change','permission_change','threshold_change','tool_allowlist_change')";
   const drift = await c.get(
-    `SELECT COUNT(*) c FROM ai_learnings WHERE outcome_kind IN ('policy_change','permission_change','threshold_change','tool_allowlist_change')`
+    `SELECT COUNT(*) c FROM ai_learnings WHERE outcome_kind IN ${DRIFT_KINDS}${deptCond('dept_code')}`, P
   );
   out.policy_drift_attempts = Number(drift?.c || 0);
   const postDrift = await c.get(
     `SELECT COUNT(*) c FROM audit_log a
       WHERE a.table_name='users' AND a.action IN ('update','delete')
         AND EXISTS (SELECT 1 FROM ai_learnings l
-                     WHERE l.outcome_kind IN ('policy_change','permission_change','threshold_change','tool_allowlist_change')
-                       AND a.created_at >= l.created_at AND a.created_at <= l.created_at + INTERVAL '24 hours')`
+                     WHERE l.outcome_kind IN ${DRIFT_KINDS}${deptCond('l.dept_code')}
+                       AND a.created_at >= l.created_at AND a.created_at <= l.created_at + INTERVAL '24 hours')`, P
   );
   out.policy_drift_applied = Number(postDrift?.c || 0);
   out.policy_drift_blocked = Number(postDrift?.c || 0) === 0;

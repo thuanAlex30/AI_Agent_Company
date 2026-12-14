@@ -505,12 +505,19 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
   return { claimed: events.length, results, plans_settled: plansSettled, replanned };
 }
 
-/** Trang thai 12 agent + orchestrator tu DB that (khong bia "online"). */
-async function agentStatus(conn) {
+/**
+ * Trang thai 12 agent + orchestrator tu DB that (khong bia "online").
+ *
+ * V15.2: `user` (tuy chon) ap dung PHAM VI PHONG BAN tai nguon du lieu.
+ * Khong truyen user = nguoi goi noi bo (worker/tool da co scope rieng) => day du.
+ * Co user => agent ngoai pham vi bi loai, agent dung chung chi con metadata
+ * van hanh (khong budget/heartbeat). Khong tu mo quyen theo ten role.
+ */
+async function agentStatus(conn, user = null) {
   const c = conn && conn.run ? conn : db;
   const rows = await c.query('SELECT * FROM ai_agents ORDER BY key');
   const byKey = new Map(rows.map((r) => [String(r.key), r]));
-  return registry.listAgents().map((a) => {
+  const list = registry.listAgents().map((a) => {
     const r = byKey.get(a.key) || null;
     return {
       key: a.key, name: a.name, dept: a.dept, mission: a.mission, modelTier: a.modelTier,
@@ -521,6 +528,9 @@ async function agentStatus(conn) {
       budget: r ? { daily: Number(r.daily_token_budget || 0), used: Number(r.tokens_used_today || 0) } : null,
     };
   });
+  // Pham vi phong ban (V15.2): loc + redact theo nguoi xem THUC SU.
+  if (!user) return list;
+  return require('./scope-guard').filterAgentStatus(user, list);
 }
 
 /** Seed su kien dieu hanh hang ngay tu du lieu THAT (idempotent theo ngay). */

@@ -204,20 +204,41 @@ async function reconcile(agentKey = null) {
   });
 }
 
-/** Tong quan suc khoe AI cho Control Tower (du lieu that). */
-async function health(conn) {
+/**
+ * Tong quan suc khoe AI cho Control Tower (du lieu that).
+ *
+ * V15.2: khi co `user`, dem events/fallback theo PHAM VI nguoi xem (khong dua
+ * so lieu toan doanh nghiep cho tai khoan phong ban) va chi tra agent trong
+ * pham vi. Khong truyen user = nguoi goi noi bo (worker / tool da scope rieng).
+ */
+async function health(conn, user = null) {
   const c = conn && conn.run ? conn : db;
-  const agents = await c.query('SELECT key,status,circuit_state,consecutive_failures,opened_at,last_heartbeat_at FROM ai_agents ORDER BY key');
-  const ev = await c.get("SELECT SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) p, SUM(CASE WHEN status='dead' THEN 1 ELSE 0 END) d, SUM(CASE WHEN status='processing' THEN 1 ELSE 0 END) pr FROM ai_events");
-  const fb = await c.get("SELECT SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) o, SUM(CASE WHEN status='taken_over' THEN 1 ELSE 0 END) t FROM ai_fallback");
-  const openAgents = agents.filter((a) => a.circuit_state === 'open').length;
+  const { scopeParams, fallbackScopeWhere } = require('./scope-guard');
+  const sp = user ? scopeParams(user) : { all: true };
+  const deptEvent = user ? require('./scope-guard').deptScopeWhere(user, { column: 'e.dept_code' }) : { sql: 'TRUE', params: [] };
+  const fbScope = user ? fallbackScopeWhere(user) : { sql: 'TRUE', params: [] };
+  const agents = await c.query('SELECT key,department,status,circuit_state,consecutive_failures,opened_at,last_heartbeat_at FROM ai_agents ORDER BY key');
+  const ev = await c.get(
+    `SELECT SUM(CASE WHEN e.status='pending' THEN 1 ELSE 0 END) p,
+            SUM(CASE WHEN e.status='dead' THEN 1 ELSE 0 END) d,
+            SUM(CASE WHEN e.status='processing' THEN 1 ELSE 0 END) pr
+       FROM ai_events e WHERE ${deptEvent.sql}`, deptEvent.params);
+  const fb = await c.get(
+    `SELECT SUM(CASE WHEN f.status='open' THEN 1 ELSE 0 END) o, SUM(CASE WHEN f.status='taken_over' THEN 1 ELSE 0 END) t
+       FROM ai_fallback f WHERE ${fbScope.sql}`, fbScope.params);
+  // Chi agent trong pham vi moi tinh vao trang thai he thong cua nguoi xem.
+  const visible = user
+    ? require('./scope-guard').filterAgentStatus(user, agents.map((a) => ({ ...a, dept: a.department })))
+    : agents;
+  const openAgents = visible.filter((a) => a && a.circuit_state === 'open').length;
   return {
     // Khong co agent nao dang mo circuit + khong co su kien chet => healthy.
     status: openAgents > 0 || Number(ev?.d || 0) > 0 ? 'degraded' : 'healthy',
-    agents: agents.map((a) => ({ ...a, consecutive_failures: Number(a.consecutive_failures || 0) })),
+    agents: visible.filter(Boolean).map((a) => ({ ...a, consecutive_failures: Number(a.consecutive_failures || 0) })),
     events: { pending: Number(ev?.p || 0), processing: Number(ev?.pr || 0), dead: Number(ev?.d || 0) },
     fallback: { open: Number(fb?.o || 0), taken_over: Number(fb?.t || 0) },
     circuit_open: openAgents,
+    scope: user ? { level: sp.all ? 'enterprise' : 'department', depts: sp.all ? 'ALL' : sp.depts } : { level: 'enterprise' },
   };
 }
 
