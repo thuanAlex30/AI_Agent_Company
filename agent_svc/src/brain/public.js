@@ -187,7 +187,12 @@ async function publicMenu(c) {
       labels.push(`${r.name} ${Number(r.price).toLocaleString('vi-VN')}đ (${st})`);
     }
     return labels;
-  } catch { return []; }
+  } catch (e) {
+    // Khong co menu thi cau tra loi van dung duoc (chi thieu phan thuc don);
+    // nhung phai thay trong log, khong duoc im lang.
+    try { require('../logger').warn('publicMenu fail', { code: String((e && e.code) || 'ERR'), msg: String((e && e.message) || e).slice(0, 120) }); } catch { /* logger loi */ }
+    return [];
+  }
 }
 
 // publicChatReply — chữ ký giống cskh.chatReply nhưng nguồn public
