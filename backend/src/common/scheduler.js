@@ -145,9 +145,16 @@ function initScheduler() {
         const pushed = await realtime.pumpAiNotifications();
         // Su kien nghiep vu dinh ky (no den han / ton kho thap) -> thong bao + ai_events.
         const alerts = await pumpBusinessAlerts();
+        // BUSINESS KNOWLEDGE GRAPH: dong bo tang dan dinh ky (co khoa advisory
+        // ben trong, nen nhieu vong chong nhau khong chay trung).
+        let graphSync = null;
+        try {
+          graphSync = await require('../modules/ai/business-graph').syncIncremental({ staleHours: 24 });
+        } catch (e) { logger.warn('cron graph sync fail', { msg: String(e.message).slice(0, 150) }); }
         if (out.claimed || work.claimed || sla.checked || pushed.tasks || pushed.fallback || pushed.recovery
-          || alerts.debt_due || alerts.debt_overdue || alerts.stock_low) {
-          logger.info('cron AI tick', { ...out, work, sla, pushed, alerts });
+          || alerts.debt_due || alerts.debt_overdue || alerts.stock_low
+          || (graphSync && !graphSync.skipped && (graphSync.nodes || graphSync.edges))) {
+          logger.info('cron AI tick', { ...out, work, sla, pushed, alerts, graph: graphSync });
         }
       });
     } catch (e) { logger.error('cron sop/AI tick fail', { msg: e.message }); }

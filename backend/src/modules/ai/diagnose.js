@@ -19,17 +19,61 @@ function pct(now, prev) {
   return Math.round(((now - prev) / prev) * 1000) / 10;
 }
 
-async function revenueSplit(c) {
+/**
+ * Dieu kien SQL gioi han 1 bang theo phong ban nguoi xem, dung resource_dept.
+ *
+ * Fail-closed, va KHONG tra 0 gia:
+ *   - sc null / all            => { cond:'', params:[] }  (toan doanh nghiep)
+ *   - sc co phong ban          => loc theo resource_dept
+ *   - bang chua co ban ghi resource_dept nao => { unavailable:true } de caller
+ *     bao "khong co du lieu cho pham vi cua ban" thay vi bao 0.
+ *
+ * @param {object} c db adapter
+ * @param {object|null} sc context.scopeInfo(user)
+ * @param {string} table ten bang nguon
+ * @param {string} idCol cot id trong cau lenh cua caller (co the co alias)
+ */
+async function deptScopeSql(c, sc, table, idCol = 'id') {
+  if (!sc || sc.all) return { cond: '', params: [], scoped: false };
+  const depts = (sc.depts || []).map(String);
+  if (!depts.length) return { cond: ' AND FALSE', params: [], scoped: true };
+  const any = await c.get('SELECT COUNT(*) c FROM resource_dept WHERE table_name=?', [table]);
+  if (!Number(any?.c || 0)) {
+    return {
+      cond: '', params: [], scoped: true, unavailable: true,
+      reason: `${table} chua gan duoc phong ban nao trong resource_dept`,
+    };
+  }
+  const ph = depts.map(() => '?').join(',');
+  return {
+    cond: ` AND ${idCol} IN (SELECT record_id FROM resource_dept WHERE table_name='${table}' AND dept_code IN (${ph}))`,
+    params: depts, scoped: true,
+  };
+}
+
+/** Ket qua khi bang nguon khong gan duoc phong ban: noi ro, khong bia 0. */
+function unavailable(sig, reason) {
+  return { unavailable: true, reason: reason || 'khong co du lieu cho pham vi phong ban cua ban', scope: 'department' };
+}
+
+async function revenueSplit(c, sc = null) {
   const { APPROVED_REVENUE_SQL } = require('../sales/service');
-  const cur = await c.get(`SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM orders WHERE order_date >= ? AND ${APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
+  // Scope phong ban: loc tren resource_dept cua don (don khong co cot dept_code).
+  const s = await deptScopeSql(c, sc, 'orders', 'o.id');
+  if (s.unavailable) {
+    return { ...unavailable('revenue', s.reason), current: { revenue: null, orders: null }, previous: { revenue: null, orders: null } };
+  }
+  const cond = { sql: s.cond, params: s.params };
+  const cur = await c.get(`SELECT COALESCE(SUM(o.amount),0) s, COUNT(*) n FROM orders o WHERE o.order_date >= ? AND ${APPROVED_REVENUE_SQL}${cond.sql}`, [sinceVN(30), ...cond.params]);
   const prevFrom = sinceVN(60);
   const prev = await c.get(
-    `SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM orders WHERE order_date >= ? AND order_date < ? AND ${APPROVED_REVENUE_SQL}`,
-    [prevFrom, sinceVN(30)]
+    `SELECT COALESCE(SUM(o.amount),0) s, COUNT(*) n FROM orders o WHERE o.order_date >= ? AND o.order_date < ? AND ${APPROVED_REVENUE_SQL}${cond.sql}`,
+    [prevFrom, sinceVN(30), ...cond.params]
   );
   return {
     current: { revenue: Number(cur?.s || 0), orders: Number(cur?.n || 0), window_days: 30, from: sinceVN(30) },
     previous: { revenue: Number(prev?.s || 0), orders: Number(prev?.n || 0), window_days: 30, from: prevFrom, to: sinceVN(30) },
+    scope: s.scoped ? 'department' : 'enterprise',
   };
 }
 
@@ -70,8 +114,11 @@ async function leadPipeline(c) {
   return { by_stage: by, win_rate: (won + lost) ? Math.round((won / (won + lost)) * 1000) / 10 : null, stale_14d: Number(stale?.c || 0), open: Object.entries(by).filter(([k]) => !['won', 'lost'].includes(k)).reduce((s, [, v]) => s + v, 0) };
 }
 
-async function arAging(c) {
-  const rows = await c.query("SELECT amount, paid, due_date, status FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
+async function arAging(c, sc = null) {
+  // debts khong co cot dept_code -> scope qua resource_dept.
+  const s = await deptScopeSql(c, sc, 'debts', 'id');
+  if (s.unavailable) return { ...unavailable('ar', s.reason), total: null, overdue: null, overdue_count: null };
+  const rows = await c.query(`SELECT amount, paid, due_date, status FROM debts WHERE type='receivable' AND status IN ('open','overdue')${s.cond}`, s.params);
   const today = todayVN();
   let overdue = 0, overdueCount = 0, total = 0;
   for (const d of rows) {
@@ -83,11 +130,17 @@ async function arAging(c) {
   return { total, overdue, overdue_count: overdueCount };
 }
 
-async function slaAndTickets(c) {
-  const open = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing')");
-  const breach = await c.get('SELECT COUNT(*) c FROM v_sla_breach');
+async function slaAndTickets(c, sc = null) {
+  // tickets khong co cot dept_code -> scope qua resource_dept.
+  const s = await deptScopeSql(c, sc, 'tickets', 'id');
+  if (s.unavailable) return { ...unavailable('tickets', s.reason), open: null, sla_breach: null, older_than_3d: null };
+  const cond = s.cond;
+  const params = s.params;
+  const open = await c.get(`SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing')${cond}`, params);
+  // v_sla_breach la view tren tickets (cung cot id) -> dung lai cung dieu kien scope.
+  const breach = await c.get(`SELECT COUNT(*) c FROM v_sla_breach${cond ? ` WHERE id IN (SELECT record_id FROM resource_dept WHERE table_name='tickets' AND dept_code IN (${(sc.depts || []).map(() => '?').join(',') || "''"}))` : ''}`, params);
   const aging = await c.get(
-    "SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing') AND created_at < ?", [sinceVN(3)]
+    `SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing') AND created_at < ?${cond}`, [sinceVN(3), ...params]
   );
   return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), older_than_3d: Number(aging?.c || 0) };
 }
@@ -123,17 +176,17 @@ async function itIncidents(c) {
  * Thu thập TẤT CẢ tín hiệu thật 1 lần (mỗi khối try riêng: 1 query lỗi không
  * làm mất toàn bộ chẩn đoán, nhưng khối đó ghi rõ `error` chứ không trả 0).
  */
-async function collectSignals(c) {
+async function collectSignals(c, sc = null) {
   const out = {};
   const safe = async (k, fn) => {
     try { out[k] = await fn(); }
     catch (e) { out[k] = { error: String(e.message || e).slice(0, 200) }; }
   };
-  await safe('revenue', () => revenueSplit(c));
+  await safe('revenue', () => revenueSplit(c, sc));
   await safe('stock', () => stockRisk(c));
   await safe('leads', () => leadPipeline(c));
-  await safe('ar', () => arAging(c));
-  await safe('tickets', () => slaAndTickets(c));
+  await safe('ar', () => arAging(c, sc));
+  await safe('tickets', () => slaAndTickets(c, sc));
   await safe('shipments', () => shipmentsOpen(c));
   await safe('campaigns', () => campaignRoi(c));
   await safe('it', () => itIncidents(c));
@@ -198,7 +251,14 @@ function diagnoseItIncident(s) {
 function diagnoseRevenue(s) {
   const rev = s.revenue || {};
   if (rev.error) return { issue: 'revenue_drop', severity: 'unknown', root_causes: [], ruled_out: [], actions: [], note: 'Khong doc duoc doanh thu: ' + rev.error };
-  const cur = rev.current?.revenue || 0, prev = rev.previous?.revenue || 0;
+  // Khong co du lieu cho pham vi nay => khong duoc coi la 0.
+  if (rev.unavailable || rev.current?.revenue == null) {
+    return {
+      issue: 'revenue_drop', severity: 'unknown', is_problem: null, root_causes: [], ruled_out: [], actions: [],
+      finding: null, note: `Khong co du lieu doanh thu cho pham vi cua ban: ${rev.reason || 'chua co don hang duoc gan phong ban'}`,
+    };
+  }
+  const cur = rev.current.revenue, prev = rev.previous?.revenue ?? null;
   const delta = pct(cur, prev);
   const problems = [];
   const evidence = [];
@@ -273,6 +333,9 @@ function diagnoseStock(s) {
 function diagnoseSla(s) {
   const t = s.tickets || {};
   if (t.error) return { issue: 'sla_breach', severity: 'unknown', root_causes: [], ruled_out: [], actions: [], note: 'Khong doc duoc ticket: ' + t.error };
+  if (t.unavailable || t.sla_breach == null) {
+    return { issue: 'sla_breach', severity: 'unknown', is_problem: null, root_causes: [], ruled_out: [], actions: [], finding: null, note: `Khong co du lieu ticket cho pham vi cua ban: ${t.reason || 'chua gan duoc phong ban'}` };
+  }
   const causes = [];
   if (t.sla_breach > 0) {
     // Nguyen nhan: qua tai hay quy trinh? So sanh ticket ton > 3 ngay / tong dang mo.
@@ -295,6 +358,9 @@ function diagnoseSla(s) {
 function diagnoseCash(s) {
   const ar = s.ar || {};
   if (ar.error) return { issue: 'cash_gap', severity: 'unknown', root_causes: [], ruled_out: [], actions: [], note: 'Khong doc duoc cong no: ' + ar.error };
+  if (ar.unavailable || ar.overdue == null) {
+    return { issue: 'cash_gap', severity: 'unknown', is_problem: null, root_causes: [], ruled_out: [], actions: [], finding: null, note: `Khong co du lieu cong no cho pham vi cua ban: ${ar.reason || 'chua gan duoc phong ban'}` };
+  }
   const causes = [];
   if (ar.overdue > 0) causes.push({ cause: `AR qua han ${ar.overdue} (${ar.overdue_count} khoan)`, confidence: 'high', dept: 'finance', evidence: { overdue: ar.overdue, overdue_count: ar.overdue_count, total: ar.total } });
   return {

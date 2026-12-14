@@ -148,18 +148,27 @@ async function createPlan(conn, { objective, dept_code = null, diagnosis = null,
 async function delegatePlan(conn, plan, diagnosis) {
   const created = [];
   const causes = Array.isArray(diagnosis.root_causes) ? diagnosis.root_causes.slice(0, 5) : [];
-  for (const rc of causes) {
-    const dept = registry.DEPARTMENT_AGENTS.some((a) => a.dept === rc.dept) ? rc.dept : 'ceo';
+  // V15.1: nguon luc do PLANNING ENGINE quyet dinh (allocate) - khong lap lai
+  // logic phan bo o day. Allocate xet phong ban, agent, tai dang lam, quyen.
+  const planning = require('./planning');
+  const allocation = causes.length
+    ? await planning.allocate(conn, causes.map((rc) => ({
+      cause: rc.cause, dept: registry.DEPARTMENT_AGENTS.some((a) => a.dept === rc.dept) ? rc.dept : 'ceo',
+      tool: rc.tool || null, verifiable: rc.verifiable === true,
+    }))).catch(() => null)
+    : null;
+
+  for (let i = 0; i < causes.length; i += 1) {
+    const rc = causes[i];
+    const alloc = allocation ? allocation[i] : null;
+    const dept = alloc ? alloc.dept : (registry.DEPARTMENT_AGENTS.some((a) => a.dept === rc.dept) ? rc.dept : 'ceo');
     const agent = registry.agentForDept(dept);
 
-    // Xac dinh executor theo to chuc THAT, khong doan.
-    let assigneeUser = null;
-    let assigneeAgent = agent ? agent.key : null;
-    let kind = 'analysis';                    // B: AI phan tich
-    if (rc.tool && rc.verifiable) kind = 'execution';   // A: co tool + xac minh
-    if (!agent || rc.confidence === 'low' || rc.needs_human === true) {
-      // C: can nguoi that trong phong ban; khong co ai => fallback, KHONG tao
-      // task "queued" mo coi.
+    let assigneeUser = alloc ? alloc.assignee_user : null;
+    let assigneeAgent = alloc ? alloc.assignee_agent : (agent ? agent.key : null);
+    let kind = alloc ? alloc.kind : 'analysis';
+    // Nguoi phu trach that trong phong ban khi agent khong co / qua tai.
+    if (!assigneeUser && (!agent || rc.confidence === 'low' || rc.needs_human === true)) {
       const pick = await workforce.pickAssignee(conn, { dept_code: dept }).catch(() => null);
       if (pick && pick.user_id) { assigneeUser = pick.user_id; assigneeAgent = null; kind = 'human'; }
     }
@@ -354,13 +363,9 @@ async function handleEvent(ev) {
         [assigned[0]?.task_id || null, 'orchestrator', String(diagnosis.note || 'Du lieu thieu de ket luan').slice(0, 400),
           'normal', JSON.stringify({ plan: plan.code, issue }).slice(0, 2000)]);
     }
-    await c.run(
-      'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,notes,agent_key,dept_code,outcome_kind) VALUES(?,?,?,?,?,?,?,?)',
-      [plan.id, assigned.length ? 'partial' : 'abandoned',
-        JSON.stringify({ severity: diagnosis.severity, causes: diagnosis.root_causes?.length || 0, confidence: diagnosis.reasoning?.confidence?.label || null }).slice(0, 4000),
-        JSON.stringify({ tasks: assigned.length, decision: decisionRow ? decisionRow.code : null }).slice(0, 4000),
-        String(diagnosis.finding || '').slice(0, 1000), 'orchestrator', ev.dept_code || null, 'plan_created']
-    );
+    // KHONG ghi learning o day: learning chi nhan ket qua SAU khi execution duoc
+    // xac minh (worker) hoac plan dong that (reconcilePlanStatus). Viec mo plan la
+    // du lieu dieu hanh, nam trong ai_plans / ai_decisions, khong phai ket qua.
     return { plan_id: plan.id, status: 'running', tasks: assigned, decision: decisionRow ? { id: decisionRow.id, code: decisionRow.code, governance: decisionRow.governance_level, priority: decisionRow.priority_score } : null };
   });
 }

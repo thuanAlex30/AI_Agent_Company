@@ -350,8 +350,12 @@ router.get('/ai/diagnose', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const issue = String(req.query.issue || 'revenue_drop');
     const db = require('../common/db');
-    const signals = await diagnoseLib.collectSignals(db);
-    return ok(res, await diagnoseLib.diagnose(db, issue, signals));
+    const contextLib = require('../modules/ai/context');
+    const sc = contextLib.scopeInfo(req.user);
+    if (sc.denied) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Khong xac dinh duoc pham vi phong ban' });
+    // Cung scope nhu /ai/intelligence: khong co duong doc toan doanh nghiep ngoai quyen.
+    const signals = await diagnoseLib.collectSignals(db, sc);
+    return ok(res, { ...(await diagnoseLib.diagnose(db, issue, signals)), scope: { level: sc.all ? 'enterprise' : 'department', depts: sc.all ? 'ALL' : sc.depts } });
   } catch (e) { return fail(res, e); }
 });
 
@@ -424,14 +428,41 @@ router.get('/ai/intelligence', requirePerm('ai.tasks.read'), async (req, res) =>
     const issue = String(req.query.issue || 'revenue_drop');
     const reasoning = require('../modules/ai/reasoning');
     const contextLib = require('../modules/ai/context');
-    const state = await contextLib.enterpriseState(db);
-    const rca = await reasoning.analyzeRootCause(db, issue, { state, maxDomains: Math.min(Number(req.query.max_domains) || 6, 12) });
-    const scopeTask = taskScopeWhere(req.user);
-    // Findings da luu: chi trong pham vi phong ban nguoi xem.
-    const stored = await db.query(
-      `SELECT f.* FROM ai_findings f LEFT JOIN ai_tasks t ON t.id=f.plan_id
-        WHERE (${scopeTask.sql}) ORDER BY f.id DESC LIMIT 100`, scopeTask.params);
-    return ok(res, { rca, summary: reasoning.explain(rca), stored });
+    // SCOPE THAT cua nguoi xem: khong co user nao "mac nhien" doc toan doanh nghiep.
+    // resolveScope da xu ly role/policy (owner/ceo => all, manager/staff => dept).
+    const sc = contextLib.scopeInfo(req.user);
+    if (sc.denied) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Khong xac dinh duoc pham vi phong ban' });
+    // Query param chi duoc THU HEP, khong duoc mo rong: depts phai nam trong scope.
+    let depts = sc.all ? null : (sc.depts || []).slice(0, 12);
+    if (req.query.depts) {
+      const asked = String(req.query.depts).split(',').map((x) => x.trim()).filter(Boolean);
+      for (const d of asked) require('../common/scope').enforceDept(req.user, d, 'depts');
+      depts = asked.slice(0, 12);
+    }
+    const scopedState = await contextLib.enterpriseState(db, { sc: { ...sc, depts: depts || sc.depts || [] } });
+    const rca = await reasoning.analyzeRootCause(db, issue, {
+      state: scopedState, maxDomains: Math.min(Number(req.query.max_domains) || 6, 12), sc: { ...sc, depts: depts || sc.depts || [] },
+    });
+    // Findings da luu: ai_findings.plan_id -> ai_plans.id (KHONG phai ai_tasks.id).
+    // Pham vi: plan/decision/finding phai thuoc phong ban nguoi xem. Finding
+    // khong gan phong ban nao chi hien voi nguoi co pham vi toan doanh nghiep.
+    const spInt = scopeParams(req.user);
+    let stored;
+    if (spInt.all) {
+      stored = await db.query('SELECT * FROM ai_findings ORDER BY id DESC LIMIT 100');
+    } else if (!spInt.inParams.length) {
+      stored = [];
+    } else {
+      const ph = spInt.inList;
+      stored = await db.query(
+        `SELECT f.* FROM ai_findings f
+           LEFT JOIN ai_plans p ON p.id = f.plan_id
+           LEFT JOIN ai_decisions d ON d.id = f.decision_id
+          WHERE f.dept_code IN (${ph}) OR p.dept_code IN (${ph}) OR d.dept_code IN (${ph})
+          ORDER BY f.id DESC LIMIT 100`,
+        [...spInt.inParams, ...spInt.inParams, ...spInt.inParams]);
+    }
+    return ok(res, { rca, summary: reasoning.explain(rca), stored, scope: rca.scope });
   } catch (e) { return fail(res, e); }
 });
 
@@ -561,7 +592,11 @@ router.post('/ai/plans/:id/replan', requirePerm('ai.orchestrate'), async (req, r
 router.get('/ai/learning/metrics', requirePerm('ai.agents.read'), async (req, res) => {
   try {
     const learning = require('../modules/ai/learning');
-    return ok(res, await learning.metrics());
+    const contextLib = require('../modules/ai/context');
+    const sc = contextLib.scopeInfo(req.user);
+    if (sc.denied) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Khong xac dinh duoc pham vi phong ban' });
+    // Scope: chi so hoc cua phong ban nguoi xem (owner/ceo => toan doanh nghiep).
+    return ok(res, await learning.metrics(null, { sc }));
   } catch (e) { return fail(res, e); }
 });
 
@@ -570,15 +605,24 @@ router.get('/ai/graph/neighbors', requirePerm('ai.tasks.read'), async (req, res)
   try {
     if (!req.query.node_type || !req.query.node_key) return fail(res, { status: 400, code: 'VALIDATION', message: 'Thieu node_type/node_key' });
     const graph = require('../modules/ai/business-graph');
+    const contextLib = require('../modules/ai/context');
+    const sc = contextLib.scopeInfo(req.user);
+    if (sc.denied) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Khong xac dinh duoc pham vi phong ban' });
+    // Scope duoc enforce ben trong neighbors() (fail-closed, 403 neu node ngoai pham vi).
     return ok(res, await graph.neighbors({
       nodeType: String(req.query.node_type), nodeKey: String(req.query.node_key),
-      depth: Math.min(Number(req.query.depth) || 1, 3), limit: Math.min(Number(req.query.limit) || 50, 200),
+      depth: Math.min(Number(req.query.depth) || 1, 3), limit: Math.min(Number(req.query.limit) || 50, 200), sc,
     }));
   } catch (e) { return fail(res, e); }
 });
 
 router.get('/ai/graph/stats', requirePerm('ai.tasks.read'), async (req, res) => {
-  try { return ok(res, await require('../modules/ai/business-graph').stats()); } catch (e) { return fail(res, e); }
+  try {
+    const contextLib = require('../modules/ai/context');
+    const sc = contextLib.scopeInfo(req.user);
+    if (sc.denied) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Khong xac dinh duoc pham vi phong ban' });
+    return ok(res, await require('../modules/ai/business-graph').stats({ sc }));
+  } catch (e) { return fail(res, e); }
 });
 
 // Sync ghi du lieu nguon -> graph: chi nguoi dieu phoi toan cuc.
@@ -587,7 +631,10 @@ router.post('/ai/graph/sync', requirePerm('ai.orchestrate'), async (req, res) =>
     if (scopeParams(req.user).all !== true) {
       return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Chi nguoi dieu phoi toan cuc duoc dong bo graph' });
     }
-    return ok(res, await require('../modules/ai/business-graph').sync({ staleHours: Number(req.body?.stale_hours) || 24 }));
+    return ok(res, await require('../modules/ai/business-graph').syncIncremental({
+      staleHours: Number(req.body?.stale_hours) || 24,
+      ...(req.body?.full ? { since: null } : {}),
+    }));
   } catch (e) { return fail(res, e); }
 });
 

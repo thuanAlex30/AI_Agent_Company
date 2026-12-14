@@ -255,11 +255,13 @@ async function runOnce({ limit = 10 } = {}) {
     if (!t) continue;
     if (t.plan_id) planIds.add(Number(t.plan_id));
     try {
-      results.push(await runTask(t));
+      const r = await runTask(t);
+      // Gan plan_id de vong replanning biet plan nao vua that bai (khong doan).
+      results.push({ ...r, plan_id: t.plan_id || null });
     } catch (e) {
       logger.error('ai task worker fail', { task: t.id, msg: String(e.message).slice(0, 300) });
       try { await noteFailure(t, e.message, { retryable: true }); } catch (e2) { await releaseClaim(t.id).catch(() => {}); void e2; }
-      results.push({ task_id: t.id, code: t.code, status: 'error', reason: String(e.message).slice(0, 200) });
+      results.push({ task_id: t.id, code: t.code, status: 'error', reason: String(e.message).slice(0, 200), plan_id: t.plan_id || null });
     }
   }
   // Plan khong duoc "running" mai: dong theo trang thai THAT cua cac task con.
@@ -270,7 +272,34 @@ async function runOnce({ limit = 10 } = {}) {
       if (st) settled.push({ plan_id: planId, status: st });
     } catch (e) { logger.warn('reconcile plan fail', { plan: planId, msg: String(e.message).slice(0, 150) }); }
   }
-  return { claimed: results.length, reclaimed: reclaim.reclaimed, results, plans_settled: settled };
+
+  // REPLANNING: chi danh gia cac plan VUA co task loi/bi chan trong vong nay,
+  // khong quet toan bo plan moi nhip (tranh vong lap thuc thi <-> replan).
+  const replanned = [];
+  const failedPlanIds = new Set(results
+    .filter((r) => ['error', 'unverified', 'failed', 'needs_human'].includes(String(r.status)))
+    .map((r) => Number(r.plan_id)).filter(Boolean));
+  if (failedPlanIds.size) {
+    const replan = require('./replan');
+    for (const planId of failedPlanIds) {
+      try {
+        const plan = await db.get('SELECT * FROM ai_plans WHERE id=?', [planId]);
+        // 'failed' cung phai duoc replan: do chinh la plan vua that bai (co the
+        // reconcile vua dong no o tren). Plan da xong/huy thi khong.
+        if (!plan || !['running', 'needs_human', 'failed', 'proposed'].includes(String(plan.status))) continue;
+        // Chua co ban sua nao cho plan nay => tranh tao trung khi worker chay lai.
+        const child = await db.get('SELECT id FROM ai_plans WHERE parent_plan_id=? LIMIT 1', [planId]);
+        if (child) continue;
+        const triggers = await replan.detectTriggers(db, plan);
+        // Loi ha tang tam thoi (system) da co retry/backoff o noteFailure: khong replan.
+        const real = triggers.filter((t) => t.trigger !== 'resource_unavailable' || plan.status === 'running');
+        if (!real.length) continue;
+        const r = await db.tx((c) => replan.replan(c, planId, { trigger: real[0].trigger, reason: real[0].detail, actor: { id: null, username: 'worker', role: 'system' } }));
+        replanned.push({ plan_id: planId, trigger: real[0].trigger, ...r, plan: undefined });
+      } catch (e) { logger.warn('worker replan fail', { plan: planId, msg: String(e.message).slice(0, 150) }); }
+    }
+  }
+  return { claimed: results.length, reclaimed: reclaim.reclaimed, results, plans_settled: settled, replanned };
 }
 
 module.exports = { runOnce, runTask, executorFor, parseInstructions, claimTask, reclaimExpiredLeases, LEASE_MINUTES, MAX_ATTEMPTS };

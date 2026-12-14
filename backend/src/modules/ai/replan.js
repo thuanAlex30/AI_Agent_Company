@@ -39,14 +39,18 @@ function classifyFailure({ task = null, error = null, fallback = null, verificat
   return 'business';
 }
 
-/** Dem so lan plan nay da duoc replan (theo chuoi parent). */
+/**
+ * Dem so lan plan nay da duoc replan: di NGUOC len chuoi CHA (parent_plan_id).
+ * Ban cu di xuong con nen plan la (vua sinh ra) luon dem duoc 1 => gioi han
+ * MAX_REPLANS khong bao gio co tac dung.
+ */
 async function replanCount(conn, planId) {
   const c = conn || db;
   const r = await c.get(
-    `WITH RECURSIVE chain(id) AS (
-       SELECT id FROM ai_plans WHERE id=?
+    `WITH RECURSIVE chain(id, parent_plan_id) AS (
+       SELECT id, parent_plan_id FROM ai_plans WHERE id=?
        UNION ALL
-       SELECT p.id FROM ai_plans p JOIN chain ch ON p.parent_plan_id=ch.id
+       SELECT p.id, p.parent_plan_id FROM ai_plans p JOIN chain ch ON p.id = ch.parent_plan_id
      ) SELECT COUNT(*) c FROM chain`, [planId]
   );
   return Math.max(0, Number(r?.c || 1) - 1);
@@ -82,10 +86,17 @@ async function detectTriggers(conn, plan) {
   if (h.open === 0 && h.total > 0 && h.done === 0) out.push({ trigger: 'unexpected_outcome', detail: 'khong task nao hoan thanh' });
   if (h.fallback_open > 0) out.push({ trigger: 'resource_unavailable', detail: `${h.fallback_open} muc can nguoi tiep quan` });
   // KPI deviation: doanh thu that giam so voi cua so truoc (cung nguon voi diagnose).
+  // Scope theo phong ban cua plan: khong lay KPI toan doanh nghiep de ket luan plan
+  // cua 1 phong ban that bai.
   try {
-    const rev = await require('./diagnose').revenueSplit(c);
-    const cur = Number(rev?.current?.revenue || 0), prev = Number(rev?.previous?.revenue || 0);
-    if (prev > 0 && cur < prev * 0.9) out.push({ trigger: 'kpi_deviation', detail: `doanh thu 30d ${cur} < 90% ky truoc ${prev}` });
+    const sc = plan.dept_code ? { all: false, depts: [String(plan.dept_code)] } : { all: true, depts: [] };
+    const rev = await require('./diagnose').revenueSplit(c, sc);
+    const cur = rev?.current?.revenue, prev = rev?.previous?.revenue;
+    if (prev != null && cur != null && prev > 0 && cur < prev * 0.9) {
+      out.push({ trigger: 'kpi_deviation', detail: `doanh thu 30d ${cur} < 90% ky truoc ${prev} (pham vi ${rev.scope})` });
+    } else if (rev?.unavailable) {
+      out.push({ trigger: 'kpi_deviation', detail: `khong co du lieu doanh thu cho pham vi plan: ${rev.reason}` });
+    }
   } catch { /* thieu du lieu => khong bia trigger */ }
   // Ngan sach: chi khi plan co budget_limit that.
   if (plan.budget_limit != null) {
@@ -129,7 +140,7 @@ async function replan(conn, planId, opts = {}) {
         `Plan ${plan.code} da replan ${count} lan (toi da ${MAX_REPLANS}) - can nguoi quyet dinh`,
         'high', JSON.stringify({ plan: plan.code, trigger, cause_class: causeClass, reason: opts.reason || null }).slice(0, 2000)]
     );
-    await c.run("UPDATE ai_plans SET status='needs_human', updated_at=? WHERE id=? AND status='running'", [new Date().toISOString(), planId]);
+    await c.run("UPDATE ai_plans SET status='needs_human', updated_at=? WHERE id=? AND status IN ('running','failed','proposed')", [new Date().toISOString(), planId]);
     await c.run(
       'INSERT INTO ai_plan_revisions(plan_id,new_plan_id,revision,trigger,cause_class,reason) VALUES(?,?,?,?,?,?)',
       [planId, null, Number(plan.revision || 1), trigger, causeClass, String(opts.reason || 'vuot gioi han replan').slice(0, 500)]
@@ -178,13 +189,17 @@ async function sweep({ limit = 20 } = {}) {
     "SELECT * FROM ai_plans WHERE status='running' ORDER BY id DESC LIMIT ?", [Math.min(limit, 50)]
   );
   const out = [];
+  const skipped = [];
   for (const p of plans) {
+    // Da co ban sua => khong tao them (idempotent, tranh 2 replan cho cung 1 plan).
+    const child = await db.get('SELECT id FROM ai_plans WHERE parent_plan_id=? LIMIT 1', [p.id]);
+    if (child) { skipped.push({ plan_id: p.id, reason: 'da co plan sua' }); continue; }
     const tr = await detectTriggers(db, p);
     if (!tr.length) continue;
     const r = await db.tx((c) => replan(c, p.id, { trigger: tr[0].trigger, reason: tr[0].detail }));
     out.push({ plan_id: p.id, ...r, plan: undefined });
   }
-  return { checked: plans.length, replanned: out.length, results: out };
+  return { checked: plans.length, replanned: out.length, skipped: skipped.length, results: out };
 }
 
 module.exports = { TRIGGERS, MAX_REPLANS, classifyFailure, replanCount, planHealth, detectTriggers, replan, sweep };

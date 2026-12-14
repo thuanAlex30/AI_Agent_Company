@@ -143,7 +143,7 @@ function detectConflicts(findings = []) {
  * Tra findings tu du lieu that cua phong ban; neu khong co du lieu => 'unknown'
  * finding co ly do ro rang (khong im lang).
  */
-async function consultDomain(c, dept, issue, state) {
+async function consultDomain(c, dept, issue, state, sc = null) {
   const reg = require('./registry');
   const agent = reg.agentForDept(dept);
   const out = [];
@@ -202,7 +202,11 @@ async function consultDomain(c, dept, issue, state) {
         break;
       }
       case 'legal': {
-        const ct = await c.get("SELECT COUNT(*) c FROM contracts WHERE status IN ('pending_approval','legal_review')");
+        // contracts khong co cot dept_code -> scope qua resource_dept.
+        const cond = sc && !sc.all
+          ? ` AND id IN (SELECT record_id FROM resource_dept WHERE table_name='contracts' AND dept_code IN (${(sc.depts || []).map(() => '?').join(',') || "''"}))`
+          : '';
+        const ct = await c.get(`SELECT COUNT(*) c FROM contracts WHERE status IN ('pending_approval','legal_review')${cond}`, sc && !sc.all ? (sc.depts || []) : []);
         push(finding({ code: 'contracts_pending', finding: `${Number(ct?.c || 0)} hop dong cho duyet/phap che`, kind: 'fact', confidence: 0.9, evidence: { pending: Number(ct?.c || 0) }, source: 'contracts' }));
         break;
       }
@@ -223,20 +227,41 @@ async function consultDomain(c, dept, issue, state) {
  * Ket hop deterministic analytics (diagnose.js) va reasoning xuyen phong ban.
  * Khong danh dong "da xac dinh nguyen nhan" khi chi co tuong quan.
  */
-async function analyzeRootCause(c, issue, { state = null, diagnosis = null, maxDomains = 6 } = {}) {
-  const s = state || await require('./context').enterpriseState(c);
+/**
+ * Phan tich nguyen nhan goc cho 1 van de.
+ *
+ * @param {object} c  db adapter
+ * @param {string} issue  loai van de
+ * @param {object} opts { state, diagnosis, maxDomains, sc }
+ *   `sc` = pham vi phong ban cua nguoi yeu cau (context.scopeInfo). Bo trong =
+ *   noi bo toan doanh nghiep. Moi truy van co cot phong ban THAT (hoac di qua
+ *   resource_dept) deu nhan sc, va chi domain trong pham vi moi duoc hoi.
+ *
+ * Ket hop deterministic analytics (diagnose.js) va reasoning xuyen phong ban.
+ * Khong danh dong "da xac dinh nguyen nhan" khi chi co tuong quan.
+ */
+async function analyzeRootCause(c, issue, { state = null, diagnosis = null, maxDomains = 6, sc = null } = {}) {
+  const s = state || await require('./context').enterpriseState(c, { sc });
   const diag = diagnosis || await require('./diagnose').diagnose(c, issue, s.signals || s);
 
-  const domains = domainsFor(issue).slice(0, maxDomains);
+  // Chi hoi domain ma nguoi xem duoc phep thay; domain ngoai scope bi ghi ro
+  // la "khong hoi" chu khong lang le bo qua.
+  const allDomains = domainsFor(issue);
+  const allowed = allDomains.filter((d) => !sc || sc.all || (sc.depts || []).includes(String(d.dept)));
+  const skipped = allDomains.filter((d) => !allowed.includes(d)).map((d) => d.dept);
+  const domains = allowed.slice(0, maxDomains);
   const consulted = [];
   const findings = [];
   for (const d of domains) {
-    const fs = await consultDomain(c, d.dept, issue, s.signals || s);
+    const fs = await consultDomain(c, d.dept, issue, s.signals || s, sc);
     consulted.push({ dept: d.dept, why: d.why, findings: fs.length });
     findings.push(...fs);
   }
   // Bang chung tu playbook trung tam (da tinh tren du lieu that).
-  const core = (diag.root_causes || []).map((rc, i) => finding({
+  // Chi giu nguyen nhan thuoc domain nguoi xem duoc thay: khong trinh bay
+  // phat hien cua phong ban ngoai pham vi.
+  const inScope = (dept) => !sc || sc.all || !dept || (sc.depts || []).includes(String(dept));
+  const core = (diag.root_causes || []).filter((rc) => inScope(rc.dept)).map((rc, i) => finding({
     code: `rca_${i + 1}`, finding: String(rc.cause || '').slice(0, 400),
     kind: rc.confidence === 'high' ? 'strong_inference' : rc.confidence === 'medium' ? 'weak_inference' : 'hypothesis',
     confidence: rc.confidence === 'high' ? 0.8 : rc.confidence === 'medium' ? 0.55 : 0.25,
@@ -246,9 +271,9 @@ async function analyzeRootCause(c, issue, { state = null, diagnosis = null, maxD
   findings.push(...core);
 
   const conflicts = detectConflicts(findings);
-  //Do tin cay chi danh gia tren findings CUA CHINH van de (core), khong lay
-  // fact khong lien quan cua phong ban khac de tang diem.
-  const confidence = assessConfidence(core, conflicts);
+  // Do tin cay: tinh tren TOAN BO finding cua van de (core + domain da hoi),
+  // vi mau thuan giua cac phong ban la bang chung that ve chat luong ket luan.
+  const confidence = assessConfidence(core.length ? core : findings, conflicts);
 
   // Nguyen nhan kha nang nhat: uu tien finding co kind manh nhat + evidence so lieu.
   const ranked = [...findings]
@@ -279,6 +304,9 @@ async function analyzeRootCause(c, issue, { state = null, diagnosis = null, maxD
     business_impact: impactFor(issue, diag, s),
     recommended_investigation: investigationFor(issue, ranked.slice(0, 5)),
     missing_information: [...new Set(findings.flatMap((f) => f.missing_information || []))],
+    // Domain bi bo qua vi ngoai pham vi: neu ro, khong gia vo da hoi du.
+    skipped_domains: skipped,
+    scope: sc ? { level: sc.all ? 'enterprise' : 'department', depts: sc.all ? 'ALL' : sc.depts } : { level: 'enterprise' },
     method: 'deterministic',
     generated_at: new Date().toISOString(),
   };
@@ -342,6 +370,8 @@ function explain(rca) {
   }
   if (rca.conflicts.length) L.push(`Mau thuan du lieu: ${rca.conflicts.map((x) => x.group).join(', ')} — giu ca hai phia, khong tu chon.`);
   if (rca.missing_information.length) L.push(`Thong tin con thieu: ${rca.missing_information.join(', ')}.`);
+  if (rca.skipped_domains && rca.skipped_domains.length) L.push(`Khong hoi (ngoai pham vi): ${rca.skipped_domains.join(', ')}.`);
+  L.push(`Pham vi: ${rca.scope?.level || 'enterprise'}${rca.scope && rca.scope.depts !== 'ALL' && Array.isArray(rca.scope?.depts) ? ` (${rca.scope.depts.join(',')})` : ''}.`);
   L.push(`Da hoi: ${rca.domains.map((d) => d.dept).join(' -> ')}.`);
   return L.join('\n');
 }

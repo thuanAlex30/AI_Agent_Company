@@ -197,14 +197,15 @@ function temporalContext(now = new Date()) {
 async function enterpriseState(c, { sc = null } = {}) {
   const out = {};
   const safe = async (k, fn) => { try { out[k] = await fn(); } catch (e) { out[k] = { error: String(e.message || e).slice(0, 200) }; } };
-  const deptOrders = deptCond(sc || { all: true }, 'o.dept_code');
-  void deptOrders;
+  // Scope phong ban (null/all = toan doanh nghiep). Cac tin hieu co cot phong ban
+  // THAT hoac di qua resource_dept deu nhan sc - khong con bo qua scope.
+  const s = sc && !sc.all ? sc : null;
 
-  await safe('revenue', () => require('./diagnose').revenueSplit(c));
+  await safe('revenue', () => require('./diagnose').revenueSplit(c, s));
   await safe('stock', () => require('./diagnose').stockRisk(c));
   await safe('leads', () => require('./diagnose').leadPipeline(c));
-  await safe('ar', () => require('./diagnose').arAging(c));
-  await safe('tickets', () => require('./diagnose').slaAndTickets(c));
+  await safe('ar', () => require('./diagnose').arAging(c, s));
+  await safe('tickets', () => require('./diagnose').slaAndTickets(c, s));
   await safe('shipments', () => require('./diagnose').shipmentsOpen(c));
   await safe('campaigns', () => require('./diagnose').campaignRoi(c));
   await safe('it', () => require('./diagnose').itIncidents(c));
@@ -268,6 +269,8 @@ async function enterpriseState(c, { sc = null } = {}) {
     temporal: temporalContext(),
     metrics,
     signals: out,
+    // Pham vi da dung de tinh: de nguoi doc phan biet enterprise-wide va department.
+    scope: s ? { level: 'department', depts: sc.depts } : { level: 'enterprise' },
     // Nhung mien khong doc duoc phai duoc neu ro, khong im lang.
     unknown_domains: Object.entries(out).filter(([, v]) => v && v.error).map(([k]) => k),
   };
@@ -288,7 +291,7 @@ async function collect(user, opts = {}) {
   const sc = scopeInfo(user);
   if (sc.denied) {
     // FAIL-CLOSED: khong resolve duoc phong ban => tra rong co ly do, khong doan.
-    return { axes: {}, scope: { role: sc.role, denied: true }, company: null, departments: [], employee: null, entities: [], state: null, provenance: [], fingerprint: 'denied' };
+    return { axes: {}, scope: { role: sc.role, denied: true }, company: null, departments: [], employee: null, entities: [], state: null, graph: null, provenance: [], fingerprint: 'denied' };
   }
   const provenance = [];
   const axes = {
@@ -324,13 +327,29 @@ async function collect(user, opts = {}) {
     if (e) { entities.push(e); provenance.push({ axis: 'entity', source: `${e.table || 'employees'}#${e.id}`, at: new Date().toISOString() }); }
   }
 
+  // Business Knowledge Graph: chi truy xuat quan he cua thuc the dang hoi
+  // (depth 1, co gioi han) - khong tai ca do thi vao context.
+  let graph = null;
+  if (opts.entity && opts.entity.id != null) {
+    try {
+      graph = await require('./business-graph').graphContext(conn, {
+        kind: opts.entity.kind, id: opts.entity.id, sc, limit: Math.min(Number(opts.graphLimit) || 25, 100),
+      });
+      if (graph) provenance.push({ axis: 'graph', source: 'business_kg_nodes/edges', at: new Date().toISOString() });
+    } catch (e) {
+      // Ngoai pham vi (403) phai noi len; loi khac ghi lai la khong co graph.
+      if (e && e.status === 403) throw e;
+      graph = { available: false, reason: String(e.message || e).slice(0, 150) };
+    }
+  }
+
   let state = null;
   if (opts.includeState !== false) {
     state = await enterpriseState(conn, { sc });
     provenance.push({ axis: 'state', source: 'diagnose.collectSignals + finance + budgets', at: state.as_of });
   }
 
-  const payload = { company, departments, employee, entities, state, temporal: temporalContext() };
+  const payload = { company, departments, employee, entities, state, temporal: temporalContext(), graph };
   // Fingerprint = hash cua DU LIEU NGUON (khong phai thoi diem goi) => cache chi
   // dung lai khi du lieu that su khong doi.
   const fingerprint = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 32);
@@ -352,7 +371,7 @@ async function collectCached(user, opts = {}) {
       `INSERT INTO ai_context_snapshots(kind,scope_key,dept_code,axes,payload,provenance,fingerprint)
        VALUES('context',?,?,?,?,?,?) ON CONFLICT(scope_key,fingerprint) DO NOTHING`,
       [scopeKey, (opts.depts || [])[0] || null, JSON.stringify(fresh.axes).slice(0, 4000),
-        JSON.stringify({ company: fresh.company, departments: fresh.departments, employee: fresh.employee, entities: fresh.entities, state: fresh.state }).slice(0, 200000),
+        JSON.stringify({ company: fresh.company, departments: fresh.departments, employee: fresh.employee, entities: fresh.entities, state: fresh.state, graph: fresh.graph }).slice(0, 200000),
         JSON.stringify(fresh.provenance).slice(0, 8000), fresh.fingerprint]
     );
   } catch (e) {

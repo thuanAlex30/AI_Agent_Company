@@ -155,6 +155,7 @@ const NO_ID_TABLES = new Set([
   'resource_dept',     // khoa: (table_name, record_id)
   'schema_migrations', // khoa: version
   'login_throttles',   // khoa: (username, ip)
+  'ai_task_deps',      // khoa: (task_id, depends_on) - khong co cot id
 ]);
 
 /** Lay ten bang dich cua cau lenh INSERT/UPDATE/DELETE. */

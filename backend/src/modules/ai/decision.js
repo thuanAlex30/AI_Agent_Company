@@ -257,17 +257,37 @@ async function decide(conn, id, { user, decision, note = null }) {
     [String(decision), user.id, new Date().toISOString(), note ? String(note).slice(0, 500) : row.reason, id]
   );
   if (!Number(r?.changes || 0)) throw new AppError('CONFLICT', `Decision da duoc xu ly (${row.status})`, 409);
+  // NOI MODULE: quyet dinh duoc chap nhan la dieu kien de plan lien quan duoc chay.
+  // Chi mo plan dang cho approval (proposed/needs_human) -> running, khong dung den
+  // plan da dong. Tu choi => huy plan cho, khong de task treo.
+  let planStatus = null;
+  if (row.plan_id) {
+    const target = decision === 'accepted' ? 'running' : 'cancelled';
+    const u = await c.run(
+      "UPDATE ai_plans SET status=?, updated_at=? WHERE id=? AND status IN ('proposed','needs_human')",
+      [target, new Date().toISOString(), row.plan_id]
+    );
+    if (Number(u?.changes || 0)) planStatus = target;
+    if (decision === 'accepted') {
+      // Decision da duoc duyet => chuyen trang thai decision sang executing (co that).
+      await c.run("UPDATE ai_decisions SET status='executing' WHERE id=? AND status='accepted'", [id]);
+    }
+  }
   // Ghi hoc: nguoi dong y hay tu choi la du lieu that cho decision acceptance rate.
+  // KHONG dung outcome 'success': chap nhan khong co nghia la da thanh cong (chua
+  // thuc thi, chua xac minh). Ghi 'partial' khi duoc chap nhan (cho ket qua that),
+  // 'abandoned' khi bi tu choi.
   try {
     await c.run(
       'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,notes,agent_key,dept_code,outcome_kind) VALUES(?,?,?,?,?,?,?,?)',
-      [row.plan_id || null, decision === 'accepted' ? 'success' : 'partial',
+      [row.plan_id || null, decision === 'accepted' ? 'partial' : 'abandoned',
         JSON.stringify({ governance: row.governance_level, priority: row.priority_score, confidence: row.confidence }).slice(0, 4000),
-        JSON.stringify({ human_decision: decision, by: user.username || user.id }).slice(0, 4000),
+        JSON.stringify({ human_decision: decision, by: user.username || user.id, plan_status: planStatus }).slice(0, 4000),
         `Nguoi quyet dinh ${row.code}: ${decision}`, 'orchestrator', row.dept_code || null, 'decision_acceptance']
     );
   } catch (e) { require('../../common/logger').warn('decision learning fail', { msg: String(e.message).slice(0, 120) }); }
-  return c.get('SELECT * FROM ai_decisions WHERE id=?', [id]);
+  const out = await c.get('SELECT * FROM ai_decisions WHERE id=?', [id]);
+  return { ...out, plan_status: planStatus };
 }
 
 module.exports = {

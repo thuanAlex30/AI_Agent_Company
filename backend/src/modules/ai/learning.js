@@ -53,15 +53,26 @@ function ratio(num, den) {
  *
  * Tra ve tung chi so kem `sample` (so mau) de nguoi doc biet do tin cay.
  */
-async function metrics(conn) {
+async function metrics(conn, { sc = null } = {}) {
   const c = (conn && conn.run) ? conn : db;
   const out = { generated_at: new Date().toISOString(), samples: {} };
+  // Pham vi: cung mot quy tac cho moi chi so (fail-closed). sc null/all = toan
+  // doanh nghiep; co phong ban => chi tinh tren du lieu cua phong ban do.
+  const scoped = sc && !sc.all ? (sc.depts || []).map(String) : null;
+  const ph = scoped && scoped.length ? scoped.map(() => '?').join(',') : null;
+  const P = scoped && scoped.length ? scoped : [];
+  const deptCond = (col) => (ph ? ` AND ${col} IN (${ph})` : '');
+  const where = (col) => (ph ? ` WHERE ${col} IN (${ph})` : '');
+  // Khi scope rong (khong co phong ban nao) => khong co du lieu, khong phai 0.
+  const empty = scoped !== null && !ph;
+  out.scope = sc ? { level: scoped === null ? 'enterprise' : 'department', depts: scoped === null ? 'ALL' : scoped } : { level: 'enterprise' };
+  if (empty) return { ...out, note: 'ban khong co pham vi phong ban nao', samples: {} };
 
   // 1. Task completion: completed / (completed + failed + escalated + interrupted)
   const t = await c.get(
     `SELECT SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done,
             SUM(CASE WHEN status IN ('failed','escalated','interrupted') THEN 1 ELSE 0 END) bad,
-            COUNT(*) total FROM ai_tasks`
+            COUNT(*) total FROM ai_tasks WHERE TRUE${deptCond('dept_code')}`, P
   );
   out.execution_success_rate = ratio(t?.done, Number(t?.done || 0) + Number(t?.bad || 0));
   out.samples.execution_success_rate = Number(t?.done || 0) + Number(t?.bad || 0);
@@ -69,24 +80,37 @@ async function metrics(conn) {
   // 2. Verification success: task completed CO verification_result verified=true / task completed
   const v = await c.get(
     `SELECT SUM(CASE WHEN verification_result IS NOT NULL THEN 1 ELSE 0 END) verified,
-            SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done FROM ai_tasks`
+            SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done FROM ai_tasks WHERE TRUE${deptCond('dept_code')}`, P
   );
   out.verification_success_rate = ratio(v?.verified, v?.done);
   out.samples.verification_success_rate = Number(v?.done || 0);
 
-  // 3. Decision acceptance: accepted / (accepted + rejected)
+  // 3. Decision acceptance: accepted / (accepted + rejected) - DAY CHI LA
+  //    ty le nguoi dong y, KHONG phai ty le quyet dinh dung.
   const d = await c.get(
     `SELECT SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END) acc,
             SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) rej,
-            COUNT(*) total FROM ai_decisions`
+            SUM(CASE WHEN status IN ('executing','done') THEN 1 ELSE 0 END) execd,
+            COUNT(*) total FROM ai_decisions WHERE TRUE${deptCond('dept_code')}`, P
   );
   out.decision_acceptance_rate = ratio(d?.acc, Number(d?.acc || 0) + Number(d?.rej || 0));
   out.samples.decision_acceptance_rate = Number(d?.acc || 0) + Number(d?.rej || 0);
+  out.decision_acceptance_note = 'ty le nguoi chap nhan, khong phai do chinh xac cua quyet dinh';
+
+  // 3b. Decision accuracy: CHI khi plan cua quyet dinh da dong va co ket qua
+  //     that. Dung = plan hoan thanh / plan cua quyet dinh da dong.
+  const da = await c.get(
+    `SELECT SUM(CASE WHEN p.status='completed' THEN 1 ELSE 0 END) ok,
+            SUM(CASE WHEN p.status IN ('completed','failed','cancelled') THEN 1 ELSE 0 END) closed
+       FROM ai_decisions d JOIN ai_plans p ON p.id=d.plan_id WHERE d.status IN ('accepted','executing','done')${deptCond('d.dept_code')}`, P
+  );
+  out.decision_accuracy = ratio(da?.ok, da?.closed);
+  out.samples.decision_accuracy = Number(da?.closed || 0);
 
   // 4. Diagnosis accuracy: plan completed / plan da dong (co ket luan)
   const p = await c.get(
     `SELECT SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) ok,
-            SUM(CASE WHEN status IN ('completed','failed','cancelled') THEN 1 ELSE 0 END) closed FROM ai_plans`
+            SUM(CASE WHEN status IN ('completed','failed','cancelled') THEN 1 ELSE 0 END) closed FROM ai_plans WHERE TRUE${deptCond('dept_code')}`, P
   );
   out.diagnosis_accuracy = ratio(p?.ok, p?.closed);
   out.samples.diagnosis_accuracy = Number(p?.closed || 0);
@@ -94,13 +118,22 @@ async function metrics(conn) {
   // 5. Replanning effectiveness: plan moi (replanned) completed / tong plan moi
   const rp = await c.get(
     `SELECT SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) ok, COUNT(*) total
-       FROM ai_plans WHERE replanned_from IS NOT NULL`
+       FROM ai_plans WHERE replanned_from IS NOT NULL${deptCond('dept_code')}`, P
   );
   out.replanning_effectiveness = ratio(rp?.ok, rp?.total);
   out.samples.replanning_effectiveness = Number(rp?.total || 0);
 
-  // 6. Escalation frequency: fallback created / total tasks (co mau)
-  const fb = await c.get('SELECT COUNT(*) c FROM ai_fallback');
+  // 6. Escalation frequency: fallback created / total tasks (co mau).
+  //    ai_fallback khong co cot phong ban => dem theo agent hoac task cua phong ban.
+  let fbSql = 'SELECT COUNT(*) c FROM ai_fallback';
+  let fbParams = [];
+  if (ph) {
+    fbSql = `SELECT COUNT(*) c FROM ai_fallback f
+              WHERE f.agent_key IN (SELECT key FROM ai_agents WHERE dept_code IN (${ph}))
+                 OR f.task_id IN (SELECT id FROM ai_tasks WHERE dept_code IN (${ph}))`;
+    fbParams = [...P, ...P];
+  }
+  const fb = await c.get(fbSql, fbParams);
   out.escalation_frequency = ratio(fb?.c, t?.total);
   out.samples.escalation_frequency = Number(t?.total || 0);
 
@@ -110,21 +143,21 @@ async function metrics(conn) {
     `SELECT COUNT(*) c FROM ai_plans p
       WHERE p.status='completed'
         AND (p.decision::text LIKE '%noop%')
-        AND EXISTS (SELECT 1 FROM ai_tasks t WHERE t.dept_code=p.dept_code AND t.created_at > p.created_at AND t.source='plan')`
+        AND EXISTS (SELECT 1 FROM ai_tasks t WHERE t.dept_code=p.dept_code AND t.created_at > p.created_at AND t.source='plan')${deptCond('p.dept_code')}`, P
   );
-  const noop = await c.get("SELECT COUNT(*) c FROM ai_plans WHERE decision::text LIKE '%noop%'");
+  const noop = await c.get(`SELECT COUNT(*) c FROM ai_plans WHERE decision::text LIKE '%noop%'${deptCond('dept_code')}`, P);
   out.false_positive_rate = ratio(fp?.c, noop?.c);
   out.samples.false_positive_rate = Number(noop?.c || 0);
 
   // 8. Time to resolution: trung binh phut tu tao den hoan thanh task (chi task that)
   const tr = await c.get(
-    "SELECT AVG(EXTRACT(EPOCH FROM (completed_at - created_at))/60) a, COUNT(*) n FROM ai_tasks WHERE completed_at IS NOT NULL"
+    `SELECT AVG(EXTRACT(EPOCH FROM (completed_at - created_at))/60) a, COUNT(*) n FROM ai_tasks WHERE completed_at IS NOT NULL${deptCond('dept_code')}`, P
   );
   out.time_to_resolution_min = tr?.a == null ? null : Math.round(Number(tr.a) * 10) / 10;
   out.samples.time_to_resolution_min = Number(tr?.n || 0);
 
   // 9. Cost per completed objective: token da dung / so plan hoan thanh
-  const cost = await c.get('SELECT COALESCE(SUM(cost_tokens),0) s FROM ai_learnings');
+  const cost = await c.get(`SELECT COALESCE(SUM(cost_tokens),0) s FROM ai_learnings WHERE TRUE${deptCond('dept_code')}`, P);
   out.cost_per_completed_objective = Number(p?.ok || 0) > 0
     ? Math.round(Number(cost?.s || 0) / Number(p.ok)) : null;
   out.samples.cost_per_completed_objective = Number(p?.ok || 0);
@@ -135,9 +168,24 @@ async function metrics(conn) {
             COUNT(*) total,
             SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done,
             SUM(CASE WHEN status IN ('failed','escalated','interrupted') THEN 1 ELSE 0 END) bad,
-            SUM(CASE WHEN verification_result IS NOT NULL THEN 1 ELSE 0 END) verified
-       FROM ai_tasks WHERE assignee_agent IS NOT NULL GROUP BY assignee_agent ORDER BY assignee_agent`
+            SUM(CASE WHEN verification_result IS NOT NULL THEN 1 ELSE 0 END) verified,
+            -- Thoi gian hoan thanh that (phut) + so lan thu lai: hieu qua van hanh,
+            -- khong chi dem task.
+            AVG(CASE WHEN completed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (completed_at - created_at))/60 END) avg_min,
+            SUM(COALESCE(attempts,0)) attempts
+       FROM ai_tasks WHERE assignee_agent IS NOT NULL${deptCond('dept_code')} GROUP BY assignee_agent ORDER BY assignee_agent`, P
   );
+  // Chi phi token that nam trong ai_learnings (ai_tasks khong co cot token).
+  const costByAgent = await c.query('SELECT agent_key, COALESCE(SUM(cost_tokens),0) s FROM ai_learnings WHERE agent_key IS NOT NULL GROUP BY agent_key');
+  const costMap = new Map(costByAgent.map((x) => [String(x.agent_key), Number(x.s)]));
+  // Nguyen nhan that bai that (tu last_error, khong phai doan).
+  const causes = await c.query(
+    `SELECT assignee_agent AS agent, SUBSTRING(last_error FROM 1 FOR 80) cause, COUNT(*) n
+       FROM ai_tasks WHERE assignee_agent IS NOT NULL AND last_error IS NOT NULL AND status IN ('failed','escalated','interrupted')
+      GROUP BY 1,2 ORDER BY 3 DESC LIMIT 200`
+  );
+  const fbByAgent = await c.query('SELECT agent_key, COUNT(*) n FROM ai_fallback GROUP BY agent_key');
+  const fbMap = new Map(fbByAgent.map((x) => [String(x.agent_key), Number(x.n)]));
   out.agent_performance = agents.map((a) => ({
     agent: a.agent,
     total: Number(a.total || 0),
@@ -147,16 +195,35 @@ async function metrics(conn) {
     success_rate: ratio(a.done, Number(a.done || 0) + Number(a.bad || 0)),
     // Hieu qua = ket qua co xac minh / tong, KHONG phai so task da lam.
     effectiveness: ratio(a.verified, a.total),
+    avg_resolution_min: a.avg_min == null ? null : Math.round(Number(a.avg_min) * 10) / 10,
+    retries: Number(a.attempts || 0),
+    tokens: costMap.get(String(a.agent)) || 0,
+    cost_per_completed: Number(a.done || 0) ? Math.round((costMap.get(String(a.agent)) || 0) / Number(a.done)) : null,
+    human_escalations: fbMap.get(String(a.agent)) || 0,
+    failure_causes: causes.filter((x) => x.agent === a.agent).map((x) => ({ cause: x.cause, count: Number(x.n) })),
   }));
 
   // 11. Policy drift guard: ket qua hoc KHONG duoc dung de sua cac bang chinh
-  //     sach. Kiem tra that: neu trong ai_learnings co khoa nao giong ten chinh
-  //     sach thi bao dong (day la phan hoi, khong phai tu sua).
+  //     sach. Permission matrix nam trong code (config/policy), nhung thay doi
+  //     quyen that trong DB deu di qua bang `users` (role) va duoc audit_log ghi
+  //     lai. Vi vay kiem tra THAT:
+  //     - ai_learnings co ghi y dinh doi chinh sach (outcome_kind *_change)?
+  //     - trong 24h sau do co thay doi role/account that trong audit_log khong?
+  //     Khong co bang chung => null (khong khang dinh suong la "da chan").
   const drift = await c.get(
     `SELECT COUNT(*) c FROM ai_learnings WHERE outcome_kind IN ('policy_change','permission_change','threshold_change','tool_allowlist_change')`
   );
   out.policy_drift_attempts = Number(drift?.c || 0);
-  out.policy_drift_blocked = true;
+  const postDrift = await c.get(
+    `SELECT COUNT(*) c FROM audit_log a
+      WHERE a.table_name='users' AND a.action IN ('update','delete')
+        AND EXISTS (SELECT 1 FROM ai_learnings l
+                     WHERE l.outcome_kind IN ('policy_change','permission_change','threshold_change','tool_allowlist_change')
+                       AND a.created_at >= l.created_at AND a.created_at <= l.created_at + INTERVAL '24 hours')`
+  );
+  out.policy_drift_applied = Number(postDrift?.c || 0);
+  out.policy_drift_blocked = Number(postDrift?.c || 0) === 0;
+  out.policy_drift_note = 'so thay doi quyen/tai khoan (audit_log) trong 24h sau 1 learning doi chinh sach';
 
   return out;
 }
