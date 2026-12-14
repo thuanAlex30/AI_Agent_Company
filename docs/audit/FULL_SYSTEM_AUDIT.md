@@ -23,6 +23,8 @@
 
 Tracked files: 466. `archive/legacy-root-app/` is a legacy copy (version `0.1.0`) kept for history and is NOT part of the running system.
 
+> v15.3: `archive/` has been removed from main; recover it with tag `legacy-snapshot-v15.2`.
+
 ## 2. Request path (representative)
 
 ```

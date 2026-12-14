@@ -16,7 +16,7 @@
     "lint": "eslint src server.js tests scripts"
   },
   "type": "commonjs",
-  "version": "11.1.0",
+  "version": "15.3.0",
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "eslint": "^9.39.5",

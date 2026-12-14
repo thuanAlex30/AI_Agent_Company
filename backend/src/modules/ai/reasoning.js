@@ -25,7 +25,6 @@
 // Khong LLM o day: tang 1 deterministic. LLM (neu co) chi duoc dung de tong
 // hop van xuoi tu findings DA CO (reasoning explain), khong tao so lieu.
 
-const db = require('../../common/db');
 
 // ---------------------------------------------------------------------------
 // DOMAIN RELEVANCE: van de -> cac domain can tham gia, co ly do + uu tien.

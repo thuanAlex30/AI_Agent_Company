@@ -85,10 +85,13 @@ Duong PG dang hoat dong that (khong phai gia lap) => co the chuyen hoan toan ma 
 - `backend/package.json` + lock: `better-sqlite3`
 - `agent_svc/package.json` + lock: `better-sqlite3`
 - `archive/legacy-root-app/*`: archive lich su — KHONG thuoc runtime, giu nguyen.
+  > v15.3: `archive/` da duoc xoa khoi main. Khoi phuc bang tag `legacy-snapshot-v15.2`.
 
 ### 2.9 Docs / archive / prompts
 `docs/05-database.md`, `docs/contract/manifest.json`, `docs/adr/0005`, `docs/audit/*`, `prompts/*`, `newpromt/*`, `archive/*`:
 - `prompts/`, `newpromt/`, `docs/audit/` = tai lieu lich su => giu, danh dau legacy neu can.
+  > v15.3: `prompts/` va `newpromt/` da duoc xoa khoi main (khoi phuc bang tag `legacy-snapshot-v15.2`);
+  > `docs/audit/` van giu va da nhan them 2 bao cao audit v8 chuyen tu `newpromt/`.
 - `docs/05-database.md`, `docs/contract/manifest.json`, ADR = tai lieu dang hieu luc => cap nhat.
 
 ## 3. Test can bo sung
@@ -117,6 +120,7 @@ Duong PG dang hoat dong that (khong phai gia lap) => co the chuyen hoan toan ma 
 **Cac file migration SQLite cu** (`001_init.sql`, `002_storefront.sql`, `003..012 *.sql`):
 - (A) **Xoa** hoan toan: repo chi con `*.postgres.sql` (dung tinh than "PostgreSQL-only"), nhung mat kha nang doi chieu lich su.
 - (B) **Giu trong `archive/`** kem ghi chu legacy: khong con duong chay runtime, nhung con tham khao.
+  > v15.3: da chon xoa khoi main; noi dung van lay lai duoc tu tag `legacy-snapshot-v15.2`.
 - (C) Giu nguyen vi tri, chi bo duong chay.
 
 Cung cau hoi tuong tu cho `archive/legacy-root-app/` (khong thuoc runtime hien hanh).

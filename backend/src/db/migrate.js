@@ -195,8 +195,10 @@ async function migrate(opts = {}) {
   // Production: tuyet doi khong seed.
   const explicit = process.argv.includes('--seed') || process.env.ALLOW_AUTO_SEED === '1';
   const isProd = process.env.NODE_ENV === 'production';
-  if (isProd && explicit) {
-    console.warn('Seed skipped: production khong duoc auto-seed (nhung --seed da duoc truyen).');
+  // Production: chan seed demo ke ca khi goi `npm run seed:demo`. Chi mo khi
+  // doi van hanh dat ALLOW_DEMO_SEED=1 (vi du: dung lai demo tren may that).
+  if (isProd && process.env.ALLOW_DEMO_SEED !== '1') {
+    console.warn('Seed skipped: production khong duoc seed demo (dat ALLOW_DEMO_SEED=1 neu that su can).');
   } else if (explicit) {
     const { get } = require('../common/db');
     // Kiem tra DUNG user seed ('admin'): nhieu file test chay song song tren

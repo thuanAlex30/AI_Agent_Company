@@ -52,7 +52,7 @@ US-STAB-QA-03,Concurrency/race suite chay RIENG trong CI,system,race-concurrency
 US-STAB-QA-04,Security regression suite chay RIENG trong CI,system,security-regression.test.js,tab-all
 US-STAB-QA-05,Docker build + Compose smoke (service len, readiness 200),system,docker-smoke,tab-all
 US-STAB-DX-01,Version 8.0.0 thong nhat + README kien truc v8,package.json,verify-gate,tab-all
-US-STAB-DX-02,Archive lab/debug artifacts + legacy root app (source tree sach),archive/,verify-gate,tab-all
+US-STAB-DX-02,Archive lab/debug artifacts + legacy root app (da xoa o v15.3 - khoi phuc bang tag legacy-snapshot-v15.2),docs/audit/,verify-gate,tab-all
 SEC-05,Refresh session management (danh sach phien + thu hoi tung phien + logout-all),refresh_tokens,security-regression.test.js,tab-all
 SEC-06,Scope v2 — phong ban server-side fail-closed + resource_dept danh muc,resource_dept,scope-v2.test.js,tab-all
 SEC-07,CSRF guard (double-submit cookie) + X-CSRF-Token cho mutation,system,phase5.test.js,tab-all

@@ -4,9 +4,9 @@ Nền tảng vận hành doanh nghiệp: **ERP nhiều phòng ban** (Backend API
 Frontend + Storefront) và **Agent service** (rule engine + RAG + 12 skills).
 Không phụ thuộc Zalo/FB, tự host bằng Docker Compose.
 
-> **Trạng thái:** `v11.1` (nguồn duy nhất: file [`VERSION`](VERSION)) — *Enterprise Hardening* (đóng toàn bộ P0 → P2 của
-> audit v8.1: Phase 0–7). Xem `newpromt/AI_Agent_Company_v8.1_Enterprise_Hardening_Prompt.md`,
-> `docs/contract/` và `docs/adr/` cho hợp đồng nghiệp vụ + quyết định thiết kế.
+> **Trạng thái:** `v15.3` (nguồn duy nhất: file [`VERSION`](VERSION)) — *Enterprise Hardening* (đóng toàn bộ P0 → P2 của
+> audit v8.1: Phase 0–7) + AI workforce v12–v15. Xem `docs/contract/` và `docs/adr/`
+> cho hợp đồng nghiệp vụ + quyết định thiết kế; báo cáo audit lịch sử ở `docs/audit/`.
 
 ---
 
@@ -38,6 +38,29 @@ Không phụ thuộc Zalo/FB, tự host bằng Docker Compose.
 | Agent service | `agent_svc/` | 3100 | Chatbot CSKH, RAG, 12 skill, brief 8h05 |
 | Contract docs | `docs/contract/` | — | manifest, RBAC matrix, ownership, openapi, traceability, invariants |
 | ADR | `docs/adr/` | — | Quyết định thiết kế lớn (0012–0015) |
+
+## 1b. AI thực sự làm gì (nói đúng, không nói quá)
+
+Phần "AI" gồm hai tầng khác nhau về bản chất:
+
+**a) Agent service (`agent_svc/`) — trả lời khách**
+- Truy xuất kiến thức là **keyword**, không phải neural: file `knowledge/*.md` (nội bộ) và
+  `knowledge_public/*.md` (công khai) được chia theo tiêu đề `##`, chấm điểm theo số từ trùng
+  (public chat có thêm IDF + trọng số tiêu đề). Không có vector embedding, không có pgvector.
+- Câu trả lời được **dựng bằng rule** (intent → template), sau đó luôn đi qua **guardrail bằng
+  code**: whitelist số tiền, chặn lộ giá vốn/lương/tồn kho, chặn hứa giảm giá, chặn prompt
+  injection. Guardrail là thứ bảo vệ, không phải LLM.
+- LLM (OpenAI) chỉ được gọi ở **một** chỗ: `agents/runtime.js::reasonAboutFindings` cho phần
+  nhận xét của agent phòng ban, và chỉ khi có `OPENAI_API_KEY`; không có key thì bỏ qua.
+- Chat public chỉ đọc `knowledge_public` + sản phẩm published.
+
+**b) Backend AI (`backend/src/modules/ai/`) — điều phối công việc**
+- Deterministic theo mặc định (diagnose, policy, planning, gateway, verify). Model không tự
+  đặt quyền; policy + scope-guard quyết định (ADR-0017, ADR-0018).
+- Không có "AI tự học" trong runtime: `ai_learnings` chỉ ghi dự đoán vs thực tế, không tự sửa
+  policy.
+
+Các flag bật thêm tính năng LLM (mặc định **tắt**, xem mục 10): `CSKH_LLM`, `AGENT_LLM_PLAN`.
 
 ## 2. Chạy nhanh (dev, PostgreSQL)
 
@@ -121,7 +144,9 @@ Compose dựng: `postgres` (volume `bizops-pgdata`), release job `migrate`,
 | Phase 4 | `backend/tests/phase4.test.js` | p401..p408 — approval matrix, state machine, atomic stock, tx/audit |
 | Phase 5 | `backend/tests/phase5.test.js` | p501..p506 — refresh cookie, CSRF guard, reuse detection, scope |
 | Phase 6 | `backend/tests/phase6.test.js` | p601..p606 — readiness, request_id, RBAC log, contract-sync |
-| Agent | `agent_svc/tests/` | chat rule, public chat, debt leak, availability |
+| Agent | `agent_svc/tests/` | chat rule, public chat, debt leak, availability, retrieval |
+
+Số lượng test/assertion không ghi cứng ở đây (dễ lệch) — con số thật do CI in ra ở mỗi lần chạy.
 | Storefront | `storefront/scripts/e2e-idempotency.cjs` | 5 request cùng key → 1 đơn |
 
 ```powershell
@@ -154,9 +179,8 @@ backend/     API + migrations + tests + scripts (verify/backup/restore)
 agent_svc/   Agent service (rule, RAG, skills) + eval scripts
 frontend/    ERP React (11 tab)
 storefront/  Website bán hàng React + Nginx
-docs/        contract docs (single source of truth) + adr/
+docs/        contract docs (single source of truth) + adr/ + audit/ + report/
 scripts/     tooling repo (audit/fix/patch helpers)
-newpromt/    prompt + audit report
 ```
 
 ## 9. Lệnh hay dùng
@@ -167,8 +191,8 @@ cd backend
 npm run migrate        # migrate (idempotent)
 npm run seed:demo      # seed demo (explicit, KHÔNG auto-seed ở production)
 npm run seed:storefront
-npm run verify         # quality gate (844 assert)
-npm test               # test suite (163 test)
+npm run verify         # quality gate (assertion contract/schema/RBAC/scope)
+npm test               # test suite tren PostgreSQL
 
 # Agent
 cd agent_svc

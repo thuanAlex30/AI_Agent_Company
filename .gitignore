@@ -35,3 +35,9 @@ tmp_demo/
 docs/Bàn_giao/
 backend/scripts/_tmp_probe.cjs
 verify-baseline.txt
+
+# Knowledge graph build output (generated locally, not source)
+graphify-out/
+# Repo phu / vendor (khong commit)
+_external/
+

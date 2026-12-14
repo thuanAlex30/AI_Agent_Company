@@ -13,7 +13,7 @@
 // Mot ban ghi khong co phong ban chi duoc thay khi co BANG CHUNG ve quyen truy
 // cap (nguoi xem la owner/assignee cua ban ghi do), khong phai cho moi nhan vien.
 
-const { resolveScope, canAccessDept, enforceDept } = require('../../common/scope');
+const { resolveScope, enforceDept } = require('../../common/scope');
 
 /**
  * Kiem tra deptCode co nam trong pham vi nguoi dung. deptCode null/rong =>

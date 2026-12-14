@@ -1271,7 +1271,10 @@ function mutationRoutes(src) {
 // 18.3 — README + docs security/operations phai cap nhat cho v8.1.
 (function docsUpdatedCheck() {
   const readme = read(path.join(ROOT, '..', 'README.md'));
-  ok(/v11\.1|11\.1/.test(readme), 'Phase 7: README cap nhat len v11.1');
+  // Khong ghi cung so version trong gate: README phai nhac dung VERSION hien tai.
+  const ver = read(path.join(ROOT, '..', 'VERSION')).trim();
+  const verShort = ver.split('.').slice(0, 2).join('.');
+  ok(readme.includes('v' + verShort) || readme.includes(verShort), 'Phase 7: README cap nhat len v' + verShort);
   ok(/refresh/i.test(readme) && /CSRF/i.test(readme), 'Phase 7: README mo ta refresh + CSRF');
   ok(/resource_dept/.test(readme), 'Phase 7: README mo ta scope theo phong ban');
   ok(/Quy trình release/.test(readme), 'Phase 7: README co quy trinh release');
@@ -1294,7 +1297,7 @@ function mutationRoutes(src) {
 
 // 18.5 — Audit report phai co phan "delta v8.1".
 (function auditReportDeltaCheck() {
-  const rpt = read(path.join(ROOT, '..', 'newpromt', 'AI_Agent_Company_v8_Audit_Stabilization_Report.md'));
+  const rpt = read(path.join(ROOT, '..', 'docs', 'audit', 'v8-audit-stabilization-report.md'));
   ok(/DELTA v8\.1/i.test(rpt), 'Phase 7: audit report co phan "DELTA v8.1"');
   for (const id of ['P0-1', 'P1-6', 'P1-13', 'P2-20', 'P2-21']) {
     ok(rpt.includes(id), 'Phase 7: audit report liet ke ' + id);

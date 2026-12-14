@@ -62,7 +62,6 @@ async function metrics(conn, { sc = null } = {}) {
   const ph = scoped && scoped.length ? scoped.map(() => '?').join(',') : null;
   const P = scoped && scoped.length ? scoped : [];
   const deptCond = (col) => (ph ? ` AND ${col} IN (${ph})` : '');
-  const where = (col) => (ph ? ` WHERE ${col} IN (${ph})` : '');
   // Khi scope rong (khong co phong ban nao) => khong co du lieu, khong phai 0.
   const empty = scoped !== null && !ph;
   out.scope = sc ? { level: scoped === null ? 'enterprise' : 'department', depts: scoped === null ? 'ALL' : scoped } : { level: 'enterprise' };
