@@ -11,6 +11,8 @@
   "name": "bizops-agent",
   "scripts": {
     "eval": "node scripts/eval-chat.js",
+    "eval:rag": "node scripts/eval-retrieval.js",
+    "ingest": "node scripts/ingest-knowledge.js",
     "start": "node server.js",
     "test": "node scripts/run-tests.cjs",
     "lint": "eslint src server.js tests scripts"

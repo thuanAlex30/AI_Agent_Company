@@ -155,6 +155,15 @@
         "stock_moves",
         "suppliers"
       ]
+    },
+    "knowledge": {
+      "read": [
+        "kb_chunks"
+      ],
+      "via_service": [],
+      "write": [
+        "kb_chunks"
+      ]
     }
   },
   "rules": [
@@ -164,7 +173,8 @@
     "supply cam INSERT/UPDATE debts/payments — phai qua finance.createPayable(conn,...)",
     "sales cam INSERT/UPDATE debts/shipments/stock_moves/payments — phai qua finance/supply service",
     "auth la module duy nhat write refresh_tokens; hr khong write users (chi doc de hien thi)",
-    "backend/src/public/ chi SELECT products/services/banners/promotions + resolve gia; moi write don/webhook di qua sales/finance/supply/helpdesk service"
+    "backend/src/public/ chi SELECT products/services/banners/promotions + resolve gia; moi write don/webhook di qua sales/finance/supply/helpdesk service",
+    "knowledge: kb_chunks la du lieu truy xuat cua agent; agent_svc (role agent_ro) CHI duoc SELECT, ghi qua job ingest (scripts/ingest-knowledge.js) bang role backend_rw"
   ],
   "views": [
     "v_ar_aging",
@@ -207,7 +217,8 @@
       "product_features": "product",
       "ratings": "theo customers, fallback cskh",
       "sop_tasks": "cot dept_code that (scopeFilter)",
-      "budgets": "cot dept_code that (scopeFilter)"
+      "budgets": "cot dept_code that (scopeFilter)",
+      "kb_chunks": "khong co phong ban (knowledge dung chung); scope loc theo cot scope internal/public"
     }
   }
 }

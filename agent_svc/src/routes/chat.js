@@ -4,6 +4,7 @@ const cfg = require('../config');
 const { ok, fail } = require('../errors');
 const cskh = require('../brain/cskh');
 const pub = require('../brain/public');
+const { retrieve } = require('../rag');
 
 const router = express.Router();
 
@@ -68,7 +69,9 @@ router.post('/chat', async (req, res) => {
 router.get('/rag', async (req, res) => {
   try {
     const q = String(req.query.q || '');
-    return ok(res, cskh.rag(q, 3));
+    // Scope mac dinh internal (route nam sau xac thuc noi bo); co the xin public.
+    const scope = req.query.scope === 'public' ? 'public' : 'internal';
+    return ok(res, await retrieve(q, { scope, topK: 3 }));
   } catch (e) { return fail(res, e); }
 });
 

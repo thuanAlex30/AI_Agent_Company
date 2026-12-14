@@ -36,8 +36,9 @@ const migPg5 = read(path.join(MIG_DIR, '005_dept_scope.postgres.sql'));
 const migPg6 = read(path.join(MIG_DIR, '006_backfill_dept_scope.postgres.sql'));
 const migPg7 = read(path.join(MIG_DIR, '007_qa_ref_id_text.postgres.sql'));
 const migPg12 = read(path.join(MIG_DIR, '012_storefront_delivery.postgres.sql'));
+const migPg20 = read(path.join(MIG_DIR, '020_kb_vector.postgres.sql'));
 // migAll: toan bo migration dang chay (chi PostgreSQL).
-const migAll = [migPg, migPg2, migPg3, migPg4, migPg5, migPg6, migPg7, migPg12].join('\n');
+const migAll = [migPg, migPg2, migPg3, migPg4, migPg5, migPg6, migPg7, migPg12, migPg20].join('\n');
 const migPgAll = migAll;
 const mig = migPg;
 if (!mig) ok(false, 'thieu 001_init.postgres.sql');
@@ -285,7 +286,8 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   }
   // QA-05: Compose phai co PostgreSQL + backup service + volume persistent.
   const compose = read(path.join(ROOT, '..', 'docker-compose.yml'));
-  ok(/image:\s*postgres:15/.test(compose), 'QA-05: compose co PostgreSQL 15');
+  // v15.3: image pgvector/pgvector:pg15 (van la PostgreSQL 15, them extension vector).
+  ok(/image:\s*(postgres:15|pgvector\/pgvector:pg15)/.test(compose), 'QA-05: compose co PostgreSQL 15');
   ok(/bizops-pgdata/.test(compose) && /bizops-backups/.test(compose), 'QA-05: compose co volume persistent (pgdata + backups)');
   ok(/pg_isready/.test(compose), 'QA-05: compose co healthcheck pg_isready');
   // WEB-01: Nginx storefront + frontend phai proxy /api.

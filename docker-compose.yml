@@ -4,7 +4,7 @@ services:
   # Volume persistent: `bizops-pgdata`. Khong dung file SQLite trong prod.
   # ---------------------------------------------------------------------
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     restart: unless-stopped
     # OPS-01 FIX: publish Postgres ra host de pgAdmin/dev truy cap tu Windows.
     # Local PG (D:\PostgreSQL\18) dang giu 5432 + temp instance giu 5433,

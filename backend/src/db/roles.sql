@@ -77,7 +77,10 @@ GRANT SELECT ON
   -- marketing
   campaigns, leads, quotes, contracts,
   -- van hanh khac
-  approvals, risks, it_incidents, departments
+  approvals, risks, it_incidents, departments,
+  -- kien thuc truy xuat (v15.3): agent CHI DOC, khong ghi.
+  -- Ghi do job ingest (scripts/ingest-knowledge.js) chay bang role backend_rw.
+  kb_chunks
 TO agent_ro;
 
 -- View che PII: agent can ten khach de tra loi "don cua ai" nhung KHONG can

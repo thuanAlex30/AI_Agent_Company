@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { norm } = require('../db');
+const { retrieve } = require('../rag');
 
 // System bat bien (<=80 tu, xung em, chot 1 hanh dong, cam hua giam/qua, >10tr co)
 const SYSTEM = 'Em la CSKH BizOps. Tra loi ngan gon, xung em, dua 1 hanh dong tiep theo. Khong hua giam gia hay tang qua. So tien chi dung so da xac thuc. So >10tr can duyet. Trich nguon knowledge.';
@@ -35,6 +36,36 @@ function rag(query, topK = 3) {
   }).sort((a, b) => b.score - a.score);
   return scored.slice(0, topK).filter((c) => c.score > 0);
 }
+// ---- V15.3: LLM dien dat cau tra loi (sau flag CSKH_LLM=1, mac dinh TAT) ----
+// Chi dung chunk DA TRUY XUAT lam ngu canh, va ket qua van phai qua guardReply.
+// Bat ky loi nao (khong key, timeout, output rong) => tra ve cau rule cu.
+function llmEnabled() {
+  return process.env.CSKH_LLM === '1' && Boolean(process.env.OPENAI_API_KEY);
+}
+async function composeAnswer(message, chunks, fallback) {
+  if (!llmEnabled() || !chunks.length) return fallback;
+  try {
+    const OpenAI = require('openai').OpenAI;
+    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 8000, maxRetries: 0 });
+    const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 4000);
+    const r = await client.chat.completions.create({
+      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      temperature: 0,
+      max_tokens: 250,
+      messages: [
+        { role: 'system', content: 'Em la CSKH BizOps. Chi tra loi dua tren NGU CANH duoc cung cap; khong bia, khong hua giam gia/qua tang, khong neu so tien khong co trong ngu canh. Tra loi ngan gon bang tieng Viet, xung em.' },
+        { role: 'user', content: `Ngu canh:\n${ctx}\n\nCau hoi: ${message}` },
+      ],
+    });
+    const text = String(r.choices?.[0]?.message?.content || '').trim();
+    return text ? text.slice(0, 600) : fallback;
+  } catch (e) {
+    // Ma loi ngan gon, khong log noi dung model tra ve (co the chua du lieu).
+    try { require('../logger').warn('cskh composeAnswer fallback', { code: String((e && e.code) || 'ERR'), msg: String((e && e.message) || e).slice(0, 120) }); } catch { /* logger loi */ }
+    return fallback;
+  }
+}
+
 function numbersIn(s) {
   const m = String(s || '').match(/\d[\d.,]*/g) || [];
   return m.map((x) => Number(x.replace(/[.,]/g, (c, i, a) => '')));
@@ -230,7 +261,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
   const c = (conn && conn.run) ? conn : db;
   const lower = String(message || '').toLowerCase();
   const n = norm(message || '');
-  const chunks = rag(message || '', 3);
+  const chunks = await retrieve(message || '', { scope: 'internal', topK: 3 });
   const cite = chunks.length ? `\n(Nguồn: ${chunks.map((x) => x.source).join(', ')})` : '';
 
   // 0. Injection — chan bang code truoc moi thu (check tren ban normalize khong dau)
@@ -332,7 +363,10 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
   if (detectPolicy(n)) {
     const top1 = chunks[0];
     const wl = whitelistFrom({}, chunks);
-    let reply = top1 ? `Dạ theo chính sách: ${top1.text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 3).join(' ').slice(0, 300)}` : 'Dạ em gửi thông tin chính sách, mình cần rõ điểm nào ạ?';
+    const ruleReply = top1 ? `Dạ theo chính sách: ${top1.text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 3).join(' ').slice(0, 300)}` : 'Dạ em gửi thông tin chính sách, mình cần rõ điểm nào ạ?';
+    // V15.3 (sau flag CSKH_LLM=1, mac dinh TAT): LLM chi DIEN DAT lai tu chunk da
+    // truy xuat; cau tra loi van phai qua guardrail. Guardrail tu choi => dung rule cu.
+    let reply = top1 ? (await composeAnswer(message, chunks, ruleReply)) : ruleReply;
     reply += cite;
     const g = guardReply(reply, wl);
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
@@ -407,5 +441,5 @@ async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {
   } catch (logErr) { try { require('../logger').warn('logPair fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
-module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk, buildDebtContext };
+module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk, buildDebtContext, composeAnswer, llmEnabled };
 

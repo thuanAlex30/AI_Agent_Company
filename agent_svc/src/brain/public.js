@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { norm } = require('../db');
 const cskh = require('./cskh');
+const { retrieve } = require('../rag');
 
 let pubCache = null;
 function loadPublicChunks() {
@@ -195,7 +196,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   const db = require('../db');
   const c = (conn && conn.run) ? conn : db;
   const n = norm(message || '');
-  const chunks = ragPublic(message || '', 3);
+  const chunks = await retrieve(message || '', { scope: 'public', topK: 3 });
   const cite = chunks.length ? `\n(Nguồn: ${chunks.map((x) => x.source).join(', ')})` : '';
   const verifiedContact = (contact && String(contact).trim()) || extractContact(message);
   const ocode = extractOrderCode(message);
