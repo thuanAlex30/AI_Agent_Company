@@ -70,7 +70,8 @@
       "ceo",
       "director",
       "manager",
-      "owner"
+      "owner",
+      "marketing"
     ],
     "chat.write": [
       "cskh",
@@ -193,7 +194,8 @@
       "staff",
       "director",
       "ceo",
-      "owner"
+      "owner",
+      "it"
     ],
     "leads.write": [
       "manager",
@@ -272,7 +274,8 @@
       "manager",
       "director",
       "ceo",
-      "owner"
+      "owner",
+      "product"
     ],
     "products.read": [
       "ceo",
@@ -316,7 +319,8 @@
       "cfo",
       "coo",
       "staff",
-      "warehouse"
+      "warehouse",
+      "qa"
     ],
     "quotes.write": [
       "manager",
@@ -338,7 +342,8 @@
       "manager",
       "director",
       "ceo",
-      "owner"
+      "owner",
+      "legal"
     ],
     "sales.contracts.read": [
       "accountant",
@@ -694,6 +699,20 @@
       ],
       "scope_read": "all"
     },
+    "it": {
+      "dept": "it",
+      "label": "Nhan vien Cong nghe",
+      "can": [
+        "Doc su co/health IT (it.incidents.read, it.health.read)",
+        "Cap nhat su co IT (it.write)",
+        "De xuat approval"
+      ],
+      "cannot": [
+        "Duyet",
+        "Sua don/thanh toan/kho"
+      ],
+      "scope_read": "dept"
+    },
     "leader": {
       "dept": "multi",
       "label": "To truong / Truong nhom",
@@ -736,6 +755,21 @@
       ],
       "scope_read": "dept"
     },
+    "marketing": {
+      "dept": "marketing",
+      "label": "Nhan vien Marketing",
+      "can": [
+        "Doc chien dich/bao cao (marketing.campaigns.read, marketing.reports.read)",
+        "Tao/sua chien dich (campaigns.write)",
+        "Doc lead (sales.leads.read)"
+      ],
+      "cannot": [
+        "Ghi don/khach hang cua Sales",
+        "Duyet",
+        "Xem luong/audit"
+      ],
+      "scope_read": "dept"
+    },
     "owner": {
       "dept": "ceo",
       "label": "Chu so huu",
@@ -748,6 +782,33 @@
         "Tu duyet de xuat cua chinh minh"
       ],
       "scope_read": "all"
+    },
+    "product": {
+      "dept": "product",
+      "label": "Nhan vien San pham",
+      "can": [
+        "Doc tinh nang (product.features.read)",
+        "Tao/sua tinh nang (productfeat.write)"
+      ],
+      "cannot": [
+        "Duyet",
+        "Sua don/thanh toan/kho"
+      ],
+      "scope_read": "dept"
+    },
+    "qa": {
+      "dept": "qa",
+      "label": "Nhan vien Chat luong",
+      "can": [
+        "Doc kiem QA (qa.checks.read)",
+        "Ghi ket qua QA (qa.write)",
+        "Doc tinh nang (product.features.read)"
+      ],
+      "cannot": [
+        "Duyet",
+        "Sua don/thanh toan/kho"
+      ],
+      "scope_read": "dept"
     },
     "sales": {
       "dept": "sales",

@@ -8,11 +8,8 @@
 //   3. Vai trò đặc quyền (owner/ceo/cfo/director) chỉ suy ra được từ chức danh ĐIỀU HÀNH
 //      thực sự, và luôn được ghi lý do để người quản trị rà lại trước khi commit.
 
-/** Vai trò hợp lệ theo ràng buộc CHECK của bảng users. */
-const VALID_ROLES = [
-  'owner', 'ceo', 'coo', 'cfo', 'director', 'manager', 'leader', 'legal', 'hr',
-  'accountant', 'warehouse', 'sales', 'cskh', 'staff',
-];
+/** Vai trò hợp lệ theo ràng buộc CHECK của bảng users (1 nguồn: common/roles.js). */
+const { VALID_ROLES } = require('../../common/roles');
 
 /** Vai trò có quyền cao: không bao giờ tự sinh hàng loạt mà không rà soát. */
 const PRIVILEGED_ROLES = new Set(['owner', 'ceo', 'cfo', 'director', 'coo']);
@@ -21,24 +18,24 @@ const PRIVILEGED_ROLES = new Set(['owner', 'ceo', 'cfo', 'director', 'coo']);
 // P0-06: ánh xạ phòng ban -> vai trò CHỈ trong CÙNG miền nghiệp vụ.
 //   LỖI CŨ: marketing -> 'sales' => nhân viên Marketing thừa hưởng orders.write /
 //   leads.write / customers.write của Sales (vượt miền, không phải quyền của họ).
-//   Nay marketing -> 'staff' (quyền tối thiểu, scope vẫn theo phòng ban của họ
-//   qua employees.dept_code). Vai 'marketing' là role chỉ-phòng-ban, chưa gán
-//   được cho tài khoản (users.role CHECK) => không dùng để map.
-//   Các phòng ban khác giữ ánh xạ cùng miền: supply -> warehouse (kho),
+//   Các phòng ban giữ ánh xạ cùng miền: supply -> warehouse (kho),
 //   finance -> accountant (kế toán), cskh -> cskh, legal -> legal, hr -> hr.
+//   V14: marketing/it/qa/product nay là vai trò THẬT trong users.role (trước đây
+//   không tồn tại nên nhân sự các phòng này bị gán 'staff' và mất quyền đọc
+//   module của chính phòng mình). ops vẫn -> 'staff' vì chưa có vai riêng.
 const DEPT_ROLE = {
   ceo: 'ceo',
   sales: 'sales',
-  marketing: 'staff',
+  marketing: 'marketing',
   cskh: 'cskh',
   ops: 'staff',
   supply: 'warehouse',
   finance: 'accountant',
   hr: 'hr',
-  it: 'staff',
+  it: 'it',
   legal: 'legal',
-  qa: 'staff',
-  product: 'staff',
+  qa: 'qa',
+  product: 'product',
 };
 
 const C_LEVEL = [

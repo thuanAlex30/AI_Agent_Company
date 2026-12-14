@@ -226,8 +226,45 @@ async function handleEvent(ev) {
   }
 
   // DIAGNOSE tren du lieu THAT (trong tx rieng, chi doc).
-  const signals = await diagnoseLib.collectSignals(db);
-  const diagnosis = await diagnoseLib.diagnose(db, issue, signals);
+  //
+  // V15: khong chi chay playbook 1 phong ban. Context Engine gom ngu canh theo
+  // truc (company/department/employee/entity/temporal) co provenance, roi
+  // Central Reasoning hoi cac domain lien quan, so sanh bang chung, tim mau
+  // thuan, danh gia do tin cay va nguyen nhan kha nang nhat.
+  const legacySignals = await diagnoseLib.collectSignals(db);
+  const legacyDiag = await diagnoseLib.diagnose(db, issue, legacySignals);
+  let enterprise = null;
+  let diagnosis = legacyDiag;
+  try {
+    const contextLib = require('./context');
+    const reasoning = require('./reasoning');
+    enterprise = await contextLib.collectCached(null, { depts: ev.dept_code ? [ev.dept_code] : [], includeState: true });
+    const rca = await reasoning.analyzeRootCause(db, issue, { state: enterprise.state, diagnosis: legacyDiag });
+    // Giu lai truong cu (severity/is_problem/root_causes) de khong pha vo
+    // delegatePlan + API dang dung, nhung bo sung ket luan xuyen phong ban.
+    diagnosis = {
+      ...legacyDiag,
+      severity: rca.severity,
+      is_problem: rca.is_problem,
+      root_causes: (rca.likely_causes || []).length
+        ? rca.likely_causes.map((x) => ({
+          cause: x.cause, dept: x.dept, confidence: x.kind === 'fact' ? 'high' : (x.kind === 'strong_inference' ? 'medium' : 'low'),
+          evidence: x.evidence || null,
+        }))
+        : legacyDiag.root_causes,
+      reasoning: {
+        method: rca.method, confidence: rca.confidence, domains: rca.domains,
+        conflicts: rca.conflicts, missing_information: rca.missing_information,
+        dependency_chain: rca.dependency_chain, summary: reasoning.explain(rca).slice(0, 4000),
+      },
+      evidence_graph: (rca.findings || []).slice(0, 20),
+      context_fingerprint: enterprise.fingerprint,
+    };
+  } catch (e) {
+    // Loi tang reasoning khong duoc lam mat chan doan co san.
+    logger.warn('enterprise reasoning fail', { issue, msg: String(e.message).slice(0, 200) });
+    diagnosis = { ...legacyDiag, reasoning: { method: 'deterministic', error: String(e.message).slice(0, 200) } };
+  }
 
   // DECIDE: chi lap ke hoach khi THAT SU co van de (is_problem) hoac du lieu thieu
   // du de ket luan (thi moi can nguoi/them du lieu) — khong tao task voi van de gia.
@@ -264,20 +301,67 @@ async function handleEvent(ev) {
       trigger_event_id: ev.id, status: 'running',
       autonomy_level: unknown ? 2 : 1,
     });
+
+    // V15 DECISION ENGINE: tu ket qua reasoning tao decision object co cau truc
+    // (governance 0..4, uu tien tinh bang cong thuc, phuong an). Khong tu nang
+    // muc tu chu; muc 3/4 luon cho nguoi.
+    let decisionRow = null;
+    try {
+      const decisionLib = require('./decision');
+      const reasoning = require('./reasoning');
+      // Dung lai RCA da luu trong plan de decision va finding cung mot nguon.
+      const rca = {
+        issue,
+        symptoms: [diagnosis.finding].filter(Boolean),
+        severity: diagnosis.severity,
+        is_problem: diagnosis.is_problem === true,
+        likely_causes: (diagnosis.root_causes || []).map((rc) => ({
+          cause: rc.cause, dept: rc.dept,
+          kind: rc.confidence === 'high' ? 'strong_inference' : rc.confidence === 'medium' ? 'weak_inference' : 'hypothesis',
+          confidence: rc.confidence === 'high' ? 0.8 : rc.confidence === 'medium' ? 0.55 : 0.25,
+          evidence: rc.evidence || null,
+        })),
+        findings: diagnosis.evidence_graph || [],
+        conflicts: diagnosis.reasoning?.conflicts || [],
+        missing_information: diagnosis.reasoning?.missing_information || [],
+        confidence: diagnosis.reasoning?.confidence || reasoning.assessConfidence(diagnosis.evidence_graph || []),
+        business_impact: {
+          area: issue, quantified: false,
+          note: diagnosis.finding ? String(diagnosis.finding).slice(0, 300) : 'Chua dinh luong duoc',
+        },
+      };
+      decisionRow = await decisionLib.createDecision(c, { rca, planId: plan.id, deptCode: ev.dept_code || null });
+      await c.run('UPDATE ai_plans SET decision_id=? WHERE id=?', [decisionRow.id, plan.id]);
+      await decisionLib.recordFindings(c, { planId: plan.id, decisionId: decisionRow.id, findings: diagnosis.evidence_graph || [] });
+    } catch (e) {
+      logger.warn('decision object fail', { plan: plan.code, msg: String(e.message).slice(0, 200) });
+    }
+
     const assigned = await delegatePlan(c, plan, diagnosis);
+    // V15 PLANNING ENGINE: dependency that giua cac task cung 1 plan.
+    // Task xu ly nguyen nhan goc di truoc; task xu ly he qua sau no.
+    try {
+      const planning = require('./planning');
+      if (assigned.length > 1) {
+        for (let i = 1; i < assigned.length; i += 1) {
+          await planning.addDependency(c, assigned[i].task_id, assigned[i - 1].task_id);
+        }
+      }
+    } catch (e) { logger.warn('planning dependency fail', { plan: plan.code, msg: String(e.message).slice(0, 150) }); }
+
     if (unknown) {
       await c.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,?,'open',?)",
         [assigned[0]?.task_id || null, 'orchestrator', String(diagnosis.note || 'Du lieu thieu de ket luan').slice(0, 400),
           'normal', JSON.stringify({ plan: plan.code, issue }).slice(0, 2000)]);
     }
     await c.run(
-      'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,notes) VALUES(?,?,?,?,?)',
+      'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,notes,agent_key,dept_code,outcome_kind) VALUES(?,?,?,?,?,?,?,?)',
       [plan.id, assigned.length ? 'partial' : 'abandoned',
-        JSON.stringify({ severity: diagnosis.severity, causes: diagnosis.root_causes?.length || 0 }).slice(0, 4000),
-        JSON.stringify({ tasks: assigned.length }).slice(0, 4000),
-        String(diagnosis.finding || '').slice(0, 1000)]
+        JSON.stringify({ severity: diagnosis.severity, causes: diagnosis.root_causes?.length || 0, confidence: diagnosis.reasoning?.confidence?.label || null }).slice(0, 4000),
+        JSON.stringify({ tasks: assigned.length, decision: decisionRow ? decisionRow.code : null }).slice(0, 4000),
+        String(diagnosis.finding || '').slice(0, 1000), 'orchestrator', ev.dept_code || null, 'plan_created']
     );
-    return { plan_id: plan.id, status: 'running', tasks: assigned };
+    return { plan_id: plan.id, status: 'running', tasks: assigned, decision: decisionRow ? { id: decisionRow.id, code: decisionRow.code, governance: decisionRow.governance_level, priority: decisionRow.priority_score } : null };
   });
 }
 
@@ -304,6 +388,9 @@ async function handleAgentFinding(ev) {
 
     const created = [];
     const humanQueued = [];
+    const rejected = [];
+    const { TOOLS } = require('./tools');
+    const { TOOL_OWNER_DEPT } = require('./gateway');
     for (const a of actions.slice(0, 5)) {
       if (a.requires_human) {
         const r = await c.run(
@@ -314,10 +401,27 @@ async function handleAgentFinding(ev) {
         humanQueued.push({ fallback_id: db.insertedId(r, 'ai_fallback'), tool: a.tool });
         continue;
       }
+      // Tool phai co THAT trong registry; neu khong, task se chac chan bi tu choi
+      // o gateway => chi tao viec rac roi vao retry/fallback. Ghi nhan de nguoi biet.
+      const toolName = String(a.tool || '').trim();
+      if (!toolName || !Object.prototype.hasOwnProperty.call(TOOLS, toolName)) {
+        rejected.push({ tool: a.tool || null, reason: 'tool khong co trong registry' });
+        continue;
+      }
+      // Chu so huu nghiep vu: agent phong ban khac (va khong phai orchestrator)
+      // thi khong duoc thay the => giao viec se vo nghia.
+      const ownerDept = TOOL_OWNER_DEPT[toolName];
+      if (ownerDept && agentKey && agentKey !== 'orchestrator') {
+        const ownerAgent = registry.agentForDept(ownerDept);
+        if (ownerAgent && ownerAgent.key !== agentKey) {
+          rejected.push({ tool: toolName, reason: `thuoc ${ownerDept} AI (${ownerAgent.key})` });
+          continue;
+        }
+      }
       const assignee = agentKey ? registry.getAgent(agentKey) : registry.agentForDept(dept);
       const t = await tasks.createTask(c, {
         objective: String(a.why || `Thuc thi ${a.tool}`).slice(0, 2000),
-        instructions: JSON.stringify({ plan: plan.code, tool: a.tool, args: a.args || null }).slice(0, 8000),
+        instructions: JSON.stringify({ plan: plan.code, tool: toolName, args: a.args || null }).slice(0, 8000),
         dept_code: dept,
         assignee_agent: assignee ? assignee.key : null,
         priority: findings.some((f) => f.severity === 'critical' || f.severity === 'high') ? 'high' : 'normal',
@@ -325,10 +429,10 @@ async function handleAgentFinding(ev) {
         autonomy_level: Number(a.level || 1),
         requires_verification: true,
         verification_method: 'du lieu nghiep vu doi chieu sau thuc thi',
-        idempotency_key: `agent_finding:${plan.id}:${a.tool}:${crypto.createHash('sha1').update(JSON.stringify(a.args || {})).digest('hex').slice(0, 10)}`,
+        idempotency_key: `agent_finding:${plan.id}:${toolName}:${crypto.createHash('sha1').update(JSON.stringify(a.args || {})).digest('hex').slice(0, 10)}`,
         created_by_agent: 'orchestrator',
       });
-      created.push({ task_id: t.id, code: t.code, tool: a.tool, agent: assignee ? assignee.key : null });
+      created.push({ task_id: t.id, code: t.code, tool: toolName, agent: assignee ? assignee.key : null });
     }
 
     if (!actions.length) {
@@ -338,15 +442,23 @@ async function handleAgentFinding(ev) {
         [agentKey, String(findings[0]?.message || 'Agent phat hien van de khong co hanh dong').slice(0, 400),
           findings.some((f) => f.severity === 'critical') ? 'urgent' : 'normal', JSON.stringify({ plan: plan.code }).slice(0, 2000)]
       );
+    } else if (!created.length && rejected.length) {
+      // Co de xuat nhung KHONG tao duoc viec nao (tool sai/ngoai mien) => phai co
+      // nguoi biet, khong duoc dong plan trong im lang.
+      await c.run(
+        "INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,?,'open',?)",
+        [agentKey, String(`De xuat khong thuc thi duoc: ${rejected.map((r) => r.tool + ' (' + r.reason + ')').join('; ')}`).slice(0, 400),
+          'normal', JSON.stringify({ plan: plan.code, rejected }).slice(0, 3000)]
+      );
     }
     await c.run(
       'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,notes) VALUES(?,?,?,?,?)',
       [plan.id, created.length ? 'partial' : 'abandoned',
         JSON.stringify({ findings: findings.length, actions: actions.length }).slice(0, 4000),
-        JSON.stringify({ tasks: created.length, human: humanQueued.length }).slice(0, 4000),
+        JSON.stringify({ tasks: created.length, human: humanQueued.length, rejected: rejected.length }).slice(0, 4000),
         String(findings[0]?.message || '').slice(0, 1000)]
     );
-    return { plan_id: plan.id, status: 'running', tasks: created, human: humanQueued };
+    return { plan_id: plan.id, status: 'running', tasks: created, human: humanQueued, rejected };
   });
 }
 
@@ -365,7 +477,27 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
       results.push({ event_id: ev.id, type: ev.event_type, error: String(e.message).slice(0, 200) });
     }
   }
-  return { claimed: events.length, results };
+  // Ke hoach khong con task mo thi phai duoc dong (khong de 'running' vinh vien).
+  // Xu ly o day de ca plan chi-co-task-phan-tich (khong qua worker) cung duoc dong.
+  let plansSettled = 0;
+  try {
+    const open = await db.query(
+      "SELECT id FROM ai_plans WHERE status IN ('proposed','running','needs_human') ORDER BY id DESC LIMIT 50"
+    );
+    for (const p of open) {
+      if (await reconcilePlanStatus(db, p.id)) plansSettled += 1;
+    }
+  } catch (e) { logger.warn('reconcile plans fail', { msg: String(e.message).slice(0, 150) }); }
+
+  // V15 REPLANNING: plan dang chay co trigger that (task that bai, qua han, KPI
+  // lech, can nguoi) => tao plan moi co lien ket, khong sua plan cu, khong vong
+  // lap vo han (replan.js tu escalate khi vuot gioi han).
+  let replanned = 0;
+  try {
+    const sweep = await require('./replan').sweep({ limit: 10 });
+    replanned = sweep.replanned;
+  } catch (e) { logger.warn('replan sweep fail', { msg: String(e.message).slice(0, 150) }); }
+  return { claimed: events.length, results, plans_settled: plansSettled, replanned };
 }
 
 /** Trang thai 12 agent + orchestrator tu DB that (khong bia "online"). */
@@ -462,7 +594,84 @@ async function ensureAgents() {
   return { synced, skipped, total: rows.length };
 }
 
+/**
+ * Dong plan khi moi viec cua no da ket thuc: plan khong duoc phep "running" mai.
+ * Tinh tu du lieu THAT cua task con:
+ *   - con task mo                      -> giu 'running'
+ *   - tat ca completed                 -> 'completed'
+ *   - khong con task mo, co task failed/escalated -> 'failed'
+ *   - khong con task mo, chi bi huy    -> 'cancelled'
+ *   - con fallback mo cho task cua plan -> 'needs_human'
+ * Tra ve trang thai moi (hoac null neu khong doi).
+ */
+async function reconcilePlanStatus(conn, planId) {
+  const db = require('../../common/db');
+  const c = (conn && conn.run) ? conn : db;
+  if (!planId) return null;
+  const p = await c.get('SELECT id, status FROM ai_plans WHERE id=?', [planId]);
+  if (!p) return null;
+  if (['completed', 'failed', 'cancelled'].includes(String(p.status))) return null; // da dong: khong mo lai
+  const t = await c.get(
+    `SELECT
+       SUM(CASE WHEN status NOT IN ('completed','cancelled','failed','escalated') THEN 1 ELSE 0 END) AS open,
+       SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) AS done,
+       SUM(CASE WHEN status IN ('failed','escalated') THEN 1 ELSE 0 END) AS bad,
+       SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END) AS cancelled,
+       COUNT(*) AS total
+     FROM ai_tasks WHERE plan_id=?`, [planId]
+  );
+  const open = Number(t?.open || 0), done = Number(t?.done || 0), bad = Number(t?.bad || 0);
+  const total = Number(t?.total || 0), cancelled = Number(t?.cancelled || 0);
+  if (open > 0) {
+    // Con viec mo nhung da co nguoi tiep quan => plan can nguoi, khong phai "dang chay".
+    const fb = await c.get(
+      `SELECT f.id FROM ai_fallback f JOIN ai_tasks t ON t.id=f.task_id
+        WHERE t.plan_id=? AND f.status IN ('open','taken_over') LIMIT 1`, [planId]
+    );
+    if (fb && p.status !== 'needs_human') {
+      await c.run("UPDATE ai_plans SET status='needs_human', updated_at=? WHERE id=? AND status IN ('proposed','running')", [new Date().toISOString(), planId]);
+      return 'needs_human';
+    }
+    return null;
+  }
+  const next = total === 0 ? 'needs_human' : (bad > 0 && done === 0 ? 'failed' : (done > 0 ? 'completed' : 'cancelled'));
+  const plan = await c.get('SELECT * FROM ai_plans WHERE id=?', [planId]);
+  const r = await c.run(
+    "UPDATE ai_plans SET status=?, updated_at=?, completed_at=? WHERE id=? AND status IN ('proposed','running','needs_human')",
+    [next, new Date().toISOString(), new Date().toISOString(), planId]
+  );
+  if (!Number(r?.changes || 0)) return null;
+
+  // LEARN: ghi ket qua THAT so voi du doan luc lap ke hoach (khong chi doan).
+  // Du doan = chan doan/ quyet dinh cua plan; thuc te = ket qua task con.
+  try {
+    const parse = (v) => { try { return v ? (typeof v === 'string' ? JSON.parse(v) : v) : null; } catch { return null; } };
+    const predicted = {
+      severity: parse(plan?.diagnosis)?.severity || null,
+      action: parse(plan?.decision)?.action || null,
+      causes: (parse(plan?.diagnosis)?.root_causes || []).length,
+    };
+    const actual = { tasks: total, completed: done, failed_or_escalated: bad, cancelled };
+    const deviation = {
+      // Du doan "co the tu xu ly" nhung that bai het => lech huong.
+      outcome_mismatch: (predicted.action === 'delegate') && done === 0 && bad > 0,
+      completion_rate: total ? Math.round((done / total) * 1000) / 10 : null,
+    };
+    const outcome = next === 'completed' ? 'success' : (done > 0 ? 'partial' : (next === 'failed' ? 'failed' : 'abandoned'));
+    await c.run(
+      'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,deviation,notes) VALUES(?,?,?,?,?,?)',
+      [planId, outcome, JSON.stringify(predicted), JSON.stringify(actual), JSON.stringify(deviation),
+        `Plan ${plan?.code || planId} dong: ${next}`]
+    );
+  } catch (e) {
+    // Ghi bai hoc loi khong duoc lam rollback viec dong plan.
+    try { require('../../common/logger').warn('learn write fail', { plan: planId, msg: String(e.message).slice(0, 150) }); } catch { /* bo qua */ }
+  }
+  void cancelled;
+  return next;
+}
+
 module.exports = {
   emitEvent, claimEvents, finishEvent, createPlan, delegatePlan, handleEvent, handleAgentFinding,
-  runOnce, agentStatus, seedDailyEvents, ensureAgents, EVENT_TO_ISSUE, MAX_ATTEMPTS,
+  runOnce, agentStatus, seedDailyEvents, ensureAgents, reconcilePlanStatus, EVENT_TO_ISSUE, MAX_ATTEMPTS,
 };

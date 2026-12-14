@@ -56,6 +56,57 @@ async function cleanupRefreshTokens() {
   return r.changes;
 }
 
+/**
+ * Quet tin hieu nghiep vu "nen chay dinh ky" va phat thong bao con THIEU:
+ *   - Cong no sap den han / qua han  (onDebtDue)
+ *   - Ton kho duoi nguong           (onStockLow)
+ * Truoc day 2 hook nay da duoc dinh nghia trong notify.js nhung KHONG noi nao
+ * goi => khong ai nhan duoc canh bao no/tan kho, va ai_events cung khong co
+ * su kien debt_overdue/stock_low tu duong nghiep vu.
+ *
+ * Idempotent: moi thong bao co idempotency_key on dinh (theo doi tuong + moc),
+ * nen chay moi 5 phut cung khong sinh trung.
+ * Khong ghi nghiep vu: chi tao notification + outbox trong transaction rieng.
+ */
+async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
+  const db = require('./db');
+  const notify = require('./notify');
+  const out = { debt_due: 0, debt_overdue: 0, stock_low: 0, flushed: 0 };
+  const today = db.todayVN();
+  const soon = new Date(Date.now() + dueWindowDays * 86400000).toISOString().slice(0, 10);
+
+  await db.tx(async (c) => {
+    // 1) Cong no CON MO co han: qua han (< hom nay) hoac sap den han (<= hom nay+N).
+    const debts = await c.query(
+      `SELECT id, type, amount, paid, due_date, status, customer_id FROM debts
+        WHERE status IN ('open','overdue') AND due_date IS NOT NULL AND paid < amount AND due_date <= ?
+        ORDER BY due_date ASC LIMIT 200`, [soon]
+    );
+    for (const d of debts) {
+      const overdue = String(d.due_date).slice(0, 10) < today;
+      const kind = overdue ? 'overdue' : 'due_soon';
+      const r = await notify.onDebtDue(c, { debt: d, kind });
+      if (overdue) out.debt_overdue += r.ids.length; else out.debt_due += r.ids.length;
+    }
+
+    // 2) Ton kho duoi nguong: ton = tong stock_moves, nguong = products.stock_alert.
+    const lows = await c.query(
+      `SELECT p.sku, p.name, p.stock_alert,
+              COALESCE((SELECT SUM(s.qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock
+         FROM products p
+        WHERE COALESCE((SELECT SUM(s.qty) FROM stock_moves s2 WHERE s2.product_sku=p.sku),0) <= p.stock_alert
+        ORDER BY p.sku LIMIT 200`
+    );
+    for (const p of lows) {
+      // products khoa chinh la sku (khong co id) => entity_id de trong, danh theo SKU.
+      const r = await notify.onStockLow(c, { product: { id: null, sku: p.sku, name: p.name }, stock: Number(p.stock || 0), threshold: Number(p.stock_alert || 0) });
+      out.stock_low += r.ids.length;
+    }
+  });
+  out.flushed = await notify.flushOutbox();
+  return out;
+}
+
 function initScheduler() {
   cron.schedule('0 8 * * *', async () => {
     try {
@@ -92,8 +143,11 @@ function initScheduler() {
         // P1-03: vong doi AI (giao viec / can tiep quan / phuc hoi) vao
         // Notification Center qua SSE. Idempotent => khong spam.
         const pushed = await realtime.pumpAiNotifications();
-        if (out.claimed || work.claimed || sla.checked || pushed.tasks || pushed.fallback || pushed.recovery) {
-          logger.info('cron AI tick', { ...out, work, sla, pushed });
+        // Su kien nghiep vu dinh ky (no den han / ton kho thap) -> thong bao + ai_events.
+        const alerts = await pumpBusinessAlerts();
+        if (out.claimed || work.claimed || sla.checked || pushed.tasks || pushed.fallback || pushed.recovery
+          || alerts.debt_due || alerts.debt_overdue || alerts.stock_low) {
+          logger.info('cron AI tick', { ...out, work, sla, pushed, alerts });
         }
       });
     } catch (e) { logger.error('cron sop/AI tick fail', { msg: e.message }); }
@@ -174,4 +228,4 @@ function initScheduler() {
   logger.info('scheduler: cron VN active');
 }
 
-module.exports = { initScheduler, withLeader, cleanupRefreshTokens };
+module.exports = { initScheduler, withLeader, cleanupRefreshTokens, pumpBusinessAlerts };

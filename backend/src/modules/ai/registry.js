@@ -139,7 +139,73 @@ function agentForDept(deptCode) {
 }
 function listAgents() { return ALL_AGENTS.map((a) => ({ ...a })); }
 
+/**
+ * HOP DONG AGENT thong nhat (V15 §5.1): moi agent co cung mot hinh dang hop dong,
+ * du noi dung theo phong ban. Khong tao LLM rieng: day la MO TA kha nang, con
+ * quyen thuc thi do policy.js + gateway.js quyet dinh tu contract RBAC.
+ *
+ * @param {string} key
+ * @param {object} [extra] { tools: string[] } danh sach tool DUOC agent su dung
+ *   (tu agent_svc definitions hoac gateway owner map) de doi chieu allowlist.
+ */
+function agentContract(key, extra = {}) {
+  const a = getAgent(key);
+  const policy = require('./policy');
+  const gateway = require('./gateway');
+  // Tool allowlist = tool ma agent duoc phep dung THAT:
+  //   - tool dieu phoi chung (owner null)
+  //   - hoac tool thuoc dung phong ban cua agent
+  //   - orchestrator KHONG duoc chay tool nghiep vu cua phong ban (phai giao viec)
+  const allTools = Object.keys(policy.TOOLS);
+  const allowedTools = allTools.filter((t) => {
+    const owner = gateway.TOOL_OWNER_DEPT[t];
+    if (owner) return a.key !== 'orchestrator' && owner === a.dept;
+    return true;
+  }).filter((t) => !policy.NEVER_AUTONOMOUS.has(t));  // Level 3 khong phai "kha nang tu dong"
+  const declared = Array.isArray(extra.tools) ? extra.tools.map(String) : null;
+  return {
+    identity: { key: a.key, name: a.name, dept: a.dept, model_tier: a.modelTier },
+    department: a.dept,
+    mission: a.mission,
+    capabilities: {
+      can_diagnose: a.canDiagnose || [],
+      kpis: a.kpis || [],
+      reads: a.reads || [],
+      handoff: a.handoff || [],
+    },
+    tool_allowlist: allowedTools,
+    // Tool agent KHAI BAO nhung khong duoc phep => phai thay ro (khong im lang).
+    tool_denied: declared ? declared.filter((t) => !allowedTools.includes(t)) : [],
+    data_scope: { source: 'common/scope.js (resolveScope)', note: 'Chi doc du lieu trong pham vi phong ban cua nguoi uy quyen.' },
+    input_schema: {
+      type: 'object',
+      properties: {
+        event: 'ai_events row (event_type, payload, dept_code)',
+        context: '{ company, departments, employee, entities, state } tu context.collect()',
+        findings: 'array (tu reasoning.analyzeRootCause)',
+      },
+    },
+    output_schema: {
+      type: 'object',
+      properties: {
+        findings: '[{ code, finding, kind, confidence, evidence, dept, missing_information }]',
+        actions: '[{ tool, args, why, level, requires_human }]',
+        reasoning: '{ summary, confidence, missing_information, risks }',
+      },
+    },
+    limitations: [
+      'Khong duoc tu mo rong quyen hay muc tu chu.',
+      'Khong duoc goi agent khac truc tiep: phai qua Central Intelligence (orchestrator).',
+      'Khong duoc tao so lieu/KPI khi thieu du lieu (ghi unknown).',
+    ],
+    escalation: {
+      to_human_when: ['confidence low', 'hanh dong Level 3/4', 'khong co nguoi/agent phu trach', 'du lieu mau thuan'],
+      channel: 'ai_fallback',
+    },
+  };
+}
+
 module.exports = {
   ORCHESTRATOR, DEPARTMENT_AGENTS, ALL_AGENTS,
-  getAgent, agentForDept, listAgents,
+  getAgent, agentForDept, listAgents, agentContract,
 };

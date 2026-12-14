@@ -71,7 +71,13 @@ async function claimTask(id) {
     `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=?, attempts=COALESCE(attempts,0)+1, updated_at=?
       WHERE id=? AND status IN ${RUNNABLE}
         AND (claim_expires_at IS NULL OR claim_expires_at < ?)
-        AND (next_retry_at IS NULL OR next_retry_at <= ?)`,
+        AND (next_retry_at IS NULL OR next_retry_at <= ?)
+        -- V15: khong claim khi dependency bat buoc chua xong (kiem tra lai trong
+        -- chinh cau lenh de 2 worker khong chen qua khe).
+        AND NOT EXISTS (
+          SELECT 1 FROM ai_task_deps d JOIN ai_tasks dep ON dep.id=d.depends_on
+           WHERE d.task_id=ai_tasks.id AND dep.status NOT IN ('completed','cancelled')
+        )`,
     [INSTANCE, until, new Date().toISOString(), id, new Date().toISOString(), new Date().toISOString()]
   );
   if (!Number(r?.changes || 0)) return null;
@@ -232,15 +238,22 @@ async function runOnce({ limit = 10 } = {}) {
     `SELECT id FROM ai_tasks WHERE status IN ${RUNNABLE} AND assignee_agent IS NOT NULL
        AND (claim_expires_at IS NULL OR claim_expires_at < ?)
        AND (next_retry_at IS NULL OR next_retry_at <= ?)
+       -- V15: dependency bat buoc phai xong (completed/cancelled) truoc khi chay.
+       AND NOT EXISTS (
+         SELECT 1 FROM ai_task_deps d JOIN ai_tasks dep ON dep.id=d.depends_on
+          WHERE d.task_id=ai_tasks.id AND dep.status NOT IN ('completed','cancelled')
+       )
       ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, id
       LIMIT ${Math.min(Math.max(Number(limit) || 10, 1), 50)}`,
     [new Date().toISOString(), new Date().toISOString()]
   );
   const results = [];
+  const planIds = new Set();
   for (const cand of candidates) {
     // Claim truoc khi chay: 2 worker dong thoi khong the cung thuc thi 1 task.
     const t = await claimTask(cand.id);
     if (!t) continue;
+    if (t.plan_id) planIds.add(Number(t.plan_id));
     try {
       results.push(await runTask(t));
     } catch (e) {
@@ -249,7 +262,15 @@ async function runOnce({ limit = 10 } = {}) {
       results.push({ task_id: t.id, code: t.code, status: 'error', reason: String(e.message).slice(0, 200) });
     }
   }
-  return { claimed: results.length, reclaimed: reclaim.reclaimed, results };
+  // Plan khong duoc "running" mai: dong theo trang thai THAT cua cac task con.
+  const settled = [];
+  for (const planId of planIds) {
+    try {
+      const st = await require('./orchestrator').reconcilePlanStatus(db, planId);
+      if (st) settled.push({ plan_id: planId, status: st });
+    } catch (e) { logger.warn('reconcile plan fail', { plan: planId, msg: String(e.message).slice(0, 150) }); }
+  }
+  return { claimed: results.length, reclaimed: reclaim.reclaimed, results, plans_settled: settled };
 }
 
 module.exports = { runOnce, runTask, executorFor, parseInstructions, claimTask, reclaimExpiredLeases, LEASE_MINUTES, MAX_ATTEMPTS };

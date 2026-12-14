@@ -45,7 +45,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
     const sp = scopeParams(req.user);
     const scopeTask = taskScopeWhere(req.user);
     const deptCond = sp.all ? { sql: 'TRUE', params: [] } : { sql: `dept_code IN (${sp.inList || "''"})`, params: sp.inParams };
-    const [agents, openTasks, overdue, fallbackOpen, recentActions, denied, plans, brief] = await Promise.all([
+    const [agents, openTasks, overdue, fallbackOpen, recentActions, denied, plans, brief, pendingDecisions, riskFindings, learningMetrics] = await Promise.all([
       orchestrator.agentStatus(),
       // Task chi trong pham vi nguoi xem (khong lo viec phong ban khac).
       db.query(`SELECT * FROM ai_tasks WHERE ${scopeTask.sql} ORDER BY id DESC LIMIT 50`, scopeTask.params),
@@ -62,6 +62,21 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
                  ORDER BY a.id DESC LIMIT 30`, [...scopeTask.params, req.user.id]),
       db.query(`SELECT * FROM ai_plans WHERE ${deptCond.sql} OR dept_code IS NULL ORDER BY id DESC LIMIT 20`, deptCond.params),
       ov.getOverview(null, req.user),
+      // Decision Center: quyet dinh dang cho nguoi (scope theo phong ban).
+      db.query(`SELECT d.id, d.code, d.problem, d.dept_code, d.governance_level, d.priority_score, d.confidence, d.status, d.required_approval, d.created_at
+                  FROM ai_decisions d
+                 WHERE d.status IN ('proposed','needs_human')
+                   AND (${deptCond.sql} OR d.dept_code IS NULL)
+                 ORDER BY d.priority_score DESC, d.id DESC LIMIT 50`, deptCond.params),
+      // Risk Center: findings mau thuan / thieu bang chung gan day (scope phong ban).
+      db.query(`SELECT f.id, f.dept_code, f.agent_key, f.finding, f.kind, f.confidence, f.conflict_group, f.observed_at
+                  FROM ai_findings f
+                 WHERE f.observed_at > ?
+                   AND (f.conflict_group IS NOT NULL OR f.kind IN ('hypothesis','unknown','weak_inference'))
+                   AND ${deptScopeWhere(req.user, { column: 'f.dept_code', includeNull: true }).sql}
+                 ORDER BY f.id DESC LIMIT 50`,
+        [new Date(Date.now() - 7 * 864e5).toISOString(), ...deptScopeWhere(req.user, { column: 'f.dept_code', includeNull: true }).params]),
+      require('../modules/ai/learning').metrics(db),
     ]);
     return ok(res, {
       generated_at: new Date().toISOString(),
@@ -77,6 +92,29 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
       actions: { recent: recentActions, blocked: denied },
       plans,
       tools: listTools(),
+      // --- V15 Control Tower sections (deu doc tu DB that) ---
+      decision_center: {
+        pending: pendingDecisions,
+        needs_approval: pendingDecisions.filter((d) => d.required_approval).length,
+      },
+      risk_center: {
+        items: riskFindings,
+        conflicts: riskFindings.filter((f) => f.conflict_group).length,
+        low_evidence: riskFindings.filter((f) => ['hypothesis', 'unknown', 'weak_inference'].includes(String(f.kind))).length,
+        // Phoi nhiem tai chinh = AR qua han (so that tu overview), khong phai tong AR.
+        financial_exposure: brief.finance ? { ar_overdue: brief.finance.ar_overdue ?? null, ar_overdue_count: brief.finance.ar_overdue_count ?? null, unit: 'VND' } : null,
+      },
+      ai_workforce: {
+        agents_total: agents.length,
+        // Chi truong co that trong agentStatus: khong tu them so lieu.
+        agents: agents.map((a) => ({
+          key: a.key, dept: a.dept, status: a.status, circuit_state: a.circuit_state,
+          last_heartbeat_at: a.last_heartbeat_at, budget: a.budget,
+        })),
+        escalation_open: fallbackOpen.length,
+        queue_depth: openTasks.filter((t) => ['assigned', 'accepted', 'queued'].includes(String(t.status))).length,
+      },
+      learning_center: learningMetrics,
       data_quality: {
         note: 'Chi so tu du lieu that trong DB. Truong null = chua du du lieu (khong duoc bia).',
       },
@@ -354,6 +392,216 @@ router.post('/ai/reconcile', requirePerm('ai.reconcile'), async (req, res) => {
   try { return ok(res, await failover.reconcile(req.body?.agent_key || null)); } catch (e) { return fail(res, e); }
 });
 
+// ===========================================================================
+// V15 - ENTERPRISE INTELLIGENCE SURFACE
+// Moi endpoint duoi day doc tu engine that (context/reasoning/decision/planning/
+// replan/learning/business-graph) va deu scope theo nguoi xem.
+// ===========================================================================
+
+// --- Enterprise Context: trang thai doanh nghiep co provenance --------------
+router.get('/ai/context', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const contextLib = require('../modules/ai/context');
+    const depts = req.query.depts ? String(req.query.depts).split(',').map((x) => x.trim()).filter(Boolean) : null;
+    // collectCached da enforce dept scope ben trong (enforceDept) => khong tu mo quyen.
+    const ctx = await contextLib.collectCached(req.user, {
+      depts, includeState: String(req.query.state || '1') !== '0',
+      entity: req.query.entity_kind && req.query.entity_id ? { kind: req.query.entity_kind, id: Number(req.query.entity_id) } : null,
+    });
+    return ok(res, {
+      axes: ctx.axes, scope: ctx.scope, fingerprint: ctx.fingerprint,
+      company: ctx.company, departments: ctx.departments, employee: ctx.employee,
+      entities: ctx.entities, temporal: ctx.temporal,
+      state: ctx.state || null, provenance: ctx.provenance,
+    });
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Intelligence Center: RCA + findings -----------------------------------
+router.get('/ai/intelligence', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const issue = String(req.query.issue || 'revenue_drop');
+    const reasoning = require('../modules/ai/reasoning');
+    const contextLib = require('../modules/ai/context');
+    const state = await contextLib.enterpriseState(db);
+    const rca = await reasoning.analyzeRootCause(db, issue, { state, maxDomains: Math.min(Number(req.query.max_domains) || 6, 12) });
+    const scopeTask = taskScopeWhere(req.user);
+    // Findings da luu: chi trong pham vi phong ban nguoi xem.
+    const stored = await db.query(
+      `SELECT f.* FROM ai_findings f LEFT JOIN ai_tasks t ON t.id=f.plan_id
+        WHERE (${scopeTask.sql}) ORDER BY f.id DESC LIMIT 100`, scopeTask.params);
+    return ok(res, { rca, summary: reasoning.explain(rca), stored });
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Decision Center -------------------------------------------------------
+router.get('/ai/decisions', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const sp = scopeParams(req.user);
+    const params = [];
+    let scope = 'TRUE';
+    if (!sp.all) {
+      // Nguoi khong thuoc phong ban nao: chi thay quyet dinh toan cuc ma minh la owner.
+      if (!sp.inParams.length) { scope = '(d.dept_code IS NULL AND d.owner_user = ?)'; params.push(Number(req.user.id)); }
+      else { scope = `(d.dept_code IS NULL OR d.dept_code IN (${sp.inList}))`; params.push(...sp.inParams); }
+    }
+    const where = [scope];
+    if (req.query.status) { where.push('d.status=?'); params.push(String(req.query.status)); }
+    if (req.query.needs_approval === '1') where.push("d.required_approval = TRUE AND d.status IN ('proposed','needs_human')");
+    const rows = await db.query(
+      `SELECT d.*, o.code AS objective_code, p.code AS plan_code
+         FROM ai_decisions d
+         LEFT JOIN ai_objectives o ON o.id=d.objective_id
+         LEFT JOIN ai_plans p ON p.id=d.plan_id
+        WHERE ${where.join(' AND ')} ORDER BY d.priority_score DESC, d.id DESC LIMIT 200`, params);
+    return ok(res, rows);
+  } catch (e) { return fail(res, e); }
+});
+
+router.get('/ai/decisions/:id', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const d = await db.get('SELECT * FROM ai_decisions WHERE id=?', [req.params.id]);
+    if (!d) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay decision' });
+    assertAiScope(req.user, d.dept_code, `ai_decisions#${d.id}`);
+    const findings = await db.query('SELECT * FROM ai_findings WHERE decision_id=? ORDER BY id', [d.id]);
+    const plans = await db.query('SELECT id, code, title, status, revision FROM ai_plans WHERE decision_id=? ORDER BY id', [d.id]);
+    return ok(res, { decision: d, findings, plans });
+  } catch (e) { return fail(res, e); }
+});
+
+// Nguoi co tham quyen chap nhan / tu choi. Khong cho client tu nang governance.
+router.post('/ai/decisions/:id/decide', requirePerm('ai.takeover'), async (req, res) => {
+  try {
+    const decision = require('../modules/ai/decision');
+    const out = await tx((c) => decision.decide(c, Number(req.params.id), {
+      user: req.user, decision: req.body?.decision, note: req.body?.note || null,
+    }));
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Objectives & Plans ----------------------------------------------------
+router.get('/ai/objectives', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const sp = scopeParams(req.user);
+    const params = [];
+    let scope = 'TRUE';
+    if (!sp.all) {
+      if (sp.inParams.length) { scope = `(dept_code IS NULL OR dept_code IN (${sp.inList}))`; params.push(...sp.inParams); }
+      else scope = 'dept_code IS NULL';
+    }
+    const rows = await db.query(`SELECT * FROM ai_objectives WHERE ${scope} ORDER BY id DESC LIMIT 100`, params);
+    return ok(res, rows);
+  } catch (e) { return fail(res, e); }
+});
+
+router.post('/ai/objectives', requirePerm('ai.tasks.write'), async (req, res) => {
+  try {
+    const planning = require('../modules/ai/planning');
+    const b = req.body || {};
+    if (!b.title) return fail(res, { status: 400, code: 'VALIDATION', message: 'Thieu title' });
+    if (b.dept_code) require('../common/scope').enforceDept(req.user, b.dept_code, 'dept_code');
+    const out = await tx((c) => planning.createObjective(c, {
+      title: b.title, scope: b.scope || null, dept_code: b.dept_code || null, horizon: b.horizon || 'tactical',
+      key_results: b.key_results || [], target_date: b.target_date || null, owner_user: b.owner_user || req.user.id,
+    }));
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+
+// Execution Center: plan + task + dependency that.
+router.get('/ai/plans/:id/execution', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const p = await db.get('SELECT * FROM ai_plans WHERE id=?', [req.params.id]);
+    if (!p) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay plan' });
+    assertAiScope(req.user, p.dept_code, `ai_plans#${p.id}`);
+    const tasksOfPlan = await db.query(
+      `SELECT id, code, objective, status, assignee_agent, assignee_user, dept_code, priority, sla_due_at, created_at
+         FROM ai_tasks WHERE plan_id=? ORDER BY id`, [p.id]);
+    const ids = tasksOfPlan.map((t) => Number(t.id));
+    const deps = ids.length
+      ? await db.query(`SELECT task_id, depends_on FROM ai_task_deps WHERE task_id IN (${ids.map(() => '?').join(',')}) OR depends_on IN (${ids.map(() => '?').join(',')})`,
+        [...ids, ...ids])
+      : [];
+    const revisions = await db.query('SELECT * FROM ai_plan_revisions WHERE plan_id=? ORDER BY id', [p.id]);
+    return ok(res, { plan: p, tasks: tasksOfPlan, dependencies: deps, revisions });
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Replanning ------------------------------------------------------------
+router.get('/ai/plans/:id/health', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const replan = require('../modules/ai/replan');
+    const p = await db.get('SELECT * FROM ai_plans WHERE id=?', [req.params.id]);
+    if (!p) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay plan' });
+    assertAiScope(req.user, p.dept_code, `ai_plans#${p.id}`);
+    return ok(res, { health: await replan.planHealth(db, p.id), triggers: await replan.detectTriggers(db, p), replan_count: await replan.replanCount(db, p.id) });
+  } catch (e) { return fail(res, e); }
+});
+
+router.post('/ai/plans/:id/replan', requirePerm('ai.orchestrate'), async (req, res) => {
+  try {
+    const db = require('../common/db');
+    const replan = require('../modules/ai/replan');
+    const p = await db.get('SELECT * FROM ai_plans WHERE id=?', [req.params.id]);
+    if (!p) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay plan' });
+    assertAiScope(req.user, p.dept_code, `ai_plans#${p.id}`);
+    const out = await tx((c) => replan.replan(c, p.id, { trigger: req.body?.trigger || 'manual', reason: req.body?.reason || 'Nguoi dieu phoi yeu cau', actor: actorOf(req) }));
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Learning Center -------------------------------------------------------
+router.get('/ai/learning/metrics', requirePerm('ai.agents.read'), async (req, res) => {
+  try {
+    const learning = require('../modules/ai/learning');
+    return ok(res, await learning.metrics());
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Business Knowledge Graph ---------------------------------------------
+router.get('/ai/graph/neighbors', requirePerm('ai.tasks.read'), async (req, res) => {
+  try {
+    if (!req.query.node_type || !req.query.node_key) return fail(res, { status: 400, code: 'VALIDATION', message: 'Thieu node_type/node_key' });
+    const graph = require('../modules/ai/business-graph');
+    return ok(res, await graph.neighbors({
+      nodeType: String(req.query.node_type), nodeKey: String(req.query.node_key),
+      depth: Math.min(Number(req.query.depth) || 1, 3), limit: Math.min(Number(req.query.limit) || 50, 200),
+    }));
+  } catch (e) { return fail(res, e); }
+});
+
+router.get('/ai/graph/stats', requirePerm('ai.tasks.read'), async (req, res) => {
+  try { return ok(res, await require('../modules/ai/business-graph').stats()); } catch (e) { return fail(res, e); }
+});
+
+// Sync ghi du lieu nguon -> graph: chi nguoi dieu phoi toan cuc.
+router.post('/ai/graph/sync', requirePerm('ai.orchestrate'), async (req, res) => {
+  try {
+    if (scopeParams(req.user).all !== true) {
+      return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Chi nguoi dieu phoi toan cuc duoc dong bo graph' });
+    }
+    return ok(res, await require('../modules/ai/business-graph').sync({ staleHours: Number(req.body?.stale_hours) || 24 }));
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Agent contracts (AI Workforce Center) --------------------------------
+router.get('/ai/agents/:key/contract', requirePerm('ai.agents.read'), async (req, res) => {
+  try {
+    const a = registry.getAgent(req.params.key);
+    if (!a) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay agent' });
+    if (!canAccessAgent(req.user, a)) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Agent ngoai pham vi phong ban cua ban' });
+    const status = (await orchestrator.agentStatus()).find((x) => x.key === a.key) || null;
+    return ok(res, { contract: registry.agentContract(a.key), status });
+  } catch (e) { return fail(res, e); }
+});
+
 router.get('/ai/events', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
@@ -366,7 +614,20 @@ router.get('/ai/events', requirePerm('ai.tasks.read'), async (req, res) => {
 router.get('/ai/learnings', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const db = require('../common/db');
-    return ok(res, await db.query('SELECT * FROM ai_learnings ORDER BY id DESC LIMIT 100'));
+    const sp = scopeParams(req.user);
+    const params = [];
+    let scope = 'TRUE';
+    if (!sp.all) {
+      if (!sp.inParams.length) return ok(res, []);
+      scope = `(t.assignee_user=? OR t.dept_code IN (${sp.inList}) OR p.dept_code IN (${sp.inList}))`;
+      params.push(req.user.id, ...sp.inParams, ...sp.inParams);
+    }
+    const rows = await db.query(
+      `SELECT l.* FROM ai_learnings l
+         LEFT JOIN ai_tasks t ON t.id=l.task_id
+         LEFT JOIN ai_plans p ON p.id=COALESCE(l.plan_id,t.plan_id)
+        WHERE ${scope} ORDER BY l.id DESC LIMIT 100`, params);
+    return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
 

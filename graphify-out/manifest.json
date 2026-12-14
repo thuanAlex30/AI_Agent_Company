@@ -33,11 +33,10 @@
     "ast_empty": true
   },
   "agent_svc/docs/contract/roles-permissions.json": {
-    "mtime": 1797146375.4127705,
-    "seen": 1797150633.7403686,
-    "ast_hash": "1e3d801e04cedfc6792c5a811e0ba633",
-    "semantic_hash": "1e3d801e04cedfc6792c5a811e0ba633",
-    "ast_empty": true
+    "mtime": 1797207964.4533415,
+    "seen": 1797209650.1303291,
+    "ast_hash": "832fd132e7a0c2c1d95b6df76069b30e",
+    "semantic_hash": ""
   },
   "agent_svc/docs/contract/table-ownership.json": {
     "mtime": 1794023487.816122,
@@ -951,11 +950,10 @@
     "ast_empty": true
   },
   "backend/docs/contract/roles-permissions.json": {
-    "mtime": 1797146375.4127705,
-    "seen": 1797150633.7811189,
-    "ast_hash": "1e3d801e04cedfc6792c5a811e0ba633",
-    "semantic_hash": "1e3d801e04cedfc6792c5a811e0ba633",
-    "ast_empty": true
+    "mtime": 1797207964.4533415,
+    "seen": 1797209650.1490593,
+    "ast_hash": "832fd132e7a0c2c1d95b6df76069b30e",
+    "semantic_hash": ""
   },
   "backend/docs/contract/table-ownership.json": {
     "mtime": 1794023487.8021357,
@@ -1019,10 +1017,10 @@
     "semantic_hash": "ae6660bd2967c21829743e9f78200ffe"
   },
   "backend/scripts/gen-audit-matrices.cjs": {
-    "mtime": 1797061965.4069805,
-    "seen": 1797150633.7811189,
-    "ast_hash": "bb654e1709f3b163ada4aaf0c4a4403c",
-    "semantic_hash": "bb654e1709f3b163ada4aaf0c4a4403c"
+    "mtime": 1797208009.1338122,
+    "seen": 1797209650.1490593,
+    "ast_hash": "ec88deecc7b272833702a9015ba2ec1d",
+    "semantic_hash": ""
   },
   "backend/scripts/gen-rbac-matrix.cjs": {
     "mtime": 1797001793.2670712,
@@ -1145,10 +1143,10 @@
     "semantic_hash": "ce0c45d4d47cf31d8485d97fb737b5d0"
   },
   "backend/scripts/verify.js": {
-    "mtime": 1797135414.757655,
-    "seen": 1797150633.7811189,
-    "ast_hash": "5426be9defc1b45fe794678bb58fb4ba",
-    "semantic_hash": "5426be9defc1b45fe794678bb58fb4ba"
+    "mtime": 1797208015.238053,
+    "seen": 1797209650.1559103,
+    "ast_hash": "59d4695d18c5e729b1ea36d69051ffc7",
+    "semantic_hash": ""
   },
   "backend/seed-storefront.cjs": {
     "mtime": 1796964978.9392285,
@@ -1163,10 +1161,10 @@
     "semantic_hash": "d363e9d840512f799ff5df95d553ee48"
   },
   "backend/src/common/auth.js": {
-    "mtime": 1797134762.2848053,
-    "seen": 1797150633.7811189,
-    "ast_hash": "28566f7825d061b558868beee1f978fc",
-    "semantic_hash": "28566f7825d061b558868beee1f978fc"
+    "mtime": 1797208916.2888389,
+    "seen": 1797209650.1559103,
+    "ast_hash": "a905c1257dfb464e751132fbb9986b49",
+    "semantic_hash": ""
   },
   "backend/src/common/codes.js": {
     "mtime": 1796870935.4655528,
@@ -1199,15 +1197,15 @@
     "semantic_hash": "dbc4234e302e8640f0c1cc7dcdea84da"
   },
   "backend/src/common/notify.js": {
-    "mtime": 1797141521.4423263,
-    "seen": 1797150633.7811189,
-    "ast_hash": "f2df785a1f21609200953cc377978ac6",
-    "semantic_hash": "f2df785a1f21609200953cc377978ac6"
+    "mtime": 1797208547.704583,
+    "seen": 1797209650.15691,
+    "ast_hash": "3671f619dc5be4ed3c37df9d06b0008f",
+    "semantic_hash": ""
   },
   "backend/src/common/scheduler.js": {
-    "mtime": 1797169781.637307,
-    "seen": 1797170593.3497162,
-    "ast_hash": "9f08035801f63cbf3cdb220e3f0fd4c7",
+    "mtime": 1797208506.3353243,
+    "seen": 1797209650.15691,
+    "ast_hash": "30848976646a76829ff387e15aad3320",
     "semantic_hash": ""
   },
   "backend/src/common/scope.js": {
@@ -1283,9 +1281,9 @@
     "semantic_hash": "c73f86674eab1e0379089167a04502c3"
   },
   "backend/src/modules/ai/orchestrator.js": {
-    "mtime": 1797169784.850927,
-    "seen": 1797170593.352289,
-    "ast_hash": "fc6480933f4537607acb433971992995",
+    "mtime": 1797209565.3890562,
+    "seen": 1797209650.15791,
+    "ast_hash": "08f1246dfc39ae77bfd18957d84e5124",
     "semantic_hash": ""
   },
   "backend/src/modules/ai/policy.js": {
@@ -1331,10 +1329,10 @@
     "semantic_hash": "5e992cb09d726e87677079dca4f3c626"
   },
   "backend/src/modules/ai/worker.js": {
-    "mtime": 1797147348.1159656,
-    "seen": 1797150633.796871,
-    "ast_hash": "8fd4e1049652b62a6e8dfa9422b2f531",
-    "semantic_hash": "8fd4e1049652b62a6e8dfa9422b2f531"
+    "mtime": 1797208130.3053799,
+    "seen": 1797209650.1588707,
+    "ast_hash": "39f91a6be7f31f643511f20348718f3f",
+    "semantic_hash": ""
   },
   "backend/src/modules/ai/workforce.js": {
     "mtime": 1797140616.5364842,
@@ -1391,10 +1389,10 @@
     "semantic_hash": "dce35a2ec17fd66ee454e2d66f8f8571"
   },
   "backend/src/modules/iam/role-mapping.js": {
-    "mtime": 1797140311.4720674,
-    "seen": 1797150633.796871,
-    "ast_hash": "bc1f7cbfcc6a04b2a4a19649d598ef0c",
-    "semantic_hash": "bc1f7cbfcc6a04b2a4a19649d598ef0c"
+    "mtime": 1797207921.3942838,
+    "seen": 1797209650.160913,
+    "ast_hash": "203815fb1ef5b31a51e11756a29ee140",
+    "semantic_hash": ""
   },
   "backend/src/modules/it/service.js": {
     "mtime": 1797140145.8650289,
@@ -1481,10 +1479,10 @@
     "semantic_hash": "ad8b70a2c55bf5f9fe7339484c5e61e7"
   },
   "backend/src/routes/ai.js": {
-    "mtime": 1797147394.1529682,
-    "seen": 1797150633.796871,
-    "ast_hash": "e94f95eb23a920593a15f175308a2e77",
-    "semantic_hash": "e94f95eb23a920593a15f175308a2e77"
+    "mtime": 1797175816.5792425,
+    "seen": 1797209650.1629114,
+    "ast_hash": "765b88121c84c7f7fa5876aa2098a05d",
+    "semantic_hash": ""
   },
   "backend/src/routes/auth.js": {
     "mtime": 1797133859.644245,
@@ -2036,11 +2034,10 @@
     "ast_empty": true
   },
   "docs/contract/roles-permissions.json": {
-    "mtime": 1797146375.3970695,
-    "seen": 1797150633.8288128,
-    "ast_hash": "1e3d801e04cedfc6792c5a811e0ba633",
-    "semantic_hash": "1e3d801e04cedfc6792c5a811e0ba633",
-    "ast_empty": true
+    "mtime": 1797207964.4533415,
+    "seen": 1797209650.1755064,
+    "ast_hash": "832fd132e7a0c2c1d95b6df76069b30e",
+    "semantic_hash": ""
   },
   "docs/contract/table-ownership.json": {
     "mtime": 1794023487.816122,
@@ -2379,8 +2376,8 @@
     "semantic_hash": "99cd5d609fe26af4237ca5fc59ea2aa8"
   },
   "frontend/src/tabs/RoleDashboard.jsx": {
-    "mtime": 1797143354.5764952,
-    "seen": 1797150633.8288128,
+    "mtime": 1797208045.5246367,
+    "seen": 1797209650.183541,
     "ast_hash": "f8ac4b266b9615e3b16d288effd2b924",
     "semantic_hash": "f8ac4b266b9615e3b16d288effd2b924"
   },
@@ -4906,6 +4903,12 @@
     "mtime": 1797170472.825142,
     "seen": 1797170593.4075758,
     "ast_hash": "47581ee03a28bed02e21a3224324d9e9",
+    "semantic_hash": ""
+  },
+  "backend/src/common/roles.js": {
+    "mtime": 1797207885.2715747,
+    "seen": 1797209650.15691,
+    "ast_hash": "6c00ca54bdad4ba9988f5d8fe2f0e3bf",
     "semantic_hash": ""
   },
   "agent_svc/package-lock.json": {

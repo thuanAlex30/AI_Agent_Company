@@ -9,9 +9,10 @@ const rp = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/contract/roles-permi
 const matrix = rp.matrix || {};
 const roleScopes = rp.role_scopes || {};
 
-// 14 role gan duoc cho tai khoan (users.role CHECK) + 4 role chi la phong ban.
-const USER_ROLES = ['owner', 'ceo', 'coo', 'cfo', 'director', 'manager', 'leader', 'legal', 'hr', 'accountant', 'warehouse', 'sales', 'cskh', 'staff'];
-const DEPT_ONLY = ['marketing', 'it', 'qa', 'product'];
+// Vai tro tai khoan: 1 nguon duy nhat (users.role CHECK <-> common/roles.js).
+// V14: marketing/it/qa/product da la vai tro THAT (truoc day chi la phong ban).
+const USER_ROLES = require('../src/common/roles').VALID_ROLES;
+const DEPT_ONLY = [];
 const ALL_ROLES = [...USER_ROLES, ...DEPT_ONLY];
 
 const csvCell = (v) => {

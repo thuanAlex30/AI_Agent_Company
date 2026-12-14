@@ -598,7 +598,7 @@ async function changePassword(userId, oldPassword, newPassword) {
 
 // PHASE 2 (B9): doi role + khoa/mor khoa user — deu bumpAuthVersion de token cu 401 ngay.
 // Dung trong API quan tri (thieu truoc day nen bumpAuthVersion "khong ai goi").
-const VALID_ROLES = ['owner','ceo','coo','cfo','director','manager','leader','legal','hr','accountant','warehouse','sales','cskh','staff'];
+const VALID_ROLES = require('./roles').VALID_ROLES;
 async function setUserRole(targetId, newRole, actorUsername) {
   const rid = Number(targetId);
   if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);

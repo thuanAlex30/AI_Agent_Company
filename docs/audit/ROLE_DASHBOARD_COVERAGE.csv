@@ -6,14 +6,14 @@ cfo,YES,Tài chính | Chờ duyệt,/api/finance/kpis /api/approvals?limit=200,Y
 director,YES,Phòng ban | Chờ duyệt,/api/departments/overview /api/approvals?limit=200,YES,ceo,54,IMPLEMENTED_AND_VERIFIED,
 manager,YES,Phòng ban | Chờ duyệt,/api/departments/overview /api/approvals?limit=200,YES,ceo,51,IMPLEMENTED_AND_VERIFIED,
 leader,YES,Chờ duyệt | Phòng ban | Quá hạn SLA | Hài lòng (CSAT),/api/approvals?limit=200 /api/departments/overview /api/cskh/sla /api/cskh/csat,YES,ceo,14,IMPLEMENTED_AND_VERIFIED,
-legal,YES,Rủi ro | Hợp đồng | Nhật ký kiểm toán,/api/risks /api/contracts /api/audit,YES,legal,9,IMPLEMENTED_AND_VERIFIED,
+legal,YES,Rủi ro | Hợp đồng | Nhật ký kiểm toán,/api/risks /api/contracts /api/audit,YES,legal,10,IMPLEMENTED_AND_VERIFIED,
 hr,YES,Hôm nay (nhân sự) | Phòng ban | Chờ duyệt,/api/hr/today /api/departments/overview /api/approvals?limit=200,YES,hr,10,IMPLEMENTED_AND_VERIFIED,
 accountant,YES,Tài chính | Chờ duyệt,/api/finance/kpis /api/approvals?limit=200,YES,finance,12,IMPLEMENTED_AND_VERIFIED,
 warehouse,YES,Cảnh báo kho | Sản phẩm | Đơn mua hàng | Vận chuyển,/api/ops/alerts /api/products /api/purchase-orders /api/shipments,YES,ops,16,IMPLEMENTED_AND_VERIFIED,
 sales,YES,Kinh doanh | Báo giá | Hợp đồng,/api/sales/kpi /api/quotes /api/contracts,YES,sales,17,IMPLEMENTED_AND_VERIFIED,
 cskh,YES,Ticket | Quá hạn SLA | Hài lòng (CSAT),/api/cskh/tickets /api/cskh/sla /api/cskh/csat,YES,cskh,12,IMPLEMENTED_AND_VERIFIED,
+marketing,YES,Chiến dịch | Khách tiềm năng,/api/campaigns /api/leads,YES,marketing,5,IMPLEMENTED_AND_VERIFIED,
+it,YES,Sự cố IT | Sức khỏe hệ thống,/api/it-incidents /api/it/health,YES,it,4,IMPLEMENTED_AND_VERIFIED,
+qa,YES,Kiểm QA | Tính năng,/api/qa-checks /api/product-features,YES,qa,4,IMPLEMENTED_AND_VERIFIED,
+product,YES,Tính năng,/api/product-features,YES,product,3,IMPLEMENTED_AND_VERIFIED,
 staff,YES,Đề xuất của tôi,/api/approvals/mine?limit=50,YES,qa,7,IMPLEMENTED_AND_VERIFIED,
-marketing,NO,Chiến dịch | Khách tiềm năng,/api/campaigns /api/leads,YES,marketing,4,NOT_REACHABLE_ROLE_NOT_ASSIGNABLE,Khoi co dinh nghia nhung KHONG the dang nhap: role nay khong nam trong users.role CHECK
-it,NO,Sự cố IT | Sức khỏe hệ thống,/api/it-incidents /api/it/health,YES,it,3,NOT_REACHABLE_ROLE_NOT_ASSIGNABLE,Khoi co dinh nghia nhung KHONG the dang nhap: role nay khong nam trong users.role CHECK
-qa,NO,Kiểm QA | Tính năng,/api/qa-checks /api/product-features,YES,qa,3,NOT_REACHABLE_ROLE_NOT_ASSIGNABLE,Khoi co dinh nghia nhung KHONG the dang nhap: role nay khong nam trong users.role CHECK
-product,NO,Tính năng,/api/product-features,YES,product,2,NOT_REACHABLE_ROLE_NOT_ASSIGNABLE,Khoi co dinh nghia nhung KHONG the dang nhap: role nay khong nam trong users.role CHECK

@@ -334,10 +334,13 @@ async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
   return notify(conn, recipients, {
     eventType: 'debt.' + kind, category: 'order',
     priority: kind === 'overdue' ? 'high' : 'normal',
-    title: `Công nợ ${kind === 'overdue' ? 'quá hạn' : 'sắp đến hạn'}: ${debt.code || '#' + debt.id}`,
-    body: `${Number(debt.amount || 0).toLocaleString('vi-VN')}đ`,
+    title: `Công nợ ${kind === 'overdue' ? 'quá hạn' : 'sắp đến hạn'}: #${debt.id}`,
+    body: `${Number(debt.amount || 0).toLocaleString('vi-VN')}đ · hạn ${String(debt.due_date || '').slice(0, 10) || 'không rõ'}`,
     entityType: 'debts', entityId: debt.id, link: '/finance',
-    idempotencyKey: `debt.${kind}:${debt.id}`,
+    metadata: { debt_id: Number(debt.id), type: debt.type || null, due_date: debt.due_date || null },
+    // Theo khoan no + moc han + loai: vong quet lap lai khong tao tin trung,
+    // nhung khi no chuyen sang qua han thi co tin moi (khac `due_soon`).
+    idempotencyKey: `debt.${kind}:${debt.id}:${String(debt.due_date || '').slice(0, 10)}`,
   });
 }
 
@@ -357,8 +360,12 @@ async function onStockLow(conn, { product, stock, threshold }) {
     eventType: 'stock.low', category: 'inventory', priority: 'normal',
     title: `Tồn kho thấp: ${product.sku}`,
     body: `${product.name || product.sku} còn ${stock} (ngưỡng ${threshold})`,
+    // products khoa chinh la sku (khong co id) => giu SKU trong metadata.
     entityType: 'products', entityId: product.id || null, link: '/ops',
-    idempotencyKey: `stock.low:${product.sku}:${stock}`,
+    metadata: { sku: product.sku, stock, threshold },
+    // Theo ngay: cung SKU het hang nhieu lan trong ngay khong sinh thong bao moi
+    // moi vong quet 5 phut (truoc day key co `stock` nen moi thay doi la 1 tin).
+    idempotencyKey: `stock.low:${product.sku}:${require('./db').todayVN()}`,
   });
 }
 

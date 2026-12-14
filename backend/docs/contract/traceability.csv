@@ -143,3 +143,4 @@ US-RT-02,"SSE qua HTTP that: ket noi song, co lap theo user, nhieu tab, cleanup 
 US-SALES-06,"Tra cuu don cho khach: tach truc giao hang khoi thanh toan (da giao nhung chua tra tien khong hien hoan tat)","orders,shipments",order-timeline.test.js,storefront-tra-cuu
 US-SEC-18,"Chong nang quyen va IDOR qua API that (auth -> scope -> handler): khong tu nang role, khong doc cheo phong ban, khong ghi cheo module",users,"orders,debts,employees,payroll",rbac-escalation.test.js,tab-all
 US-IAM-02,"Vong doi tai khoan: account_status (pending/locked/disabled) chan dang nhap + mat khau tam buoc doi truoc khi vao module nghiep vu",users,iam-account-status.test.js,tab-login
+US-AI-02,"AI OS hardening: khong gia danh agent/phong ban, khong vuot quyen tool, task chi completed khi xac minh tu DB, worker khong thuc thi trung, human takeover nhat quan","ai_tasks,ai_actions,ai_events,ai_fallback,ai_plans,ai_learnings",ai-hardening.test.js,tab-ai

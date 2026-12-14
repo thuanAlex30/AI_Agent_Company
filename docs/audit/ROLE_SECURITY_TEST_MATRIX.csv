@@ -1,4 +1,5 @@
 test_file,test_case_id,test_name,category,positive_or_negative,role_or_subject,assertion_evidence
+ai-hardening.test.js,reasoning,reasoning: department reasoning is persisted in the Central AI plan diagnosis,Business workflow,positive,,assert gia tri
 ai-hardening.test.js,sec1,sec1: khong gia danh agent ngoai phong ban (agent_key tu body bi bo qua),Security / authorization (negative),negative,,assert.rejects/throws 403 400
 ai-hardening.test.js,sec2,sec2: task cua phong ban khac khong doc duoc (IDOR doi ID),Security / authorization (negative),negative,,assert.rejects/throws 403
 ai-hardening.test.js,sec3,sec3: quyen tool theo RBAC + Level 3 khong tu chay,Scope / data isolation,positive,,assert gia tri

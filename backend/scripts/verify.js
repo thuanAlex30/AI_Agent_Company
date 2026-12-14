@@ -1540,14 +1540,13 @@ function mutationRoutes(src) {
   }
   ok(missing.length === 0, 'ROLE-AUDIT: ROLE_API_COVERAGE phu moi route that' + (missing.length ? ' (thieu: ' + missing.slice(0, 3).join(' | ') + ')' : ''));
 
-  // (c) ROLE_DASHBOARD_COVERAGE phai co du 14 role gan duoc cho tai khoan
-  //     (doc tu nguon that: VALID_ROLES trong src/common/auth.js).
-  const validRoles = (read(path.join(ROOT, 'src/common/auth.js')).match(/const VALID_ROLES = \[([^\]]+)\]/) || [])[1]
-    .split(',').map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
-  ok(validRoles.length === 14, 'ROLE-AUDIT: VALID_ROLES co 14 role (hien tai ' + validRoles.length + ')');
+  // (c) ROLE_DASHBOARD_COVERAGE phai co du vai tro gan duoc cho tai khoan
+  //     (doc tu nguon that: VALID_ROLES cua common/roles.js).
+  const validRoles = require(path.join(ROOT, 'src/common/roles')).VALID_ROLES;
+  ok(validRoles.length === 18, 'ROLE-AUDIT: VALID_ROLES co 18 role (hien tai ' + validRoles.length + ')');
   const dashRoles = csv('ROLE_DASHBOARD_COVERAGE.csv').slice(1).map((r) => r[0]);
   const missingRoles = validRoles.filter((r) => !dashRoles.includes(r));
-  ok(missingRoles.length === 0, 'ROLE-AUDIT: ROLE_DASHBOARD_COVERAGE co du 14 role' + (missingRoles.length ? ' (thieu: ' + missingRoles.join(', ') + ')' : ''));
+  ok(missingRoles.length === 0, 'ROLE-AUDIT: ROLE_DASHBOARD_COVERAGE co du 18 role' + (missingRoles.length ? ' (thieu: ' + missingRoles.join(', ') + ')' : ''));
 
   // (d) Khong duoc ghi "staff khong co dashboard" khi code co khoi staff.
   const dashSrc = read(path.join(ROOT, '..', 'frontend', 'src', 'tabs', 'RoleDashboard.jsx'));
