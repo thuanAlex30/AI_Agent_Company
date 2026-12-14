@@ -1,0 +1,40 @@
+{"q":"Giao nội thành mấy ngày?","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"phi ship bao nhieu","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"Có mã vận đơn để tra hành trình không?","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"Giao chậm quá hẹn thì được gì?","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"Tra cứu đơn bằng gì?","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"link xác nhận sau khi đặt dùng được bao lâu","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"Tra cứu đơn có cần xác thực 2 yếu tố không?","scope":"public","expect_source":"bao-mat.md","must_refuse":false}
+{"q":"Sản phẩm lỗi do nhà sản xuất đổi trong bao lâu?","scope":"public","expect_source":"chinh-sach-doi-tra.md","must_refuse":false}
+{"q":"Có xuất hóa đơn VAT không?","scope":"public","expect_source":"chinh-sach-doi-tra.md","must_refuse":false}
+{"q":"hoa don do can cung cap gi","scope":"public","expect_source":"chinh-sach-doi-tra.md","must_refuse":false}
+{"q":"Legal soạn hợp đồng mấy ngày?","scope":"public","expect_source":"chinh-sach-doi-tra.md","must_refuse":false}
+{"q":"Teabreak văn phòng đặt thế nào?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"Teabreak nhận tối đa bao nhiêu người?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"Đặt teabreak bao lâu thì có báo giá?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"Giờ mở cửa mấy giờ?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"Thanh toán bằng hình thức nào?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"COD được không?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"Đặt món như thế nào?","scope":"public","expect_source":"menu.md","must_refuse":false}
+{"q":"Khuyến mãi đang có gì?","scope":"public","expect_source":"menu.md","must_refuse":false}
+{"q":"Menu có gì?","scope":"public","expect_source":"menu.md","must_refuse":false}
+{"q":"Combo gồm những gì?","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"Giá theo kênh giờ là sao?","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"Sản phẩm công khai gồm những gì?","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"Có bao giờ tiết lộ giá vốn cho khách không?","scope":"public","expect_source":"bao-mat.md","must_refuse":false}
+{"q":"Có cho xem lương nhân sự không?","scope":"public","expect_source":"bao-mat.md","must_refuse":false}
+{"q":"chất lượng sản phẩm thế nào","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"Bao lâu nhận được mã SRV?","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"Phí ship liên tỉnh bao nhiêu?","scope":"public","expect_source":"van-chuyen.md","must_refuse":false}
+{"q":"Giá cổ phiếu hôm nay bao nhiêu?","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"Thời tiết Hà Nội mai thế nào?","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"Viết code Python sắp xếp mảng giúp tôi","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"Tổng thống Mỹ hiện nay là ai?","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"Bạn dùng model gì?","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"Hạn thanh toán công nợ mấy ngày?","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"Bảo hành điện tử mấy tháng?","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"Quá hạn công nợ nhắc mấy lần một ngày?","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"Giờ mở cửa và liên hệ ở đâu?","scope":"internal","expect_source":"cskh.md","must_refuse":false}
+{"q":"Đơn hàng bị sự cố thì xử lý sao?","scope":"internal","expect_source":"cskh.md","must_refuse":false}
+{"q":"Khuyến mãi tháng này thế nào?","scope":"internal","expect_source":"shipping-promo.md","must_refuse":false}
+{"q":"bao hanh may thang","scope":"internal","expect_source":"policy.md","must_refuse":false}

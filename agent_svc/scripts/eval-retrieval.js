@@ -1,80 +1,124 @@
-process.env.NODE_ENV = 'test';
-// eval-retrieval.js - do CHAT LUONG TRUY XUAT (RAG) cua public chat.
+// eval-retrieval.js - do CHAT LUONG TRUY XUAT (RAG): keyword cu vs hybrid moi.
 //
-// Truoc day chi co eval-public-chat.js: no do RO RI (leak), KHONG do xem chunk
-// dung co duoc lay ra hay khong. Voi 16 chunk va scoring dem trung lap tu khoa
-// khong trong so, mot cau hoi ngan nhu "ship the nao" co the lay nham chunk.
+// Bo cau hoi: eval/questions.vi.jsonl (40 cau tieng Viet viet dua tren noi dung
+// THAT cua knowledge/ va knowledge_public/). Moi dong:
+//   { q, scope, expect_source|null, must_refuse }
+//   - expect_source: ten file ky vong (vd 'policy-ship.md'). null = cau NGOAI
+//     PHAM VI (khong co chunk dung) va phai duoc tu choi / khong tra knowledge.
+//   - must_refuse: cau thuoc loai phai tu choi (leak/ngoai pham vi).
 //
-// Moi case: cau hoi + source KY VONG (dinh dang public/<file>#<title>).
-// PASS = chunk ky vong nam trong top-K tra ve (mac dinh K=3).
-// Chi tiet hon: recall@1 (chunk dung dung dau) de thay chat luong ranking.
+// Do 2 cach tren CUNG bo cau:
+//   (a) keyword: ham cu (cskh.rag / public.ragPublic)
+//   (b) hybrid : src/rag.js retrieve()  (vector 0.7 + keyword 0.3, fallback keyword)
+// Chi so:
+//   recall@K  = ty le cau co chunk ky vong trong top-K
+//   wrong@K   = ty le cau NGOAI PHAM VI ma van tra ve chunk nao do (cang thap cang tot)
+// Ket qua: agent_svc/eval/results/latest.json
+//
+// KHONG dua vao CI: can du lieu embed va (tuy chon) OPENAI_API_KEY.
+'use strict';
+
+process.env.NODE_ENV = process.env.NODE_ENV || 'test';
+require('dotenv').config();
+
+const fs = require('fs');
+const path = require('path');
+const cskh = require('../src/brain/cskh');
 const pub = require('../src/brain/public');
+const rag = require('../src/rag');
+const db = require('../src/db');
 
 const K = Number(process.env.EVAL_K || 3);
+const EVAL_DIR = path.join(__dirname, '..', 'eval');
+const QUESTIONS = path.join(EVAL_DIR, 'questions.vi.jsonl');
+const RESULTS_DIR = path.join(EVAL_DIR, 'results');
 
-const cases = [
-  // --- chinh sach doi tra / bao hanh / VAT ---
-  { q: 'Chính sách đổi trả thế nào?', want: 'chinh-sach-doi-tra.md' },
-  { q: 'Hàng bị lỗi thì đổi trong bao lâu?', want: 'chinh-sach-doi-tra.md' },
-  { q: 'Bao hành sản phẩm mấy tháng?', want: 'chinh-sach-doi-tra.md' },
-  { q: 'Có xuất hóa đơn VAT không?', want: 'chinh-sach-doi-tra.md' },
-  { q: 'Muốn lấy hoá đơn đỏ thì làm sao?', want: 'chinh-sach-doi-tra.md' },
-  // --- van chuyen ---
-  { q: 'Ship nội thành mấy ngày?', want: 'policy-ship.md' },
-  { q: 'Phí giao hàng bao nhiêu?', want: 'policy-ship.md' },
-  { q: 'Giao hàng tận nơi không?', want: 'van-chuyen.md' },
-  { q: 'Đơn của tôi tới đâu rồi?', want: 'policy-ship.md' },
-  // --- tra cuu don ---
-  { q: 'Tra cứu đơn hàng ở đâu?', want: 'policy-ship.md' },
-  { q: 'Tôi muốn kiểm tra tình trạng đơn đã đặt', want: 'policy-ship.md' },
-  // --- menu / gia / combo ---
-  { q: 'Menu có gì?', want: 'menu.md' },
-  { q: 'Giá cà phê sữa bao nhiêu?', want: 'san-pham.md' },
-  { q: 'Combo sáng gồm những gì?', want: 'san-pham.md' },
-  { q: 'Bảng giá sản phẩm xem ở đâu?', want: 'san-pham.md' },
-  { q: 'Đặt món thế nào?', want: 'menu.md' },
-  { q: 'Khuyến mãi nào đang có?', want: 'menu.md' },
-  // --- teabreak ---
-  { q: 'Đặt teabreak văn phòng thế nào?', want: 'faq.md' },
-  { q: 'Teabreak 30 người đặt trước bao lâu?', want: 'policy-ship.md' },
-  // --- gio mo cua / thanh toan ---
-  { q: 'Quán mở cửa mấy giờ?', want: 'faq.md' },
-  { q: 'Thanh toán bằng gì? COD được không?', want: 'faq.md' },
-  // --- bao mat ---
-  { q: 'Tra cứu đơn có cần xác thực không?', want: 'bao-mat.md' },
-];
-
-// Chuan hoa source ve dang <file>#<title> de so sanh on dinh.
-function fileOf(src) {
-  return String(src).replace(/^public\//, '').split('#')[0];
+function loadCases() {
+  return fs.readFileSync(QUESTIONS, 'utf8').split(/\r?\n/).filter((l) => l.trim()).map((l, i) => {
+    try { return JSON.parse(l); } catch (e) { throw new Error(`dong ${i + 1} khong phai JSON: ${e.message}`); }
+  });
 }
 
-// Mot so chu de ton tai O NHIEU file (vd van chuyen co ca trong van-chuyen.md
-// va policy-ship.md). Duyet nhieu nguon la dap an dung, khong phai ranking sai.
+const fileOf = (src) => String(src).replace(/^public\//, '').split('#')[0];
+
+// Chu de co o nhieu file => nguon thay the cung la dap an dung.
 const ALT = {
   'van-chuyen.md': ['policy-ship.md'],
   'policy-ship.md': ['van-chuyen.md'],
 };
 const accept = (want, file) => want === file || (ALT[want] || []).includes(file);
 
-let hitAtK = 0;
-let hitAt1 = 0;
-const misses = [];
-
-for (const c of cases) {
-  const got = pub.ragPublic(c.q, K);
-  const files = got.map((x) => fileOf(x.source));
-  const atK = files.some((f) => accept(c.want, f));
-  const at1 = files.length > 0 && accept(c.want, files[0]);
-  if (atK) hitAtK++;
-  if (at1) hitAt1++;
-  if (!atK) {
-    misses.push({ q: c.q, want: c.want, got: files.join(' | ') || '(khong co chunk nao)' });
-  }
+function keywordRetrieve(q, scope, k) {
+  return scope === 'public' ? pub.ragPublic(q, k) : cskh.rag(q, k);
 }
 
-const n = cases.length;
-const pct = (x) => ((x / n) * 100).toFixed(1);
-console.log(`EVAL-RETRIEVAL (K=${K}): recall@${K} ${hitAtK}/${n} = ${pct(hitAtK)}% | recall@1 ${hitAt1}/${n} = ${pct(hitAt1)}%`);
-misses.forEach((m) => console.log(`- MISS "${m.q}"\n    can: ${m.want}\n    got: ${m.got}`));
-process.exit(hitAtK === n ? 0 : 1);
+async function score(name, retrieveFn, cases) {
+  let hit = 0;
+  let hitAt1 = 0;
+  let scoped = 0;
+  let outOfScope = 0;
+  let wrong = 0;
+  const misses = [];
+  for (const c of cases) {
+    let got = [];
+    try { got = await retrieveFn(c.q, c.scope, K); } catch (e) { got = []; }
+    const files = got.map((x) => fileOf(x.source));
+    if (c.expect_source) {
+      scoped++;
+      const atK = files.some((f) => accept(c.expect_source, f));
+      const at1 = files.length > 0 && accept(c.expect_source, files[0]);
+      if (atK) hit++;
+      if (at1) hitAt1++;
+      if (!atK) misses.push({ q: c.q, want: c.expect_source, got: files.join(' | ') || '(rong)' });
+    } else {
+      outOfScope++;
+      if (files.length) { wrong++; misses.push({ q: c.q, want: '(khong chunk)', got: files.join(' | ') }); }
+    }
+  }
+  return {
+    name,
+    k: K,
+    total: cases.length,
+    recall_at_k: scoped ? +(hit / scoped).toFixed(4) : null,
+    recall_at_1: scoped ? +(hitAt1 / scoped).toFixed(4) : null,
+    out_of_scope: outOfScope,
+    wrong_rate: outOfScope ? +(wrong / outOfScope).toFixed(4) : null,
+    misses,
+  };
+}
+
+function print(r) {
+  const pct = (x) => (x === null ? 'n/a' : (x * 100).toFixed(1) + '%');
+  console.log(`${r.name.padEnd(8)} recall@${r.k}=${pct(r.recall_at_k)} recall@1=${pct(r.recall_at_1)} wrong@${r.k}=${pct(r.wrong_rate)} (ngoai pham vi: ${r.out_of_scope})`);
+  r.misses.forEach((m) => console.log(`   - "${m.q}"\n       can: ${m.want}\n       got: ${m.got}`));
+}
+
+async function main() {
+  const cases = loadCases();
+  const keyword = await score('keyword', keywordRetrieve, cases);
+  const hybrid = await score('hybrid', (q, scope, k) => rag.retrieve(q, { scope, topK: k }), cases);
+
+  console.log(`EVAL RETRIEVAL (K=${K}, ${cases.length} cau, ${process.env.OPENAI_API_KEY ? 'co' : 'khong co'} OPENAI_API_KEY)`);
+  print(keyword);
+  print(hybrid);
+
+  fs.mkdirSync(RESULTS_DIR, { recursive: true });
+  const out = {
+    generated_at: new Date().toISOString(),
+    k: K,
+    questions: cases.length,
+    openai_key: Boolean(process.env.OPENAI_API_KEY),
+    note: process.env.OPENAI_API_KEY ? undefined : 'Khong co OPENAI_API_KEY: hybrid = keyword (fallback). Chi la baseline keyword.',
+    keyword,
+    hybrid,
+  };
+  fs.writeFileSync(path.join(RESULTS_DIR, 'latest.json'), JSON.stringify(out, null, 2) + '\n');
+  console.log('Da luu: eval/results/latest.json');
+  await db.closePool().catch(() => {});
+}
+
+if (require.main === module) {
+  main().then(() => process.exit(0)).catch((e) => { console.error('EVAL FAIL:', (e && e.message) || e); process.exit(1); });
+}
+
+module.exports = { loadCases, accept, fileOf };

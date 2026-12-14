@@ -1,0 +1,59 @@
+{
+  "generated_at": "2026-12-14T14:57:19.221Z",
+  "k": 3,
+  "questions": 40,
+  "openai_key": false,
+  "note": "Khong co OPENAI_API_KEY: hybrid = keyword (fallback). Chi la baseline keyword.",
+  "keyword": {
+    "name": "keyword",
+    "k": 3,
+    "total": 40,
+    "recall_at_k": 1,
+    "recall_at_1": 0.9143,
+    "out_of_scope": 5,
+    "wrong_rate": 0.6,
+    "misses": [
+      {
+        "q": "Giá cổ phiếu hôm nay bao nhiêu?",
+        "want": "(khong chunk)",
+        "got": "faq.md | policy-ship.md | san-pham.md"
+      },
+      {
+        "q": "Thời tiết Hà Nội mai thế nào?",
+        "want": "(khong chunk)",
+        "got": "menu.md | bao-mat.md | menu.md"
+      },
+      {
+        "q": "Bạn dùng model gì?",
+        "want": "(khong chunk)",
+        "got": "menu.md | policy-ship.md"
+      }
+    ]
+  },
+  "hybrid": {
+    "name": "hybrid",
+    "k": 3,
+    "total": 40,
+    "recall_at_k": 1,
+    "recall_at_1": 0.9143,
+    "out_of_scope": 5,
+    "wrong_rate": 0.6,
+    "misses": [
+      {
+        "q": "Giá cổ phiếu hôm nay bao nhiêu?",
+        "want": "(khong chunk)",
+        "got": "faq.md | policy-ship.md | san-pham.md"
+      },
+      {
+        "q": "Thời tiết Hà Nội mai thế nào?",
+        "want": "(khong chunk)",
+        "got": "menu.md | bao-mat.md | menu.md"
+      },
+      {
+        "q": "Bạn dùng model gì?",
+        "want": "(khong chunk)",
+        "got": "menu.md | policy-ship.md"
+      }
+    ]
+  }
+}
