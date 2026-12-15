@@ -1,5 +1,5 @@
-'use strict';
-// routes/ai.js — API dieu hanh AI. Moi endpoint deu qua authenticate + RBAC +
+﻿'use strict';
+// routes/ai.js â€” API dieu hanh AI. Moi endpoint deu qua authenticate + RBAC +
 // scope server-side. Agent/actor KHONG BAO GIO lay tu body: agent duoc xac
 // thuc tu registry + ngu canh task (gateway-identity.js), actor tu req.user.
 //
@@ -33,7 +33,7 @@ const { assertAiScope, scopeParams, deptScopeWhere, taskScopeWhere, canAccessAge
 const router = express.Router();
 router.use(authenticate);
 
-/** Actor that su tu req.user (server da xac thuc) — khong tin body. */
+/** Actor that su tu req.user (server da xac thuc) â€” khong tin body. */
 function actorOf(req) {
   const u = req.user || {};
   return { id: u.id || null, username: u.username || null, role: u.role || null, dept_code: u.dept_code || null };
@@ -408,7 +408,7 @@ router.get('/ai/health', requirePerm('ai.agents.read'), async (req, res) => {
 // Khong bao gio tra key hay prompt; agent offline => degraded, khong 500.
 router.get('/ai/model-status', requirePerm('ai.agents.read'), async (req, res) => {
   const url = (process.env.AGENT_URL || 'http://localhost:3100').replace(/\/$/, '');
-  const key = require('../common/config').AGENT_INTERNAL_KEY;
+  const key = require('../config').AGENT_INTERNAL_KEY;
   try {
     const r = await fetch(url + '/ai/status', { headers: { 'x-agent-key': key }, signal: AbortSignal.timeout(3000) });
     const body = await r.json().catch(() => ({}));
@@ -685,3 +685,4 @@ router.get('/ai/learnings', requirePerm('ai.tasks.read'), async (req, res) => {
 });
 
 module.exports = router;
+

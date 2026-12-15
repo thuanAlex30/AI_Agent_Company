@@ -70,13 +70,21 @@ const EVENT_TO_ISSUE = {
  * Ghi 1 su kien vao outbox `ai_events`.
  *
  * `conn` (tuy chon): transaction cua nghiep vu. Khi co, event duoc INSERT CUNG
- * TRANSACTION voi du lieu nghiệp vụ => rollback đơn thì KHÔNG có event mồ côi.
- * Khi không có, giữ hành vi cũ (ghi bằng db, lỗi event không làm hỏng nghiệp vụ).
+ * TRANSACTION voi du lieu nghiep vu => rollback don thi KHONG co event mo coi.
+ *
+ * `required` (tuy chon): event BAT BUOC hong thi phai lam rollback nghiep vu.
+ *   - Mac dinh: `true` khi co `conn` (event nghiep vu), `false` khi khong co conn
+ *     (thong bao phu tro / cron).
+ *   - Chi duoc dat `false` cho event PHU TRO khong phai bang chung nghiep vu.
+ *
+ * Bat bien: khong bao gio am tham tra `null` cho event bat buoc bi mat.
  */
-async function emitEvent({ event_type, entity_type = null, entity_id = null, dept_code = null, payload = null, dedupe_key = null, conn = null }) {
+async function emitEvent({ event_type, entity_type = null, entity_id = null, dept_code = null, payload = null, dedupe_key = null, conn = null, required = null }) {
   if (!event_type) return null;
   const key = dedupe_key || `${event_type}:${entity_type || '-'}:${entity_id ?? '-'}`;
-  const c = (conn && typeof conn.run === 'function') ? conn : db;
+  const inTx = !!(conn && typeof conn.run === 'function');
+  const mustSucceed = required == null ? inTx : !!required;
+  const c = inTx ? conn : db;
   try {
     const r = await c.run(
       'INSERT INTO ai_events(event_type,entity_type,entity_id,dept_code,payload,dedupe_key) VALUES(?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING',
@@ -84,10 +92,14 @@ async function emitEvent({ event_type, entity_type = null, entity_id = null, dep
     );
     return { queued: Number(r.changes || 0) > 0, dedupe_key: key };
   } catch (e) {
-    // Bat bien: loi AI/event KHONG duoc lam hong nghiep vu (dat don van thanh cong).
-    // Vi vay ke ca trong transaction cung chi ghi log loi, khong nem ra ngoai;
-    // rollback cua nghiep vu van tu dong xoa event vi cung 1 transaction.
-    logger.warn('ai event emit fail', { msg: String(e.message).slice(0, 200), event_type, in_tx: !!conn });
+    if (mustSucceed) {
+      // Event nghiep vu BAT BUOC: nem ra de transaction nghiep vu rollback.
+      // Khong duoc tiep tuc voi mot nghiep vu da mat event.
+      logger.error('ai event emit fail (required) -> rollback nghiep vu', { msg: String(e.message).slice(0, 200), event_type, dedupe_key: key });
+      throw e;
+    }
+    // Chi event phu tro (khong co transaction nghiep vu) moi duoc best-effort.
+    logger.warn('ai event emit fail (best-effort)', { msg: String(e.message).slice(0, 200), event_type, in_tx: inTx });
     return null;
   }
 }

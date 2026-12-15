@@ -220,27 +220,30 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
         throw new AppError('FORBIDDEN', 'Chi duoc gan don cho chinh minh', 403);
       }
     }
-    const created = await salesService.createOrder(null, {
-      code: req.body.code ? reqCode(req.body, 'code') : null, // [U3] server tu sinh ma don
-      customer_id: reqIntPos(req.body, 'customer_id'),
-      items: req.body.items,
-      employee_id: employeeId,
-      created_by: actorId(req.user), actor: req.user.username,
-      idempotency_key: key,
-      contract_id: req.body.contract_id || null,
+    // OUTBOX: event order_created phai CUNG TRANSACTION voi don. Neu event
+    // khong ghi duoc thi don phai rollback (khong duoc mat event nghiep vu).
+    // Thong bao cho nguoi la viec PHU TRO: chay sau commit, loi khong lam hong don.
+    const created = await tx(async (c) => {
+      const row = await salesService.createOrder(c, {
+        code: req.body.code ? reqCode(req.body, 'code') : null, // [U3] server tu sinh ma don
+        customer_id: reqIntPos(req.body, 'customer_id'),
+        items: req.body.items,
+        employee_id: employeeId,
+        created_by: actorId(req.user), actor: req.user.username,
+        idempotency_key: key,
+        contract_id: req.body.contract_id || null,
+      });
+      // deduped: don da ton tai (idempotent) => khong phat lai event.
+      if (row && row.id && !row.deduped) {
+        const full = await c.get('SELECT * FROM orders WHERE id=?', [row.id]);
+        await require('../common/order-events').emitOrderEvent(
+          c, { ...full, source: full.source || 'erp' }, 'order_created', null, { source: full.source || 'erp' });
+      }
+      return row;
     });
-    // REALTIME: bao don moi cho phong ban cua don (scope server-side). Don da
-    // commit truoc do => loi thong bao KHONG lam hong nghiep vu.
-    // OUTBOX: phat order_created qua helper CHUNG (dedupe_key theo order+event)
-    // => khong the co 2 event cho 1 don du goi o nhieu noi.
     if (created && created.id) {
       try {
-        await tx(async (c) => {
-          const row = await c.get('SELECT * FROM orders WHERE id=?', [created.id]);
-          await require('../common/order-events').emitOrderEvent(c, { ...row, source: row.source || 'erp' }, 'order_created',
-            null, { source: row.source || 'erp' });
-          await notify.onOrderEvent(c, { order: created, event: 'created', actorUsername: req.user.username });
-        });
+        await tx((c) => notify.onOrderEvent(c, { order: created, event: 'created', actorUsername: req.user.username }));
         await notify.flushOutbox();
       } catch (e) { logger.warn('thong bao don moi that bai', { msg: String(e.message || e).slice(0, 200) }); }
       require('../common/scheduler').kickAiRealtime('erp_order');

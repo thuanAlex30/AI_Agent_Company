@@ -121,25 +121,20 @@ async function verifyByTool(c, { tool, action, task }) {
       }
       case 'approval.verify_decision': {
         // Khong tin checkFulfillment: don pending van co the 'ok'.
-        const r = await require('./order-playbook').verifyOrderApproval(c, orderId);
-        // Bao ve them: nguoi duet khong duoc la nguoi yeu cau (separation of duties).
+        // Chi xac minh DUNG approval record cua task (neu task chi dinh id).
+        const approvalId = Number(input.approval_id || 0) || null;
+        const r = await require('./order-playbook').verifyOrderApproval(c, orderId, { approvalId });
+        // Bao ve them: nguoi duyet khong duoc la nguoi yeu cau (separation of duties).
         if (r.approverIsRequester) {
           r.verified = false;
           r.reason = 'nguoi_duyet_la_nguoi_yeu_cau';
-          r.checks = [...(r.checks || []), { check: 'approvals.tach_biet_nguoi_yeu_cau', ok: false }];
-        }
-        // Kiem tra audit tu chinh verifyOrderApproval (da loc status va co id).
-        if (r.verified && r.approval) {
-          const audit = await c.get(
-            "SELECT id FROM audit_log WHERE table_name='approvals' AND record_id=? AND action='update' ORDER BY id DESC LIMIT 1",
-            [r.approval.id]);
-          r.verified = !!audit;
-          if (!r.verified) r.reason = 'khong_co_audit_quyet_dinh';
         }
         return {
           verified: !!r.verified,
+          outcome: r.outcome,
           method: 'db:approvals.decision',
           checks: r.checks,
+          sections: r.sections,
           reason: r.reason,
           approval: r.approval,
           decider: r.decider,
@@ -152,21 +147,42 @@ async function verifyByTool(c, { tool, action, task }) {
         const o = await exists(c, 'orders', orderId, 'id, code, fulfillment_status');
         if (!o) return { verified: false, method: 'db:orders.reversal', checks: [{ check: 'orders.ton_tai', ok: false }], reason: 'don_khong_ton_tai' };
         const cancelled = ['cancelled', 'rejected', 'returned'].includes(String(o.fulfillment_status));
-        const activeShipments = await c.get("SELECT COUNT(*) c FROM shipments WHERE order_id=? AND status NOT IN ('cancelled','returned')", [orderId]);
-        const stockBack = await c.get("SELECT COUNT(*) c FROM stock_moves WHERE ref_code=? AND qty > 0", [o.code]);
+        const activeShipments = await c.get("SELECT COUNT(*) c FROM shipments WHERE order_id=? AND status NOT IN ('cancelled')", [orderId]);
+        // Hoan kho ghi theo LEDGER: move dao co ref_code 'REV-<ma don>' va
+        // reversal_of tro ve move goc cua don. Khong duoc tin COUNT cua move bat ky.
+        const reversal = await c.get(
+          `SELECT COALESCE(SUM(r.qty),0) s, COUNT(*) n FROM stock_moves r
+            JOIN stock_moves m ON m.id = r.reversal_of
+           WHERE m.ref_code = ? AND r.qty > 0`, [o.code]);
+        const originalOut = await c.get('SELECT COALESCE(SUM(-qty),0) s FROM stock_moves WHERE ref_code=? AND qty < 0', [o.code]);
+        const needBack = Number(originalOut?.s || 0);
+        const gotBack = Number(reversal?.s || 0);
         checks.push({ check: 'orders.trang_thai_dao', ok: cancelled, status: o.fulfillment_status });
         checks.push({ check: 'khong_con_van_don_active', ok: Number(activeShipments?.c || 0) === 0 });
-        checks.push({ check: 'co_phieu_nhap_hoan', ok: Number(stockBack?.c || 0) > 0 });
-        return { verified: cancelled && Number(activeShipments?.c || 0) === 0 && Number(stockBack?.c || 0) > 0, method: 'db:orders.reversal', checks };
+        checks.push({ check: 'hoan_kho_du_so_luong', ok: needBack > 0 ? gotBack >= needBack : Number(reversal?.n || 0) > 0, expected: needBack, actual: gotBack });
+        const ok = cancelled && Number(activeShipments?.c || 0) === 0
+          && (needBack > 0 ? gotBack >= needBack : Number(reversal?.n || 0) > 0);
+        return { verified: ok, method: 'db:orders.reversal', checks };
       }
       case 'order.refund_state': {
-        const o = await exists(c, 'orders', orderId, 'id, payment_status, fulfillment_status');
+        const o = await exists(c, 'orders', orderId, 'id, code, payment_status, fulfillment_status, amount');
         if (!o) return { verified: false, method: 'db:orders.refund', checks: [{ check: 'orders.ton_tai', ok: false }], reason: 'don_khong_ton_tai' };
-        const refunded = await c.get("SELECT COALESCE(SUM(amount),0) s FROM payments WHERE order_id=? AND type='refund'", [orderId]);
-        const total = Number(refunded?.s || 0);
+        // payments KHONG co cot `type`: hoan tien ghi bang amount AM (recordPayment
+        // voi amount = -paid). Doi chieu ledger, khong tin payment_status.
+        const ledger = await c.get(
+          "SELECT COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END),0) refunded, COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END),0) collected, COUNT(*) n FROM payments WHERE order_id=?",
+          [orderId]);
+        const refunded = Number(ledger?.refunded || 0);
+        const collected = Number(ledger?.collected || 0);
+        const refundRows = await c.get('SELECT COUNT(*) n FROM payments WHERE order_id=? AND amount < 0', [orderId]);
+        const debtOpen = await c.get("SELECT COUNT(*) n FROM debts WHERE order_id=? AND type='receivable' AND status NOT IN ('cancelled','done')", [orderId]);
         checks.push({ check: 'orders.trang_thai_hoan_tien', ok: String(o.payment_status) === 'refunded', status: o.payment_status });
-        checks.push({ check: 'payments.co_giao_dich_hoan', ok: total > 0, amount: total });
-        return { verified: String(o.payment_status) === 'refunded' && total > 0, method: 'db:orders.refund', checks };
+        checks.push({ check: 'payments.co_giao_dich_hoan', ok: refunded > 0, refunded, rows: Number(refundRows?.n || 0) });
+        checks.push({ check: 'hoan_du_tien_da_thu', ok: collected === 0 || refunded >= collected, collected, refunded });
+        checks.push({ check: 'khong_con_cong_no_mo', ok: Number(debtOpen?.n || 0) === 0 });
+        const ok = String(o.payment_status) === 'refunded' && refunded > 0
+          && (collected === 0 || refunded >= collected) && Number(debtOpen?.n || 0) === 0;
+        return { verified: ok, method: 'db:orders.refund', checks };
       }
       case 'payment.reconcile_state': {
         const o = await exists(c, 'orders', orderId, 'id, amount, payment_status');
@@ -194,9 +210,12 @@ async function verifyByTool(c, { tool, action, task }) {
         const want = String(input.status || out.result?.status || '');
         const row = id ? await exists(c, 'tickets', id, 'id, status, code, order_id') : null;
         const changed = !!row && (want ? String(row.status) === want : String(row.status) !== 'new');
+        // Ticket phai LIEN KET dung don khi task thuoc 1 don.
+        const linkedOk = !!row && (orderId == null || Number(row.order_id) === Number(orderId));
         checks.push({ check: 'tickets.ton_tai', ok: !!row, id });
         checks.push({ check: 'tickets.trang_thai', ok: changed, expected: want || 'khong_con_new', actual: row?.status || null });
-        return { verified: changed, method: 'db:tickets.state', checks };
+        checks.push({ check: 'tickets.dung_don', ok: linkedOk, order_id: row?.order_id ?? null, expected_order: orderId ?? null });
+        return { verified: changed && linkedOk, method: 'db:tickets.state', checks };
       }
       case 'notification.send': {
         const key = input.idempotency_key || out.result?.idempotency_key || out.idempotency_key;

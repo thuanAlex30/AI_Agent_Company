@@ -40,9 +40,21 @@ async function executorFor(task) {
   if (task.assignee_user) {
     const u = await db.get('SELECT id, username, role, employee_code, account_status FROM users WHERE id=?', [task.assignee_user]);
     if (u && String(u.account_status || 'active') === 'active') {
-      const emp = u.employee_code ? await db.get('SELECT dept_code FROM employees WHERE code=?', [u.employee_code]) : null;
+      const emp = u.employee_code ? await db.get('SELECT dept_code, status FROM employees WHERE code=?', [u.employee_code]) : null;
+      // Nhan su da nghi van co the con tai khoan: khong uy quyen side effect.
+      if (emp && String(emp.status || '') === 'off') {
+        return { invalid: true, reason: `nguoi duoc giao ${u.username} da nghi viec`, assignee_user: Number(u.id) };
+      }
       return { id: u.id, username: u.username, role: u.role, dept_code: emp ? emp.dept_code : null };
     }
+    // Task DA giao cho 1 nguoi cu the nhung nguoi do khong con hop le:
+    // KHONG duoc tu doi sang identity khac (ke ca AI_EXECUTOR_USER hay admin).
+    // Tra invalid de worker dua sang nguoi xu ly co audit, khong thuc thi side effect.
+    return {
+      invalid: true,
+      reason: u ? `nguoi duoc giao ${u.username} khong con active` : `assignee_user ${task.assignee_user} khong ton tai`,
+      assignee_user: Number(task.assignee_user),
+    };
   }
   const configured = Number(process.env.AI_EXECUTOR_USER || 0);
   if (Number.isInteger(configured) && configured > 0) {
@@ -137,6 +149,28 @@ async function runTask(task) {
   if (!tool) return { task_id: task.id, code: task.code, status: 'skipped', reason: 'task khong co tool de thuc thi' };
 
   const actor = await executorFor(task);
+  if (actor && actor.invalid) {
+    // Task da giao cho 1 nguoi cu the nhung nguoi do khong con hop le:
+    // KHONG doi sang identity khac, KHONG lay quyen admin, KHONG chay side effect.
+    // Ghi fallback co audit + chuyen sang cho nguoi xu ly lai.
+    await db.tx(async (c) => {
+      if (!(await hasOpenFallback(task.id))) {
+        await c.run(
+          "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,'high','open',?)",
+          [task.id, task.assignee_agent, `Nguoi duoc giao khong con hop le: ${actor.reason}`.slice(0, 400),
+            JSON.stringify({ tool, assignee_user: actor.assignee_user, need: 'reassign_or_takeover' }).slice(0, 3000)]
+        );
+      }
+      await c.run(
+        'INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,?,?)',
+        [task.id, task.status, task.status, 'worker', 'system',
+          `Khong thuc thi: ${actor.reason} — can nguoi xu ly lai`.slice(0, 300)]
+      );
+      await c.run('UPDATE ai_tasks SET last_error=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?',
+        [String(actor.reason).slice(0, 500), new Date().toISOString(), task.id]);
+    });
+    return { task_id: task.id, code: task.code, status: 'needs_human', reason: actor.reason };
+  }
   if (!actor) {
     // Khong co danh tinh uy quyen => KHONG tu mo quyen. Chuyen cho nguoi.
     if (!(await hasOpenFallback(task.id))) {
@@ -221,6 +255,24 @@ async function runTask(task) {
     });
   } catch (e) {
     const isDbError = e.code === 'VERIFICATION_DB_ERROR';
+    const outcome = String(e.details?.verification?.outcome || '');
+    // APPROVAL PENDING: chua co quyet dinh => KHONG duoc completed, nhung cung
+    // khong phai loi: giu nguyen trang thai cho nguoi duyet, khong dot attempts
+    // va khong day sang fallback (se retry vo han / leo thang sai).
+    if (outcome === 'pending') {
+      await releaseClaim(task.id);
+      await db.run('UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?',
+        ['dang cho quyet dinh phe duyet', new Date().toISOString(), task.id]);
+      return { task_id: task.id, code: task.code, status: 'awaiting_approval', action_id: out.actionId, reason: 'cho_phe_duyet' };
+    }
+    // APPROVAL REJECTED: terminal outcome rieng. Khong retry vo han.
+    if (outcome === 'rejected') {
+      await releaseClaim(task.id);
+      await db.run('UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?',
+        ['phe duyet bi tu choi', new Date().toISOString(), task.id]);
+      await noteFailure(task, 'phe duyet bi tu choi', { retryable: false });
+      return { task_id: task.id, code: task.code, status: 'rejected', action_id: out.actionId, reason: 'da_bi_tu_choi' };
+    }
     await releaseClaim(task.id);
     const r = await noteFailure({ ...task, attempts: Number(task.attempts || 0) },
       isDbError ? `verification_error: ${e.message}` : e.message,

@@ -299,15 +299,9 @@ async function onOrderEvent(conn, { order, event, actorUsername }) {
   const recipients = await resolveRecipients(conn, { permission: 'orders.read', deptCode: rd ? rd.dept_code : 'sales' });
   const okEvent = event === 'approved' || event === 'rejected' || event === 'created' || event === 'paid';
   if (!okEvent) return { ids: [], userIds: [] };
-  // AI OS: thong bao cho NGUOI va su kien cho CENTRAL AI la 2 thu khac nhau.
-  // Su kien dieu hanh ghi vao ai_events (dedupe), khong lam hong nghiep vu neu loi.
-  try {
-    require('../modules/ai/orchestrator').emitEvent({
-      event_type: 'order_' + event, entity_type: 'orders', entity_id: order.id,
-      dept_code: rd ? rd.dept_code : 'sales', payload: { code: order.code || null, amount: order.amount ?? null },
-      dedupe_key: `order_${event}:${order.id}:${event === 'paid' ? (order.amount ?? '') : ''}`,
-    }).catch(() => {});
-  } catch { /* best-effort */ }
+  // Khong phat su kien dieu hanh o day: order lifecycle events co DUNG MOT
+  // producer duy nhat la common/order-events.js (ghi trong transaction nghiep vu).
+  // Phat them tu notify se tao event thu 2 voi dedupe_key khac cho cung su kien.
   return notify(conn, recipients, {
     eventType: 'order.' + event, category: 'order',
     priority: event === 'rejected' ? 'high' : 'normal',

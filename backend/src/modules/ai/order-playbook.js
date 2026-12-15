@@ -33,22 +33,41 @@ async function strictAll(c, sql, params) {
  * Doc trang thai that cua 1 don de biet con thieu buoc nao.
  * Dung chung cho playbook va cho tool `order.check_fulfillment` (verification).
  * Moi truy van loi deu b len (khong catch => khong gia success).
+ *
+ * Khong dung COUNT(*) > 0 lam bang chung: nghiep vu phai khop SO LUONG va GIA TRI.
  */
 async function checkFulfillment(c, orderId, sc = null) {
   const o = await strictGet(c, 'SELECT * FROM orders WHERE id=?', [Number(orderId)]);
   if (!o) return { found: false, order_id: Number(orderId) };
   // Kho da tru chua: stock_moves xuat (qty<0) gan voi MA DON (ref_code).
   // Bang stock_moves khong co ref_id — chi co ref_code, dung dung nhu supply ghi.
-  const stockOut = await strictGet(c,
-    "SELECT COUNT(*) c FROM stock_moves WHERE ref_code=? AND qty < 0", [o.code]);
+  const stockOutRows = await strictAll(c,
+    'SELECT product_sku, SUM(qty) q FROM stock_moves WHERE ref_code=? AND qty < 0 GROUP BY product_sku', [o.code]);
   const shipments = await strictAll(c,
-    'SELECT id, status, tracking_code FROM shipments WHERE order_id=?', [Number(orderId)]);
+    'SELECT id, order_id, status, tracking_code FROM shipments WHERE order_id=?', [Number(orderId)]);
   const debts = await strictAll(c,
-    "SELECT id, amount, paid, status FROM debts WHERE order_id=? AND type='receivable'", [Number(orderId)]);
+    "SELECT id, order_id, amount, paid, status FROM debts WHERE order_id=? AND type='receivable'", [Number(orderId)]);
   const tickets = await strictAll(c,
-    'SELECT id, code, status FROM tickets WHERE order_id=?', [Number(orderId)]);
+    'SELECT id, code, status, order_id FROM tickets WHERE order_id=?', [Number(orderId)]);
   const payments = await strictGet(c,
-    'SELECT COALESCE(SUM(amount),0) s FROM payments WHERE order_id=?', [Number(orderId)]);
+    'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM payments WHERE order_id=?', [Number(orderId)]);
+
+  // So luong XUAT KHO KY VONG: explode combo giong issueStockForOrder (dong nguon).
+  const lines = await strictAll(c, 'SELECT product_sku, qty FROM order_items WHERE order_id=? ORDER BY id', [Number(orderId)]);
+  const expectedOut = new Map();
+  for (const ln of lines) {
+    const p = await strictGet(c, 'SELECT sku, is_combo FROM products WHERE sku=?', [ln.product_sku]);
+    if (p && p.is_combo) {
+      const parts = await strictAll(c, 'SELECT child_sku, qty FROM product_combos WHERE parent_sku=?', [ln.product_sku]);
+      for (const pt of parts) expectedOut.set(pt.child_sku, Number(expectedOut.get(pt.child_sku) || 0) + Number(pt.qty) * Number(ln.qty));
+    } else {
+      expectedOut.set(ln.product_sku, Number(expectedOut.get(ln.product_sku) || 0) + Number(ln.qty));
+    }
+  }
+  const actualOut = new Map(stockOutRows.map((r) => [r.product_sku, Math.abs(Number(r.q || 0))]));
+  const stockShort = [...expectedOut.entries()]
+    .filter(([sku, qty]) => Number(actualOut.get(sku) || 0) < Number(qty))
+    .map(([sku, qty]) => ({ sku, expected: Number(qty), actual: Number(actualOut.get(sku) || 0) }));
 
   const needsRelease = !['pending_approval', 'draft', 'cancelled', 'rejected'].includes(String(o.fulfillment_status || ''));
   const out = {
@@ -60,20 +79,31 @@ async function checkFulfillment(c, orderId, sc = null) {
     fulfillment_status: o.fulfillment_status || null,
     payment_status: o.payment_status || null,
     released_at: o.released_at || null,
-    stock_out_moves: Number(stockOut?.c || 0),
-    shipments: shipments.map((s) => ({ id: Number(s.id), status: s.status, tracking_code: s.tracking_code || null })),
-    debts: debts.map((d) => ({ id: Number(d.id), amount: Number(d.amount || 0), paid: Number(d.paid || 0), status: d.status })),
-    tickets: tickets.map((t) => ({ id: Number(t.id), code: t.code, status: t.status })),
+    stock_out_moves: stockOutRows.length,
+    stock_expected: [...expectedOut.entries()].map(([sku, qty]) => ({ sku, qty: Number(qty) })),
+    stock_short: stockShort,
+    shipments: shipments.map((s) => ({ id: Number(s.id), order_id: Number(s.order_id), status: s.status, tracking_code: s.tracking_code || null })),
+    debts: debts.map((d) => ({ id: Number(d.id), order_id: d.order_id == null ? null : Number(d.order_id), amount: Number(d.amount || 0), paid: Number(d.paid || 0), status: d.status })),
+    tickets: tickets.map((t) => ({ id: Number(t.id), code: t.code, status: t.status, order_id: t.order_id == null ? null : Number(t.order_id) })),
     paid_sum: Number(payments?.s || 0),
+    payment_count: Number(payments?.n || 0),
   };
   // Thieu gi (chi tinh khi don DA duoc release/khong cho duyet).
   const gaps = [];
   if (needsRelease) {
-    if (!out.stock_out_moves) gaps.push('stock_not_issued');
-    if (!out.shipments.length) gaps.push('no_shipment');
-    if (!out.debts.length) gaps.push('no_receivable');
+    if (stockShort.length) gaps.push('stock_not_issued');
+    // Van don phai thuoc DUNG don va con hieu luc (khong phai ban da huy).
+    if (!out.shipments.some((s) => s.status !== 'cancelled' && s.order_id === Number(orderId))) gaps.push('no_shipment');
+    // Cong no phai thu phai khop gia tri don (khong chi "co 1 dong").
+    const receivable = out.debts.filter((d) => String(d.status) !== 'cancelled');
+    if (!receivable.length) gaps.push('no_receivable');
+    else if (!receivable.some((d) => d.amount === out.amount)) gaps.push('receivable_mismatch');
   }
+  // Payment phai doi chieu LEDGER, khong chi tin payment_status.
   if (out.payment_status === 'paid' && out.paid_sum < out.amount) gaps.push('payment_status_mismatch');
+  if (['unpaid', 'partial'].includes(String(out.payment_status)) && out.paid_sum >= out.amount && out.amount > 0) {
+    gaps.push('ledger_exceeds_status');
+  }
   out.gaps = gaps;
   out.ok = gaps.length === 0;
   return out;
@@ -81,66 +111,125 @@ async function checkFulfillment(c, orderId, sc = null) {
 
 /**
  * VERIFIER RIENG CHO APPROVAL — khong dung checkFulfillment (don pending van 'ok').
- * Dieu kien hoan thanh:
- *  - don con ton tai va khong con o trang thai pending_approval;
- *  - co ban ghi approvals(ref_type='order') da QUYET DINH (approved hoac rejected);
- *  - nguoi quyet co ton tai, tai khoan con hoat dong va co level duoc phep duyet;
- *  - co audit_log Appendix cua quyet dinh (bang chung khong the tu ghi de).
- * Tra { verified, reason, checks, approval, order } — khong nem loi cho du lieu
- * chua dat (tra verified:false de worker tiep tuc cho), NHUNG loi DB nem len.
+ *
+ * Nam muc tach biet, khong duoc lan lon:
+ *  1. decision   : dung approval record (ref_type='order', ref_id=order), da quyet dinh.
+ *  2. authority  : nguoi quyet ton tai, con active, cap duyet du tai thoi diem quyet.
+ *  3. separation : nguoi quyet KHONG phai nguoi yeu cau (ke ca CEO).
+ *  4. audit      : audit_log CUA CHINH quyet dinh do (khong phai audit bat ky).
+ *  5. release    : releaseOrder da chay that (orders.released_at), khong suy tu cot legacy.
+ *
+ * Ket qua co `outcome`:
+ *  - 'pending'  : chua co quyet dinh => KHONG BAO GIO completed.
+ *  - 'rejected' : quyet dinh tu choi => terminal, khong retry vo han.
+ *  - 'released' : duyet + release day du => verified.
+ *  - 'invalid'  : co quyet dinh nhung bang chung/tham quyen/audit/release khong dat.
+ *
+ * Khong nem loi cho du lieu chua dat (worker tiep tuc cho), NHUNG loi DB nem len.
  */
-async function verifyOrderApproval(c, orderId) {
-  const order = await strictGet(c, 'SELECT id, code, fulfillment_status, status, updated_at FROM orders WHERE id=?', [Number(orderId)]);
-  if (!order) return { verified: false, reason: 'don_khong_ton_tai', checks: [{ check: 'orders.ton_tai', ok: false }] };
-  const pending = String(order.fulfillment_status || '') === 'pending_approval';
-  const ap = await strictGet(c,
-    "SELECT id, status, decided_by, decided_at, level, requester FROM approvals WHERE ref_type='order' AND ref_id=? ORDER BY id DESC LIMIT 1",
-    [Number(orderId)]);
-  const checks = [{ check: 'orders.ton_tai', ok: true }];
-  checks.push({ check: 'orders.khong_con_pending_approval', ok: !pending, status: order.fulfillment_status });
-  checks.push({ check: 'approvals.co_quyet_dinh', ok: !!ap && ['approved', 'rejected'].includes(String(ap.status)), status: ap ? ap.status : null });
+async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
+  const oid = Number(orderId);
+  const order = await strictGet(c,
+    'SELECT id, code, amount, fulfillment_status, status, released_at, updated_at FROM orders WHERE id=?', [oid]);
+  if (!order) {
+    return {
+      verified: false, outcome: 'invalid', reason: 'don_khong_ton_tai',
+      checks: [{ check: 'orders.ton_tai', ok: false }],
+      sections: { decision: { ok: false }, authority: { ok: false }, separation: { ok: false }, audit: { ok: false }, release: { ok: false } },
+    };
+  }
 
+  // 1. DECISION — dung approval record cua DUNG don nay.
+  const ap = approvalId
+    ? await strictGet(c,
+      "SELECT id, ref_type, ref_id, status, decided_by, decided_at, level, requester, note, decision_note FROM approvals WHERE id=?",
+      [Number(approvalId)])
+    : await strictGet(c,
+      "SELECT id, ref_type, ref_id, status, decided_by, decided_at, level, requester, note, decision_note FROM approvals WHERE ref_type='order' AND ref_id=? ORDER BY id DESC LIMIT 1",
+      [oid]);
+  const belongsToOrder = !!(ap && String(ap.ref_type) === 'order' && Number(ap.ref_id) === oid);
+  const decided = !!(ap && ['approved', 'rejected'].includes(String(ap.status)));
+  const decisionOk = !!(ap && belongsToOrder && decided && ap.decided_by != null && ap.decided_at != null);
+  const decision = String(ap?.status || '');
+
+  // 2. AUTHORITY — tai thoi diem quyet (du lieu hien tai la xap xi chat nhat).
   let authorityOk = false;
   let actorInfo = null;
   if (ap && ap.decided_by != null) {
     const u = await strictGet(c,
-      "SELECT u.id, u.username, u.role, u.approval_level, u.account_status FROM users u WHERE u.id=?",
-      [ap.decided_by]);
-    actorInfo = u ? { id: u.id, username: u.username, role: u.role } : null;
+      'SELECT id, username, role, approval_level, account_status FROM users WHERE id=?', [ap.decided_by]);
+    actorInfo = u ? { id: u.id, username: u.username, role: u.role, active: String(u.account_status || '') === 'active' } : null;
     const { userLevel, canDecide } = require('../governance/approvals');
     const lvl = String(u?.approval_level || '').trim() || userLevel(null, u?.role);
-    authorityOk = !!(u && u.account_status === 'active' && canDecide(lvl, ap.level));
+    authorityOk = !!(u && String(u.account_status || '') === 'active' && canDecide(lvl, ap.level));
   }
-  checks.push({ check: 'approvals.nguoi_duyet_con_quyen', ok: authorityOk, decided_by: ap?.decided_by ?? null, level: ap?.level ?? null });
 
-  const audit = ap ? await strictGet(c,
-    "SELECT id FROM audit_log WHERE table_name='approvals' AND record_id=? AND CAST(new_json AS JSON)->>'status' IN ('approved','rejected') LIMIT 1",
-    [ap.id]) : null;
-  checks.push({ check: 'approvals.co_audit_quyet_dinh', ok: !!audit, audit_id: audit ? Number(audit.id) : null });
+  // 3. SEPARATION OF DUTIES.
+  const approverIsRequester = !!(ap && ap.decided_by != null && ap.requester != null
+    && Number(ap.decided_by) === Number(ap.requester));
+  const separationOk = !!ap && ap.decided_by != null && !approverIsRequester;
 
-  // Rejected la quyet dinh that cua task approval — khong bao gio duoc phep release.
-  const decision = String(ap?.status || '');
-  const releaseOk = decision === 'approved' && !pending && ['confirmed', 'processing', 'shipping', 'shipped', 'completed', 'done'].includes(String(order.fulfillment_status || ''));
-  const checkedAt = new Date().toISOString();
+  // 4. AUDIT — audit_log cua CHINH approval nay, dung action va dung quyet dinh.
+  let audit = null;
+  if (ap && decided) {
+    audit = await strictGet(c,
+      `SELECT id, actor, created_at FROM audit_log
+        WHERE table_name='approvals' AND record_id=? AND action='update'
+          AND CAST(new_json AS JSON)->>'status'=?
+        ORDER BY id DESC LIMIT 1`, [ap.id, decision]);
+  }
+  const auditOk = !!audit;
+
+  // 5. RELEASE — bang chung that la releaseOrder da chay (released_at),
+  //    KHONG dung cot `status` legacy de thay the.
+  const released = order.released_at != null;
+  const releaseOk = decision === 'approved' && released;
+  // Du lieu doi sau khi duyet: release phai xay ra SAU quyet dinh, neu khong
+  // approval khong con mo ta dung trang thai da duoc duyet.
+  const releaseAfterDecision = !!(released && ap?.decided_at
+    && new Date(order.released_at).getTime() >= new Date(ap.decided_at).getTime() - 1000);
+
+  const sections = {
+    decision: { ok: decisionOk, approval_id: ap ? Number(ap.id) : null, belongs_to_order: belongsToOrder, status: ap?.status ?? null },
+    authority: { ok: authorityOk, decided_by: ap?.decided_by ?? null, level: ap?.level ?? null, decider: actorInfo },
+    separation: { ok: separationOk, approver_is_requester: approverIsRequester, requester: ap?.requester ?? null },
+    audit: { ok: auditOk, audit_id: audit ? Number(audit.id) : null, expected_status: decided ? decision : null },
+    release: { ok: releaseOk && releaseAfterDecision, released_at: order.released_at || null, fulfillment_status: order.fulfillment_status || null, after_decision: releaseAfterDecision },
+  };
+  const checks = Object.entries(sections).map(([k, v]) => ({ check: `approval.${k}`, ok: !!v.ok, detail: v }));
+
+  const allOk = decisionOk && authorityOk && separationOk && auditOk && releaseOk && releaseAfterDecision;
+  const outcome = (ap && String(ap.status) === 'pending') ? 'pending'
+    : !decisionOk ? 'invalid'
+      : decision === 'rejected' ? 'rejected'
+        : allOk ? 'released' : 'invalid';
+
   return {
-    verified: checks.every((x) => x.ok) && releaseOk,
-    approverIsRequester: !!(ap && ap.decided_by != null && ap.requester != null && Number(ap.decided_by) === Number(ap.requester)),
-      reason: pending ? 'don_van_dang_cho_phe_duyet'
-        : !ap ? 'khong_co_ban_ghi_phe_duyet'
-          : approverIsRequester ? 'nguoi_duyet_la_nguoi_yeu_cau'
-            : decision === 'rejected' ? 'da_bi_tu_choi'
-              : !authorityOk ? 'nguoi_duyet_khong_du_tham_quyen'
-            : !audit ? 'khong_co_audit_quyet_dinh'
-              : 'chua_thoa_dieu_kien_release_sau_phe_duyet',
+    verified: outcome === 'released',
+    outcome,
+    reason: outcome === 'pending' ? 'don_van_dang_cho_phe_duyet'
+      : outcome === 'rejected' ? 'da_bi_tu_choi'
+        : !belongsToOrder ? 'approval_khong_thuoc_don'
+          : !authorityOk ? 'nguoi_duyet_khong_du_tham_quyen'
+            : approverIsRequester ? 'nguoi_duyet_la_nguoi_yeu_cau'
+              : !auditOk ? 'khong_co_audit_quyet_dinh'
+                : !released ? 'chua_release'
+                  : !releaseAfterDecision ? 'release_truoc_quyet_dinh' : 'chua_thoa_dieu_kien',
+    approverIsRequester,
+    sections,
     checks,
     approval: ap ? {
       id: Number(ap.id), status: ap.status, decided_by: ap.decided_by, decided_at: ap.decided_at,
-      level: ap.level, requester: ap.requester ?? null,
+      level: ap.level, requester: ap.requester ?? null, ref_type: ap.ref_type, ref_id: Number(ap.ref_id),
     } : null,
     decider: actorInfo,
-    order: { id: Number(order.id), code: order.code, fulfillment_status: order.fulfillment_status, version: order.updated_at || null },
-    checked_at: checkedAt,
-    decision_version: String(ap?.decided_at || ''),
+    order: {
+      id: Number(order.id), code: order.code, amount: Number(order.amount || 0),
+      fulfillment_status: order.fulfillment_status, released_at: order.released_at || null,
+      version: order.updated_at || null,
+    },
+    checked_at: new Date().toISOString(),
+    decision_version: ap ? `${ap.id}:${decision}:${ap.decided_at || ''}` : null,
   };
 }
 
@@ -158,15 +247,16 @@ async function orderFromEvent(c, ev) {
 }
 
 /** Tao plan + task cho 1 buoc, idempotent. */
-async function step(c, { planId, order, suffix, objective, dept, priority = 'normal', tool = null, args = null, verification = null, slaHours = null, orderId = null }) {
+async function step(c, { planId, order, suffix, objective, dept, priority = 'normal', tool = null, args = null, verification = null, slaHours = null, orderId = null, extra = null }) {
   const tasks = require('./tasks');
   const key = `order:${order.id}:${suffix}`;
   // Hanh dong va verification LA HAI PHAN RIENG: action thuc hien cong viec,
   // verification doc lai DB de xac nhan ket qua. Khong dung chung mot tool.
+  const bind = { order_id: orderId || Number(order.id), ...(extra && typeof extra === 'object' ? extra : {}) };
   const instructions = tool
-    ? JSON.stringify({ tool, args: args || {}, order_id: orderId || Number(order.id) }).slice(0, 8000)
+    ? JSON.stringify({ tool, args: args || {}, ...bind }).slice(0, 8000)
     : verification
-      ? JSON.stringify({ verification, order_id: orderId || Number(order.id) }).slice(0, 8000)
+      ? JSON.stringify({ verification, ...bind }).slice(0, 8000)
       : null;
   const t = await tasks.createTask(c, {
     objective: String(objective).slice(0, 2000),
@@ -276,21 +366,27 @@ async function handleOrderEvent(ev, { createPlan } = {}) {
       // (1) Doc property that cua don. Khong tao task verify fulfillment neu don
       //     dang pending_approval (luc do chua co kho/van don/cong no).
       const needsApproval = String(order.fulfillment_status || '') === 'pending_approval';
+      // Approval record duoc gan vao DUNG task xac minh no (khong de task
+      // xac minh nham approval khac cung don).
+      const ap = needsApproval
+        ? await strictGet(c,
+          "SELECT id, requester, level FROM approvals WHERE ref_type='order' AND ref_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
+          [orderId])
+        : null;
       await done(await step(c, {
         planId: plan.id, order, suffix: 'intake',
         objective: `Kiem tra thong tin don ${order.code} va hang hoa`,
         dept, verification: needsApproval ? 'approval.verify_decision' : 'order.check_fulfillment',
+        orderId, extra: needsApproval ? { approval_id: ap?.id ?? null } : null,
       }));
       // (2) Phat hien don can duyet (khong tu duyet).
       if (needsApproval) {
-        const ap = await strictGet(c,
-          "SELECT id, requester, level FROM approvals WHERE ref_type='order' AND ref_id=? AND status='pending' ORDER BY id DESC LIMIT 1",
-          [orderId]);
         const t = await step(c, {
           planId: plan.id, order, suffix: 'approval',
           objective: `Don ${order.code} can duyet truoc release`,
           dept, priority: 'high', slaHours: 8,
-          verification: 'approval.verify_decision', order_id: orderId,
+          verification: 'approval.verify_decision', orderId,
+          extra: { approval_id: ap?.id ?? null },
         });
         const assigned = await assignToHuman(c, t, {
           dept, preferRole: 'manager', excludeUserId: ap ? Number(ap.requester) : null,
@@ -303,6 +399,7 @@ async function handleOrderEvent(ev, { createPlan } = {}) {
         planId: plan.id, order, suffix: 'sales-notify',
         objective: `Sales: xac nhan don moi ${order.code} (${order.amount})`,
         dept: 'sales', verification: needsApproval ? 'approval.verify_decision' : 'order.check_fulfillment',
+        orderId, extra: needsApproval ? { approval_id: ap?.id ?? null } : null,
       }));
     } else if (ev.event_type === 'order_approval_pending') {
       // Task CHO NGUOI DUYET. Khong co tool thuc thi, verification la approval decision.
@@ -313,7 +410,8 @@ async function handleOrderEvent(ev, { createPlan } = {}) {
         planId: plan.id, order, suffix: 'approval',
         objective: `Duyet don ${order.code} (${order.amount}) trong tham quyen`,
         dept, priority: 'high', slaHours: 8,
-        verification: 'approval.verify_decision', order_id: orderId,
+        verification: 'approval.verify_decision', orderId,
+        extra: { approval_id: ap?.id ?? null },
       });
       // Gan ban ghi pending voi NGUOI (khong phai agent) se duyet, loai tru
       // nguoi yeu cau. Chi gan khi pending/decided_by con trong — khong ghi de
@@ -324,29 +422,40 @@ async function handleOrderEvent(ev, { createPlan } = {}) {
       await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
       await done(t);
     } else if (ev.event_type === 'order_approved') {
-      // Xac minh releaseOrder da chay (kho, van don, cong no).
-      const t = await step(c, {
-        planId: plan.id, order, suffix: 'release-verify',
-        objective: st.gaps.length
-          ? `Don ${order.code} da duyet nhung thieu: ${st.gaps.join(', ')} — xu ly ngay`
-          : `Xac minh don ${order.code} da release day du (kho/van don/cong no)`,
-        dept: st.gaps.some((g) => g.startsWith('stock') || g === 'no_shipment') ? 'supply' : 'finance',
-        priority: st.gaps.length ? 'high' : 'normal',
-        tool: 'order.check_fulfillment', args: { order_id: orderId }, verification: 'order.check_fulfillment',
-      });
-      // Bằng chứng phê duyệt là điều kiện TIÊN QUYẾT, không phải tùy chọn.
+      // Bang chung phe duyet la dieu kien TIEN QUYET, khong phai tuy chon.
       const approvalResult = await verifyOrderApproval(c, orderId);
-      if (!approvalResult.verified) {
-        // Khong duoc chuyen queued -> blocked (khong hop le). Task chua co action
-        // nen cung khong the vao verification_pending; giu nguyen trang thai va
-        // ghi bang chung that (khong danh dau xong, khong tao action gia).
-        await c.run('UPDATE ai_tasks SET evidence=?, updated_at=? WHERE id=?',
-          [JSON.stringify({ approval: approvalResult, blocked_reason: approvalResult.reason || 'chua_ro' }), new Date().toISOString(), t.id]);
-        await c.run('INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note,payload) VALUES(?,?,?,?,?,?,?)',
-          [t.id, t.status, t.status, 'orchestrator', 'ai',
-            `Khong the xac minh phe duyet: ${approvalResult.reason || 'chua ro'}`, JSON.stringify({ approval: approvalResult })]);
+      const approvalId = approvalResult.approval?.id ?? null;
+      if (approvalResult.outcome === 'rejected') {
+        // Terminal outcome rieng: don bi tu choi => doi chieu huy/hoan kho/hoan tien.
+        // Khong tao vong retry vo han cho mot quyet dinh da dong.
+        await done(await step(c, {
+          planId: plan.id, order, suffix: 'approved-but-rejected',
+          objective: `Don ${order.code} bi tu choi du co event approved: doi chieu huy don, hoan kho, hoan tien`,
+          dept: 'finance', priority: 'high',
+          verification: 'order.reversal_state', orderId,
+        }));
+      } else if (approvalResult.verified) {
+        // Release da xay ra THAT (released_at) => xac minh kho/van don/cong no.
+        await done(await step(c, {
+          planId: plan.id, order, suffix: 'release-verify',
+          objective: st.gaps.length
+            ? `Don ${order.code} da duyet nhung thieu: ${st.gaps.join(', ')} — xu ly ngay`
+            : `Xac minh don ${order.code} da release day du (kho/van don/cong no)`,
+          dept: st.gaps.some((g) => g.startsWith('stock') || g === 'no_shipment') ? 'supply' : 'finance',
+          priority: st.gaps.length ? 'high' : 'normal',
+          tool: 'order.check_fulfillment', args: { order_id: orderId },
+          verification: 'order.check_fulfillment', orderId,
+        }));
       } else {
-        await done(t);
+        // Chua du bang chung phe duyet: giao task xac minh DUNG approval record.
+        // Khong danh dau xong, khong tao action gia.
+        await done(await step(c, {
+          planId: plan.id, order, suffix: 'approval-evidence',
+          objective: `Doi chieu phe duyet don ${order.code}: ${approvalResult.reason || 'chua ro bang chung'}`,
+          dept, priority: 'high',
+          verification: 'approval.verify_decision', orderId,
+          extra: { approval_id: approvalId },
+        }));
       }
     } else if (ev.event_type === 'order_rejected') {
       // Xac minh huy don / hoan kho / hoan tien — KHONG dung fulfillment check.
