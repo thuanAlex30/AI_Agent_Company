@@ -159,14 +159,32 @@ async function runTask(task) {
     });
   }
 
-  const out = await gateway.execute({
-    agentKey: task.assignee_agent || 'orchestrator',
-    tool,
-    args,
-    taskId: task.id,
-    actor,
-    idempotencyKey: `task:${task.id}:${tool}`,
-  });
+  // CRASH RECOVERY: neu action da thuc thi (worker chet truoc verification),
+  // KHONG goi tool lan 2. gateway se dedupe, nhung o day ta chuyen thang sang
+  // verification de tranh tang attempts that bai va tranh side effect trung.
+  const prior = await db.get(
+    "SELECT id FROM ai_actions WHERE task_id=? AND tool=? AND status='executed' AND idempotency_key=? LIMIT 1",
+    [task.id, tool, `task:${task.id}:${tool}`]);
+  if (prior) {
+    // Worker chet giua action va verification: KHONG goi tool lan 2 (side effect
+    // trung). Chuyen thang sang verification doc lai DB.
+    logger.info('worker resume verification after prior execution', { task: task.id, action: prior.id });
+    task = await tasks.transition(db, task.id, 'verification_pending', {
+      actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
+      note: `phuc hoi sau crash: action ${prior.id} da thuc thi, khong thuc thi lai`,
+    });
+  }
+
+  const out = prior
+    ? { ok: true, actionId: prior.id, verification: { verified: true } }
+    : await gateway.execute({
+      agentKey: task.assignee_agent || 'orchestrator',
+      tool,
+      args,
+      taskId: task.id,
+      actor,
+      idempotencyKey: `task:${task.id}:${tool}`,
+    });
 
   if (!out.ok) {
     // Bi chan boi policy / can nguoi: KHONG danh dau that bai gia, de hang doi nguoi.
@@ -178,41 +196,48 @@ async function runTask(task) {
     return { task_id: task.id, code: task.code, status: out.status, reason: out.reason };
   }
 
-  // VERIFY: bang chung doc lai tu DB (gateway.verifyEntity + verification.js),
-  // khong tin output tool, khong tin `verified` do AI khai.
-  const verified = out.verification ? out.verification.verified === true : null;
-  if (verified === true) {
-    await tasks.transition(db, task.id, 'verification_pending', {
-      actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'da thuc thi, cho xac minh',
-    });
-    let done;
-    try {
-      const verification = await tasks.buildVerification(db, task.id, { actor, method: 'gateway.verifyEntity' });
-      done = await tasks.transition(db, task.id, 'completed', {
-        actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'xac minh tu DB: ban ghi ton tai',
-        verification,
-      });
-    } catch (e) {
-      // Xac minh that bai => KHONG hoan thanh. Retry co gioi han / fallback.
-      const r = await noteFailure({ ...task, attempts: task.attempts }, e.message, { retryable: true });
-      return { task_id: task.id, code: task.code, status: 'unverified', action_id: out.actionId, reason: String(e.message).slice(0, 200), ...r };
-    }
-    await db.run(
-      'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
-      [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }).slice(0, 4000),
-        `Hoan thanh ${tool} va xac minh tu DB`]
-    );
+  // VERIFY: luon doc lai DB thong qua verification_method da luu trong task.
+  // Khong tin output tool, khong tin `verified` do AI/gateway khai (gateway chi
+  // kiem tra ton tai ban ghi, khong chung minh nghiep vu da xong).
+  const vmethod = String(task.verification_method || '');
+  const { VERIFIERS } = require('./verification');
+  if (!vmethod || !VERIFIERS.has(vmethod)) {
     await releaseClaim(task.id);
-    return { task_id: task.id, code: task.code, status: done.status, action_id: out.actionId, verification: 'db' };
+    await noteFailure(task, 'task khong co verification_method hop le — tu choi xac minh', { retryable: false });
+    return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'khong_co_verification_method' };
   }
-
-  // Da thuc thi nhung chua co bang chung doc lai duoc => de nguoi xac minh.
-  await tasks.transition(db, task.id, 'verification_pending', {
-    actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
-    note: verified === false ? 'canh bao: khong tim thay ban ghi sau thuc thi' : 'tool khong tra ve doi tuong de xac minh',
-  });
+  if (!prior && task.status !== 'verification_pending') {
+    await tasks.transition(db, task.id, 'verification_pending', {
+      actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'da thuc thi, cho xac minh DB',
+    });
+  }
+  let done;
+  let verification;
+  try {
+    verification = await tasks.buildVerification(db, task.id, { actor });
+    done = await tasks.transition(db, task.id, 'completed', {
+      actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
+      note: `xac minh tu DB: ${verification.method}`, verification,
+    });
+  } catch (e) {
+    const isDbError = e.code === 'VERIFICATION_DB_ERROR';
+    await releaseClaim(task.id);
+    const r = await noteFailure({ ...task, attempts: Number(task.attempts || 0) },
+      isDbError ? `verification_error: ${e.message}` : e.message,
+      { retryable: true });
+    return {
+      task_id: task.id, code: task.code,
+      status: isDbError ? 'verification_error' : 'verification_failed',
+      action_id: out.actionId, reason: String(e.message).slice(0, 200), ...r,
+    };
+  }
+  await db.run(
+    'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
+    [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }).slice(0, 4000),
+      `Hoan thanh ${tool} va xac minh tu DB (${vmethod})`]
+  );
   await releaseClaim(task.id);
-  return { task_id: task.id, code: task.code, status: 'verification_pending', action_id: out.actionId, verification: verified };
+  return { task_id: task.id, code: task.code, status: done.status, action_id: out.actionId, verification: verification, method: vmethod };
 }
 
 /**

@@ -243,7 +243,7 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
   // --- Thuc thi + ghi so cung 1 transaction --------------------------------
   const out = await db.tx(async (c) => {
     const prior = await c.get('SELECT * FROM ai_actions WHERE idempotency_key=?', [key]);
-    if (prior) return { deduped: true, actionId: prior.id, output: parseJson(prior.output), status: prior.status };
+    if (prior) return { deduped: true, actionId: prior.id, output: parseJson(prior.output), status: prior.status, verification: parseJson(prior.output)?.verification || null };
 
     const ctx = {
       conn: c, actor, agentKey: agent.key, taskId, level: decision.level,

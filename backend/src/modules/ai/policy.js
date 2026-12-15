@@ -52,6 +52,8 @@ const TOOLS = {
   'event.list': { mutates: false, maxLevel: 1 },
   // Xac minh don hang tu DB (kho/van don/cong no/ticket) — chi doc, trong scope.
   'order.check_fulfillment': { mutates: false, maxLevel: 1 },
+  // V17.5: xac minh quyet dinh phe duyet tu approvals/audit — chi doc, trong scope.
+  'approval.verify_decision': { mutates: false, maxLevel: 1 },
 
   // ---- dieu phoi / tao viec (Level 1: dao nguoc duoc) ----
   'task.create': { mutates: true, maxLevel: 1 },

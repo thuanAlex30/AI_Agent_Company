@@ -98,6 +98,26 @@ const TOOLS = {
     },
   },
 
+  // V17.5: doc QUYET DINH phe duyet that (khong dung fulfillment check).
+  // Chi doc, khong cho AI tu duyet, gioi han theo dept scope cua actor.
+  'approval.verify_decision': {
+    async args_schema() { return { order_id: 'number>0' }; },
+    async run(ctx, args) {
+      const orderId = Number(args.order_id);
+      if (!Number.isInteger(orderId) || orderId <= 0) throw new AppError('VALIDATION', 'order_id khong hop le', 400);
+      const { canAccessDept } = require('../../common/scope');
+      const order = await ctx.conn.get(
+        'SELECT o.id, o.code, rd.dept_code FROM orders o LEFT JOIN resource_dept rd ON rd.table_name=? AND rd.record_id=o.id WHERE o.id=?',
+        ['orders', orderId]);
+      if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
+      if (order.dept_code && !canAccessDept(ctx.actor, order.dept_code)) {
+        throw new AppError('FORBIDDEN', `Don ${order.code} thuoc phong ban ngoai pham vi`, 403);
+      }
+      const r = await require('./order-playbook').verifyOrderApproval(ctx.conn, orderId);
+      return { output: r, entity: { type: 'orders', id: orderId }, verify: r.verified === true };
+    },
+  },
+
   // ---------------- DIEU PHOI / VIEV VIEC (Level 1) ----------------
   'task.create': {
     async run(ctx, args) {
