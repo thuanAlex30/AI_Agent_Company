@@ -46,6 +46,14 @@ const C_LEVEL = [
   { re: /(^|\b)(CHRO|giám đốc nhân sự)(\b|$)/i, role: 'director' },
 ];
 
+/**
+ * Chuc danh KHONG phai nguoi giu quyen dieu hanh, du co chuoi giong:
+ * tro ly/thu ky cua CEO, pho/quyen giu chuc. Truoc day "Tro ly tong giam doc"
+ * va "Pho tong giam doc" deu khop regex CEO => duoc de xuat vai `ceo`.
+ * Vai dac quyen phai den tu nguoi THUC SU giu chuc, khong phai tu van ban chuc danh.
+ */
+const NOT_EXEC = /(trợ lý|thư ký|assistant|phó |phó$|deputy|quyền |acting|kiêm nhiệm)/i;
+
 const MANAGER_RE = /(^|\b)(manager|trưởng phòng|trưởng bộ phận|head of|chief of staff|giám đốc)(\b|$)/i;
 const LEADER_RE = /(^|\b)(leader|team lead|supervisor|giám sát|tổ trưởng|phó phòng|deputy)(\b|$)/i;
 
@@ -57,9 +65,17 @@ const LEADER_RE = /(^|\b)(leader|team lead|supervisor|giám sát|tổ trưởng|
 function roleForEmployee(emp) {
   const dept = String(emp.dept_code || '').toLowerCase();
   const title = String(emp.title || '');
+  // Chuc danh "tro ly/thu ky/pho/quyen" khong duoc huong vai dieu hanh: xu ly
+  // nhu quan ly cap duoi (hoac theo phong ban) thay vi CEO/CFO.
+  const notExec = NOT_EXEC.test(title);
 
-  for (const c of C_LEVEL) {
-    if (c.re.test(title)) return finish(c.role, `chức danh điều hành: ${title} (${dept})`);
+  if (!notExec) {
+    for (const c of C_LEVEL) {
+      if (c.re.test(title)) return finish(c.role, `chức danh điều hành: ${title} (${dept})`);
+    }
+  } else if (C_LEVEL.some((c) => c.re.test(title))) {
+    // Van la chuc danh cap cao nhung khong phai nguoi giu quyen: cap quan ly.
+    return finish('manager', `chức danh hỗ trợ/phó của lãnh đạo, không phải người giữ quyền: ${title} (${dept})`);
   }
   if (MANAGER_RE.test(title)) {
     return finish('manager', `chức danh quản lý: ${title} (${dept})`);

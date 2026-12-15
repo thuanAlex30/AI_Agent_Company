@@ -97,7 +97,12 @@ function resolveScope(user) {
       // FAIL-CLOSED: khong resolve duoc phong ban => khong duoc thay gi.
       return { role, dept: declared, userDept: null, allDepts: false, depts: [], denied: true, scopeRead };
     }
-    const depts = [userDept, ...(SCOPE_DEPT_SUBTREE[userDept] || [])];
+    // `scope_read: 'own'` (vd staff) chi duoc thay phong ban CUA MINH, khong ke
+    // thua cay con cua khoi. Truoc day truong nay bi bo qua hoan toan => nhan
+    // vien Sales doc duoc ca CSKH/Marketing. Thu hep la fail-closed va dung
+    // nghia contract; quyen cu the tung route van do RBAC quyet dinh.
+    const subtree = scopeRead === 'own' ? [] : (SCOPE_DEPT_SUBTREE[userDept] || []);
+    const depts = [userDept, ...subtree];
     return { role, dept: declared, userDept, allDepts: false, depts: Array.from(new Set(depts)), denied: false, scopeRead };
   }
   // Vai gan 1 phong ban.

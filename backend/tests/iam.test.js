@@ -34,6 +34,20 @@ test('role-mapping: khong tu cap quyen dac quyen cho chuc danh thuong', () => {
   assert.strictEqual(ceo.privileged, true);
 });
 
+test('role-mapping: tro ly / pho / thu ky cua lanh dao KHONG duoc vai dieu hanh', () => {
+  // Truoc day "Tro ly tong giam doc" va "Pho tong giam doc" deu khop regex CEO
+  // => duoc de xuat vai `ceo` (chi bi chan boi allowPrivileged, khong phai boi mapping).
+  for (const title of ['Trợ lý tổng giám đốc', 'Thư ký CEO', 'Phó tổng giám đốc', 'Phó giám đốc tài chính', 'Quyền giám đốc điều hành']) {
+    const r = roleForEmployee({ dept_code: 'ceo', title });
+    assert.notStrictEqual(r.role, 'ceo', `${title} khong duoc la ceo`);
+    assert.notStrictEqual(r.role, 'cfo', `${title} khong duoc la cfo`);
+    assert.strictEqual(r.privileged, false, `${title} khong duoc danh dau dac quyen`);
+  }
+  // Nguoi giu chuc that thi van duoc.
+  assert.strictEqual(roleForEmployee({ dept_code: 'ceo', title: 'Tổng giám đốc' }).role, 'ceo');
+  assert.strictEqual(roleForEmployee({ dept_code: 'finance', title: 'Giám đốc tài chính' }).role, 'cfo');
+});
+
 test('username: duy nhat, khong dau tieng Viet, on dinh', () => {
   const taken = new Set();
   const isTaken = (u) => taken.has(u);

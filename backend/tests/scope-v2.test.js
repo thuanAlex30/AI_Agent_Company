@@ -215,6 +215,18 @@ test('sec01j: user khong gan phong ban → fail-closed (khong xem het du lieu ng
 });
 
 // ---------------------------------------------------------------------------
+// scope_read='own' phai duoc ton trong (staff khong ke thua cay con cua khoi)
+// ---------------------------------------------------------------------------
+test('scope-read-own: staff chi thay phong ban cua minh, manager van thay ca khoi', () => {
+  const staff = resolveScope({ role: 'staff', dept_code: 'sales' });
+  assert.deepEqual(staff.depts, ['sales'], 'staff khong duoc thay cskh/marketing cua khoi sales');
+  assert.equal(staff.depts.includes('cskh'), false);
+  // Quan ly van duoc mo rong theo cay con (scope_read='dept').
+  const mgr = resolveScope({ role: 'manager', dept_code: 'sales' });
+  assert.ok(mgr.depts.includes('cskh'), 'manager van thay cay con cua khoi');
+});
+
+// ---------------------------------------------------------------------------
 // sec01k: scopeFilter bo row khong co dept (fail-closed)
 // ---------------------------------------------------------------------------
 test('sec01k: scopeFilter bo row khong co dept_code (fail-closed)', () => {
