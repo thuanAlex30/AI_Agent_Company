@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T16:55:29.531Z",
+  "generated_at": "2026-12-15T00:58:07.305Z",
   "k": 3,
   "questions": 40,
   "embedding": {
@@ -40,24 +40,19 @@
     "k": 3,
     "total": 40,
     "recall_at_k": 0.9429,
-    "recall_at_1": 0.9143,
+    "recall_at_1": 0.8571,
     "out_of_scope": 5,
-    "wrong_rate": 0.2,
+    "wrong_rate": 0,
     "misses": [
       {
-        "q": "Legal soạn hợp đồng mấy ngày?",
-        "want": "chinh-sach-doi-tra.md",
-        "got": "faq.md | policy-ship.md"
+        "q": "Đặt món như thế nào?",
+        "want": "menu.md",
+        "got": "(rong)"
       },
       {
-        "q": "Combo gồm những gì?",
+        "q": "chất lượng sản phẩm thế nào",
         "want": "san-pham.md",
-        "got": "menu.md"
-      },
-      {
-        "q": "Giá cổ phiếu hôm nay bao nhiêu?",
-        "want": "(khong chunk)",
-        "got": "faq.md | policy-ship.md"
+        "got": "(rong)"
       }
     ]
   }

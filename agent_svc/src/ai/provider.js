@@ -499,8 +499,25 @@ async function* streamChat(opts = {}) {
           if (delta) yield String(delta);
         }
       }
-      // Het body ma khong gap [DONE]: van coi la xong neu khong loi.
-      finished = true;
+      // Xu ly not phan buffer con lai khi het body (dong cuoi khong co \n).
+      buf += decoder.decode();
+      for (const raw of buf.split('\n')) {
+        const line = raw.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') { finished = true; break; }
+        if (!payload) continue;
+        let j;
+        try { j = JSON.parse(payload); } catch { continue; }
+        if (j?.usage) usage = j.usage;
+        const d = j?.choices?.[0]?.delta?.content;
+        if (d) yield String(d);
+      }
+      // Het body ma KHONG gap [DONE] => stream bi cat (mang rot/timeout phia
+      // provider), KHONG duoc coi la thanh cong: noi dung co the da thieu.
+      // Khong nem loi (da yield mot phan cho client - retry se lap noi dung),
+      // nhung ghi nhan 'truncated' de metrics va circuit phan anh dung su that.
+      if (!finished) { errorKind = errorKind || 'truncated'; circuitFailure(); }
     } catch (e) {
       errorKind = errorKind || classifyError(e);
       circuitFailure();
@@ -509,7 +526,7 @@ async function* streamChat(opts = {}) {
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
-    // Chi success khi stream da doc het hop le.
+    // Chi success khi stream ket thuc hop le (da gap [DONE]).
     if (finished && !errorKind) circuitSuccess();
     release();
     record({ task, model, usage, latencyMs: Date.now() - t0, errorKind });

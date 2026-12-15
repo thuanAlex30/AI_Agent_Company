@@ -59,10 +59,38 @@ async function composeAnswer(message, chunks, fallback) {
   return text ? text.slice(0, 600) : fallback;
 }
 
-function numbersIn(s) {
-  const m = String(s || '').match(/\d[\d.,]*/g) || [];
-  return m.map((x) => Number(x.replace(/[.,]/g, (c, i, a) => '')));
+/**
+ * Tach cac CON SO TIEN trong cau.
+ *
+ * Truoc day regex `\d[\d.,]*` bat MOI cum so => ma don (DHW-12345678), ngay
+ * (2026-12-20), so dien thoai va phan tram deu bi coi la "so tien chua xac minh",
+ * nen guardrail gan [CAN-DUYET] cho hau het cau tra loi dung (bao dong gia).
+ * Nay: loai bo nhung dang KHONG phai tien ngay tu dau.
+ */
+function moneyTokens(s) {
+  // Che (giu nguyen do dai) cac dang KHONG phai tien truoc khi quet: ngay thang
+  // (2026-12-20, 20/12/2026) va ma don (DHW-12345678, LK1234).
+  let text = String(s || '');
+  const mask = (re) => { text = text.replace(re, (m) => ' '.repeat(m.length)); };
+  mask(/\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b/g);
+  mask(/\b(?:DHW|LK|PO|SO|INV)-?[A-Z0-9]{4,}\b/gi);
+  const out = [];
+  // Token so tien: khong dinh lien chuoi khac; cho phep hau to tien te (d, đ, vnd, k).
+  const re = /(?<![\w-])(\d[\d.,]*)(\s*(?:đ|d|vnd|usd|k))?(?![\w-])/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    // Bo dau phan cach cuoi token ("500.000," => "500.000") truoc khi doc so.
+    const raw = m[1].replace(/[.,]+$/, '');
+    const after = text.slice(m.index + m[0].length);
+    if (/^\s*%/.test(after)) continue;                       // phan tram
+    if (/^0\d{9,10}$/.test(raw)) continue;                   // so dien thoai
+    const value = Number(raw.replace(/[.,]/g, ''));
+    if (!Number.isFinite(value)) continue;
+    out.push({ raw, value, index: m.index });
+  }
+  return out;
 }
+function numbersIn(s) { return moneyTokens(s).map((t) => t.value); }
 function whitelistFrom(ctx, chunks) {
   const set = new Set();
   const add = (v) => { const n = Number(v); if (Number.isFinite(n) && n > 0) set.add(n); };
@@ -125,11 +153,19 @@ function guardReply(reply, whitelist) {
     needsReview = true;
     reasons.push('injection');
   }
-  // so la ngoai whitelist -> co [CAN-DUYET]
+  // So tien ngoai whitelist => KHONG duoc gui nguyen van cho khach.
+  // Truoc day chi gan co [CAN-DUYET] va van tra ve con so model bia ra
+  // (vd LLM noi "combo 999.000d" khi ngu canh khong co gia do) => khach doc
+  // duoc thong tin sai. Nay che dung con so vi pham, giu lai phan con lai.
   if (whitelist instanceof Set) {
-    const nums = numbersIn(text).filter((n) => n >= 1000);
-    for (const n of nums) {
-      if (!whitelist.has(n)) { needsReview = true; reasons.push('number-not-in-context:' + n); break; }
+    const bad = moneyTokens(text).filter((t) => t.value >= 1000 && !whitelist.has(t.value));
+    if (bad.length) {
+      needsReview = true;
+      for (const t of bad) reasons.push('number-not-in-context:' + t.value);
+      // Thay tu cuoi ve dau de index khong lech.
+      for (const t of [...bad].sort((a, b) => b.index - a.index)) {
+        text = text.slice(0, t.index) + '[số chưa xác minh]' + text.slice(t.index + t.raw.length);
+      }
     }
   }
   if (needsReview && !text.includes('[CẦN-DUYỆT]')) text += ' [CẦN-DUYỆT]';
@@ -434,5 +470,5 @@ async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {
   } catch (logErr) { try { require('../logger').warn('logPair fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
-module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk, buildDebtContext, composeAnswer, llmEnabled };
+module.exports = { chatReply, rag, guardReply, whitelistFrom, numbersIn, moneyTokens, SYSTEM, SYSTEM_WORDS, loadChunks, isSalaryAsk, buildDebtContext, composeAnswer, llmEnabled };
 

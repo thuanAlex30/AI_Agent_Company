@@ -48,9 +48,23 @@ async function runAgents(conn, opts = {}) {
 /** AI service availability (khong co key/prompt) cho ERP UI va /ready. */
 function aiStatus() {
   const provider = require('../ai/provider');
+  const configured = provider.isConfigured();
+  // Trang thai TUNG tinh nang AI (khong chi "provider co key hay khong"): mot
+  // flag bat nhung thieu key van la degraded, va flag tat la disabled - de
+  // nguoi van hanh khong tuong nham la da bat.
+  const feature = (flag) => {
+    const enabled = process.env[flag] === '1';
+    const state = !enabled ? 'disabled' : (!configured ? 'degraded' : 'enabled');
+    return { configured, enabled, state };
+  };
   return {
-    available: provider.isConfigured(),
-    degraded: !provider.isConfigured(),
+    available: configured,
+    degraded: !configured,
+    features: {
+      CSKH_LLM: feature('CSKH_LLM'),
+      PUBLIC_LLM: feature('PUBLIC_LLM'),
+      AGENT_LLM_PLAN: feature('AGENT_LLM_PLAN'),
+    },
     ...provider.health(),
   };
 }

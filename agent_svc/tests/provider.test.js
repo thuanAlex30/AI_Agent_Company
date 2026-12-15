@@ -427,3 +427,34 @@ test('pv24: task routing public_chat/analysis dung model cau hinh va co budget',
     assert.ok(provider.budgetFor('intelligence') > provider.budgetFor('public_chat'), 'intelligence duoc nhieu token hon');
   });
 });
+
+test('pv25: stream het body ma khong co [DONE] => KHONG tinh la thanh cong', async () => {
+  const restore = mockFetch(async () => sseResp([
+    'data: {"choices":[{"delta":{"content":"mot phan"}}]}\n',
+    // khong co [DONE]: stream bi cat
+  ]));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', AI_CIRCUIT_FAIL_THRESHOLD: '1' }, async () => {
+      const text = await collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] }));
+      assert.equal(text, 'mot phan', 'phan da nhan van duoc tra ve');
+      const m = provider.getMetrics();
+      assert.equal(m.ok, 0, 'khong duoc ghi nhan thanh cong');
+      assert.equal(m.failed, 1, 'ghi nhan truncated la that bai');
+      assert.ok(m.by_error.truncated >= 1);
+      assert.equal(provider.health().circuit.state, 'open', 'stream cut phai tinh vao circuit');
+    });
+  } finally { restore(); }
+});
+
+test('pv26: dong cuoi khong co \\n van duoc xu ly (buffer con lai)', async () => {
+  const restore = mockFetch(async () => sseResp([
+    'data: {"choices":[{"delta":{"content":"A"}}]}\n',
+    'data: {"choices":[{"delta":{"content":"B"}}]}', // khong \n
+    '\ndata: [DONE]\n',
+  ]));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
+      assert.equal(await collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] })), 'AB');
+    });
+  } finally { restore(); }
+});

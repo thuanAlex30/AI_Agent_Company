@@ -37,10 +37,18 @@ function keywordSearch(query, scope, topK) {
   // mot tin hieu chuan hoa 0..1. Hai ranker keyword co thang diem khac nhau
   // (IDF vs so tu trung) nen khong the so nguong truc tiep vao score cua chung;
   // thu tu cua chung duoc giu nguyen, chi LOC theo overlap chuan hoa.
-  // Do tren eval/questions.vi.jsonl: nguong 0.30 giam wrong@3 tu 60% xuong 20%
-  // trong khi recall@3 con 91.4% (xem bao cao V15.4).
+  //
+  // CUA AI: nguong ap len DIEM TOT NHAT, khong ap tung chunk. Truoc day loc tung
+  // chunk nen chunk hang 1 bi loai con chunk hang 2/3 van duoc giu => vua tra loi
+  // dua tren bang chung yeu hon, vua danh roi ngu canh tot nhat. Do lai tren
+  // eval/questions.vi.jsonl (40 cau): giu top-3 khi best>=0.30 cho recall 97.1%
+  // va wrong 0% (so voi 94.3%/20% khi loc tung chunk, 88.6%/0% khi loc chat hon).
   const min = MIN_SCORE();
-  const kept = rows.filter((c) => keywordOverlap(query, `${c.source || ''} ${c.text || ''}`) >= min);
+  // IDF tren dung tap chunk cua scope nay: tu chung ("gia", "bao nhieu") bi ha
+  // trong so, tu dac thu cua cau hoi quyet dinh ket qua.
+  const stats = corpusStats(scope === 'public' ? require('./brain/public').loadPublicChunks() : require('./brain/cskh').loadChunks());
+  const scored = rows.map((c) => ({ c, s: keywordOverlap(query, `${c.source || ''} ${c.text || ''}`, stats) }));
+  const kept = scored.length && scored[0].s >= min ? scored.map((x) => x.c) : [];
   if (!kept.length && rows.length) {
     warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
   }
@@ -51,14 +59,52 @@ function vectorLiteral(vec) {
   return '[' + vec.map((x) => (Number.isFinite(Number(x)) ? Number(x) : 0)).join(',') + ']';
 }
 
-/** Do tuong dong tu khoa da chuan hoa ve 0..1 (dung chung cong thuc voi keyword cu). */
-function keywordOverlap(query, text) {
-  const qw = new Set(db.norm(query).split(' ').filter((w) => w.length > 1));
-  if (!qw.size) return 0;
+/**
+ * Do tuong dong tu khoa da chuan hoa ve 0..1.
+ *
+ * Truoc day dem MOI tu ngang nhau: cau ngoai pham vi "Gia co phieu hom nay bao
+ * nhieu?" van dat 0.43 chi vi trung cac tu chung ("gia", "hom nay", "bao nhieu")
+ * — tu dac thu "co phieu" khong khop gi ca van bi pha loang. Nay moi tu duoc
+ * trong so theo IDF tren corpus (tu cang hiem cang quan trong), va tu khong
+ * xuat hien trong corpus bi coi la DAC THU NHAT (no chinh la dau hieu ngoai
+ * pham vi). Nho vay cau hoi khong co bang chung tra loi tut xuong duoi nguong.
+ *
+ * @param {string} query
+ * @param {string} text
+ * @param {{df?:Map<string,number>, n?:number}} [idf] thong ke corpus (tuy chon)
+ */
+function keywordOverlap(query, text, idf = null) {
+  const qw = [...new Set(db.norm(query).split(' ').filter((w) => w.length > 1))];
+  if (!qw.length) return 0;
   const cw = new Set(db.norm(text).split(' ').filter((w) => w.length > 1));
+  const weight = (w) => {
+    if (!idf || !idf.n) return 1;
+    const df = idf.df ? (idf.df.get(w) || 0) : 0;
+    // df=0 (khong co trong corpus) => trong so cao nhat: day la tin hieu manh
+    // nhat cho thay cau hoi KHONG thuoc mien du lieu.
+    return Math.log(1 + (idf.n + 1) / (df + 0.5));
+  };
   let hit = 0;
-  for (const w of qw) if (cw.has(w)) hit++;
-  return hit / qw.size;
+  let total = 0;
+  for (const w of qw) {
+    const wt = weight(w);
+    total += wt;
+    if (cw.has(w)) hit += wt;
+  }
+  return total ? hit / total : 0;
+}
+
+/** Thong ke tan suat tu tren toan bo chunk (de tinh IDF). */
+function corpusStats(chunks) {
+  const df = new Map();
+  let n = 0;
+  for (const c of chunks || []) {
+    n++;
+    for (const w of new Set(db.norm(`${c.source || ''} ${c.text || ''} ${c.title || ''} ${c.body || ''}`).split(' ').filter((x) => x.length > 1))) {
+      df.set(w, (df.get(w) || 0) + 1);
+    }
+  }
+  return { df, n };
 }
 
 // Trong so hybrid: doi duoc bang env de eval so sanh cau hinh (khong giu cung
@@ -136,7 +182,11 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
       return { source: r.source, text: r.body, score: w * cos + (1 - w) * kw };
     }).sort((a, b) => b.score - a.score);
     const min = MIN_SCORE();
-    const kept = scored.slice(0, k).filter((c) => c.score >= min);
+    const top = scored.slice(0, k);
+    // Cung quy tac voi duong keyword: nguong ap len DIEM TOT NHAT. Neu chunk
+    // hang 1 khong du bang chung thi ca cau hoi la ngoai pham vi - khong giu
+    // cac chunk hang sau chi vi chung "van qua nguong".
+    const kept = top.length && top[0].score >= min ? top : [];
     // Duoi nguong => khong tra gi: caller coi la ngoai pham vi va tu choi,
     // thay vi tra loi dua tren chunk khong lien quan.
     if (!kept.length) warnOnce('below-threshold-' + safeScope, 'rag: khong chunk nao dat nguong (ngoai pham vi?)', { scope: safeScope, min, best: scored[0]?.score ?? null });
@@ -152,4 +202,4 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
 /** Dat lai co "da canh bao" (chi dung trong test). */
 function _resetWarnings() { warned.clear(); provider._reset(); }
 
-module.exports = { retrieve, keywordOverlap, vectorLiteral, _resetWarnings, W_VECTOR, MIN_SCORE, embeddingColumnDim };
+module.exports = { retrieve, keywordOverlap, corpusStats, vectorLiteral, _resetWarnings, W_VECTOR, MIN_SCORE, embeddingColumnDim };

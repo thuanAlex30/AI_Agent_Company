@@ -42,16 +42,29 @@ test('rt3: keywordOverlap chuan hoa 0..1, cau hoi rong => 0', () => {
   assert.ok(partial > 0 && partial < 1, 'mot phan => giua 0 va 1');
 });
 
-test('rt4: MOI chunk tra ve deu dat nguong (nguong duoc ap dung, khong chi trang tri)', async () => {
+test('rt4: nguong ap len DIEM TOT NHAT, khong loc tung chunk', async () => {
   const saved = process.env.OPENROUTER_API_KEY;
   delete process.env.OPENROUTER_API_KEY; // duong keyword
   try {
+    // Ly do: neu chunk hang 1 duoi nguong thi ca cau hoi la ngoai pham vi, khong
+    // duoc giu chunk hang 2/3 (bang chung yeu hon ma lai "qua nguong").
     for (const q of ['cong thuc nau pho bo gia truyen mien nam', 'chinh sach giao hang', 'thoi tiet ha noi ngay mai']) {
       const out = await rag.retrieve(q, { scope: 'public', topK: 3 });
-      for (const c of out) {
-        assert.ok(rag.keywordOverlap(q, `${c.source} ${c.text}`) >= rag.MIN_SCORE(), `${q} -> ${c.source} phai dat nguong`);
-      }
+      if (!out.length) continue;
+      const stats = rag.corpusStats(require('../src/brain/public').loadPublicChunks());
+      const best = rag.keywordOverlap(q, `${out[0].source} ${out[0].text}`, stats);
+      assert.ok(best >= rag.MIN_SCORE(), `${q}: chunk tot nhat phai dat nguong (${best})`);
     }
+  } finally { if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved; }
+});
+
+test('rt6: cau hoi ngoai pham vi khong duoc tra ve chunk chi vi trung tu chung', async () => {
+  const saved = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  try {
+    // "gia"/"bao nhieu"/"hom nay" la tu chung: truoc day du 0.43 de lot nguong.
+    const out = await rag.retrieve('Giá cổ phiếu hôm nay bao nhiêu?', { scope: 'public', topK: 3 });
+    assert.deepEqual(out, [], 'khong co bang chung => tu choi, khong tra chunk');
   } finally { if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved; }
 });
 
