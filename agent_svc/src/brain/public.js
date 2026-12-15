@@ -384,7 +384,7 @@ async function composePublicAnswer(message, chunks, fallback, menu = []) {
   const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 3000);
   const menuTxt = (menu || []).slice(0, 5).join('; ').slice(0, 500);
   const out = await require('../ai/provider').chat({
-    task: 'cskh',
+    task: 'public_chat',
     maxTokens: require('../ai/provider').budgetFor('cskh'),
     messages: [
       { role: 'system', content: 'Em la CSKH BizOps. CHI tra loi dua tren NGU CANH duoc cung cap; khong bia, khong hua giam gia/qua tang, khong neu so tien khong co trong ngu canh, khong tiet lo gia von/luong/ton kho noi bo. Tra loi ngan gon bang tieng Viet, xung em, chot 1 hanh dong tiep theo.' },

@@ -108,3 +108,16 @@ test('ci5: khong co finding => khong goi LLM', async () => {
     });
   } finally { provider._setFetch(null); provider._reset(); }
 });
+
+test('ci6: chi 1 phong ban co finding => khong goi LLM (khong co gi de tong hop cheo)', async () => {
+  let calls = 0;
+  provider._setFetch(async () => { calls++; return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }; });
+  provider._reset();
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
+      const one = { sales: agents.sales };
+      assert.equal(await runtime.synthesizeIntelligence({ agents: one }), null);
+      assert.equal(calls, 0, 'tiet kiem token: 1 phong ban thi rule engine da du');
+    });
+  } finally { provider._setFetch(null); provider._reset(); }
+});

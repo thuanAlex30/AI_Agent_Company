@@ -171,7 +171,10 @@ async function synthesizeIntelligence({ agents = {}, issue = null, maxTokens = p
       actions.push({ dept: r.dept || key, tool: a.tool, requires_human: Boolean(a.requires_human), why: String(a.why || '').slice(0, 200) });
     }
   }
-  if (!findings.length) return null;
+  // Can finding tu it nhat 2 phong ban: 1 phong ban thi khong co gi de "tong hop cheo",
+  // va goi model chi ton token (Phase 10: khong chay Central Intelligence khi thieu du lieu).
+  const depts = new Set(findings.map((f) => f.dept));
+  if (depts.size < Math.max(1, Number(process.env.AI_INTELLIGENCE_MIN_DEPTS || 2))) return null;
 
   const out = await provider.chat({
     task: 'intelligence',

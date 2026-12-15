@@ -39,7 +39,7 @@ const MAX_ATTEMPTS = () => Math.max(1, Number(process.env.OPENROUTER_MAX_RETRIES
 const BASE_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_BASE_MS || 500));
 const MAX_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_MAX_MS || 8000));
 const MAX_INPUT_CHARS = () => Number(process.env.OPENROUTER_MAX_INPUT_CHARS || 24000);
-const MAX_CONCURRENT = () => Math.max(1, Number(process.env.OPENROUTER_MAX_CONCURRENCY || 4));
+const MAX_CONCURRENT = () => Math.max(1, Number(process.env.OPENROUTER_MAX_CONCURRENT || process.env.OPENROUTER_MAX_CONCURRENCY || 4));
 const CIRCUIT_THRESHOLD = () => Math.max(1, Number(process.env.AI_CIRCUIT_FAIL_THRESHOLD || 5));
 const CIRCUIT_RESET_MS = () => Math.max(1000, Number(process.env.AI_CIRCUIT_RESET_MS || 60000));
 const CACHE_TTL_MS = () => Math.max(0, Number(process.env.AI_CACHE_TTL_MS || 0));
@@ -53,6 +53,8 @@ const TASK_MODEL = {
   planning: PLAN_MODEL,
   summary: SUMMARY_MODEL,
   cskh: SUMMARY_MODEL,
+  public_chat: SUMMARY_MODEL,
+  analysis: REASONING_MODEL,
   intelligence: INTELLIGENCE_MODEL,
 };
 
@@ -63,8 +65,10 @@ const TASK_MODEL = {
  */
 const TASK_BUDGET = Object.freeze({
   cskh: 250,
+  public_chat: 250,
   summary: 300,
   reasoning: 400,
+  analysis: 400,
   planning: 500,
   intelligence: 900,
 });
@@ -416,52 +420,99 @@ async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
 /**
  * Chat dang stream (SSE cua OpenRouter). Tra async generator tung doan text.
  * Caller phai bao guardrail truoc khi hien thi cho nguoi dung cuoi.
+ *
+ * Khong retry giua stream (da gui mot phan cho nguoi dung). Circuit chi duoc
+ * tinh la THANH CONG khi stream ket thuc hop le: loi/timeout/ngat giua chung
+ * deu duoc ghi nhan la that bai, va slot dong thoi luon duoc tra lai.
  */
 async function* streamChat(opts = {}) {
   const { task = 'cskh', messages, maxTokens = budgetFor(task), temperature = 0, timeoutMs = TIMEOUT_MS(), signal = null } = opts;
   if (!API_KEY()) throw Object.assign(new Error('provider chua cau hinh'), { code: 'NOT_CONFIGURED' });
-  if (!circuitAllows()) throw Object.assign(new Error('provider tam ngung (circuit open)'), { code: 'CIRCUIT_OPEN' });
+  if (!circuitAllows()) {
+    record({ task, model: modelFor(task), usage: null, latencyMs: 0, errorKind: 'circuit_open' });
+    throw Object.assign(new Error('provider tam ngung (circuit open)'), { code: 'CIRCUIT_OPEN' });
+  }
   const model = modelFor(task);
   const input = clampInput(messages || []);
+  const t0 = Date.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeoutMs);
-  if (signal) signal.addEventListener('abort', () => ctrl.abort(signal.reason), { once: true });
+  const onAbort = () => ctrl.abort(signal.reason || new Error('aborted'));
+  if (signal) {
+    if (signal.aborted) { clearTimeout(timer); throw Object.assign(new Error('aborted'), { code: 'ABORT_ERR' }); }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
   await acquire();
+  let usage = null;
+  let finished = false;
+  let errorKind = null;
   try {
-    const res = await fetchImpl(BASE_URL() + '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${API_KEY()}` },
-      body: JSON.stringify({ model, messages: input, temperature, max_tokens: maxTokens, stream: true }),
-      signal: ctrl.signal,
-    });
-    if (!res.ok || !res.body) {
-      const e = new Error(`provider HTTP ${res.status}`);
-      e.status = res.status;
+    let res;
+    try {
+      res = await fetchImpl(BASE_URL() + '/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${API_KEY()}`,
+          ...(process.env.OPENROUTER_SITE_URL ? { 'HTTP-Referer': process.env.OPENROUTER_SITE_URL } : {}),
+          ...(process.env.OPENROUTER_APP_NAME ? { 'X-Title': process.env.OPENROUTER_APP_NAME } : {}),
+        },
+        body: JSON.stringify({ model, messages: input, temperature, max_tokens: maxTokens, stream: true }),
+        signal: ctrl.signal,
+      });
+    } catch (e) {
+      errorKind = classifyError(e);
       circuitFailure();
       throw e;
     }
-    circuitSuccess();
+    if (!res.ok || !res.body) {
+      const e = new Error(`provider HTTP ${res.status}`);
+      e.status = res.status;
+      e.retryAfter = retryAfterMs(res);
+      errorKind = classifyError(e);
+      circuitFailure();
+      throw e;
+    }
     const decoder = new TextDecoder();
     let buf = '';
-    for await (const chunk of res.body) {
-      buf += decoder.decode(chunk, { stream: true });
-      let idx;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') return;
-        try {
-          const j = JSON.parse(payload);
+    try {
+      for await (const chunk of res.body) {
+        buf += decoder.decode(chunk, { stream: true });
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+          if (payload === '[DONE]') { finished = true; return; }
+          let j;
+          try { j = JSON.parse(payload); } catch { continue; /* dong SSE khong day du */ }
+          if (j?.error) {
+            const e = new Error(String(j.error.message || 'stream error'));
+            e.code = String(j.error.code || j.error.type || 'STREAM_ERROR');
+            errorKind = classifyError(e);
+            throw e;
+          }
+          if (j?.usage) usage = j.usage;
           const delta = j?.choices?.[0]?.delta?.content;
           if (delta) yield String(delta);
-        } catch { /* dong SSE khong day du: bo qua */ }
+        }
       }
+      // Het body ma khong gap [DONE]: van coi la xong neu khong loi.
+      finished = true;
+    } catch (e) {
+      errorKind = errorKind || classifyError(e);
+      circuitFailure();
+      throw e;
     }
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+    // Chi success khi stream da doc het hop le.
+    if (finished && !errorKind) circuitSuccess();
     release();
+    record({ task, model, usage, latencyMs: Date.now() - t0, errorKind });
   }
 }
 

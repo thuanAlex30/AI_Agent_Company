@@ -342,3 +342,88 @@ test('pv19: health bao provider/model/circuit ma khong lo key', async () => {
     assert.ok(h.embedding && h.embedding.model, 'co thong tin embedding');
   });
 });
+
+// --- Streaming (SSE) -------------------------------------------------------
+// body gia: async iterable tung chunk Buffer, giong ReadableStream cua fetch.
+function sseResp(lines) {
+  return {
+    ok: true, status: 200, headers: new Map2({}),
+    body: (async function* gen() {
+      for (const l of lines) yield Buffer.from(l, 'utf8');
+    })(),
+  };
+}
+
+async function collect(it) {
+  const out = [];
+  for await (const s of it) out.push(s);
+  return out.join('');
+}
+
+test('pv20: streamChat ghep delta qua nhieu chunk bi chia nho', async () => {
+  const restore = mockFetch(async () => sseResp([
+    'data: {"choices":[{"delta":{"content":"Xin "}}]}\n',
+    'data: {"choices":[{"delta":{"content":"ch', // dong bi cat giua 2 packet
+    'ao"}}]}\n\ndata: {"choices":[{"delta":{"content":" em"}}]}\n',
+    'data: [DONE]\n',
+  ]));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
+      const text = await collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] }));
+      assert.equal(text, 'Xin chao em');
+      assert.equal(provider.getMetrics().calls, 1, 'stream duoc do luong');
+      assert.equal(provider.getMetrics().failed, 0);
+    });
+  } finally { restore(); }
+});
+
+test('pv21: loi giua stream => nem loi, circuit tinh that bai, slot duoc tra', async () => {
+  const restore = mockFetch(async () => sseResp([
+    'data: {"choices":[{"delta":{"content":"mot phan"}}]}\n',
+    'data: {"error":{"code":"server_error","message":"noi bo hong"}}\n',
+  ]));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_CONCURRENCY: '1' }, async () => {
+      await assert.rejects(() => collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] })));
+      const h = provider.health();
+      assert.equal(h.concurrency.active, 0, 'slot dong thoi da duoc tra');
+      assert.ok(h.circuit.failures >= 1, 'loi giua stream phai tinh vao circuit');
+      assert.equal(provider.getMetrics().failed, 1);
+      // semaphore khong bi ro: request tiep theo van chay duoc
+      provider._setFetch(async () => sseResp(['data: [DONE]\n']));
+      await collect(provider.streamChat({ messages: [{ role: 'user', content: 'y' }] }));
+    });
+  } finally { restore(); }
+});
+
+test('pv22: HTTP loi khi mo stream => circuit mo sau nguong, khong treo', async () => {
+  const restore = mockFetch(async () => errResp(503));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', AI_CIRCUIT_FAIL_THRESHOLD: '1' }, async () => {
+      await assert.rejects(() => collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] })));
+      assert.equal(provider.health().circuit.state, 'open');
+      await assert.rejects(() => collect(provider.streamChat({ messages: [{ role: 'user', content: 'y' }] })), /circuit|ngung/);
+      assert.equal(provider.health().concurrency.active, 0);
+    });
+  } finally { restore(); }
+});
+
+test('pv23: streamChunk khong co key => NOT_CONFIGURED, khong goi mang', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return sseResp(['data: [DONE]\n']); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: undefined }, async () => {
+      await assert.rejects(() => collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] })), /cau hinh/);
+      assert.equal(calls, 0);
+    });
+  } finally { restore(); }
+});
+
+test('pv24: task routing public_chat/analysis dung model cau hinh va co budget', async () => {
+  await withEnv({ OPENROUTER_MODEL: 'm-base', OPENROUTER_MODEL_SUMMARY: 'm-sum' }, async () => {
+    assert.equal(provider.modelFor('public_chat'), 'm-sum', 'public_chat di qua model summary');
+    assert.equal(provider.modelFor('analysis'), 'm-base');
+    assert.ok(provider.budgetFor('public_chat') > 0);
+    assert.ok(provider.budgetFor('intelligence') > provider.budgetFor('public_chat'), 'intelligence duoc nhieu token hon');
+  });
+});
