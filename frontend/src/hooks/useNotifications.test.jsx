@@ -21,6 +21,27 @@ class FakeEventSource {
   close() { this.closed = true; }
 }
 
+class FakeBroadcastChannel {
+  static instances = [];
+  constructor(name) { this.name = name; this.listeners = []; FakeBroadcastChannel.instances.push(this); }
+  addEventListener(name, fn) { if (name === 'message') this.listeners.push(fn); }
+  removeEventListener(name, fn) { this.listeners = this.listeners.filter((x) => x !== fn); }
+  // Tab gui KHONG nhan lai message cua chinh no (dung hanh vi BroadcastChannel).
+  postMessage(data) {
+    for (const ch of FakeBroadcastChannel.instances) {
+      if (ch === this) continue;
+      for (const h of ch.listeners) h({ data });
+    }
+  }
+  close() {}
+}
+
+/** Gia lap 1 tab KHAC phat message dong bo. */
+function emitFromOtherTab(data) {
+  const ch = FakeBroadcastChannel.instances[0];
+  if (ch) for (const h of ch.listeners) h({ data });
+}
+
 /** Harness: hook + o input de kiem tra du lieu form khong bi mat khi co thong bao. */
 function Harness({ enabled = true, onNotify }) {
   const notif = useNotifications({ enabled, onNotify });
@@ -30,6 +51,7 @@ function Harness({ enabled = true, onNotify }) {
       <span data-testid="unread">{notif.unread}</span>
       <span data-testid="state">{notif.state}</span>
       <span data-testid="count">{notif.items.length}</span>
+      <span data-testid="ids">{notif.items.map((n) => n.id).join(',')}</span>
       <input aria-label="ghi chu" value={text} onChange={(e) => setText(e.target.value)} />
       <button type="button" onClick={() => notif.markRead(101)}>doc</button>
       <button type="button" onClick={() => notif.markAllRead()}>doc-het</button>
@@ -61,7 +83,9 @@ const txt = (id) => screen.getByTestId(id).textContent;
 let fetchMock;
 beforeEach(() => {
   FakeEventSource.instances = [];
+  FakeBroadcastChannel.instances = [];
   globalThis.EventSource = FakeEventSource;
+  window.BroadcastChannel = FakeBroadcastChannel;
   delete globalThis.AudioContext;
   delete globalThis.webkitAudioContext;
   fetchMock = mockFetch(allRoutes());
@@ -125,14 +149,42 @@ describe('useNotifications — ket noi realtime', () => {
     await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('retrying'));
   });
 
-  it('server bao thu hoi phien -> dong ket noi', async () => {
+  it('server bao thu hoi phien -> dong ket noi va xoa du lieu phien cu', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 1 }));
+    act(() => es.emit('notification', N(301)));
+    act(() => es.emit('session', { reason: 'revoked' }));
+    await waitFor(() => expect(es.closed).toBe(true));
+    expect(screen.getByTestId('state').textContent).toBe('idle');
+    // Khong duoc de thong bao cua phien da thu hoi tren man hinh.
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
+    expect(screen.getByTestId('ids').textContent).not.toContain('301');
+  });
+
+  it('multi-tab: tab khac danh dau da doc => badge tab nay cung giam', async () => {
     render(<Harness />);
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     const es = FakeEventSource.instances[0];
     act(() => es.emit('ready', { unread: 0 }));
-    act(() => es.emit('session', { reason: 'revoked' }));
-    await waitFor(() => expect(es.closed).toBe(true));
-    expect(screen.getByTestId('state').textContent).toBe('idle');
+    act(() => es.emit('notification', N(401)));
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('1'));
+    // Gia lap message tu tab khac qua kenh dong bo.
+    act(() => { emitFromOtherTab({ type: 'read', id: 401 }); });
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
+  });
+
+  it('multi-tab: tab khac danh dau tat ca da doc => badge ve 0', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    act(() => es.emit('notification', N(402)));
+    act(() => es.emit('notification', N(403)));
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('2'));
+    act(() => { emitFromOtherTab({ type: 'read-all' }); });
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
   });
 
   it('unmount -> dong ket noi (khong memory leak)', async () => {

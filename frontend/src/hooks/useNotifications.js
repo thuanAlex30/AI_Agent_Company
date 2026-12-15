@@ -12,6 +12,40 @@ import { api } from '../api.js';
 
 const MAX_KEEP = 100;
 
+// MULTI-TAB: cac tab cung 1 tai khoan phai dong bo trang thai da doc.
+// Khong co buoc nay thi tab A danh dau da doc, tab B van hien badge cu => nguoi
+// dung tuong thong bao chua xu ly. Dung BroadcastChannel khi co, fallback sang
+// su kien `storage` (Safari cu / trinh duyet khong ho tro).
+const SYNC_CHANNEL = 'bizops-notifications';
+const SYNC_KEY = 'bizops-notif-sync';
+
+function makeSync() {
+  if (typeof window === 'undefined') return { post: () => {}, subscribe: () => () => {} };
+  let ch = null;
+  try { if (typeof window.BroadcastChannel === 'function') ch = new window.BroadcastChannel(SYNC_CHANNEL); } catch { ch = null; }
+  return {
+    post(msg) {
+      try {
+        if (ch) ch.postMessage(msg);
+        else if (window.localStorage) window.localStorage.setItem(SYNC_KEY, JSON.stringify({ ...msg, at: Date.now() }));
+      } catch { /* trinh duyet chan storage => bo qua, khong lam hong UI */ }
+    },
+    subscribe(fn) {
+      if (ch) {
+        const h = (ev) => fn(ev.data);
+        ch.addEventListener('message', h);
+        return () => ch.removeEventListener('message', h);
+      }
+      const h = (ev) => {
+        if (!ev || ev.key !== SYNC_KEY || !ev.newValue) return;
+        try { fn(JSON.parse(ev.newValue)); } catch { /* bo qua payload hong */ }
+      };
+      window.addEventListener('storage', h);
+      return () => window.removeEventListener('storage', h);
+    },
+  };
+}
+
 /** Cong cu am thanh: chi tao AudioContext khi nguoi dung da bat am thanh. */
 function playChime() {
   try {
@@ -47,6 +81,8 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
   const [lastEvent, setLastEvent] = useState(null);
   const seenRef = useRef(new Set());
   const esRef = useRef(null);
+  const syncRef = useRef(null);
+  if (!syncRef.current) syncRef.current = makeSync();
   const onNotifyRef = useRef(onNotify);
   const retryRef = useRef(0);
   const timerRef = useRef(null);
@@ -130,6 +166,10 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
       try { es.close(); } catch { /* da dong */ }
       esRef.current = null;
       setState('idle');
+      // Du lieu dang hien co the da bi thu hoi quyen doc => xoa ngay, khong de
+      // thong bao cua phien cu tren man hinh. reload() se nap lai neu con phien.
+      setItems([]);
+      setUnread(0);
     });
 
     es.onerror = () => {
@@ -157,9 +197,26 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     reload();
     loadPrefs();
     connect();
+    // Dong bo da doc giua cac tab: ap dung trang thai tu tab khac, KHONG goi lai API.
+    const unsub = syncRef.current.subscribe((msg) => {
+      if (!msg || !msg.type) return;
+      if (msg.type === 'read' && msg.id != null) {
+        setItems((cur) => cur.map((n) => (n.id === msg.id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n)));
+        setUnread((c) => Math.max(0, c - 1));
+      } else if (msg.type === 'read-all') {
+        setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
+        setUnread(0);
+      } else if (msg.type === 'remove' && msg.id != null) {
+        setItems((cur) => cur.filter((n) => n.id !== msg.id));
+      } else if (msg.type === 'resync') {
+        // Trang thai co the lech => doc lai tu server (nguon su that).
+        reload();
+      }
+    });
     // Dong ket noi khi unmount / logout (multi-tab: moi tab 1 ket noi rieng).
     return () => {
       clearTimeout(timerRef.current);
+      unsub();
       if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -171,7 +228,7 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     // Optimistic: badge giam ngay, quay lai neu API loi.
     setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
     setUnread((c) => Math.max(0, c - 1));
-    try { await api(`/api/notifications/${id}/read`, { method: 'POST', body: '{}' }); } catch {
+    try { await api(`/api/notifications/${id}/read`, { method: 'POST', body: '{}' }); syncRef.current.post({ type: 'read', id }); } catch {
       setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: null } : n)));
       setUnread((c) => c + 1);
     }
@@ -182,7 +239,7 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     const prevUnread = unread;
     setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
     setUnread(0);
-    try { await api('/api/notifications/read-all', { method: 'POST', body: '{}' }); } catch {
+    try { await api('/api/notifications/read-all', { method: 'POST', body: '{}' }); syncRef.current.post({ type: 'read-all' }); } catch {
       setItems(snapshot); setUnread(prevUnread);
     }
   }, [items, unread]);
@@ -192,7 +249,7 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     const target = items.find((n) => n.id === id);
     setItems((cur) => cur.filter((n) => n.id !== id));
     if (target && !target.read_at) setUnread((c) => Math.max(0, c - 1));
-    try { await api(`/api/notifications/${id}`, { method: 'DELETE' }); } catch { setItems(snapshot); }
+    try { await api(`/api/notifications/${id}`, { method: 'DELETE' }); syncRef.current.post({ type: 'remove', id }); } catch { setItems(snapshot); }
   }, [items]);
 
   const savePref = useCallback(async (patch) => {
