@@ -180,3 +180,27 @@ test('exec4: gateway khong cho agent thay the chu so huu nghiep vu', async () =>
   assert.equal(out.ok, false);
   assert.match(String(out.reason), /supply|Central AI/i);
 });
+
+test('sla1: task tre SLA o verification_pending van escalate duoc (khong ket vinh vien)', async () => {
+  const t = await tasks.createTask(db, { objective: 'Smoke: sla verify', dept_code: 'qa', idempotency_key: uniq('SMOKE-SLA') });
+  // Dua task vao verification_pending roi cho SLA qua han.
+  await db.run("UPDATE ai_tasks SET status='verification_pending', sla_due_at=?, escalated=FALSE WHERE id=?", [new Date(Date.now() - 60000).toISOString(), t.id]);
+  const r = await tasks.scanSlaBreaches(db);
+  assert.ok(r.escalated >= 1, 'phai escalate duoc task verification_pending qua han');
+  const row = await db.get('SELECT status, escalated FROM ai_tasks WHERE id=?', [t.id]);
+  assert.equal(String(row.status), 'escalated');
+  assert.equal(row.escalated === true || Number(row.escalated) === 1, true);
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+});
+
+test('sched1: truy van ton kho thap chay duoc (alias SQL dung, khong 500)', async () => {
+  // Truoc day WHERE dung alias `s` trong khi subquery khai bao `s2`
+  // => "missing FROM-clause entry for table s" lam hong ca cron tick.
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/common/scheduler.js'), 'utf8');
+  const where = src.slice(src.indexOf('WHERE COALESCE((SELECT SUM('));
+  const line = where.slice(0, where.indexOf('ORDER BY'));
+  const declared = [...line.matchAll(/FROM stock_moves (\w+)/g)].map((m) => m[1]);
+  const used = [...line.matchAll(/SUM\((\w+)\.qty\)/g)].map((m) => m[1]);
+  assert.ok(declared.length && used.length);
+  for (const u of used) assert.ok(declared.includes(u), `alias ${u} phai duoc khai bao trong subquery`);
+});

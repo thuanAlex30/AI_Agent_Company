@@ -94,7 +94,7 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
       `SELECT p.sku, p.name, p.stock_alert,
               COALESCE((SELECT SUM(s.qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock
          FROM products p
-        WHERE COALESCE((SELECT SUM(s.qty) FROM stock_moves s2 WHERE s2.product_sku=p.sku),0) <= p.stock_alert
+        WHERE COALESCE((SELECT SUM(s2.qty) FROM stock_moves s2 WHERE s2.product_sku=p.sku),0) <= p.stock_alert
         ORDER BY p.sku LIMIT 200`
     );
     for (const p of lows) {

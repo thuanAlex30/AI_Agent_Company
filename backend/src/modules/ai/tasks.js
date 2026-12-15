@@ -22,7 +22,7 @@ const TASK_FLOW = {
   accepted: ['in_progress', 'blocked', 'cancelled', 'escalated', 'interrupted'],
   in_progress: ['verification_pending', 'blocked', 'failed', 'cancelled', 'escalated', 'interrupted'],
   blocked: ['in_progress', 'escalated', 'cancelled', 'failed'],
-  verification_pending: ['completed', 'failed', 'in_progress'],
+  verification_pending: ['completed', 'failed', 'in_progress', 'escalated'],
   failed: ['queued', 'cancelled', 'escalated'],
   interrupted: ['queued', 'assigned', 'cancelled'],
   escalated: ['assigned', 'accepted', 'cancelled'],
