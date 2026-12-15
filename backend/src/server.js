@@ -82,12 +82,20 @@ app.get('/api/ready', async (req, res) => {
   // DB la dependency BAT BUOC — backend khong the chay khong co DB.
   // Agent la dependency "soft" (degraded) — van ready de khong restart loop.
   const ready = checks.db;
+  // Hang doi AI: event dang cho, event cu nhat, co executor hay khong.
+  // Loi doc queue KHONG duoc lam hong readiness (chi la thong tin van hanh).
+  let ai = null;
+  if (checks.db) {
+    try { ai = await require('./modules/ai/orchestrator').queueStatus(); }
+    catch (e) { ai = { error: String(e.message || e).slice(0, 120) }; }
+  }
   return res.status(ready ? 200 : 503).json({
     ok: ready,
     status: ready ? (checks.agent ? 'ready' : 'degraded') : 'not_ready',
     service: 'backend',
     version: APP_VERSION,
     checks,
+    ai,
     time: new Date().toISOString(),
   });
 });

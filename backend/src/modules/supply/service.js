@@ -205,6 +205,15 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
     const order = s.order_id
       ? await salesService.advanceFulfillmentFromShipments(c, s.order_id, actor)
       : null;
+    // OUTBOX: bao AI biet van don doi trang thai (failed/delayed => mo ticket CSKH).
+    if (s.order_id) {
+      const orderRow = await c.get('SELECT * FROM orders WHERE id=?', [s.order_id]);
+      if (orderRow) {
+        await require('../../common/order-events').emitOrderEvent(c, orderRow, 'shipment_status',
+          { shipment_id: id, shipment_status: status, from: s.status, tracking_code: tracking_code || s.tracking_code || null },
+          { suffix: `${id}:${status}` });
+      }
+    }
     return { id, status, order };
   }, conn);
 }

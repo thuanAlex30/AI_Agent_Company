@@ -67,6 +67,19 @@ Phần "AI" gồm hai tầng khác nhau về bản chất:
 **b) Backend AI (`backend/src/modules/ai/`) — điều phối công việc**
 - Deterministic theo mặc định (diagnose, policy, planning, gateway, verify). Model không tự
   đặt quyền; policy + scope-guard quyết định (ADR-0017, ADR-0018).
+- **Đơn hàng là quy trình xác định, không phải chẩn đoán.** Mỗi sự kiện đơn
+  (`order_created`, `order_approval_pending`, `order_approved`, `order_rejected`,
+  `order_paid`, `order_cancelled`, `order_refunded`, `shipment_status`, `ticket_created`)
+  được ghi vào outbox `ai_events` **trong cùng transaction** với nghiệp vụ
+  (`src/common/order-events.js`), nên đơn rollback thì không có event mồ côi.
+  `src/modules/ai/order-playbook.js` đọc lại DB và tạo `ai_plans` + `ai_tasks` có
+  `idempotency_key` ổn định theo `order:<id>:<bước>` (không đi qua `diagnose.js`/`reasoning.js`).
+- Sau khi đơn commit, `scheduler.kickAiRealtime()` chạy `runAiTick` ngay (setImmediate +
+  advisory lock, `AI_REALTIME_KICK=0` để tắt). Cron 5 phút vẫn là lưới an toàn, và mỗi bước
+  trong tick có `try/catch` riêng nên một bước lỗi không chặn các bước sau.
+- Task chỉ `completed` khi worker xác minh lại từ DB: đơn hàng dùng tool đọc
+  `order.check_fulfillment` (đã trừ kho, có vận đơn, có công nợ, ticket, số tiền đã thu) qua
+  `verification.js` — xóa vận đơn thì task không thể hoàn thành.
 - Không có "AI tự học" trong runtime: `ai_learnings` chỉ ghi dự đoán vs thực tế, không tự sửa
   policy.
 

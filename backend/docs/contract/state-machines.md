@@ -97,3 +97,29 @@ pending → approved | rejected
 - Tính theo **GIỜ LỊCH** (calendar hours): `sla_due = created + sla_hours`
   (`manifest.conventions.sla_hours`), lưu UTC, hiển thị `Asia/Ho_Chi_Minh`.
 - `SLA_BREACH` dùng ở `helpdesk.listSLA` + alert.
+
+## Su kien don hang cho AI (ai_events) — src/common/order-events.js
+
+Event duoc ghi theo OUTBOX trong CUNG transaction voi nghiep vu (rollback don =>
+khong co event mo coi). `dedupe_key = order:<order_id>:<event>[:<suffix>]` +
+`ON CONFLICT DO NOTHING` => 1 don chi co dung 1 event moi loai.
+
+| event | phat tu | y nghia |
+|---|---|---|
+| order_created | public/orders.js, routes/sales.js | don moi (storefront hoac ERP) |
+| order_approval_pending | public/orders.js | don >= nguong duyet, can nguoi duyet |
+| order_approved | governance/approvals.js | duyet xong + releaseOrder da chay |
+| order_rejected | governance/approvals.js | bi tu choi |
+| order_paid | sales/service.js setOrderPaid | da thu du tien |
+| order_cancelled | sales/service.js cancelOrder | huy don |
+| order_refunded | sales/service.js refundOrder | hoan tien |
+| shipment_status | supply/service.js setShipment | van don doi trang thai |
+| ticket_created | public/orders.js | ticket CSKH lien ket don |
+
+Payload chuan: `order_id, code, amount, customer_id, source, fulfillment_status,
+payment_status, status` (+ truong rieng nhu `shipment_id`, `shipment_status`,
+`ticket_id`, `ticket_code`).
+
+Playbook: `src/modules/ai/order-playbook.js` (xac dinh, khong qua diagnose/reasoning).
+Moi buoc tao `ai_tasks` voi `idempotency_key = order:<order_id>:<buoc>`.
+`event_type` la TEXT mo (khong co CHECK) — them loai event moi khong can migration.

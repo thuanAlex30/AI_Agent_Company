@@ -231,13 +231,19 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
     });
     // REALTIME: bao don moi cho phong ban cua don (scope server-side). Don da
     // commit truoc do => loi thong bao KHONG lam hong nghiep vu.
+    // OUTBOX: phat order_created qua helper CHUNG (dedupe_key theo order+event)
+    // => khong the co 2 event cho 1 don du goi o nhieu noi.
     if (created && created.id) {
       try {
-        await tx(async (c) => notify.onOrderEvent(c, {
-          order: created, event: 'created', actorUsername: req.user.username,
-        }));
+        await tx(async (c) => {
+          const row = await c.get('SELECT * FROM orders WHERE id=?', [created.id]);
+          await require('../common/order-events').emitOrderEvent(c, { ...row, source: row.source || 'erp' }, 'order_created',
+            null, { source: row.source || 'erp' });
+          await notify.onOrderEvent(c, { order: created, event: 'created', actorUsername: req.user.username });
+        });
         await notify.flushOutbox();
       } catch (e) { logger.warn('thong bao don moi that bai', { msg: String(e.message || e).slice(0, 200) }); }
+      require('../common/scheduler').kickAiRealtime('erp_order');
     }
     return ok(res, created);
   } catch (e) { return fail(res, e); }
@@ -252,6 +258,18 @@ router.post('/orders/:id/refund', requireScoped('orders.write'), async (req, res
   try {
     await assertBusinessScope(null, req.user, 'orders', req.params.id);
     return ok(res, await salesService.refundOrder(null, req.params.id, req.user.username, actorId(req.user)));
+  } catch (e) { return fail(res, e); }
+});
+
+// GET /api/orders/:id/ai — "Agent da lam gi cho don nay": events, plan, tasks, actions.
+// RBAC orders.read + scope phong ban cua don (assertBusinessScope => 403 neu ngoai pham vi).
+router.get('/orders/:id/ai', requireScoped('orders.read'), async (req, res) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) throw new AppError('VALIDATION', 'ID don khong hop le', 400);
+    await assertBusinessScope(null, req.user, 'orders', orderId);
+    const timeline = require('../modules/ai/order-timeline');
+    return ok(res, await timeline.forOrder(null, orderId));
   } catch (e) { return fail(res, e); }
 });
 

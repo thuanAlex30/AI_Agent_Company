@@ -56,7 +56,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
     const scopePlan = planScopeWhere(req.user);
     const scopeDecision = decisionScopeWhere(req.user);
     const scopeFinding = findingScopeWhere(req.user);
-    const [agents, openTasks, overdue, fallbackOpen, recentActions, denied, plans, brief, pendingDecisions, riskFindings, learningMetrics] = await Promise.all([
+    const [agents, openTasks, overdue, fallbackOpen, recentActions, denied, plans, brief, pendingDecisions, riskFindings, learningMetrics, aiQueue] = await Promise.all([
       orchestrator.agentStatus(null, req.user),
       // Task chi trong pham vi nguoi xem (khong lo viec phong ban khac).
       db.query(`SELECT * FROM ai_tasks t WHERE ${scopeTask.sql} ORDER BY t.id DESC LIMIT 50`, scopeTask.params),
@@ -87,6 +87,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
                  ORDER BY f.id DESC LIMIT 50`,
         [new Date(Date.now() - 7 * 864e5).toISOString(), ...scopeFinding.params]),
       require('../modules/ai/learning').metrics(db, { sc }),
+      orchestrator.queueStatus(),
     ]);
     return ok(res, {
       generated_at: new Date().toISOString(),
@@ -102,6 +103,8 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
       actions: { recent: recentActions, blocked: denied },
       plans,
       tools: listTools(),
+      // Hang doi AI: event cho xu ly, event cu nhat, executor co san khong.
+      queue: aiQueue,
       // --- V15 Control Tower sections (deu doc tu DB that) ---
       decision_center: {
         pending: pendingDecisions,

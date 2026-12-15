@@ -107,6 +107,65 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
   return out;
 }
 
+/**
+ * 1 buoc trong nhip AI: loi cua buoc nay KHONG duoc chan cac buoc sau.
+ * Truoc day ca tick nam trong 1 try/catch => 1 cau SQL sai lam mat toan bo
+ * viec xu ly su kien, thuc thi task, SLA, realtime, thong bao, graph.
+ */
+async function step(name, fn, out = null) {
+  try {
+    return await fn();
+  } catch (e) {
+    logger.error(`cron AI buoc "${name}" fail`, { msg: String(e.message || e).slice(0, 300) });
+    if (out && typeof out === 'object') out[name] = { error: String(e.message || e).slice(0, 200) };
+    return null;
+  }
+}
+
+/** Nhip AI day du, moi buoc doc lap. Dung chung cho cron 5 phut va realtime kick. */
+async function runAiTick({ limit = null } = {}) {
+  const out = { orchestrator: null, worker: null, sla: null, realtime: null, alerts: null, graph: null };
+  await step('orchestrator', async () => {
+    out.orchestrator = await require('../modules/ai/orchestrator').runOnce({
+      limit: limit || Number(process.env.AI_MAX_EVENTS_PER_RUN || 20),
+    });
+  }, out);
+  await step('worker', async () => {
+    out.worker = await require('../modules/ai/worker').runOnce({ limit: Number(process.env.AI_MAX_TASKS_PER_RUN || 10) });
+  }, out);
+  await step('sla', async () => {
+    out.sla = await require('../modules/ai/tasks').scanSlaBreaches();
+  }, out);
+  await step('realtime', async () => {
+    out.realtime = await require('../modules/ai/realtime').pumpAiNotifications();
+  }, out);
+  await step('alerts', async () => {
+    out.alerts = await pumpBusinessAlerts();
+  }, out);
+  await step('graph', async () => {
+    out.graph = await require('../modules/ai/business-graph').syncIncremental();
+  }, out);
+  return out;
+}
+
+/**
+ * REALTIME KICK: sau khi transaction nghiệp vụ commit (event da ghi), xu ly
+ * NGAY thay vi cho cron 5 phut. Khong bao gio duoc lam hong/cham response.
+ * - Co khoa leader (withLeader) => khong chay chong voi cron hoac request khac.
+ * - setImmediate => chay sau khi response da duoc gui.
+ * - AI_REALTIME_KICK=0 de tat.
+ */
+function kickAiRealtime(reason = 'event') {
+  if (String(process.env.AI_REALTIME_KICK || '1') === '0') return false;
+  setImmediate(() => {
+    withLeader(async () => {
+      const out = await runAiTick({ limit: 5 });
+      logger.info('realtime kick', { reason, claimed: out.orchestrator?.claimed ?? null, worked: out.worker?.claimed ?? null });
+    }).catch((e) => logger.warn('realtime kick fail', { reason, msg: String(e.message || e).slice(0, 200) }));
+  });
+  return true;
+}
+
 function initScheduler() {
   cron.schedule('0 8 * * *', async () => {
     try {
@@ -128,33 +187,15 @@ function initScheduler() {
         const { run, businessDayVN } = require('./db');
         const r = await run("UPDATE sop_tasks SET status='overdue' WHERE status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < ?", [businessDayVN()]);
         if (r.changes) logger.info('cron 5p: sop overdue', { changes: r.changes });
-        // AI ORCHESTRATOR TICK (event-driven, khong chi dua vao cron): xu ly su
-        // kien dieu hanh, thuc thi task qua gateway, quet SLA, day realtime.
-        // Gop vao nhip 5 phut co san de KHONG them cron moi (giu dung 5 cron VN).
-        const orchestrator = require('../modules/ai/orchestrator');
-        const aiTasks = require('../modules/ai/tasks');
-        const worker = require('../modules/ai/worker');
-        const realtime = require('../modules/ai/realtime');
-        const out = await orchestrator.runOnce({ limit: Number(process.env.AI_MAX_EVENTS_PER_RUN || 20) });
-        // EXECUTE/VERIFY: task da giao chay qua gateway voi danh tinh uy quyen,
-        // chi 'completed' khi xac minh duoc tu DB.
-        const work = await worker.runOnce({ limit: Number(process.env.AI_MAX_TASKS_PER_RUN || 10) });
-        const sla = await aiTasks.scanSlaBreaches();
-        // P1-03: vong doi AI (giao viec / can tiep quan / phuc hoi) vao
-        // Notification Center qua SSE. Idempotent => khong spam.
-        const pushed = await realtime.pumpAiNotifications();
-        // Su kien nghiep vu dinh ky (no den han / ton kho thap) -> thong bao + ai_events.
-        const alerts = await pumpBusinessAlerts();
-        // BUSINESS KNOWLEDGE GRAPH: dong bo tang dan dinh ky (co khoa advisory
-        // ben trong, nen nhieu vong chong nhau khong chay trung).
-        let graphSync = null;
-        try {
-          graphSync = await require('../modules/ai/business-graph').syncIncremental();
-        } catch (e) { logger.warn('cron graph sync fail', { msg: String(e.message).slice(0, 150) }); }
-        if (out.claimed || work.claimed || sla.checked || pushed.tasks || pushed.fallback || pushed.recovery
-          || alerts.debt_due || alerts.debt_overdue || alerts.stock_low
+        // AI TICK: moi buoc doc lap (xem runAiTick). Cron la LUOI AN TOAN cho
+        // event bi sot; duong chinh la realtime kick sau khi commit.
+        const out = await runAiTick();
+        const { orchestrator: orc, worker: work, sla, realtime: pushed, alerts, graph: graphSync } = out;
+        if ((orc && orc.claimed) || (work && work.claimed) || (sla && sla.checked)
+          || (pushed && (pushed.tasks || pushed.fallback || pushed.recovery))
+          || (alerts && (alerts.debt_due || alerts.debt_overdue || alerts.stock_low))
           || (graphSync && !graphSync.skipped && (graphSync.nodes || graphSync.edges))) {
-          logger.info('cron AI tick', { ...out, work, sla, pushed, alerts, graph: graphSync });
+          logger.info('cron AI tick', { orc, work, sla, pushed, alerts, graph: graphSync });
         }
       });
     } catch (e) { logger.error('cron sop/AI tick fail', { msg: e.message }); }
@@ -235,4 +276,4 @@ function initScheduler() {
   logger.info('scheduler: cron VN active');
 }
 
-module.exports = { initScheduler, withLeader, cleanupRefreshTokens, pumpBusinessAlerts };
+module.exports = { initScheduler, withLeader, cleanupRefreshTokens, pumpBusinessAlerts, runAiTick, kickAiRealtime };

@@ -42,6 +42,7 @@ paths:
   /api/orders: {get: {}, post: {parameters: [Idempotency-Key]}}
   /api/orders/{id}/cancel: {post: {summary: "Chi cancel khi chuyen trang thai hop le (ORDER_FLOW) va CHUA co payment"}}
   /api/orders/{id}/refund: {post: {summary: "Chi refund tu paid/partial (ORDER_FLOW)"}}
+  /api/orders/{id}/ai: {get: {summary: "Agent da lam gi cho don: events/plan/tasks/actions (RBAC orders.read + scope phong ban cua don)"}}
   /api/sales/kpi: {get: {}}
   /api/campaigns: {get: {}, post: {}}
   /api/marketing/roi: {get: {}}

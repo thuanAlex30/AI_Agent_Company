@@ -387,6 +387,13 @@ async function setOrderPaid(conn, orderId, actor) {
     }
     await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
       { payment_status: oldPay, status: o.status }, { payment_status: ns, status: legacy });
+    // OUTBOX: bao AI biet da thu tien (cung transaction) => playbook doi chieu
+    // payment_status voi debts/payments, va nhac neu ngan hang chua bao.
+    const paidRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
+    if (paidRow && ns === 'paid') {
+      await require('../../common/order-events').emitOrderEvent(c, paidRow, 'order_paid',
+        { paid_sum: paidSum, from: oldPay, to: ns });
+    }
     return { id: orderId, payment_status: ns, paidSum };
   }, conn);
 }
@@ -420,6 +427,9 @@ async function cancelOrder(conn, orderId, actor, actor_id = null) {
     await closePendingApprovals(c, 'order', orderId, actor, 'Don da huy');
     await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
       { fulfillment_status: oldFul, status: o.status }, { fulfillment_status: 'cancelled', status: legacy });
+    // OUTBOX: AI xac minh hoan kho/huy van don da ghi nhan (cung transaction).
+    const cancelledRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
+    if (cancelledRow) await require('../../common/order-events').emitOrderEvent(c, cancelledRow, 'order_cancelled');
     return { id: orderId, fulfillment_status: 'cancelled', status: legacy };
   }, conn);
 }
@@ -504,6 +514,9 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
     await financeService.markDebtCancelled(c, orderId, actor);
     await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
       { payment_status: oldPay, status: o.status }, { payment_status: 'refunded', status: legacy });
+    // OUTBOX: AI xac minh hoan tien + hoan kho da ghi nhan (cung transaction).
+    const refundedRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
+    if (refundedRow) await require('../../common/order-events').emitOrderEvent(c, refundedRow, 'order_refunded', { from: oldPay });
     return { id: orderId, payment_status: 'refunded', status: legacy };
   }, conn);
 }

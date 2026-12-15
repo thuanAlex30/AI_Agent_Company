@@ -43,20 +43,22 @@ function newPlanCode() {  const d = new Date();
 }
 
 /** Su kien nghiep vu -> loai van de de chan doan (khong doan bua). */
+// Su kien DON HANG do order-playbook.js xu ly (xac dinh, khong chan doan).
+const orderPlaybook = require('./order-playbook');
+const ORDER_EVENTS = orderPlaybook.ORDER_EVENTS;
+const handleOrderEvent = (ev) => orderPlaybook.handleOrderEvent(ev, { createPlan });
+
 const EVENT_TO_ISSUE = {
   revenue_drop: 'revenue_drop',
-  order_created: null,            // khong phai van de; chi de cap nhat context
-  order_approval_pending: null,
+  // order_* / shipment_status / ticket_created: xu ly boi handleOrderEvent (ORDER_EVENTS).
   debt_overdue: 'cash_gap',
   stock_low: 'stock_out_risk',
-  ticket_created: null,
   sla_breach: 'sla_breach',
   // Su co IT la van de HA TANG, khong phai SLA khach hang: playbook rieng.
   it_incident: 'it_incident',
   qa_failure: null,
   risk_created: null,
   purchase_order: null,
-  shipment_status: null,
   employee_absence: null,
   payment: null,
 };
@@ -64,18 +66,28 @@ const EVENT_TO_ISSUE = {
 // ---------------------------------------------------------------------------
 // EVENTS (P0-07): hang doi su kien ben vung, dedupe, khong mat khi AI loi.
 // ---------------------------------------------------------------------------
-async function emitEvent({ event_type, entity_type = null, entity_id = null, dept_code = null, payload = null, dedupe_key = null }) {
+/**
+ * Ghi 1 su kien vao outbox `ai_events`.
+ *
+ * `conn` (tuy chon): transaction cua nghiep vu. Khi co, event duoc INSERT CUNG
+ * TRANSACTION voi du lieu nghiệp vụ => rollback đơn thì KHÔNG có event mồ côi.
+ * Khi không có, giữ hành vi cũ (ghi bằng db, lỗi event không làm hỏng nghiệp vụ).
+ */
+async function emitEvent({ event_type, entity_type = null, entity_id = null, dept_code = null, payload = null, dedupe_key = null, conn = null }) {
   if (!event_type) return null;
   const key = dedupe_key || `${event_type}:${entity_type || '-'}:${entity_id ?? '-'}`;
+  const c = (conn && typeof conn.run === 'function') ? conn : db;
   try {
-    const r = await db.run(
+    const r = await c.run(
       'INSERT INTO ai_events(event_type,entity_type,entity_id,dept_code,payload,dedupe_key) VALUES(?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING',
       [event_type, entity_type, entity_id, dept_code, payload ? JSON.stringify(payload).slice(0, 4000) : null, key]
     );
     return { queued: Number(r.changes || 0) > 0, dedupe_key: key };
   } catch (e) {
-    // Su kien khong duoc phep lam hong nghiep vu chinh (po/payment van thanh cong).
-    logger.warn('ai event emit fail', { msg: String(e.message).slice(0, 200), event_type });
+    // Bat bien: loi AI/event KHONG duoc lam hong nghiep vu (dat don van thanh cong).
+    // Vi vay ke ca trong transaction cung chi ghi log loi, khong nem ra ngoai;
+    // rollback cua nghiep vu van tu dong xoa event vi cung 1 transaction.
+    logger.warn('ai event emit fail', { msg: String(e.message).slice(0, 200), event_type, in_tx: !!conn });
     return null;
   }
 }
@@ -215,6 +227,11 @@ async function handleEvent(ev) {
   // Su kien do Department AI phat hien: da co finding + hanh dong de xuat tu
   // agent_svc. Central AI giao viec THAT theo de xuat do (khong chan doan lai).
   if (ev.event_type === 'agent_finding') return handleAgentFinding(ev);
+
+  // Quy trinh don hang la XAC DINH (kiem tra du lieu, giao viec theo buoc), khong
+  // phai chan doan nguyen nhan => di thang playbook rieng, KHONG qua
+  // diagnose.js/reasoning.js (tranh goi LLM khong can thiet).
+  if (ORDER_EVENTS.has(ev.event_type)) return handleOrderEvent(ev);
 
   const issue = Object.prototype.hasOwnProperty.call(EVENT_TO_ISSUE, ev.event_type)
     ? EVENT_TO_ISSUE[ev.event_type]
@@ -506,6 +523,43 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
 }
 
 /**
+ * Tinh trang hang doi AI + danh tinh thuc thi (cho /api/ready va control-tower).
+ * Doc tu DB that: pending events, event cu nhat dang cho, co executor hay khong.
+ */
+async function queueStatus(conn = null) {
+  const c = conn && typeof conn.get === 'function' ? conn : db;
+  const pending = await c.get("SELECT COUNT(*) c, MIN(created_at) oldest FROM ai_events WHERE status='pending'").catch(() => null);
+  const processing = await c.get("SELECT COUNT(*) c FROM ai_events WHERE status='processing'").catch(() => ({ c: 0 }));
+  const fallbackOpen = await c.get("SELECT COUNT(*) c FROM ai_fallback WHERE status IN ('open','taken_over')").catch(() => ({ c: 0 }));
+  // Executor: cau hinh tuong minh (AI_EXECUTOR_USER) va user do co hoat dong khong.
+  const configured = Number(process.env.AI_EXECUTOR_USER || 0);
+  let executor = null;
+  let executorActive = false;
+  if (Number.isInteger(configured) && configured > 0) {
+    executor = await c.get('SELECT id, username, role, account_status FROM users WHERE id=?', [configured]).catch(() => null);
+    executorActive = !!(executor && String(executor.account_status || 'active') === 'active');
+  }
+  const oldest = pending && pending.oldest ? pending.oldest : null;
+  return {
+    events: {
+      pending: Number(pending?.c || 0),
+      processing: Number(processing?.c || 0),
+      oldest_pending_at: oldest,
+      oldest_pending_age_sec: oldest ? Math.max(0, Math.round((Date.now() - new Date(oldest).getTime()) / 1000)) : 0,
+    },
+    executor: {
+      configured_user_id: configured || null,
+      username: executor ? executor.username : null,
+      active: executorActive,
+      // Khong co executor => task roi ai_fallback, can nguoi xu ly.
+      fallback_reason: executorActive ? null : (configured ? 'AI_EXECUTOR_USER khong ton tai hoac khong hoat dong' : 'Chua cau hinh AI_EXECUTOR_USER'),
+    },
+    fallback_open: Number(fallbackOpen?.c || 0),
+    realtime_kick: String(process.env.AI_REALTIME_KICK || '1') !== '0',
+  };
+}
+
+/**
  * Trang thai 12 agent + orchestrator tu DB that (khong bia "online").
  *
  * V15.2: `user` (tuy chon) ap dung PHAM VI PHONG BAN tai nguon du lieu.
@@ -689,4 +743,5 @@ async function reconcilePlanStatus(conn, planId) {
 module.exports = {
   emitEvent, claimEvents, finishEvent, createPlan, delegatePlan, handleEvent, handleAgentFinding,
   runOnce, agentStatus, seedDailyEvents, ensureAgents, reconcilePlanStatus, EVENT_TO_ISSUE, MAX_ATTEMPTS,
+  queueStatus,
 };

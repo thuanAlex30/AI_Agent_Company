@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 async function loadSales() {
@@ -11,8 +11,41 @@ async function loadSales() {
   return { leads: val(0, []), orders: val(1, []), customers: val(2, []), products: val(3, []), firstErr: firstErr ? firstErr.reason : null, settled };
 }
 
-function Combobox({ id, label, value, options, onPick, placeholder }) {
-  const [query, setQuery] = useState(value || '');
+/**
+ * "Agent đã làm gì cho đơn này" — timeline that tu GET /api/orders/:id/ai
+ * (events -> plan -> tasks -> actions). Khong bia: chi hien du lieu backend tra.
+ */
+function OrderAiPanel({ order, onClose }) {
+  const { data, loading, error, reload } = useQuery(() => api('/api/orders/' + order.id + '/ai'), [order.id]);
+  const items = useMemo(() => {
+    if (!data) return [];
+    const out = [];
+    for (const e of data.events || []) {
+      out.push({ key: 'e' + e.id, tone: e.status === 'failed' ? 'danger' : e.status === 'done' ? 'ok' : 'info', title: 'Sự kiện: ' + e.event_type, desc: e.payload ? Object.entries(e.payload).filter(([k]) => ['order_id', 'code', 'source', 'amount', 'shipment_status'].includes(k)).map(([k, v]) => k + '=' + v).join(' · ') : null, meta: e.created_at ? String(e.created_at).slice(0, 19) + ' · ' + e.status : e.status });
+    }
+    for (const p of data.plans || []) {
+      out.push({ key: 'p' + p.id, tone: p.status === 'completed' ? 'ok' : 'info', title: 'Kế hoạch ' + p.code, desc: p.objective, meta: p.dept_code ? 'phòng ban: ' + p.dept_code + ' · ' + p.status : p.status });
+    }
+    for (const t of data.tasks || []) {
+      out.push({ key: 't' + t.id, tone: t.status === 'completed' ? 'ok' : t.status === 'failed' ? 'danger' : t.status === 'escalated' ? 'warn' : 'neutral', title: 'Việc ' + t.code + ': ' + t.objective, desc: [t.verification_method ? 'xác minh: ' + t.verification_method : null, t.assignee_user ? 'người: #' + t.assignee_user : null, t.assignee_agent ? 'agent: ' + t.assignee_agent : null].filter(Boolean).join(' · ') || null, meta: t.status + (t.sla_due_at ? ' · SLA ' + String(t.sla_due_at).slice(0, 19) : '') });
+    }
+    for (const a of data.actions || []) {
+      out.push({ key: 'a' + a.id, tone: a.status === 'executed' ? 'ok' : a.status === 'denied' ? 'danger' : 'warn', title: 'Hành động: ' + (a.tool || a.agent_key), desc: a.reason || (a.output ? JSON.stringify(a.output).slice(0, 160) : null), meta: a.status });
+    }
+    return out;
+  }, [data]);
+  return (
+    <SectionCard
+      title={'Agent đã làm gì cho đơn ' + (order.code || '#' + order.id)}
+      desc="Sự kiện, kế hoạch, việc và hành động do AI thực hiện cho đơn này (dữ liệu từ database)."
+      actions={<span className="btn-row"><button type="button" className="btn small ghost" onClick={reload} disabled={loading}>Tải lại</button><button type="button" className="btn small ghost" onClick={onClose}>Đóng</button></span>}
+    >
+      {loading && !data ? <LoadingState /> : error ? <ErrorState error={error} onRetry={reload} /> : <Timeline items={items} />}
+    </SectionCard>
+  );
+}
+
+function Combobox({ id, label, value, options, onPick, placeholder }) {  const [query, setQuery] = useState(value || '');
   const [open, setOpen] = useState(false);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -45,6 +78,8 @@ export default function SalesTab({ toast }) {
   const [lines, setLines] = useState([{ sku: '', skuLabel: '', qty: 1 }]);
   const [confirm, setConfirm] = useState(null);
   const [orderKey, setOrderKey] = useState(() => uuid());
+  // Don dang mo panel "Agent da lam gi" (null = dong).
+  const [aiOrder, setAiOrder] = useState(null);
 
   // Dòng đầu mặc định chọn sản phẩm đầu tiên (người dùng vẫn đổi bằng combobox).
   // Suy ra lúc render thay vì setState trong effect (tránh render dây chuyền).
@@ -155,6 +190,7 @@ export default function SalesTab({ toast }) {
                 { key: 'payment_status', head: 'Thanh toán', render: (o) => <StatusBadge value={o.payment_status || (o.status === 'paid' ? 'paid' : 'unpaid')} /> },
                 { key: 'act', head: '', render: (o) => (
                   <span className="btn-row">
+                    <button type="button" className="btn small ghost" onClick={() => setAiOrder(aiOrder && aiOrder.id === o.id ? null : o)} title="Agent đã làm gì cho đơn này">AI</button>
                     <button type="button" className="btn small ghost" disabled={m.busy || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
                     <button type="button" className="btn small ghost" disabled={m.busy || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button>
                   </span>
@@ -163,6 +199,7 @@ export default function SalesTab({ toast }) {
               rows={orders.slice(0, 30)} keyOf={(o) => o.id}
               empty={{ title: 'Chưa có đơn hàng', hint: 'Tạo đơn đầu tiên bằng form bên cạnh.' }} />
           </SectionCard>
+          {aiOrder && <OrderAiPanel order={aiOrder} onClose={() => setAiOrder(null)} />}
         </div>
 
         <div className="stack">

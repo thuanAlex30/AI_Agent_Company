@@ -80,6 +80,21 @@ async function verifyByTool(c, { tool, action, task }) {
       checks.push({ check: 'sop_tasks.ton_tai', ok: !!row, id });
       return { verified: !!row, method: 'db:sop_tasks', checks };
     }
+    case 'order.check_fulfillment': {
+      // Xac minh lai TU DB ngay luc dong task (khong tin output cu cua tool):
+      // neu van don/cong no bi xoa sau khi chay, task se KHONG completed.
+      const orderId = Number(input.order_id || (entity && entity.id) || out.result?.order_id);
+      const st = await require('./order-playbook').checkFulfillment(c, orderId);
+      for (const g of st.gaps || []) checks.push({ check: `orders.buoc_${g}`, ok: false });
+      checks.push({ check: 'orders.ton_tai', ok: !!st.found, id: orderId });
+      checks.push({ check: 'orders.du_buoc', ok: !!st.ok, gaps: st.gaps });
+      return {
+        verified: !!st.found && st.ok === true,
+        method: 'db:orders.fulfillment',
+        checks,
+        reason: st.ok ? undefined : `Thieu buoc: ${(st.gaps || []).join(', ') || 'khong ro'}`,
+      };
+    }
     case 'notification.send': {
       const key = input.idempotency_key;
       const row = key ? await c.get('SELECT id FROM notifications WHERE idempotency_key=? LIMIT 1', [key]) : null;

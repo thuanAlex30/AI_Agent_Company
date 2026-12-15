@@ -71,6 +71,32 @@ const TOOLS = {
       return { output: rows, entity: { type: 'ai_events', id: null } };
     },
   },
+  // Xac minh 1 don: da tru kho, co van don, co cong no, ticket, da thu tien.
+  // DUNG LAM verification_method cho task don hang => task chi 'completed' khi
+  // du lieu THAT trong DB thoa (worker khong tin output do AI tu khai).
+  'order.check_fulfillment': {
+    async args_schema() { return { order_id: 'number>0' }; },
+    async run(ctx, args) {
+      const orderId = Number(args.order_id);
+      if (!Number.isInteger(orderId) || orderId <= 0) throw new AppError('VALIDATION', 'order_id khong hop le', 400);
+      const { canAccessDept } = require('../../common/scope');
+      const order = await ctx.conn.get(
+        'SELECT o.id, o.code, rd.dept_code FROM orders o LEFT JOIN resource_dept rd ON rd.table_name=? AND rd.record_id=o.id WHERE o.id=?',
+        ['orders', orderId]);
+      if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
+      // Khong duoc xem don ngoai pham vi phong ban cua nguoi yeu cau.
+      if (order.dept_code && !canAccessDept(ctx.actor, order.dept_code)) {
+        throw new AppError('FORBIDDEN', `Don ${order.code} thuoc phong ban ngoai pham vi`, 403);
+      }
+      const st = await require('./order-playbook').checkFulfillment(ctx.conn, orderId);
+      return {
+        output: st,
+        entity: { type: 'orders', id: orderId },
+        // verify: true chi khi khong con buoc nao thieu => gateway.verifyEntity dat.
+        verify: st.ok === true,
+      };
+    },
+  },
 
   // ---------------- DIEU PHOI / VIEV VIEC (Level 1) ----------------
   'task.create': {

@@ -79,6 +79,12 @@ services:
       # bang X-Forwarded-For tu client. Doi qua TRUST_PROXY neu topology khac.
       - TRUST_PROXY=${TRUST_PROXY:-172.16.0.0/12,127.0.0.1,::1}
       - COOKIE_SAMESITE=${COOKIE_SAMESITE:-lax}
+      # AI EXECUTION: danh tinh uy quyen + gioi han moi vong + realtime kick.
+      # Thieu AI_EXECUTOR_USER => task roi ai_fallback (bao ro cho nguoi).
+      - AI_EXECUTOR_USER=${AI_EXECUTOR_USER:-}
+      - AI_MAX_EVENTS_PER_RUN=${AI_MAX_EVENTS_PER_RUN:-20}
+      - AI_MAX_TASKS_PER_RUN=${AI_MAX_TASKS_PER_RUN:-10}
+      - AI_REALTIME_KICK=${AI_REALTIME_KICK:-1}
       - CSRF_ENABLED=${CSRF_ENABLED:-1}
       - ACCESS_TTL=${ACCESS_TTL:-30m}
       - REFRESH_DAYS=${REFRESH_DAYS:-7}

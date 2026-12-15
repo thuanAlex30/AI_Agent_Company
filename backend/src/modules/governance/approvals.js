@@ -256,6 +256,11 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
 }
 
 async function propagateApproval(c, ap, decision, actor) {
+  const orderEvents = require('../../common/order-events');
+  const emitOrder = async (orderId, event, extra = null) => {
+    const row = await c.get('SELECT * FROM orders WHERE id=?', [Number(orderId)]);
+    if (row) await orderEvents.emitOrderEvent(c, row, event, extra, { source: row.source || 'erp' });
+  };
   if (decision !== 'approved') {
     // rejected -> danh dau chung tu rejected/cancelled nhe
     if (ap.ref_type === 'contract') await c.run("UPDATE contracts SET status='rejected' WHERE id=?", [ap.ref_id]);
@@ -265,6 +270,8 @@ async function propagateApproval(c, ap, decision, actor) {
       const salesService = require('../sales/service');
       await salesService.rejectOrder(c, ap.ref_id, actor);
     }
+    // OUTBOX: bao AI biet don bi tu choi (cung transaction voi nghiep vu).
+    if (ap.ref_type === 'order') await emitOrder(ap.ref_id, orderEvents.EVENTS.REJECTED, { decided_by: actor || null });
     return;
   }
   // PHASE 4 (A1): duyet don => release (tru kho + van don + cong no + phan bo tien).
@@ -284,6 +291,9 @@ async function propagateApproval(c, ap, decision, actor) {
       }
     }
     await salesService.releaseOrder(c, ap.ref_id, actor);
+    // OUTBOX: don da duyet VA da release (tru kho/van don/cong no) trong cung tx.
+    // Playbook order_approved se xac minh lai ba viec nay tu DB.
+    await emitOrder(ap.ref_id, orderEvents.EVENTS.APPROVED, { decided_by: actor || null });
     return;
   }
   if (ap.ref_type === 'contract') {

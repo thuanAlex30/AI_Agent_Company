@@ -221,6 +221,16 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
       const rawTok = lookupToken();
       const tokHash = crypto.createHash('sha256').update(rawTok).digest('hex');
       await c.run('INSERT INTO order_lookup_tokens(order_id,token_hash,expires_at) VALUES(?,?,?)', [orderId, tokHash, toSqlDateTime(new Date(Date.now() + 30 * 86400000))]);
+      // OUTBOX (cung transaction): AI phai biet don vua tao ngay khi commit.
+      // needsApproval => them order_approval_pending de playbook mo task cho nguoi duyet.
+      const orderRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
+      const orderEvents = require('../common/order-events');
+      await orderEvents.emitOrderEvents(c, { ...orderRow, source: 'storefront' },
+        needsApproval ? [orderEvents.EVENTS.CREATED, orderEvents.EVENTS.APPROVAL_PENDING] : [orderEvents.EVENTS.CREATED],
+        { dept_code: orderDept, source: 'storefront' });
+      // Ticket CSKH lien ket don cung phat su kien (kem order_id) de AI cham soc dung ngu canh.
+      await orderEvents.emitOrderEvent(c, { ...orderRow, source: 'storefront' }, orderEvents.EVENTS.TICKET_CREATED,
+        { ticket_id: tck.id, ticket_code: tck.code }, { dept_code: orderDept, source: 'storefront', suffix: String(tck.id) });
       return {
         id: orderId, code, amount, status, fulfillment_status: fulfillment, payment_status: payment,
         awaiting_approval: needsApproval, pay_method: payMethod, delivery_type: deliveryType,
@@ -228,6 +238,9 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
         lookup_token: rawTok, ticket: tck.code, customer_id: cust.id,
       };
     });
+    // REALTIME: event da commit => xu ly ngay (khong cho cron 5 phut).
+    // setImmediate + withLeader + catch => khong lam cham/hong response dat don.
+    require('../common/scheduler').kickAiRealtime('storefront_order');
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
