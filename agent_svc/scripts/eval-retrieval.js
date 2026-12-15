@@ -15,7 +15,7 @@
 //   wrong@K   = ty le cau NGOAI PHAM VI ma van tra ve chunk nao do (cang thap cang tot)
 // Ket qua: agent_svc/eval/results/latest.json
 //
-// KHONG dua vao CI: can du lieu embed va (tuy chon) OPENAI_API_KEY.
+// KHONG dua vao CI: can du lieu embed (EMBEDDING_* trong .env).
 'use strict';
 
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
@@ -98,7 +98,8 @@ async function main() {
   const keyword = await score('keyword', keywordRetrieve, cases);
   const hybrid = await score('hybrid', (q, scope, k) => rag.retrieve(q, { scope, topK: k }), cases);
 
-  console.log(`EVAL RETRIEVAL (K=${K}, ${cases.length} cau, ${process.env.OPENAI_API_KEY ? 'co' : 'khong co'} OPENAI_API_KEY)`);
+  const embInfo = require('../src/ai/embeddings').info();
+  console.log(`EVAL RETRIEVAL (K=${K}, ${cases.length} cau, embedding: ${embInfo.model})`);
   print(keyword);
   print(hybrid);
 
@@ -107,8 +108,8 @@ async function main() {
     generated_at: new Date().toISOString(),
     k: K,
     questions: cases.length,
-    openai_key: Boolean(process.env.OPENAI_API_KEY),
-    note: process.env.OPENAI_API_KEY ? undefined : 'Khong co OPENAI_API_KEY: hybrid = keyword (fallback). Chi la baseline keyword.',
+    embedding: embInfo,
+    note: embInfo.available ? undefined : 'Embedding service chua cau hinh: hybrid = keyword (fallback). Chi la baseline keyword.',
     keyword,
     hybrid,
   };
@@ -122,3 +123,4 @@ if (require.main === module) {
 }
 
 module.exports = { loadCases, accept, fileOf };
+

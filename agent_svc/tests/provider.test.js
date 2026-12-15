@@ -1,0 +1,344 @@
+// provider.test.js — AI provider dung chung: retry/backoff, phan loai loi,
+// do luong, cat input, va khong bao gio retry loi khong the sua (auth/400).
+//
+// Mock fetch (khong goi mang, khong can key that): provider._setFetch.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('./setup');
+
+const provider = require('../src/ai/provider');
+
+/** fetch gia: `impl(url, init)` tra {ok, status, headers, text()}. */
+function mockFetch(impl) {
+  provider._setFetch(impl);
+  return () => { provider._setFetch(null); provider._reset(); };
+}
+
+function withEnv(vars, fn) {
+  const saved = {};
+  for (const k of Object.keys(vars)) { saved[k] = process.env[k]; if (vars[k] === undefined) delete process.env[k]; else process.env[k] = vars[k]; }
+  return Promise.resolve().then(fn).finally(() => {
+    for (const k of Object.keys(vars)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  });
+}
+
+const okResp = (content) => ({
+  ok: true, status: 200, headers: new Map2({}),
+  text: async () => JSON.stringify({ model: 'mock-model', choices: [{ message: { content } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+});
+// headers.get() nhu fetch that
+class Map2 { constructor(o) { this.o = o; } get(k) { return this.o[String(k).toLowerCase()] ?? null; } }
+const errResp = (status, retryAfter = null) => ({
+  ok: false, status, headers: new Map2(retryAfter ? { 'retry-after': String(retryAfter) } : {}),
+  text: async () => JSON.stringify({ error: { code: 'mock_error', message: 'loi ' + status } }),
+});
+
+test('pv1: khong co key => not_configured, khong goi mang', async () => {
+  await withEnv({ OPENROUTER_API_KEY: undefined }, async () => {
+    let called = 0;
+    const restore = mockFetch(async () => { called++; return okResp('x'); });
+    try {
+      const r = await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.ok, false);
+      assert.equal(r.error.kind, 'not_configured');
+      assert.equal(provider.isConfigured(), false);
+      assert.equal(called, 0, 'khong goi mang khi chua co key');
+    } finally { restore(); }
+  });
+});
+
+test('pv2: thanh cong => tra text, model, usage; ghi metrics; goi dung URL OpenRouter', async () => {
+  let seen = null;
+  const restore = mockFetch(async (url, init) => { seen = { url, init }; return okResp('{"a":1}'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_BASE_URL: 'https://openrouter.ai/api/v1', OPENROUTER_MAX_RETRIES: '2' }, async () => {
+      const r = await provider.chat({ task: 'reasoning', json: true, messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.ok, true);
+      assert.equal(r.text, '{"a":1}');
+      assert.equal(r.usage.total_tokens, 15);
+      assert.equal(r.retries, 0);
+      assert.equal(seen.url, 'https://openrouter.ai/api/v1/chat/completions');
+      assert.equal(seen.init.headers.Authorization, 'Bearer k');
+      const body = JSON.parse(seen.init.body);
+      assert.equal(body.model, provider.DEFAULT_MODEL);
+      assert.deepEqual(body.response_format, { type: 'json_object' });
+      const m = provider.getMetrics();
+      assert.equal(m.calls, 1);
+      assert.equal(m.ok, 1);
+      assert.equal(m.total_tokens, 15);
+      assert.ok(m.by_task.reasoning, 'co thong ke theo task');
+    });
+  } finally { restore(); }
+});
+
+test('pv3: loi 500 => retry co backoff roi moi bo (khong retry vo han)', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return errResp(500); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '2', OPENROUTER_RETRY_BASE_MS: '1' }, async () => {
+      const r = await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.ok, false);
+      assert.equal(r.error.kind, 'server');
+      assert.equal(calls, 3, 'dung 3 lan thu (1 + 2 retry)');
+      assert.equal(r.retries, 2);
+      assert.equal(provider.getMetrics().by_error.server, 1);
+    });
+  } finally { restore(); }
+});
+
+test('pv4: 500 lan dau roi thanh cong => retry va tra ket qua', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; if (calls === 1) return errResp(500); return okResp('ok'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '2', OPENROUTER_RETRY_BASE_MS: '1' }, async () => {
+      const r = await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.ok, true);
+      assert.equal(r.retries, 1);
+      assert.equal(calls, 2);
+    });
+  } finally { restore(); }
+});
+
+test('pv5: loi auth (401) KHONG retry - retry chi ton them thoi gian', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return errResp(401); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '2', OPENROUTER_RETRY_BASE_MS: '1' }, async () => {
+      const r = await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.error.kind, 'auth');
+      assert.equal(calls, 1, 'chi goi 1 lan');
+      assert.equal(r.retries, 0);
+    });
+  } finally { restore(); }
+});
+
+test('pv6: 400 invalid_request cung khong retry', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return errResp(400); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '2', OPENROUTER_RETRY_BASE_MS: '1' }, async () => {
+      const r = await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.error.kind, 'invalid_request');
+      assert.equal(calls, 1);
+    });
+  } finally { restore(); }
+});
+
+test('pv6b: 429 ton trong Retry-After va duoc retry', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; if (calls === 1) return errResp(429, 0.05); return okResp('ok'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '2', OPENROUTER_RETRY_BASE_MS: '1' }, async () => {
+      const t0 = Date.now();
+      const r = await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.equal(r.ok, true);
+      assert.ok(Date.now() - t0 >= 40, 'cho theo Retry-After');
+      assert.equal(calls, 2);
+    });
+  } finally { restore(); }
+});
+
+test('pv7: responseSchema sai => ok:false, khong tra du lieu sai', async () => {
+  const restore = mockFetch(async () => okResp('khong phai json'));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '0' }, async () => {
+      const schemas = require('../src/ai/schemas');
+      const r = await provider.chat({ json: true, messages: [{ role: 'user', content: 'x' }], responseSchema: schemas.actionPlan });
+      assert.equal(r.ok, false);
+      assert.equal(r.data, undefined, 'khong tra du lieu chua validate');
+    });
+  } finally { restore(); }
+});
+
+test('pv8: clampInput cat bot message cu, giu system + message moi nhat', () => {
+  const msgs = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'a'.repeat(100) },
+    { role: 'user', content: 'b'.repeat(100) },
+    { role: 'user', content: 'MOI_NHAT' },
+  ];
+  const saved = process.env.OPENROUTER_MAX_INPUT_CHARS;
+  process.env.OPENROUTER_MAX_INPUT_CHARS = '120';
+  try {
+    const out = provider.clampInput(msgs);
+    assert.equal(out[0].content, 'sys', 'giu system');
+    assert.equal(out[out.length - 1].content, 'MOI_NHAT', 'giu message moi nhat');
+    assert.ok(out.some((m) => /da luoc/.test(m.content)), 'noi ro da luoc');
+    assert.ok(!out.some((m) => m.content === 'a'.repeat(100)), 'bo message cu');
+  } finally { if (saved === undefined) delete process.env.OPENROUTER_MAX_INPUT_CHARS; else process.env.OPENROUTER_MAX_INPUT_CHARS = saved; }
+});
+
+test('pv9: model routing theo task, tat ca tu env; co token budget theo task', async () => {
+  await withEnv({
+    OPENROUTER_MODEL: 'm-reason', OPENROUTER_MODEL_PLAN: 'm-plan',
+    OPENROUTER_MODEL_SUMMARY: 'm-sum', OPENROUTER_MODEL_INTELLIGENCE: 'm-intel',
+  }, async () => {
+    assert.equal(provider.modelFor('reasoning'), 'm-reason');
+    assert.equal(provider.modelFor('planning'), 'm-plan');
+    assert.equal(provider.modelFor('summary'), 'm-sum');
+    assert.equal(provider.modelFor('cskh'), 'm-sum');
+    assert.equal(provider.modelFor('intelligence'), 'm-intel');
+    assert.equal(provider.modelFor('khong-ton-tai'), 'm-reason', 'mac dinh reasoning');
+    // Ngan sach token KHAC nhau theo tac vu.
+    assert.ok(provider.budgetFor('cskh') < provider.budgetFor('reasoning'));
+    assert.ok(provider.budgetFor('reasoning') < provider.budgetFor('intelligence'));
+  });
+});
+
+test('pv10: classifyError phan loai dung cac nhom', () => {
+  const err = (status, code) => Object.assign(new Error('loi ' + status), { status, code });
+  assert.equal(provider.classifyError(err(401)), 'auth');
+  assert.equal(provider.classifyError(err(403)), 'auth');
+  assert.equal(provider.classifyError(err(429)), 'rate_limit');
+  assert.equal(provider.classifyError(err(402)), 'quota');
+  assert.equal(provider.classifyError(err(400)), 'invalid_request');
+  assert.equal(provider.classifyError(err(503)), 'server');
+  assert.equal(provider.classifyError(Object.assign(new Error('x'), { code: 'ETIMEDOUT' })), 'timeout');
+  assert.equal(provider.classifyError(Object.assign(new Error('x'), { code: 'ECONNRESET' })), 'network');
+  assert.equal(provider.classifyError(new Error('la')), 'unknown');
+  // Chi cac nhom tam thoi moi retry.
+  assert.ok(provider.RETRYABLE.has('rate_limit') && provider.RETRYABLE.has('server'));
+  assert.ok(!provider.RETRYABLE.has('auth') && !provider.RETRYABLE.has('invalid_request') && !provider.RETRYABLE.has('quota'));
+});
+
+test('pv11: embed dung model embedding rieng (khong di qua LLM), sai chieu => ok:false', async () => {
+  let llmCalls = 0;
+  const restore = mockFetch(async () => { llmCalls++; return okResp('x'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', EMBEDDING_DIM: '64' }, async () => {
+      const r = await provider.embed({ input: ['chinh sach doi tra', 'giao hang'] });
+      assert.equal(r.ok, true);
+      assert.equal(r.vectors.length, 2);
+      assert.equal(r.vectors[0].length, 64);
+      assert.equal(llmCalls, 0, 'embedding KHONG goi chat completion');
+    });
+  } finally { restore(); }
+});
+
+test('pv12: embed rong => ok, khong goi API', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return okResp('x'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
+      const r = await provider.embed({ input: [] });
+      assert.equal(r.ok, true);
+      assert.equal(calls, 0);
+    });
+  } finally { restore(); }
+});
+
+test('pv13: correlation id duoc giu qua async va khong ro ri giua cac lan chay', async () => {
+  assert.equal(provider.correlationId(), null);
+  await provider.withCorrelation('abc123', async () => {
+    assert.equal(provider.correlationId(), 'abc123');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(provider.correlationId(), 'abc123', 'giu qua await');
+  });
+  assert.equal(provider.correlationId(), null, 'ket thuc thi het');
+  await provider.withCorrelation(null, async () => assert.match(provider.correlationId(), /^[0-9a-f]{12}$/));
+});
+
+test('pv14: circuit breaker mo sau nhieu loi lien tiep, chan goi tiep, roi half-open thu 1 lan', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return errResp(500); });
+  try {
+    await withEnv({
+      OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '0', AI_CIRCUIT_FAIL_THRESHOLD: '2', AI_CIRCUIT_RESET_MS: '1000',
+    }, async () => {
+      await provider.chat({ messages: [{ role: 'user', content: 'x' }] });
+      await provider.chat({ messages: [{ role: 'user', content: 'y' }] });
+      assert.equal(calls, 2);
+      // Circuit da mo => khong goi mang nua.
+      const blocked = await provider.chat({ messages: [{ role: 'user', content: 'z' }] });
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.error.kind, 'circuit_open');
+      assert.equal(calls, 2, 'khong goi mang khi circuit mo');
+      // Het cooldown => half-open cho dung 1 lan thu.
+      await new Promise((r) => setTimeout(r, 1050));
+      await provider.chat({ messages: [{ role: 'user', content: 'w' }] });
+      assert.equal(calls, 3, 'co dung 1 lan thu lai');
+    });
+  } finally { restore(); }
+});
+
+test('pv15: gioi han dong thoi - khong vuot OPENROUTER_MAX_CONCURRENCY', async () => {
+  let active = 0;
+  let peak = 0;
+  const restore = mockFetch(async () => {
+    active++; peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 10));
+    active--;
+    return okResp('ok');
+  });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_CONCURRENCY: '2' }, async () => {
+      await Promise.all(Array.from({ length: 6 }, (_, i) => provider.chat({ messages: [{ role: 'user', content: String(i) }] })));
+      assert.ok(peak <= 2, 'peak ' + peak + ' phai <= 2');
+    });
+  } finally { restore(); }
+});
+
+test('pv16: request dang bay duoc dedupe (cung prompt => 1 lan goi provider)', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => {
+    calls++;
+    await new Promise((r) => setTimeout(r, 10));
+    return okResp('ok');
+  });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
+      const msgs = [{ role: 'user', content: 'cung mot cau hoi' }];
+      const [a, b] = await Promise.all([provider.chat({ messages: msgs }), provider.chat({ messages: msgs })]);
+      assert.equal(calls, 1, 'chi 1 lan goi mang');
+      assert.equal(a.ok, true);
+      assert.equal(b.ok, true);
+      assert.ok(a.deduped || b.deduped, 'lan thu 2 dung ket qua dang bay');
+    });
+  } finally { restore(); }
+});
+
+test('pv17: cache ket qua khi bat AI_CACHE_TTL_MS', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => { calls++; return okResp('ok'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', AI_CACHE_TTL_MS: '60000' }, async () => {
+      const msgs = [{ role: 'user', content: 'phan tich lap lai' }];
+      await provider.chat({ messages: msgs });
+      const second = await provider.chat({ messages: msgs });
+      assert.equal(calls, 1, 'lan 2 lay tu cache');
+      assert.equal(second.cached, true);
+    });
+  } finally { restore(); }
+});
+
+test('pv18: abort signal huy request', async () => {
+  const restore = mockFetch(async (url, init) => {
+    await new Promise((res, rej) => {
+      init.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })));
+      setTimeout(res, 5000);
+    });
+    return okResp('qua muon');
+  });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '0' }, async () => {
+      const ctrl = new AbortController();
+      const p = provider.chat({ messages: [{ role: 'user', content: 'x' }], signal: ctrl.signal });
+      ctrl.abort();
+      const r = await p;
+      assert.equal(r.ok, false);
+      assert.equal(r.error.kind, 'timeout', 'abort duoc bao la timeout/huy');
+    });
+  } finally { restore(); }
+});
+
+test('pv19: health bao provider/model/circuit ma khong lo key', async () => {
+  await withEnv({ OPENROUTER_API_KEY: 'super-secret-key', OPENROUTER_MODEL: 'm-x' }, async () => {
+    const h = provider.health();
+    assert.equal(h.provider, 'openrouter');
+    assert.equal(h.configured, true);
+    assert.equal(h.model, 'm-x');
+    assert.ok(!JSON.stringify(h).includes('super-secret-key'), 'khong lo key');
+    assert.ok(h.embedding && h.embedding.model, 'co thong tin embedding');
+  });
+});

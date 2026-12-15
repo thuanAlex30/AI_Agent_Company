@@ -42,10 +42,20 @@ const internalLimiter = rateLimit({
 });
 
 app.get('/health', (req, res) => ok(res, { status: 'up', service: 'agent_svc', version: APP_VERSION, time: new Date().toISOString() }));
+// AI availability: co cau hinh model khong, model nao, circuit co mo khong.
+// Khong tra key/prompt. ERP hien thi "AI san sang / degraded" tu day.
+app.get('/ai/status', internalLimiter, async (req, res) => {
+  try {
+    if (!cfg.checkInternalKey(req.headers['x-agent-key'])) {
+      return res.status(401).json({ ok: false, error: { code: 'AUTH', message: 'Agent key khong hop le' } });
+    }
+    return ok(res, agent.aiStatus());
+  } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
+});
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
 app.get('/ready', async (req, res) => {
   const { get } = require('./src/db');
-  const checks = { db: false };
+  const checks = { db: false, ai: false };
   try {
     await get('SELECT 1 AS ok');
     checks.db = true;
@@ -53,6 +63,9 @@ app.get('/ready', async (req, res) => {
     checks.db = false;
     checks.dbError = e.message;
   }
+  // AI KHONG phai dieu kien de service ready (doanh nghiep van chay khi AI hong):
+  // chi bao trang thai de backend/UI biet co degrade hay khong.
+  try { checks.ai = agent.aiStatus().available; } catch { checks.ai = false; }
   const ready = checks.db;
   return res.status(ready ? 200 : 503).json({
     ok: ready,

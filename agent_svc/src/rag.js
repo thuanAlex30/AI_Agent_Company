@@ -5,11 +5,14 @@
 // khac chu ("giao cham" vs "van chuyen lau") va van ban dai lam loang diem.
 //
 // Nay: retrieve(query, { scope, topK })
-//   - Neu co OPENAI_API_KEY va bang kb_chunks co du lieu (embedding):
+//   - Neu embedding service san sang va bang kb_chunks co du lieu (embedding):
 //       score = 0.7 * cosine  +  0.3 * keyword-overlap (chuan hoa 0..1)
 //     cosine do bang toan tu `<=>` cua pgvector (1 - distance = cosine).
-//   - Neu thieu key / bang rong / bat ky loi DB-embedding nao: FALLBACK ve dung
-//     ham keyword cu, va logger.warn MOT LAN cho moi ly do (khong spam log).
+//   - Neu khong embed duoc / bang rong / bat ky loi DB-embedding nao: FALLBACK ve
+//     dung ham keyword cu, va logger.warn MOT LAN cho moi ly do (khong spam log).
+//
+// Embedding KHONG phai OpenAI: xem src/ai/embeddings.js. Chieu vector DOC TU
+// cot that trong DB (khong hardcode) de doi model chi can migration + re-embed.
 //
 // BAT BIEN BAO MAT: scope='public' CHI duoc truy xuat chunk scope='public'.
 // Khong duong nao (ke ca fallback) tra knowledge noi bo cho chat cong khai.
@@ -18,8 +21,8 @@
 
 const db = require('./db');
 const logger = require('./logger');
+const provider = require('./ai/provider');
 
-const EMBED_MODEL = process.env.OPENAI_EMBED_MODEL || 'text-embedding-3-small';
 const warned = new Set();
 function warnOnce(key, msg, meta) {
   if (warned.has(key)) return;
@@ -29,18 +32,19 @@ function warnOnce(key, msg, meta) {
 
 /** Goi keyword cu theo scope (lazy require de tranh vong require luc khoi dong). */
 function keywordSearch(query, scope, topK) {
-  if (scope === 'public') return require('./brain/public').ragPublic(query, topK);
-  return require('./brain/cskh').rag(query, topK);
-}
-
-let openaiClient = null;
-function getOpenAI() {
-  if (!process.env.OPENAI_API_KEY) return null;
-  if (!openaiClient) {
-    const OpenAI = require('openai').OpenAI;
-    openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 8000, maxRetries: 0 });
+  const rows = scope === 'public' ? require('./brain/public').ragPublic(query, topK) : require('./brain/cskh').rag(query, topK);
+  // Nguong dung chung cho MOI duong truy xuat (vector va keyword), tren cung
+  // mot tin hieu chuan hoa 0..1. Hai ranker keyword co thang diem khac nhau
+  // (IDF vs so tu trung) nen khong the so nguong truc tiep vao score cua chung;
+  // thu tu cua chung duoc giu nguyen, chi LOC theo overlap chuan hoa.
+  // Do tren eval/questions.vi.jsonl: nguong 0.30 giam wrong@3 tu 60% xuong 20%
+  // trong khi recall@3 con 91.4% (xem bao cao V15.4).
+  const min = MIN_SCORE();
+  const kept = rows.filter((c) => keywordOverlap(query, `${c.source || ''} ${c.text || ''}`) >= min);
+  if (!kept.length && rows.length) {
+    warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
   }
-  return openaiClient;
+  return kept;
 }
 
 function vectorLiteral(vec) {
@@ -57,7 +61,31 @@ function keywordOverlap(query, text) {
   return hit / qw.size;
 }
 
+// Trong so hybrid: doi duoc bang env de eval so sanh cau hinh (khong giu cung
+// 0.7/0.3 neu thuc nghiem chung minh cau hinh khac tot hon).
+const W_VECTOR = () => {
+  const v = Number(process.env.RAG_W_VECTOR);
+  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.7;
+};
+// Nguong diem toi thieu: duoi nguong => coi la NGOAI PHAM VI (tra []), de caller
+// tu choi thay vi tra loi dua tren chunk khong lien quan.
+const MIN_SCORE = () => {
+  const v = Number(process.env.RAG_MIN_SCORE);
+  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.30;
+};
+
 /** Bang kb_chunks co du lieu embed cho scope nay khong (va cot dung la kieu vector). */
+async function embeddingColumnDim() {
+  const col = await db.get(
+    "SELECT udt_name, atttypmod FROM information_schema.columns c JOIN pg_attribute a ON a.attname=c.column_name AND a.attrelid=c.table_name::regclass WHERE c.table_name='kb_chunks' AND c.column_name='embedding'"
+  );
+  if (col && col.udt_name === 'vector' && Number(col.atttypmod) > 0) {
+    // pgvector luu so chieu o atttypmod (khong can doan tu du lieu).
+    return Number(col.atttypmod);
+  }
+  return null;
+}
+
 async function hasVectors(scope) {
   const col = await db.get("SELECT udt_name FROM information_schema.columns WHERE table_name='kb_chunks' AND column_name='embedding'");
   if (!col || col.udt_name !== 'vector') return false;
@@ -77,9 +105,8 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
   const safeScope = scope === 'public' ? 'public' : 'internal';
   if (!q.trim()) return [];
 
-  const client = getOpenAI();
-  if (!client) {
-    warnOnce('no-key', 'rag: khong co OPENAI_API_KEY - dung keyword retrieval', { scope: safeScope });
+  if (!provider.canEmbed()) {
+    warnOnce('no-embed', 'rag: embedding chua cau hinh - dung keyword retrieval', { scope: safeScope });
     return keywordSearch(q, safeScope, k);
   }
   try {
@@ -87,9 +114,12 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
       warnOnce('no-vectors-' + safeScope, 'rag: kb_chunks chua co embedding - dung keyword retrieval', { scope: safeScope });
       return keywordSearch(q, safeScope, k);
     }
-    const emb = await client.embeddings.create({ model: EMBED_MODEL, input: q });
-    const vec = emb.data?.[0]?.embedding;
-    if (!Array.isArray(vec) || vec.length !== 1536) throw new Error('embedding khong hop le');
+    const emb = await provider.embed({ input: q });
+    const vec = emb.ok ? emb.vectors?.[0] : null;
+    if (!Array.isArray(vec) || !vec.length) throw new Error('embedding khong hop le');
+    // Chieu vector phai khop cot that: sai chieu => pgvector bao loi, ta fallback.
+    const colDim = await embeddingColumnDim();
+    if (colDim && vec.length !== colDim) throw new Error(`embedding sai chieu (${vec.length} != ${colDim})`);
     const rows = await db.query(
       `SELECT source, title, body, 1 - (embedding <=> ?::vector) AS cosine
          FROM kb_chunks
@@ -99,12 +129,18 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
       [vectorLiteral(vec), safeScope, vectorLiteral(vec)]
     );
     if (!rows.length) return keywordSearch(q, safeScope, k);
+    const w = W_VECTOR();
     const scored = rows.map((r) => {
       const cos = Math.max(0, Math.min(1, Number(r.cosine) || 0));
       const kw = keywordOverlap(q, `${r.title || ''} ${r.body || ''}`);
-      return { source: r.source, text: r.body, score: 0.7 * cos + 0.3 * kw };
+      return { source: r.source, text: r.body, score: w * cos + (1 - w) * kw };
     }).sort((a, b) => b.score - a.score);
-    return scored.slice(0, k);
+    const min = MIN_SCORE();
+    const kept = scored.slice(0, k).filter((c) => c.score >= min);
+    // Duoi nguong => khong tra gi: caller coi la ngoai pham vi va tu choi,
+    // thay vi tra loi dua tren chunk khong lien quan.
+    if (!kept.length) warnOnce('below-threshold-' + safeScope, 'rag: khong chunk nao dat nguong (ngoai pham vi?)', { scope: safeScope, min, best: scored[0]?.score ?? null });
+    return kept;
   } catch (e) {
     // Khong lo chi tiet DB/key ra ngoai; chi ma loi ngan gon.
     warnOnce('query-failed-' + safeScope, 'rag: truy xuat vector loi - dung keyword retrieval',
@@ -114,6 +150,6 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
 }
 
 /** Dat lai co "da canh bao" (chi dung trong test). */
-function _resetWarnings() { warned.clear(); openaiClient = null; }
+function _resetWarnings() { warned.clear(); provider._reset(); }
 
-module.exports = { retrieve, keywordOverlap, vectorLiteral, _resetWarnings, EMBED_MODEL };
+module.exports = { retrieve, keywordOverlap, vectorLiteral, _resetWarnings, W_VECTOR, MIN_SCORE, embeddingColumnDim };

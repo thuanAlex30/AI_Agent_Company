@@ -45,7 +45,7 @@ Not verified items are never marked PASS.
 ## 3. Go-live checklist
 
 ### Configuration
-- [ ] `.env` on the server with strong, unique secrets: `PG_PASSWORD`, `JWT_SECRET` (>=32), `AGENT_INTERNAL_KEY` (>=32), `AGENT_PUBLIC_KEY` (>=32, **different** from internal), `WEBHOOK_SECRET`, `OPENAI_API_KEY` (if AI is enabled).
+- [ ] `.env` on the server with strong, unique secrets: `PG_PASSWORD`, `JWT_SECRET` (>=32), `AGENT_INTERNAL_KEY` (>=32), `AGENT_PUBLIC_KEY` (>=32, **different** from internal), `WEBHOOK_SECRET`, `OPENROUTER_API_KEY` (only if AI is enabled; without it the agent runs in degraded rule-only mode).
 - [ ] `NODE_ENV=production` (forces PostgreSQL; the backend fails fast if `PG_HOST` is missing).
 - [ ] `CORS_ORIGIN`, `STOREFRONT_URL`, `AGENT_URL` set to the real domains.
 - [ ] `TRUST_PROXY` matches the real proxy topology (default: docker private ranges + loopback).

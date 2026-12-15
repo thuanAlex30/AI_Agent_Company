@@ -400,6 +400,26 @@ router.get('/ai/health', requirePerm('ai.agents.read'), async (req, res) => {
   try { return ok(res, await failover.health(null, req.user)); } catch (e) { return fail(res, e); }
 });
 
+// --- AI model service status (agent_svc /ai/status qua HTTP) ---------------
+// ERP hien thi: AI san sang / degraded, model nao, circuit co mo khong.
+// Khong bao gio tra key hay prompt; agent offline => degraded, khong 500.
+router.get('/ai/model-status', requirePerm('ai.agents.read'), async (req, res) => {
+  const url = (process.env.AGENT_URL || 'http://localhost:3100').replace(/\/$/, '');
+  const key = require('../common/config').AGENT_INTERNAL_KEY;
+  try {
+    const r = await fetch(url + '/ai/status', { headers: { 'x-agent-key': key }, signal: AbortSignal.timeout(3000) });
+    const body = await r.json().catch(() => ({}));
+    if (!body.ok) throw new Error(`agent HTTP ${r.status}`);
+    return ok(res, { ...body.data, reachable: true });
+  } catch (e) {
+    // Degraded: van 200 de UI hien thi ro trang thai, khong pha Control Tower.
+    return ok(res, {
+      reachable: false, available: false, degraded: true,
+      provider: 'openrouter', reason: String(e.message || e).slice(0, 150),
+    });
+  }
+});
+
 router.post('/ai/fallback/:id/takeover', requirePerm('ai.takeover'), async (req, res) => {
   try {
     const out = await tx((c) => failover.takeOver(c, Number(req.params.id), req.user, req.body?.note || null));

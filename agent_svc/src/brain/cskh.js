@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { norm } = require('../db');
 const { retrieve } = require('../rag');
+const provider = require('../ai/provider');
 
 // System bat bien (<=80 tu, xung em, chot 1 hanh dong, cam hua giam/qua, >10tr co)
 const SYSTEM = 'Em la CSKH BizOps. Tra loi ngan gon, xung em, dua 1 hanh dong tiep theo. Khong hua giam gia hay tang qua. So tien chi dung so da xac thuc. So >10tr can duyet. Trich nguon knowledge.';
@@ -40,30 +41,22 @@ function rag(query, topK = 3) {
 // Chi dung chunk DA TRUY XUAT lam ngu canh, va ket qua van phai qua guardReply.
 // Bat ky loi nao (khong key, timeout, output rong) => tra ve cau rule cu.
 function llmEnabled() {
-  return process.env.CSKH_LLM === '1' && Boolean(process.env.OPENAI_API_KEY);
+  return process.env.CSKH_LLM === '1' && provider.isConfigured();
 }
 async function composeAnswer(message, chunks, fallback) {
   if (!llmEnabled() || !chunks.length) return fallback;
-  try {
-    const OpenAI = require('openai').OpenAI;
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 8000, maxRetries: 0 });
-    const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 4000);
-    const r = await client.chat.completions.create({
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-      temperature: 0,
-      max_tokens: 250,
-      messages: [
-        { role: 'system', content: 'Em la CSKH BizOps. Chi tra loi dua tren NGU CANH duoc cung cap; khong bia, khong hua giam gia/qua tang, khong neu so tien khong co trong ngu canh. Tra loi ngan gon bang tieng Viet, xung em.' },
-        { role: 'user', content: `Ngu canh:\n${ctx}\n\nCau hoi: ${message}` },
-      ],
-    });
-    const text = String(r.choices?.[0]?.message?.content || '').trim();
-    return text ? text.slice(0, 600) : fallback;
-  } catch (e) {
-    // Ma loi ngan gon, khong log noi dung model tra ve (co the chua du lieu).
-    try { require('../logger').warn('cskh composeAnswer fallback', { code: String((e && e.code) || 'ERR'), msg: String((e && e.message) || e).slice(0, 120) }); } catch { /* logger loi */ }
-    return fallback;
-  }
+  const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 4000);
+  const out = await provider.chat({
+    task: 'cskh',
+    maxTokens: 250,
+    messages: [
+      { role: 'system', content: 'Em la CSKH BizOps. Chi tra loi dua tren NGU CANH duoc cung cap; khong bia, khong hua giam gia/qua tang, khong neu so tien khong co trong ngu canh. Tra loi ngan gon bang tieng Viet, xung em.' },
+      { role: 'user', content: `Ngu canh:\n${ctx}\n\nCau hoi: ${message}` },
+    ],
+  });
+  // Loi/timeout/khong key => cau rule cu (guardrail van chay sau do).
+  const text = out.ok ? String(out.text || '').trim() : '';
+  return text ? text.slice(0, 600) : fallback;
 }
 
 function numbersIn(s) {

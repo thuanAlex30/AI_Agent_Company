@@ -132,6 +132,20 @@ services:
       - AGENT_PUBLIC_KEY=${AGENT_PUBLIC_KEY:?dat AGENT_PUBLIC_KEY trong .env truoc khi up}
       - AGENT_INTERNAL_KEY_OLD=${AGENT_INTERNAL_KEY_OLD:-}
       - AGENT_PUBLIC_KEY_OLD=${AGENT_PUBLIC_KEY_OLD:-}
+      # LLM: OpenRouter (Gemma). Khong co key => agent van chay, AI degraded.
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-google/gemma-4-26b-a4b-it:free}
+      - OPENROUTER_TIMEOUT_MS=${OPENROUTER_TIMEOUT_MS:-30000}
+      - OPENROUTER_MAX_RETRIES=${OPENROUTER_MAX_RETRIES:-2}
+      # Embedding: local (trong container) hoac http (dich vu ngoai).
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-local}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-1536}
+      - EMBEDDING_BASE_URL=${EMBEDDING_BASE_URL:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-}
+      - CSKH_LLM=${CSKH_LLM:-0}
+      - PUBLIC_LLM=${PUBLIC_LLM:-0}
+      - AGENT_LLM_PLAN=${AGENT_LLM_PLAN:-0}
     depends_on:
       postgres:
         condition: service_healthy

@@ -5,7 +5,11 @@ import { DataTable, ErrorState, KpiCard, LoadingState, PageHeader, SectionCard, 
 import { Icon } from '../components/icons.jsx';
 
 async function loadTower() {
-  return api('/api/ai/control-tower');
+  const tower = await api('/api/ai/control-tower');
+  // Model service co the offline: khong duoc lam hong Control Tower.
+  let model = null;
+  try { model = await api('/api/ai/model-status'); } catch { model = { reachable: false, degraded: true }; }
+  return { ...tower, model_status: model };
 }
 
 // Intelligence Center nap rieng khi mo tab (reasoning chay tren du lieu that,
@@ -218,6 +222,7 @@ export default function AiControlTower({ toast }) {
   if (error) return (<><PageHeader title="AI Control Tower" /><ErrorState error={error} onRetry={reload} /></>);
 
   const h = data.health || {};
+  const model = data.model_status || null;
   const tasks = data.tasks || {};
   const actions = data.actions || {};
   const fallback = data.fallback || [];
@@ -247,6 +252,7 @@ export default function AiControlTower({ toast }) {
 
       <div className="kpis" role="list" aria-label="Chỉ số AI vận hành">
         <KpiCard label="Trạng thái AI" value={h.status || '—'} hint="healthy / degraded" icon="spark" tone={h.status === 'healthy' ? 'ok' : 'warn'} />
+        <KpiCard label="Model" value={model?.model ? String(model.model).split('/').pop() : '—'} hint={model ? (model.available ? `${model.provider || 'llm'} · sẵn sàng` : 'AI không sẵn sàng — chạy chế độ suy giảm') : 'chưa đọc được'} icon="spark" tone={model?.available ? 'ok' : 'warn'} />
         <KpiCard label="Sự kiện chờ" value={h.events?.pending ?? '—'} hint="ai_events pending" icon="refresh" tone={Number(h.events?.dead) > 0 ? 'err' : 'neutral'} />
         <KpiCard label="Task quá hạn" value={tasks.overdue ?? '—'} hint="quá SLA" icon="clock" tone={Number(tasks.overdue) > 0 ? 'err' : 'ok'} />
         <KpiCard label="Cần người tiếp quản" value={h.fallback?.open ?? '—'} hint="human fallback" icon="alert" tone={Number(h.fallback?.open) > 0 ? 'warn' : 'ok'} />

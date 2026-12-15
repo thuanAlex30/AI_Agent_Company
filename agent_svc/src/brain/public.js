@@ -312,12 +312,14 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   // 3. Chính sách hỏi thông tin (không ticket) — trước khiếu nại để "chính sách đổi trả thế nào" không thành complaint
   const isPolicyQ = /(chinh sach|quy dinh|dieu kien|the nao|la gi|bao lau|trong bao lau)/.test(n) && /(doi tra|bao hanh|vat|hoa don|cong no|han thanh toan)/.test(n);
   if (isPolicyQ && chunks.length) {
-    const top = chunks[0].text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 3).join(' ').slice(0, 300);
+    const ruleTop = chunks[0].text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 3).join(' ').slice(0, 300);
     const wl = new Set();
     for (const ch of chunks) for (const mm of String(ch.text).match(/\d[\d.,]*/g) || []) { const v = Number(String(mm).replace(/[.,]/g, '')); if (v > 0) wl.add(v); }
     const menu0 = await publicMenu(c);
     for (const m of menu0) for (const mm of String(m).match(/\d[\d.,]*/g) || []) { const v = Number(String(mm).replace(/[.,]/g, '')); if (v > 0) wl.add(v); }
-    const reply0 = `Dạ theo chính sách: ${top}` + cite;
+    // LLM chi DIEN DAT lai tu chunk public da truy xuat; ket qua VAN qua guardPublic.
+    const composed = await composePublicAnswer(message, chunks, `Dạ theo chính sách: ${ruleTop}`);
+    const reply0 = composed + cite;
     const g0 = guardPublic(reply0, wl);
     await logPub(c, { contentIn: message, contentOut: g0.text, ms: Date.now() - t0 });
     return { reply: g0.text, intent: 'policy', category: 'policy_inquiry', sources: chunks.map((x) => x.source), needsReview: g0.needsReview, createTicket: false };
@@ -351,8 +353,10 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   for (const ch of chunks) for (const mm of String(ch.text).match(/\d[\d.,]*/g) || []) { const v = Number(String(mm).replace(/[.,]/g, '')); if (v > 0) wlMenu.add(v); }
   if (chunks.length || /(gia|menu|thuc don|combo|khuyen mai|uu dai|dat|ship|giao|mo cua|tra cuu|teabreak|vat|hoa don)/.test(n)) {
     const top = chunks[0] ? chunks[0].text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 2).join(' ').slice(0, 250) : 'em gửi thông tin ạ.';
-    let reply = `Dạ ${top} ${menu.length ? 'Thực đơn: ' + menu.slice(0, 3).join('; ') + '. ' : ''}Mình chọn món nào để em lên đơn ạ?` + cite;
-    const g = guardPublic(reply, wlMenu);
+    const ruleMenu = `Dạ ${top} ${menu.length ? 'Thực đơn: ' + menu.slice(0, 3).join('; ') + '. ' : ''}Mình chọn món nào để em lên đơn ạ?`;
+    // Chi dien dat lai tu chunk public + menu da co; guardPublic van chay sau.
+    const reply = chunks.length ? await composePublicAnswer(message, chunks, ruleMenu, menu) : ruleMenu;
+    const g = guardPublic(reply + cite, wlMenu);
     await logPub(c, { contentIn: message, contentOut: g.text, ms: Date.now() - t0 });
     return { reply: g.text, intent: 'info', category: 'easy', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: false };
   }
@@ -364,6 +368,33 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   return { reply: g.text, intent: 'easy', category: 'easy', sources: [], needsReview: g.needsReview, createTicket: false };
 }
 
+/**
+ * Dien dat cau tra loi public bang LLM (Gemma qua provider) tren NGU CANH DA CO.
+ *
+ * BAT BIEN:
+ *   - Chi nhan chunk scope='public' + menu public (khong bao gio context noi bo).
+ *   - Loi/khong key/rong => tra cau rule cu (khong bao gio lam hong chat).
+ *   - Ket qua VAN phai qua guardPublic o caller: ham nay khong tu hien thi.
+ */
+function llmEnabled() {
+  return process.env.PUBLIC_LLM === '1' && require('../ai/provider').isConfigured();
+}
+async function composePublicAnswer(message, chunks, fallback, menu = []) {
+  if (!llmEnabled() || !chunks.length) return fallback;
+  const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 3000);
+  const menuTxt = (menu || []).slice(0, 5).join('; ').slice(0, 500);
+  const out = await require('../ai/provider').chat({
+    task: 'cskh',
+    maxTokens: require('../ai/provider').budgetFor('cskh'),
+    messages: [
+      { role: 'system', content: 'Em la CSKH BizOps. CHI tra loi dua tren NGU CANH duoc cung cap; khong bia, khong hua giam gia/qua tang, khong neu so tien khong co trong ngu canh, khong tiet lo gia von/luong/ton kho noi bo. Tra loi ngan gon bang tieng Viet, xung em, chot 1 hanh dong tiep theo.' },
+      { role: 'user', content: `Ngu canh:\n${ctx}${menuTxt ? `\n\nThuc don:\n${menuTxt}` : ''}\n\nCau hoi: ${message}` },
+    ],
+  });
+  const text = out.ok ? String(out.text || '').trim() : '';
+  return text ? text.slice(0, 600) : fallback;
+}
+
 async function logPub(c, { contentIn, contentOut, ms }) {
   try {
     const tokens = Math.ceil((String(contentIn || '').length + String(contentOut || '').length) / 4);
@@ -372,4 +403,4 @@ async function logPub(c, { contentIn, contentOut, ms }) {
   } catch (logErr) { try { require('../logger').warn('logPub fail', { msg: String((logErr && logErr.message) || logErr).slice(0, 200) }); } catch (e2) { void e2; } }
 }
 
-module.exports = { publicChatReply, ragPublic, guardPublic, loadPublicChunks, normContact, sameContact, statusLabel };
+module.exports = { publicChatReply, ragPublic, guardPublic, loadPublicChunks, normContact, sameContact, statusLabel, composePublicAnswer, llmEnabled };

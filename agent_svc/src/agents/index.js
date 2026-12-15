@@ -38,7 +38,21 @@ async function runAgents(conn, opts = {}) {
     actions_human: list.reduce((s, r) => s + (r.actions ? r.actions.filter((a) => a.requires_human).length : 0), 0),
     data_gaps: list.reduce((s, r) => s + (r.data_gaps ? r.data_gaps.length : 0), 0),
   };
-  return { generated_at: new Date().toISOString(), summary, agents: results };
+  // Central Intelligence (Gemma): chi tong hop finding DA CO, loi => null.
+  let intelligence = null;
+  try { intelligence = await require('./runtime').synthesizeIntelligence({ agents: results, issue: opts.issue || null }); }
+  catch (e) { intelligence = null; }
+  return { generated_at: new Date().toISOString(), summary, agents: results, intelligence };
+}
+
+/** AI service availability (khong co key/prompt) cho ERP UI va /ready. */
+function aiStatus() {
+  const provider = require('../ai/provider');
+  return {
+    available: provider.isConfigured(),
+    degraded: !provider.isConfigured(),
+    ...provider.health(),
+  };
 }
 
 /** Markdown dieu hanh co cau truc (thay cho brief chi liet ke KPI). */
@@ -49,6 +63,23 @@ async function briefMarkdown(conn, opts = {}) {
   L.push('');
   L.push(`**Trang thai:** ${out.summary.agents} agent | critical: ${out.summary.critical.length} | attention: ${out.summary.attention.length} | chua du du lieu: ${out.summary.unknown.length}`);
   L.push(`**Viec cho xu ly:** ${out.summary.actions_pending} tu dong duoc | ${out.summary.actions_human} can nguoi | ${out.summary.data_gaps} diem thieu du lieu`);
+  // Ket luan Central Intelligence (neu model chay duoc): tach RO fact / gia dinh.
+  const intel = out.intelligence;
+  if (intel) {
+    L.push('');
+    L.push(`## Ket luan dieu hanh (${intel.model || 'model'}, do tin cay ${Math.round((intel.confidence || 0) * 100)}%)`);
+    L.push(intel.summary);
+    if (intel.cross_dependencies.length) { L.push('**Phu thuoc cheo:**'); for (const x of intel.cross_dependencies) L.push(`- ${x}`); }
+    if (intel.priority_risks.length) { L.push('**Rui ro uu tien:**'); for (const x of intel.priority_risks) L.push(`- ${x}`); }
+    if (intel.conflicts.length) { L.push('**Mau thuan:**'); for (const x of intel.conflicts) L.push(`- ${x}`); }
+    if (intel.strategic_recommendations.length) { L.push('**Khuyen nghi:**'); for (const x of intel.strategic_recommendations) L.push(`- ${x}`); }
+    if (intel.verified_facts.length) { L.push(`**Da kiem chung (${intel.evidence_codes.join(', ') || 'khong co ma'}):**`); for (const x of intel.verified_facts) L.push(`- ${x}`); }
+    if (intel.assumptions.length) { L.push('**Gia dinh (chua kiem chung):**'); for (const x of intel.assumptions) L.push(`- ${x}`); }
+    if (intel.needs_human_approval.length) { L.push('**Can nguoi quyet dinh:**'); for (const x of intel.needs_human_approval) L.push(`- ${x}`); }
+  } else {
+    L.push('');
+    L.push('_Central Intelligence: khong co ket luan tu model (chua cau hinh hoac loi) - chi co phan tich rule ben duoi._');
+  }
   L.push('');
   const order = ['critical', 'attention', 'unknown', 'ok'];
   const label = { critical: 'CAN XU LY NGAY', attention: 'THEO DOI', unknown: 'CHUA DU DU LIEU', ok: 'BINH THUONG' };
@@ -68,4 +99,4 @@ async function briefMarkdown(conn, opts = {}) {
   return L.join('\n');
 }
 
-module.exports = { runAgents, briefMarkdown, definitions };
+module.exports = { runAgents, briefMarkdown, aiStatus, definitions };

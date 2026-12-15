@@ -6,23 +6,26 @@
 //   - source = '<file>#<title>' (internal) hoac 'public/<file>#<title>' (public),
 //     trung voi source ma keyword RAG dang tra ve => eval so sanh duoc 2 cach.
 //   - content_hash (sha256 cua title+body): chunk khong doi thi KHONG goi lai API
-//     embed (tiet kiem tien va thoi gian).
+//     embed (tiet kiem thoi gian). `--reembed` bo qua hash de embed lai toan bo
+//     (dung khi doi EMBEDDING_MODEL / chieu vector).
 //   - Upsert theo (scope, source); sau do XOA chunk khong con trong file
 //     (muc da bi xoa khoi knowledge).
-//   - Khong co OPENAI_API_KEY => van ghi text + hash (embedding NULL); rag.js se
-//     tu fallback keyword cho toi khi co embedding.
+//   - Khong embed duoc (service HTTP chet / thieu cau hinh) => van ghi text +
+//     hash (embedding NULL); rag.js se tu fallback keyword.
+//   - Chieu vector phai khop cot that trong DB: sai chieu => dung lai voi
+//     thong bao ro (khong ghi du lieu loi nua vao).
 //
-// Chay: npm run ingest [-- --prune] (prune: xoa ca chunk cua file da bi xoa han).
+// Chay: npm run ingest [-- --prune] [-- --reembed]
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const db = require('../src/db');
+const provider = require('../src/ai/provider');
 
 const ROOT = path.join(__dirname, '..');
 const BATCH = Number(process.env.INGEST_BATCH || 16);
-const EMBED_MODEL = process.env.OPENAI_EMBED_MODEL || 'text-embedding-3-small';
 
 /** Doc 1 thu muc .md => [{source, title, body, contentHash}] */
 function chunksOfDir(dir, scope) {
@@ -46,16 +49,6 @@ function chunksOfDir(dir, scope) {
   return out;
 }
 
-let client = null;
-function getOpenAI() {
-  if (!process.env.OPENAI_API_KEY) return null;
-  if (!client) {
-    const OpenAI = require('openai').OpenAI;
-    client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 30000, maxRetries: 2 });
-  }
-  return client;
-}
-
 /**
  * Cot embedding co phai kieu `vector` khong (tuc pgvector da cai).
  * Khong co pgvector => van ghi text + content_hash, nhung KHONG goi API embed
@@ -69,25 +62,34 @@ async function hasVectorColumn() {
 }
 
 async function embedBatch(texts) {
-  const c = getOpenAI();
-  if (!c || !texts.length) return texts.map(() => null);
-  const r = await c.embeddings.create({ model: EMBED_MODEL, input: texts });
-  return r.data.map((d) => d.embedding);
+  if (!texts.length) return texts.map(() => null);
+  const out = await provider.embed({ input: texts });
+  // Loi embedding => null: chunk van duoc ghi text + hash, KHONG mat du lieu.
+  if (!out.ok) {
+    console.warn('[ingest] embedding that bai:', JSON.stringify(out.error), '- ghi text khong kem vector');
+    return texts.map(() => null);
+  }
+  return out.vectors;
 }
 
 function vecLiteral(v) {
   return '[' + v.map((x) => Number(x) || 0).join(',') + ']';
 }
 
-async function ingestScope(scope, dir, { prune = false } = {}) {
+async function ingestScope(scope, dir, { prune = false, reembed = false } = {}) {
   const canEmbed = await hasVectorColumn();
   if (!canEmbed) console.log('[ingest] kb_chunks.embedding khong phai kieu vector (chua cai pgvector) — chi ghi text + hash');
   const chunks = chunksOfDir(dir, scope);
-  const existing = await db.query('SELECT source, content_hash FROM kb_chunks WHERE scope=?', [scope]);
-  const existingMap = new Map(existing.map((r) => [r.source, r.content_hash]));
+  const existing = await db.query('SELECT source, content_hash, (embedding IS NOT NULL) AS has_vec FROM kb_chunks WHERE scope=?', [scope]);
+  const existingMap = new Map(existing.map((r) => [r.source, r]));
   const keep = new Set(chunks.map((c) => c.source));
 
-  const toEmbed = chunks.filter((c) => existingMap.get(c.source) !== c.contentHash);
+  // Embed lai khi: noi dung doi, hoac chunk chua co vector, hoac --reembed.
+  const toEmbed = chunks.filter((c) => {
+    if (reembed) return true;
+    const prev = existingMap.get(c.source);
+    return !prev || prev.content_hash !== c.contentHash || !prev.has_vec;
+  });
   console.log(`[ingest] ${scope}: ${chunks.length} chunk, ${toEmbed.length} can embed (${chunks.length - toEmbed.length} khong doi)`);
 
   let upserted = 0;
@@ -134,9 +136,10 @@ async function ingestScope(scope, dir, { prune = false } = {}) {
 
 async function main() {
   const prune = process.argv.includes('--prune');
+  const reembed = process.argv.includes('--reembed');
   try {
-    await ingestScope('internal', path.join(ROOT, 'knowledge'), { prune });
-    await ingestScope('public', path.join(ROOT, 'knowledge_public'), { prune });
+    await ingestScope('internal', path.join(ROOT, 'knowledge'), { prune, reembed });
+    await ingestScope('public', path.join(ROOT, 'knowledge_public'), { prune, reembed });
   } finally {
     await db.closePool();
   }

@@ -44,14 +44,24 @@ Không phụ thuộc Zalo/FB, tự host bằng Docker Compose.
 Phần "AI" gồm hai tầng khác nhau về bản chất:
 
 **a) Agent service (`agent_svc/`) — trả lời khách**
-- Truy xuất kiến thức là **keyword**, không phải neural: file `knowledge/*.md` (nội bộ) và
-  `knowledge_public/*.md` (công khai) được chia theo tiêu đề `##`, chấm điểm theo số từ trùng
-  (public chat có thêm IDF + trọng số tiêu đề). Không có vector embedding, không có pgvector.
+- Truy xuất kiến thức là **hybrid**: file `knowledge/*.md` (nội bộ) và
+  `knowledge_public/*.md` (công khai) được chia theo tiêu đề `##`, chấm điểm bằng
+  vector cosine (pgvector, nếu bảng `kb_chunks` có embedding) cộng với keyword overlap
+  (public chat có thêm IDF + trọng số tiêu đề). Không có embedding nào từ OpenAI:
+  embedding chạy trong `agent_svc/src/ai/embeddings.js` (mặc định hash n-gram đa ngữ
+  ngay trong process; có thể trỏ sang dịch vụ embedding đa ngữ tự host qua
+  `EMBEDDING_PROVIDER=http`). Không có vector thì tự fallback keyword.
 - Câu trả lời được **dựng bằng rule** (intent → template), sau đó luôn đi qua **guardrail bằng
   code**: whitelist số tiền, chặn lộ giá vốn/lương/tồn kho, chặn hứa giảm giá, chặn prompt
   injection. Guardrail là thứ bảo vệ, không phải LLM.
-- LLM (OpenAI) chỉ được gọi ở **một** chỗ: `agents/runtime.js::reasonAboutFindings` cho phần
-  nhận xét của agent phòng ban, và chỉ khi có `OPENAI_API_KEY`; không có key thì bỏ qua.
+- LLM: **OpenRouter** (`google/gemma-4-26b-a4b-it:free`, API tương thích OpenAI nhưng
+  KHÔNG dùng SDK openai) qua một provider duy nhất
+  `agent_svc/src/ai/provider.js` (retry, timeout, circuit breaker, giới hạn đồng thời,
+  dedupe, đo token/latency). Dùng cho: nhận xét agent phòng ban
+  (`agents/runtime.js::reasonAboutFindings`), tổng hợp Central Intelligence
+  (`synthesizeIntelligence`), lập kế hoạch hành động (`planActions`), và diễn đạt câu trả
+  lời CSKH/public. Không có `OPENROUTER_API_KEY` thì mọi thứ chạy chế độ suy giảm
+  (rule engine + keyword RAG), không lỗi.
 - Chat public chỉ đọc `knowledge_public` + sản phẩm published.
 
 **b) Backend AI (`backend/src/modules/ai/`) — điều phối công việc**
@@ -60,7 +70,7 @@ Phần "AI" gồm hai tầng khác nhau về bản chất:
 - Không có "AI tự học" trong runtime: `ai_learnings` chỉ ghi dự đoán vs thực tế, không tự sửa
   policy.
 
-Các flag bật thêm tính năng LLM (mặc định **tắt**, xem mục 10): `CSKH_LLM`, `AGENT_LLM_PLAN`.
+Các flag bật thêm tính năng LLM (mặc định **tắt**, xem mục 10): `CSKH_LLM`, `PUBLIC_LLM`, `AGENT_LLM_PLAN`.
 
 ## 2. Chạy nhanh (dev, PostgreSQL)
 

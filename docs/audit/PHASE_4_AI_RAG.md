@@ -14,7 +14,7 @@ Two distinct systems:
 | Internal agent (`agent_svc/src/agent.js` + 12 skills) | Deterministic SQL-driven skills over 12 departments, plus a daily brief | Rule-based; no free-form tool execution by a model |
 | Public storefront chat (`src/brain/public.js`, `cskh.js`) | Intent routing by regex + a retrieval step over `knowledge_public/*.md` (16 chunks) + a leak guard | Retrieval is lexical (word overlap), not embeddings |
 
-`OPENAI_API_KEY`/`OPENAI_MODEL` exist in config, but the public chat path audited here produces replies from the knowledge corpus and templates, not from a model call. The documentation must not claim more than this.
+`OPENROUTER_API_KEY`/`OPENROUTER_MODEL` configure the model provider (OpenRouter, Gemma 4). The public chat path audited here produces replies from the knowledge corpus and templates, and only calls the model when `PUBLIC_LLM=1`; the model output is always passed through the leak guard. The documentation must not claim more than this.
 
 ## 2. Agent scope and authorization
 

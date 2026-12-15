@@ -9,9 +9,9 @@ const rag = require('../src/rag');
 const cskh = require('../src/brain/cskh');
 const pub = require('../src/brain/public');
 
-test('kb1: khong co OPENAI_API_KEY => fallback dung keyword cu (internal)', async () => {
-  const key = process.env.OPENAI_API_KEY;
-  delete process.env.OPENAI_API_KEY;
+test('kb1: khong co OPENROUTER_API_KEY => fallback dung keyword cu (internal)', async () => {
+  const key = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
   rag._resetWarnings();
   try {
     const got = await rag.retrieve('chính sách đổi trả thế nào', { scope: 'internal', topK: 3 });
@@ -19,13 +19,13 @@ test('kb1: khong co OPENAI_API_KEY => fallback dung keyword cu (internal)', asyn
     assert.deepEqual(got.map((x) => x.source), want.map((x) => x.source));
     assert.ok(got.length > 0, 'phai co chunk');
   } finally {
-    if (key !== undefined) process.env.OPENAI_API_KEY = key;
+    if (key !== undefined) process.env.OPENROUTER_API_KEY = key;
   }
 });
 
 test('kb2: chat public CHI truy xuat scope public (khong ro knowledge noi bo)', async () => {
-  const key = process.env.OPENAI_API_KEY;
-  delete process.env.OPENAI_API_KEY;
+  const key = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
   rag._resetWarnings();
   try {
     // Cau hoi trung chu de co CA trong knowledge noi bo lan cong khai.
@@ -36,20 +36,20 @@ test('kb2: chat public CHI truy xuat scope public (khong ro knowledge noi bo)', 
       assert.ok(!internalSources.has(c.source), 'khong duoc tra chunk noi bo: ' + c.source);
     }
   } finally {
-    if (key !== undefined) process.env.OPENAI_API_KEY = key;
+    if (key !== undefined) process.env.OPENROUTER_API_KEY = key;
   }
 });
 
 test('kb3: scope la do nguoi goi dat, khong do query - scope la luon bi ep ve internal', async () => {
-  const key = process.env.OPENAI_API_KEY;
-  delete process.env.OPENAI_API_KEY;
+  const key = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
   rag._resetWarnings();
   try {
     const got = await rag.retrieve('menu', { scope: 'bat-ky-gia-tri-la', topK: 3 });
     const internalSources = new Set(cskh.loadChunks().map((c) => c.source));
     for (const c of got) assert.ok(internalSources.has(c.source), 'scope la => internal: ' + c.source);
   } finally {
-    if (key !== undefined) process.env.OPENAI_API_KEY = key;
+    if (key !== undefined) process.env.OPENROUTER_API_KEY = key;
   }
 });
 
@@ -77,3 +77,4 @@ test('kb7: retrieve rong khi query rong (khong goi DB/API)', async () => {
   assert.deepEqual(await rag.retrieve('', { scope: 'public' }), []);
   assert.deepEqual(await rag.retrieve('   ', { scope: 'internal' }), []);
 });
+

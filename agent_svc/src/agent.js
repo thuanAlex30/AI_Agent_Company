@@ -27,4 +27,14 @@ async function runAgents(conn, opts = {}) {
   return run(conn, opts);
 }
 
-module.exports = { runAll, brief, runAgents };
+/** Trang thai AI service (provider/model/circuit/embedding) cho UI + /ready. */
+function aiStatus() {
+  const provider = require('./ai/provider');
+  return {
+    available: provider.isConfigured(),
+    degraded: !provider.isConfigured(),
+    ...provider.health(),
+  };
+}
+
+module.exports = { runAll, brief, runAgents, aiStatus };

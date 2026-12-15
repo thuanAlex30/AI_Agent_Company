@@ -101,5 +101,5 @@ No new P0/P1 security vulnerabilities were found in this audit. The four storefr
 Residual risks:
 1. `docker compose up` smoke and image build not verified here (daemon down) → see `PRODUCTION_READINESS.md`.
 2. No browser E2E for the ERP frontend; jsdom tests cover behaviour but not real rendering.
-3. `PG_PASSWORD` / `OPENAI_API_KEY` exist in the local `backend/.env` (development). They are gitignored; production must use real secret management. Not a code defect.
+3. `PG_PASSWORD` / `OPENROUTER_API_KEY` exist in the local `backend/.env` (development). They are gitignored; production must use real secret management. Not a code defect.
 4. Rate limiting / lockout values are configuration, not hardened per deployment; review `ACCESS_TTL`, `REFRESH_DAYS`, `MAX_SESSIONS_PER_USER` for the target environment.
