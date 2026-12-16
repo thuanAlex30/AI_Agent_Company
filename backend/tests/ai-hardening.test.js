@@ -163,10 +163,13 @@ test('exec2: human takeover nhat quan + khong tiep quan 2 lan', async () => {
   const u2 = await aUser('owner');
   await assert.rejects(() => db.tx((c) => failover.takeOver(c, fbId, { ...u2, dept_code: 'ceo' })), (e) => e.status === 409);
   // Nguoi khong co quyen takeover => 403.
+  // F-02 (V17.957): 1 task chi co 1 fallback dang mo (unique index o DB), nen
+  // dung task KHAC cho phep thu quyen, khong tao fallback thu 2 cho cung task.
   const staff = await aUser('staff');
-  const r2 = await db.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status) VALUES(?,?,?,'normal','open') RETURNING id", [t.id, 'qa', 'smoke2']);
+  const t2 = await tasks.createTask(db, { objective: 'Smoke: takeover perm', dept_code: 'qa', idempotency_key: uniq('SMOKE-TAKEOVER2') });
+  const r2 = await db.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status) VALUES(?,?,?,'normal','open') RETURNING id", [t2.id, 'qa', 'smoke2']);
   await assert.rejects(() => db.tx((c) => failover.takeOver(c, r2.lastInsertRowid, { ...staff, dept_code: 'qa' })), (e) => e.status === 403);
-  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id IN (?,?)", [t.id, t2.id]);
   await db.run('DELETE FROM ai_fallback WHERE id IN (?,?)', [fbId, r2.lastInsertRowid]);
 });
 

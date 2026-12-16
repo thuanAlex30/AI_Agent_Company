@@ -133,11 +133,9 @@ async function verifyEntity(c, entity) {
 
 /** Mo hang doi nguoi tiep quan (khong danh dau task "xong gia"). */
 async function openFallback(c, { taskId, agentKey, reason, severity = 'high', payload = null }) {
-  const r = await c.run(
-    "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,?,'open',?)",
-    [taskId || null, agentKey || null, String(reason).slice(0, 500), severity, payload ? JSON.stringify(payload).slice(0, 4000) : null]
-  );
-  return db.insertedId(r, 'ai_fallback');
+  // F-02: 1 task chi co 1 fallback dang mo (unique index o DB).
+  const id = await require('./tasks').openFallbackOnce(c, { taskId: taskId || null, agentKey: agentKey || null, reason, severity, payload });
+  return id;
 }
 
 /**

@@ -79,18 +79,24 @@ const EVENT_TO_ISSUE = {
  *
  * Bat bien: khong bao gio am tham tra `null` cho event bat buoc bi mat.
  */
-async function emitEvent({ event_type, entity_type = null, entity_id = null, dept_code = null, payload = null, dedupe_key = null, conn = null, required = null }) {
+async function emitEvent({ event_type, entity_type = null, entity_id = null, dept_code = null, payload = null, dedupe_key = null, conn = null, required = null, event_version = null, correlation_id = null, aggregate_version = null }) {
   if (!event_type) return null;
   const key = dedupe_key || `${event_type}:${entity_type || '-'}:${entity_id ?? '-'}`;
   const inTx = !!(conn && typeof conn.run === 'function');
   const mustSucceed = required == null ? inTx : !!required;
   const c = inTx ? conn : db;
+  // F-09: event luon co version (envelope), khong ghi event "khong ro phien ban".
+  const env = require('./event-integrity').envelope({
+    event_type, entity_type, entity_id, dept_code, payload, dedupe_key: key,
+    event_version: event_version || require('./event-integrity').EVENT_VERSION,
+    correlation_id, aggregate_version,
+  });
   try {
     const r = await c.run(
-      'INSERT INTO ai_events(event_type,entity_type,entity_id,dept_code,payload,dedupe_key) VALUES(?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING',
-      [event_type, entity_type, entity_id, dept_code, payload ? JSON.stringify(payload).slice(0, 4000) : null, key]
+      'INSERT INTO ai_events(event_type,entity_type,entity_id,dept_code,payload,dedupe_key,event_version,correlation_id,aggregate_version) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING',
+      [env.event_type, env.entity_type, env.entity_id, env.dept_code, env.payload, env.dedupe_key, env.event_version, env.correlation_id, env.aggregate_version]
     );
-    return { queued: Number(r.changes || 0) > 0, dedupe_key: key };
+    return { queued: Number(r.changes || 0) > 0, dedupe_key: key, event_version: env.event_version };
   } catch (e) {
     if (mustSucceed) {
       // Event nghiep vu BAT BUOC: nem ra de transaction nghiep vu rollback.
@@ -236,6 +242,21 @@ async function delegatePlan(conn, plan, diagnosis) {
  * EXECUTE/VERIFY do gateway lam khi task duoc chay (worker), LEARN ghi lai o day.
  */
 async function handleEvent(ev) {
+  // F-09: event phai dung contract. Version la / khong hop le KHONG duoc xu ly
+  // mu (co the lam sai du lieu) va KHONG duoc bo qua im lang.
+  const verdict = require('./event-integrity').validateEvent(ev);
+  if (!verdict.ok) {
+    logger.warn('ai event khong hop le', { event_id: ev.id, type: ev.event_type, reason: verdict.reason });
+    if (verdict.action === 'defer') {
+      // Producer moi hon consumer: tra event ve hang doi, xu ly sau khi nang cap.
+      await db.run("UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?", [verdict.reason, ev.id]);
+      return { deferred: true, reason: verdict.reason };
+    }
+    // Khong bao gio xu ly duoc: dua vao hang doi nguoi de dieu tra.
+    await db.run("UPDATE ai_events SET status='dead', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?", [verdict.reason, ev.id]);
+    return { dead_letter: true, reason: verdict.reason };
+  }
+
   // Su kien do Department AI phat hien: da co finding + hanh dong de xuat tu
   // agent_svc. Central AI giao viec THAT theo de xuat do (khong chan doan lai).
   if (ev.event_type === 'agent_finding') return handleAgentFinding(ev);
@@ -388,9 +409,12 @@ async function handleEvent(ev) {
     } catch (e) { logger.warn('planning dependency fail', { plan: plan.code, msg: String(e.message).slice(0, 150) }); }
 
     if (unknown) {
-      await c.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,?,'open',?)",
-        [assigned[0]?.task_id || null, 'orchestrator', String(diagnosis.note || 'Du lieu thieu de ket luan').slice(0, 400),
-          'normal', JSON.stringify({ plan: plan.code, issue }).slice(0, 2000)]);
+      // F-02: 1 fallback dang mo cho 1 task.
+      await require('./tasks').openFallbackOnce(c, {
+        taskId: assigned[0]?.task_id || null, agentKey: 'orchestrator',
+        reason: String(diagnosis.note || 'Du lieu thieu de ket luan').slice(0, 400),
+        severity: 'normal', payload: { plan: plan.code, issue },
+      });
     }
     // KHONG ghi learning o day: learning chi nhan ket qua SAU khi execution duoc
     // xac minh (worker) hoac plan dong that (reconcilePlanStatus). Viec mo plan la
@@ -503,7 +527,8 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
   for (const ev of events) {
     try {
       const r = await handleEvent(ev);
-      await finishEvent(ev.id, { ok: true });
+      // F-09: event bi defer/dead-letter da duoc handleEvent tu dat trang thai.
+      if (!r || (!r.deferred && !r.dead_letter)) await finishEvent(ev.id, { ok: true });
       results.push({ event_id: ev.id, type: ev.event_type, ...r });
     } catch (e) {
       logger.error('ai event fail', { event_id: ev.id, msg: String(e.message).slice(0, 300) });
@@ -531,7 +556,10 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
     const sweep = await require('./replan').sweep({ limit: 10 });
     replanned = sweep.replanned;
   } catch (e) { logger.warn('replan sweep fail', { msg: String(e.message).slice(0, 150) }); }
-  return { claimed: events.length, results, plans_settled: plansSettled, replanned };
+  // F-05: sinh canh bao backlog sau moi vong (dedupe, tu dong dong khi het van de).
+  let alerts = null;
+  try { alerts = await require('./event-integrity').raiseBacklogAlerts(db); } catch (e) { logger.warn('backlog alert fail', { msg: String(e.message).slice(0, 150) }); }
+  return { claimed: events.length, results, plans_settled: plansSettled, replanned, alerts };
 }
 
 /**
@@ -552,13 +580,24 @@ async function queueStatus(conn = null) {
     executorActive = !!(executor && String(executor.account_status || 'active') === 'active');
   }
   const oldest = pending && pending.oldest ? pending.oldest : null;
+  // F-05: lag theo tung loai event + canh bao dang mo (khong chi tong so).
+  let backlog = null;
+  let alerts = [];
+  try {
+    const ev = require('./event-integrity');
+    backlog = await ev.measureBacklog(c);
+    alerts = await ev.openAlerts(c, { limit: 20 });
+  } catch { /* bang ai_events/ai_alerts chua migrate: khong lam hong /api/ready */ }
   return {
     events: {
       pending: Number(pending?.c || 0),
       processing: Number(processing?.c || 0),
       oldest_pending_at: oldest,
       oldest_pending_age_sec: oldest ? Math.max(0, Math.round((Date.now() - new Date(oldest).getTime()) / 1000)) : 0,
+      breaching: backlog ? backlog.totals.breaching : 0,
+      by_type: backlog ? backlog.groups : [],
     },
+    alerts: alerts.map((a) => ({ id: a.id, key: a.alert_key, severity: a.severity, event_type: a.event_type, age_sec: a.age_sec, occurrences: a.occurrences })),
     executor: {
       configured_user_id: configured || null,
       username: executor ? executor.username : null,
@@ -756,4 +795,7 @@ module.exports = {
   emitEvent, claimEvents, finishEvent, createPlan, delegatePlan, handleEvent, handleAgentFinding,
   runOnce, agentStatus, seedDailyEvents, ensureAgents, reconcilePlanStatus, EVENT_TO_ISSUE, MAX_ATTEMPTS,
   queueStatus,
+  measureBacklog: (...a) => require('./event-integrity').measureBacklog(...a),
+  raiseBacklogAlerts: (...a) => require('./event-integrity').raiseBacklogAlerts(...a),
+  openAlerts: (...a) => require('./event-integrity').openAlerts(...a),
 };

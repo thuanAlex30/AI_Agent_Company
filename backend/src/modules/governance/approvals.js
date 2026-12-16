@@ -115,8 +115,28 @@ function userLevel(employeeTitle, role) {
 
 function canDecide(deciderLevel, requiredLevel) {
   if (requiredLevel === 'legal') return deciderLevel === 'legal';
-      const covers = (loadMatrix().levels[deciderLevel] || {}).covers || [];
+  const covers = (loadMatrix().levels[deciderLevel] || {}).covers || [];
   return covers.includes(requiredLevel);
+}
+
+/**
+ * F-03 (V17.957) · SoD policy theo LOAI CHUNG TU (khong hardcode 1 rule cho tat ca).
+ *
+ * Nguon: `separation_of_duties` trong approval-matrix.json:
+ *   { "default": { "document_level": true, "audit_denied": true }, "leave": { "document_level": false } }
+ *
+ * `document_level: true` = nguoi da de xuat BAT KY buoc duyet nao cua chung tu
+ * khong duoc duyet BAT KY buoc nao khac cua cung chung tu do (chan duyet cheo).
+ * Quy tac "khong tu duyet chinh dong cua minh" luon ap dung, khong the tat.
+ */
+function sodPolicyFor(refType) {
+  const m = loadMatrix();
+  const cfg = (m && m.separation_of_duties) || {};
+  const p = { ...(cfg.default || {}), ...(cfg[String(refType)] || {}) };
+  return {
+    document_level: p.document_level !== false,
+    audit_denied: p.audit_denied !== false,
+  };
 }
 
 // P1-6: KHONG tin `level` tu client — LUON tinh tu approval-matrix.json.
@@ -135,8 +155,12 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
         : ref_type === 'order' ? 'orders'
           : ref_type === 'discount' ? 'quotes' : null;
   if (!tbl) throw new AppError('VALIDATION', `ref_type ${ref_type} chua ho tro tu dong xep cap`, 400);
-  const row = await c.get(`SELECT * FROM ${tbl} WHERE id=?`, [ref_id]);
+  // F-03: khoa chung tu truoc khi doc/tao approval cua no (cung thu tu khoa voi
+  // decideApproval) => 2 yeu cau dong thoi khong tao duoc 2 approval trung.
+  const row = (await lockDocument(c, ref_type, ref_id)) || await c.get(`SELECT * FROM ${tbl} WHERE id=?`, [ref_id]);
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
+  // F-03: nguoi de xuat khong duoc de xuat buoc ma chinh ho (hoac dong nghiep cung
+  // chung tu) se phai duyet — chi ghi nhan o day, chan o decideApproval.
 
   // P1-6 / INV-6: cap duyet LUON tu approval-matrix.json — KHONG tin client.
   const amount = Number(row.amount || 0);
@@ -213,19 +237,88 @@ async function assignApprovalScope(c, approvalId, refTable, refId) {
  *   - `UPDATE ... WHERE id=? AND status='pending'` => chi 1 request ghi duoc.
  *   - `decided_at` dung `nowISO()` (chuuan hoa INV-5) thay vi CURRENT_TIMESTAMP.
  */
+const ESCALATE_TO_TABLE = {
+  contract: 'contracts', purchase_order: 'purchase_orders', expense: 'expenses',
+  order: 'orders', discount: 'quotes', leave: null,
+};
+
+/**
+ * F-03: khoa CHUNG TU goc truoc khi doc/ghi approvals cua no.
+ *
+ * Thu tu khoa thong nhat (chung tu -> approvals) o ca requestApproval va
+ * decideApproval => khong sinh deadlock, va khong co approval chen vao giua
+ * luc dang kiem tra SoD (chong phantom insert).
+ */
+async function lockDocument(c, refType, refId) {
+  const tbl = ESCALATE_TO_TABLE[refType];
+  if (!tbl || refId == null) return null;
+  if (typeof c.lock !== 'function') return c.get(`SELECT * FROM ${tbl} WHERE id=?`, [refId]);
+  return c.lock(`SELECT * FROM ${tbl} WHERE id=?`, [refId]);
+}
+
+/** F-03: tat ca approval (moi trang thai) cua 1 chung tu, khoa theo thu tu id. */
+async function lockDocumentApprovals(c, refType, refId) {
+  const sql = 'SELECT * FROM approvals WHERE ref_type=? AND ref_id=? ORDER BY id';
+  if (typeof c.lock === 'function') return c.query(`${sql} FOR UPDATE`, [refType, refId]);
+  return c.query(sql, [refType, refId]);
+}
+
+/** F-03: ghi audit khi tu choi vi SoD (transaction rieng: quyet dinh da rollback). */
+async function auditSodDenied(ap, decider, deciderUsername, detail) {
+  const db = require('../../common/db');
+  try {
+    await db.tx(async (c) => {
+      await writeAudit(c, String(deciderUsername || decider), 'deny', 'approvals', ap.id,
+        { document: `${ap.ref_type}#${ap.ref_id}`, step: ap.level }, detail);
+    });
+  } catch { /* khong che giau loi SoD chinh vi audit phu */ }
+}
+
 async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null }) {
   const db = require('../../common/db');
   // PHASE 4 (A12): ton trong `conn` cua caller (khong mo tx moi khi da o trong tx).
   // Truoc day luon `db.tx(...)` => neu caller da co tx thi tao transaction long nhau
   // (SQLite khong ho tro) hoac ghi ngoai tx cua caller.
   const runIn = async (tc) => {
-    const ap = await tc.lock('SELECT * FROM approvals WHERE id=?', [approvalId]);
-    if (!ap) throw new AppError('NOT_FOUND', 'Khong tim thay approval', 404);
+    const ap0 = await tc.get('SELECT * FROM approvals WHERE id=?', [approvalId]);
+    if (!ap0) throw new AppError('NOT_FOUND', 'Khong tim thay approval', 404);
+    // F-03: khoa chung tu goc TRUOC khi kiem tra SoD (cung thu tu voi requestApproval),
+    // roi khoa toan bo approval cua chung tu: khong approval nao chen vao giua
+    // luc kiem tra va luc ghi.
+    await lockDocument(tc, ap0.ref_type, ap0.ref_id);
+    const docApprovals = await lockDocumentApprovals(tc, ap0.ref_type, ap0.ref_id);
+    const ap = docApprovals.find((x) => Number(x.id) === Number(approvalId)) || ap0;
+
     if (ap.status !== 'pending') throw new AppError('VALIDATION', 'Approval da quyet, cam chuyen tiep', 400);
+    if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
+
+    // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && Number(ap.requester) === Number(decider)) {
+      await auditSodDenied(ap, decider, decider_username, { rule: 'self_approval', decider });
       throw new AppError('FORBIDDEN', 'Requester khong duoc tu duyet (ke ca CEO)', 403);
     }
-    if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
+
+    // INV-04: SoD o CAP CHUNG TU. Nguoi da de xuat BAT KY buoc duyet nao cua
+    // chung tu nay khong duoc duyet BAT KY buoc nao khac. Truoc day chi so
+    // requester voi approval dang duyet => A de xuat buoc 1, B de xuat buoc 2,
+    // roi A duyet buoc 2 va B duyet buoc 1 deu lot.
+    const sod = sodPolicyFor(ap.ref_type);
+    if (sod.document_level) {
+      const priorRequesters = [...new Set(docApprovals
+        .filter((x) => x.requester != null && Number(x.requester) !== Number(decider))
+        .map((x) => Number(x.requester)))];
+      const conflicted = docApprovals.find((x) => x.requester != null && Number(x.requester) === Number(decider));
+      if (conflicted) {
+        await auditSodDenied(ap, decider, decider_username, {
+          rule: 'document_level_sod', decider, requested_step: conflicted.level,
+          requested_approval: Number(conflicted.id), deciding_approval: Number(ap.id),
+          other_requesters: priorRequesters,
+        });
+        throw new AppError('FORBIDDEN',
+          `SoD: ban da de xuat buoc '${conflicted.level}' cua chung tu ${ap.ref_type}#${ap.ref_id} nen khong duoc duyet buoc '${ap.level}'`, 403);
+      }
+    }
+
     const decUser = await tc.get('SELECT * FROM users WHERE id=?', [decider]);
     if (!decUser) throw new AppError('NOT_FOUND', 'Khong tim thay nguoi duyet', 404);
     // PHASE 4 (A12): cap duyet lay tu COT users.approval_level do admin cap,
@@ -352,5 +445,5 @@ async function propagateApproval(c, ap, decision, actor) {
    
 module.exports = {
   requestApproval, decideApproval, levelForAmount, levelForContract, needsLegal, needsApproval,
-  userLevel, canDecide, routingFor, extraLevelsFor, assignApprovalScope,
+  userLevel, canDecide, routingFor, extraLevelsFor, assignApprovalScope, sodPolicyFor,
 };

@@ -61,8 +61,16 @@ function slaHoursFor(priority) {
 
 function addHours(h, n) { return new Date(Date.now() + n * 3600000).toISOString(); }
 
+/** Thoi han mac dinh de mot task khong owner duoc xu ly (phut). */
+const ASSIGN_WAIT_MINUTES = Number(process.env.AI_TASK_ASSIGN_WAIT_MINUTES || 30);
+
 /**
  * Tao task. Idempotent theo `idempotency_key`.
+ *
+ * F-02 (V17.957): moi task phai co EXECUTION MODE ro rang. Khi khong co
+ * assignee, task khong duoc "queued vo han": no co `assignment_deadline_at`
+ * (hen gio cho nguoi) va duoc reconciliation phat hien/escalate truoc han
+ * (xem reconcileUnownedTasks). Rang buoc nay cung duoc bao ve o DB (CHECK).
  * @param conn tx conn
  */
 async function createTask(conn, {
@@ -71,6 +79,7 @@ async function createTask(conn, {
   source = 'plan', instructions = null, autonomy_level = 1,
   requires_verification = true, verification_method = null,
   idempotency_key = null, created_by_agent = null, sla_due_at = null,
+  assignment_deadline_at = null,
 }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
@@ -84,14 +93,20 @@ async function createTask(conn, {
   }
   const code = newCode();
   const sla = sla_due_at || addHours(null, slaHoursFor(priority));
-  const status = (assignee_agent || assignee_user) ? 'assigned' : 'queued';
+  const hasOwner = Boolean(assignee_agent || assignee_user);
+  const status = hasOwner ? 'assigned' : 'queued';
+  // F-02: task khong owner LUON co hen gio xu ly (khong de queue vo han).
+  const assignDeadline = hasOwner ? assignment_deadline_at
+    : (assignment_deadline_at || addHours(null, ASSIGN_WAIT_MINUTES / 60));
   const r = await c.run(
     `INSERT INTO ai_tasks(code,plan_id,parent_task_id,source,created_by_agent,assignee_agent,assignee_user,dept_code,
-       objective,instructions,priority,status,autonomy_level,due_at,sla_due_at,requires_verification,verification_method,idempotency_key)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       objective,instructions,priority,status,autonomy_level,due_at,sla_due_at,requires_verification,verification_method,idempotency_key,
+       assignment_deadline_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [code, plan_id, parent_task_id, source, created_by_agent, assignee_agent, assignee_user, dept_code,
       String(objective).slice(0, 2000), instructions ? String(instructions).slice(0, 8000) : null,
-      priority, status, autonomy_level, due_at, sla, requires_verification ? 1 : 0, verification_method, idempotency_key]
+      priority, status, autonomy_level, due_at, sla, requires_verification ? 1 : 0, verification_method, idempotency_key,
+      assignDeadline]
   );
   const id = insertedId(r, 'ai_tasks');
   await c.run(
@@ -167,7 +182,7 @@ async function assign(conn, id, { agentKey = null, userId = null, actor = 'syste
   const task = await c.get('SELECT * FROM ai_tasks WHERE id=?', [id]);
   if (!task) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
   if (TERMINAL.has(task.status)) throw new AppError('VALIDATION', 'Task da dong, khong gan lai', 400);
-  await c.run('UPDATE ai_tasks SET assignee_agent=COALESCE(?,assignee_agent), assignee_user=COALESCE(?,assignee_user), updated_at=? WHERE id=?',
+  await c.run('UPDATE ai_tasks SET assignee_agent=COALESCE(?,assignee_agent), assignee_user=COALESCE(?,assignee_user), assignment_deadline_at=NULL, updated_at=? WHERE id=?',
     [agentKey, userId, new Date().toISOString(), id]);
   if (task.status === 'queued') {
     await c.run('UPDATE ai_tasks SET status=? WHERE id=? AND status=?', ['assigned', id, 'queued']);
@@ -225,10 +240,8 @@ async function scanSlaBreaches(conn, { now = new Date().toISOString() } = {}) {
     try {
       await transition(c, t.id, 'escalated', { actor: 'orchestrator', actorType: 'ai', note: 'Tre SLA tu dong escalate' });
       await c.run('UPDATE ai_tasks SET escalated=TRUE WHERE id=?', [t.id]);
-      await c.run(
-        "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status) VALUES(?,?,?,'high','open')",
-        [t.id, t.assignee_agent, `Task tre SLA (${t.code})`]
-      );
+      // F-02: 1 fallback dang mo cho 1 task (khong tao trung khi quet lap lai).
+      await openFallbackOnce(c, { taskId: t.id, agentKey: t.assignee_agent, reason: `Task tre SLA (${t.code})` });
       escalated += 1;
     } catch (e) {
       try { require('../../common/logger').warn('sla escalate fail', { task: t.id, msg: String(e.message).slice(0, 200) }); } catch { /* best-effort */ }
@@ -237,8 +250,121 @@ async function scanSlaBreaches(conn, { now = new Date().toISOString() } = {}) {
   return { checked: rows.length, escalated };
 }
 
+/**
+ * F-02: mo hang doi nguoi cho task MOT lan duy nhat (nguyen tu).
+ *
+ * Nhieu duong (worker, SLA, failover, reconciliation) co the cung mo fallback cho
+ * 1 task trong cung thoi diem. Unique partial index
+ * `uq_ai_fallback_one_open_per_task` bao ve o DB; ham nay dung ON CONFLICT de
+ * khong lam abort transaction cua caller.
+ *
+ * @returns {Promise<number|null>} id cua fallback dang mo (moi hoac da co)
+ */
+async function openFallbackOnce(c, { taskId = null, agentKey = null, reason, severity = 'high', payload = null }) {
+  const db = require('../../common/db');
+  const conn = (c && c.run) ? c : db;
+  const p = payload == null ? null : (typeof payload === 'string' ? payload : JSON.stringify(payload).slice(0, 4000));
+  const r = await conn.run(
+    `INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,?,'open',?)
+     ON CONFLICT (task_id) WHERE task_id IS NOT NULL AND status IN ('open','taken_over') DO NOTHING`,
+    [taskId, agentKey, String(reason).slice(0, 500), severity, p]
+  );
+  if (Number(r?.changes || 0) === 1) return Number(r.lastInsertRowid);
+  if (taskId == null) return null;
+  const row = await conn.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over') ORDER BY id LIMIT 1", [taskId]);
+  return row ? Number(row.id) : null;
+}
+
+/**
+ * F-02 (V17.957): doi soat task dang mo ma KHONG co owner (agent/user).
+ *
+ * Truoc day nhung task nay nam im trong 'queued' mai mai: worker chi lay task co
+ * `assignee_agent`, khong ai thong bao, khong ai phat hien. Ham nay:
+ *   - phan loai task khong owner theo execution mode con kha thi;
+ *   - thu phuc hoi theo policy (giao cho nguoi phu hop trong phong ban);
+ *   - escalate + mo fallback neu khong the, kem ly do ro rang;
+ *   - IDEMPOTENT: chay lai khong tao assignment/fallback trung;
+ *   - ghi audit trail (ai_task_events) cho moi thay doi.
+ *
+ * KHONG tu giao cho agent chi vi agent ton tai (giu nguyen chinh sach cu).
+ */
+async function reconcileUnownedTasks(conn, { now = new Date().toISOString(), limit = 200, dryRun = false } = {}) {
+  const db = require('../../common/db');
+  const c = (conn && conn.run) ? conn : db;
+  const rows = await c.query(
+    `SELECT t.* FROM ai_tasks t
+      WHERE t.status IN ('queued','assigned','accepted')
+        AND t.assignee_agent IS NULL AND t.assignee_user IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=t.id AND f.status IN ('open','taken_over'))
+      ORDER BY t.id LIMIT ${Math.min(Math.max(Number(limit) || 200, 1), 500)}`
+  );
+  const out = { scanned: rows.length, recovered: 0, escalated: 0, skipped: 0, dry_run: !!dryRun, details: [] };
+  const nowMs = new Date(now).getTime();
+  const isDue = (v) => v != null && new Date(v).getTime() <= nowMs;
+
+  for (const t of rows) {
+    const overdue = isDue(t.assignment_deadline_at);
+    // 1) Thu giao cho nguoi phu hop trong phong ban (khong doan neu khong ro).
+    let pick = null;
+    try {
+      if (t.dept_code) pick = await require('./workforce').pickAssignee(c, { dept_code: t.dept_code });
+    } catch { pick = null; }
+    if (pick && pick.user_id) {
+      if (!dryRun) {
+        // Giao viec NGUYEN TU: chi thanh cong khi task van chua co owner
+        // => 2 reconciler dong thoi khong giao 2 lan / ghi 2 event.
+        const up = await c.run(
+          `UPDATE ai_tasks SET assignee_user=?, assignment_deadline_at=NULL,
+                  status=CASE WHEN status='queued' THEN 'assigned' ELSE status END, updated_at=?
+            WHERE id=? AND assignee_user IS NULL AND assignee_agent IS NULL`,
+          [pick.user_id, new Date().toISOString(), t.id]
+        );
+        if (Number(up?.changes || 0) === 1) {
+          await c.run(
+            'INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,?,?)',
+            [t.id, t.status, t.status === 'queued' ? 'assigned' : t.status, 'reconciler', 'system',
+              `doi soat: task khong owner, giao cho ${pick.username} (${t.dept_code || 'khong ro phong ban'})`]
+          );
+        } else {
+          out.skipped += 1;
+          out.details.push({ task: t.code, action: 'raced' });
+          continue;
+        }
+      }
+      out.recovered += 1;
+      out.details.push({ task: t.code, action: 'assigned', user: pick.username });
+      continue;
+    }
+    // 2) Khong giao duoc: chi escalate khi da qua hen, neu khong thi doi.
+    if (!overdue) { out.skipped += 1; out.details.push({ task: t.code, action: 'wait', deadline: t.assignment_deadline_at }); continue; }
+    if (!dryRun) {
+      // Chi 1 fallback mo cho 1 task (unique index bao ve o DB).
+      const fbId = await openFallbackOnce(c, {
+        taskId: t.id, agentKey: t.assignee_agent,
+        reason: `Task khong co nguoi/agent phu trach qua han (${t.code})`,
+        payload: { dept_code: t.dept_code, deadline: t.assignment_deadline_at, source: t.source },
+      });
+      const hadEvent = await c.get(
+        "SELECT id FROM ai_task_events WHERE task_id=? AND note LIKE 'Khong the giao viec:%' LIMIT 1", [t.id]);
+      if (fbId && !hadEvent) {
+        await c.run(
+          "INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,'reconciler','system',?)",
+          [t.id, t.status, t.status, `Khong the giao viec: da mo hang doi nguoi (${t.code})`]
+        );
+      }
+      if (fbId && !hadEvent) out.escalated += 1;
+      else out.skipped += 1;
+    } else {
+      out.escalated += 1;
+    }
+    out.details.push({ task: t.code, action: 'escalated', deadline: t.assignment_deadline_at });
+  }
+  return out;
+}
+
 module.exports = {
   TASK_FLOW, STATUSES, TERMINAL, assertTransition, slaHoursFor,
-  createTask, transition, assign, addEvidence, listTasks, scanSlaBreaches,
+  createTask, transition, assign, addEvidence, listTasks, scanSlaBreaches, reconcileUnownedTasks, openFallbackOnce,
+  ASSIGN_WAIT_MINUTES,
   buildVerification: (conn, id, opts) => require('./verification').buildVerification(conn, id, opts),
 };

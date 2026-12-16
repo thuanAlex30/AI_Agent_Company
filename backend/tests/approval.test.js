@@ -83,7 +83,7 @@ test('appr4: contract >=50tr can ca ceo + legal moi signed', async () => {
   assert.equal(fin.status, 'signed');
 });
 
-test('appr5: scheduler dung 5 cron VN + approval-matrix v6.1', async () => {
+test('appr5: scheduler dung 5 cron VN + approval-matrix v6.2', async () => {
   const src = fs.readFileSync('src/common/scheduler.js', 'utf8');
   const n = (src.match(/cron\.schedule/g) || []).length;
   assert.equal(n, 5, 'phai co dung 5 cron, thay ' + n);
@@ -92,6 +92,8 @@ test('appr5: scheduler dung 5 cron VN + approval-matrix v6.1', async () => {
   }
   assert.ok(src.includes('Asia/Ho_Chi_Minh'));
   const matrix = JSON.parse(fs.readFileSync('docs/contract/approval-matrix.json', 'utf8'));
-  assert.equal(matrix.approval_matrix_version, 'v6.1');
+  // V17.957 (F-03): v6.2 them chinh sach separation_of_duties o cap chung tu.
+  assert.equal(matrix.approval_matrix_version, 'v6.2');
+  assert.ok(matrix.separation_of_duties, 'phai co chinh sach SoD trong contract');
   assert.ok(!JSON.stringify(matrix).includes('director/cfo'));
 });

@@ -454,6 +454,77 @@ function paginateSql(sql, pg) {
   return `${base} LIMIT ${pg.limit} OFFSET ${pg.offset}`;
 }
 
+/**
+ * F-04 (V17.957) — DOI SOAT PHAM VI TAI NGUYEN.
+ *
+ * Truoc day `resource_dept` chi duoc ghi boi service tao ban ghi. Bat ky duong nao
+ * bo qua service (seed, script, import, job nen, test chen SQL truc tiep) de lai
+ * ban ghi KHONG co pham vi => `assertBusinessScope` 403 vinh vien (fail-closed,
+ * khong ro ri, nhung du lieu khong truy cap duoc) va khong ai biet con bao nhieu.
+ *
+ * Ham nay: liet ke ban ghi thieu scope, suy ra phong ban theo DEPT_RULES, va
+ * (chi khi `apply=true`) chen pham vi con thieu. KHONG bao gio ghi de pham vi da
+ * co (khong sua lich su ownership).
+ *
+ * @returns {{tables:Array, missing:number, filled:number, unresolved:Array, dry_run:boolean}}
+ */
+async function reconcileResourceScope(conn, { tables = null, apply = false, limit = 5000 } = {}) {
+  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const targets = tables || Object.keys(DEPT_RULES);
+  const out = { tables: [], missing: 0, filled: 0, unresolved: [], dry_run: !apply };
+  for (const table of targets) {
+    const rule = DEPT_RULES[table] || { fallback: null };
+    // Cot nao co that tren bang thi moi lay (cac bang khac nhau ve schema).
+    let cols;
+    try {
+      cols = (await db.all(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name=?",
+        [table]
+      )).map((x) => x.column_name);
+    } catch (e) {
+      out.tables.push({ table, error: String(e.message).slice(0, 120) });
+      continue;
+    }
+    // Bang khoa TEXT (products: PK la sku) khong dung record_id BIGINT => bo qua,
+    // ghi nhan ly do thay vi am tham.
+    if (!cols.includes('id')) { out.tables.push({ table, skipped: 'khong co cot id' }); continue; }
+    const extra = ['owner_employee_id', 'customer_id', 'order_id'].filter((x) => cols.includes(x));
+    let rows;
+    try {
+      rows = await db.all(
+        `SELECT t.id ${extra.map((x) => `, t.${x}`).join('')} FROM ${table} t
+          WHERE NOT EXISTS (SELECT 1 FROM resource_dept rd WHERE rd.table_name=? AND rd.record_id=t.id)
+          ORDER BY t.id LIMIT ${Number(limit) || 5000}`,
+        [table]
+      );
+    } catch (e) {
+      out.tables.push({ table, error: String(e.message).slice(0, 120) });
+      continue;
+    }
+    let filled = 0;
+    for (const r of rows) {
+      out.missing += 1;
+      let dept = null;
+      try {
+        dept = await resolveResourceDept(db, table, {
+          ownerEmployeeId: r.owner_employee_id || null,
+          customerId: r.customer_id || null,
+          orderId: r.order_id || null,
+        });
+      } catch { dept = null; }
+      if (!dept && rule.fallback) dept = rule.fallback;
+      if (!dept) { out.unresolved.push({ table, id: r.id }); continue; }
+      if (apply) {
+        await setBusinessScope(db, table, r.id, dept, null);
+        filled += 1;
+      }
+    }
+    out.tables.push({ table, missing: rows.length, filled });
+    out.filled += filled;
+  }
+  return out;
+}
+
 module.exports = {
   parsePagination,
   setPaginationHeaders,
@@ -471,6 +542,7 @@ module.exports = {
   scopedList,
   requireScoped,
   requireDept,
+  reconcileResourceScope,
   RESOURCE_DEPT,
   DEPT_RULES,
   SCOPE_DEPT_SUBTREE,

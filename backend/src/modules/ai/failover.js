@@ -102,8 +102,11 @@ async function interruptAgentTasks(c, agentKey, reason) {
       await c.run("UPDATE ai_tasks SET status='interrupted', updated_at=? WHERE id=? AND status=?", [new Date().toISOString(), t.id, t.status]);
       await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,'failover','system',?)",
         [t.id, t.status, 'interrupted', String(reason).slice(0, 300)]);
-      await c.run("INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(?,?,?,'high','open',?)",
-        [t.id, agentKey, String(reason).slice(0, 400), JSON.stringify({ code: t.code, prev_status: t.status }).slice(0, 2000)]);
+      // F-02: 1 fallback dang mo cho 1 task (unique index o DB).
+      await require('./tasks').openFallbackOnce(c, {
+        taskId: t.id, agentKey, reason: String(reason).slice(0, 400),
+        payload: { code: t.code, prev_status: t.status },
+      });
       n += 1;
     } catch (e) {
       logger.warn('interrupt task fail', { task: t.id, msg: String(e.message).slice(0, 150) });
@@ -182,11 +185,13 @@ async function reconcile(agentKey = null) {
       if (Number(t.fallback_open || 0) > 0 || t.assignee_user) { keptHuman += 1; continue; }
       try {
         // Chi doi khi van con interrupted va KHONG co nguoi (kiem tra lai trong cau lenh).
+        // F-02: task quay lai 'queued' khong owner phai co hen gio xu ly (DB CHECK + reconciler).
         const r = await c.run(
-          `UPDATE ai_tasks SET status='queued', assignee_agent=NULL, claimed_by=NULL, claim_expires_at=NULL, updated_at=?
+          `UPDATE ai_tasks SET status='queued', assignee_agent=NULL, claimed_by=NULL, claim_expires_at=NULL,
+                  assignment_deadline_at=COALESCE(assignment_deadline_at, ?), updated_at=?
             WHERE id=? AND status='interrupted' AND assignee_user IS NULL
               AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))`,
-          [new Date().toISOString(), t.id]
+          [new Date(Date.now() + require('./tasks').ASSIGN_WAIT_MINUTES * 60000).toISOString(), new Date().toISOString(), t.id]
         );
         if (!Number(r?.changes || 0)) { keptHuman += 1; continue; }
         await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,'orchestrator','ai','phuc hoi: dua ve queued sau doi soat')",

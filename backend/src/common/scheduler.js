@@ -136,6 +136,14 @@ async function runAiTick({ limit = null } = {}) {
   await step('sla', async () => {
     out.sla = await require('../modules/ai/tasks').scanSlaBreaches();
   }, out);
+  // F-02: task khong owner phai duoc phat hien/giao lai, khong nam im trong queue.
+  await step('unowned', async () => {
+    out.unowned = await require('../modules/ai/tasks').reconcileUnownedTasks();
+  }, out);
+  // F-08: vong doi snapshot context (het han -> expired -> archived). Idempotent.
+  await step('snapshots', async () => {
+    out.snapshots = await require('../modules/ai/snapshot-lifecycle').cleanup();
+  }, out);
   await step('realtime', async () => {
     out.realtime = await require('../modules/ai/realtime').pumpAiNotifications();
   }, out);
@@ -190,12 +198,13 @@ function initScheduler() {
         // AI TICK: moi buoc doc lap (xem runAiTick). Cron la LUOI AN TOAN cho
         // event bi sot; duong chinh la realtime kick sau khi commit.
         const out = await runAiTick();
-        const { orchestrator: orc, worker: work, sla, realtime: pushed, alerts, graph: graphSync } = out;
+        const { orchestrator: orc, worker: work, sla, realtime: pushed, alerts, graph: graphSync, unowned } = out;
         if ((orc && orc.claimed) || (work && work.claimed) || (sla && sla.checked)
           || (pushed && (pushed.tasks || pushed.fallback || pushed.recovery))
           || (alerts && (alerts.debt_due || alerts.debt_overdue || alerts.stock_low))
+          || (unowned && (unowned.recovered || unowned.escalated))
           || (graphSync && !graphSync.skipped && (graphSync.nodes || graphSync.edges))) {
-          logger.info('cron AI tick', { orc, work, sla, pushed, alerts, graph: graphSync });
+          logger.info('cron AI tick', { orc, work, sla, pushed, alerts, unowned, graph: graphSync });
         }
       });
     } catch (e) { logger.error('cron sop/AI tick fail', { msg: e.message }); }

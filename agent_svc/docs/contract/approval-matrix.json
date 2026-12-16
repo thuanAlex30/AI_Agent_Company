@@ -117,7 +117,16 @@
       }
     ]
   },
-  "approval_matrix_version": "v6.1",
+  "approval_matrix_version": "v6.2",
+  "separation_of_duties": {
+    "default": {
+      "document_level": true,
+      "audit_denied": true
+    },
+    "leave": {
+      "document_level": false
+    }
+  },
   "gate": {
     "contract_signed_requires": "approvals approved truoc khi contracts→signed; orders theo contract o pending_approval cho toi khi signed",
     "expense_requires": "approved truoc payments(expense_id)",

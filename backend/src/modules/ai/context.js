@@ -365,15 +365,31 @@ async function collectCached(user, opts = {}) {
   const scopeKey = user && user.id
     ? `user:${user.id}`
     : `internal:${(opts.depts || []).join(',') || 'all'}`;
+  const deptCode = (opts.depts || [])[0] || null;
+  // F-08: chi dung snapshot ACTIVE, con han, dung pham vi, checksum khop.
+  // Cache khong bao gio vuot quyen: deptCodes lay tu chinh scope da resolve.
+  try {
+    const snap = require('./snapshot-lifecycle');
+    const depts = user ? scopeInfo(user).depts : (opts.depts || null);
+    const hit = await snap.load(db, { scopeKey, fingerprint: null, deptCodes: depts });
+    if (hit && opts.allowCache !== false) {
+      const payload = typeof hit.payload === 'string' ? JSON.parse(hit.payload) : hit.payload;
+      // Chi dung khi fingerprint cua DU LIEU HIEN TAI van giong ban da luu.
+      const freshProbe = await collect(user, opts);
+      if (freshProbe.fingerprint === hit.fingerprint) {
+        return { ...freshProbe, ...payload, fingerprint: hit.fingerprint, cache: 'hit' };
+      }
+    }
+  } catch (e) {
+    require('../../common/logger').warn('context snapshot load fail', { msg: String(e.message).slice(0, 150) });
+  }
   const fresh = await collect(user, opts);
   try {
-    await db.run(
-      `INSERT INTO ai_context_snapshots(kind,scope_key,dept_code,axes,payload,provenance,fingerprint)
-       VALUES('context',?,?,?,?,?,?) ON CONFLICT(scope_key,fingerprint) DO NOTHING`,
-      [scopeKey, (opts.depts || [])[0] || null, JSON.stringify(fresh.axes).slice(0, 4000),
-        JSON.stringify({ company: fresh.company, departments: fresh.departments, employee: fresh.employee, entities: fresh.entities, state: fresh.state, graph: fresh.graph }).slice(0, 200000),
-        JSON.stringify(fresh.provenance).slice(0, 8000), fresh.fingerprint]
-    );
+    await require('./snapshot-lifecycle').save(db, {
+      scopeKey, deptCode, axes: fresh.axes,
+      payload: { company: fresh.company, departments: fresh.departments, employee: fresh.employee, entities: fresh.entities, state: fresh.state, graph: fresh.graph },
+      provenance: fresh.provenance, fingerprint: fresh.fingerprint,
+    });
   } catch (e) {
     require('../../common/logger').warn('context snapshot save fail', { msg: String(e.message).slice(0, 150) });
   }
