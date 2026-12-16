@@ -10,7 +10,6 @@
 'use strict';
 
 const db = require('../../common/db');
-const logger = require('../../common/logger');
 
 /** Su kien don hang co playbook rieng. */
 const ORDER_EVENTS = new Set([
@@ -237,13 +236,6 @@ async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
 async function orderDept(c, orderId) {
   const row = await strictGet(c, 'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['orders', Number(orderId)]);
   return row ? row.dept_code : null;
-}
-
-/** Gom thong tin 1 don tu payload event (khong tin payload: doc lai DB). */
-async function orderFromEvent(c, ev) {
-  const orderId = Number((ev.payload && JSON.parse(ev.payload || '{}').order_id) || ev.entity_id || 0);
-  if (!Number.isInteger(orderId) || orderId <= 0) return null;
-  return strictGet(c, 'SELECT * FROM orders WHERE id=?', [orderId]);
 }
 
 /** Tao plan + task cho 1 buoc, idempotent. */

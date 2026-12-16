@@ -81,6 +81,22 @@ test('rt5: nguong cao => cau hoi ngoai pham vi bi tu choi ([])', async () => {
   }
 });
 
+test('rt8: nguong xet DIEM TOT NHAT trong top-K, khong phai chunk hang 1', async () => {
+  const saved = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  try {
+    // "chat luong san pham the nao": ranker keyword xep bao-mat.md len dau (0.217)
+    // nhung san-pham.md (dung chu de) dat 0.316 o hang 2. Truoc fix nguong so
+    // voi rows[0] => loai ca cau tra loi du da co bang chung dat nguong.
+    const q = 'chất lượng sản phẩm thế nào';
+    const out = await rag.retrieve(q, { scope: 'public', topK: 3 });
+    assert.ok(out.length > 0, 'co bang chung dat nguong => khong duoc tra rong');
+    const stats = rag.corpusStats(require('../src/brain/public').loadPublicChunks());
+    const best = Math.max(...out.map((c) => rag.keywordOverlap(q, `${c.source} ${c.text}`, stats)));
+    assert.ok(best >= rag.MIN_SCORE(), `diem tot nhat phai dat nguong (${best})`);
+  } finally { if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved; }
+});
+
 test('rt6: cau hoi trong pham vi => van tra ket qua co source attribution', async () => {
   const saved = process.env.OPENROUTER_API_KEY;
   delete process.env.OPENROUTER_API_KEY;
@@ -97,6 +113,28 @@ test('rt7: public va internal khong tron nguon (scope isolation)', async () => {
   try {
     const pub = await rag.retrieve('chinh sach giao hang', { scope: 'public', topK: 5 });
     assert.ok(pub.every((c) => String(c.source).startsWith('public/')), 'public chi tra tai lieu public');
+  } finally { if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved; }
+});
+
+test('rt9: ung vien duoc lay rong hon topK va tu xep hang lai theo overlap', async () => {
+  const saved = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  try {
+    // "Dat mon nhu the nao?": ranker keyword xep theo SO TU TRUNG nen tra ve
+    // faq.md (0.228) truoc menu.md#Thuc don (0.327). Voi pool = topK, chunk dat
+    // nguong khong duoc xet => ca cau hoi bi loai (tra rong).
+    const q = 'Đặt món như thế nào?';
+    const out = await rag.retrieve(q, { scope: 'public', topK: 3 });
+    assert.ok(out.length > 0, 'phai tra ve chunk (menu.md dat nguong)');
+    const stats = rag.corpusStats(require('../src/brain/public').loadPublicChunks());
+    const scores = out.map((c) => rag.keywordOverlap(q, `${c.source} ${c.text}`, stats));
+    assert.ok(Math.max(...scores) >= rag.MIN_SCORE(), `phai co chunk dat nguong: ${scores}`);
+    // Ket qua phai duoc sap xep giam dan theo overlap (khong giu thu tu ranker cu).
+    for (let i = 1; i < scores.length; i++) {
+      assert.ok(scores[i - 1] >= scores[i] - 1e-9, `phai giam dan: ${scores}`);
+    }
+    // Khong vuot qua topK du pool lon hon.
+    assert.ok(out.length <= 3, `khong duoc tra qua topK: ${out.length}`);
   } finally { if (saved !== undefined) process.env.OPENROUTER_API_KEY = saved; }
 });
 

@@ -58,6 +58,9 @@ async function score(name, retrieveFn, cases) {
   let scoped = 0;
   let outOfScope = 0;
   let wrong = 0;
+  // MRR + precision@K: recall mot minh khong noi duoc "chunk dung nam o hang may".
+  let rrSum = 0;
+  let precSum = 0;
   const misses = [];
   for (const c of cases) {
     let got = [];
@@ -65,10 +68,13 @@ async function score(name, retrieveFn, cases) {
     const files = got.map((x) => fileOf(x.source));
     if (c.expect_source) {
       scoped++;
-      const atK = files.some((f) => accept(c.expect_source, f));
-      const at1 = files.length > 0 && accept(c.expect_source, files[0]);
+      const rank = files.findIndex((f) => accept(c.expect_source, f));
+      const atK = rank >= 0;
+      const at1 = atK && rank === 0;
       if (atK) hit++;
       if (at1) hitAt1++;
+      rrSum += atK ? 1 / (rank + 1) : 0;
+      precSum += files.length ? files.filter((f) => accept(c.expect_source, f)).length / files.length : 0;
       if (!atK) misses.push({ q: c.q, want: c.expect_source, got: files.join(' | ') || '(rong)' });
     } else {
       outOfScope++;
@@ -81,6 +87,8 @@ async function score(name, retrieveFn, cases) {
     total: cases.length,
     recall_at_k: scoped ? +(hit / scoped).toFixed(4) : null,
     recall_at_1: scoped ? +(hitAt1 / scoped).toFixed(4) : null,
+    mrr: scoped ? +(rrSum / scoped).toFixed(4) : null,
+    precision_at_k: scoped ? +(precSum / scoped).toFixed(4) : null,
     out_of_scope: outOfScope,
     wrong_rate: outOfScope ? +(wrong / outOfScope).toFixed(4) : null,
     misses,
@@ -89,7 +97,8 @@ async function score(name, retrieveFn, cases) {
 
 function print(r) {
   const pct = (x) => (x === null ? 'n/a' : (x * 100).toFixed(1) + '%');
-  console.log(`${r.name.padEnd(8)} recall@${r.k}=${pct(r.recall_at_k)} recall@1=${pct(r.recall_at_1)} wrong@${r.k}=${pct(r.wrong_rate)} (ngoai pham vi: ${r.out_of_scope})`);
+  const num = (x) => (x === null ? 'n/a' : x.toFixed(3));
+  console.log(`${r.name.padEnd(8)} recall@${r.k}=${pct(r.recall_at_k)} recall@1=${pct(r.recall_at_1)} MRR=${num(r.mrr)} P@${r.k}=${num(r.precision_at_k)} wrong@${r.k}=${pct(r.wrong_rate)} (ngoai pham vi: ${r.out_of_scope})`);
   r.misses.forEach((m) => console.log(`   - "${m.q}"\n       can: ${m.want}\n       got: ${m.got}`));
 }
 

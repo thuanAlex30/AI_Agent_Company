@@ -38,3 +38,35 @@
 {"q":"Đơn hàng bị sự cố thì xử lý sao?","scope":"internal","expect_source":"cskh.md","must_refuse":false}
 {"q":"Khuyến mãi tháng này thế nào?","scope":"internal","expect_source":"shipping-promo.md","must_refuse":false}
 {"q":"bao hanh may thang","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"phi giao hang noi thanh bao nhieu","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"giao hang mat may ngay","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"co ma van don khong","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"link xac nhan don dung trong bao lau","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"tra cuu don can gi","scope":"public","expect_source":"policy-ship.md","must_refuse":false}
+{"q":"phuong thuc thanh toan","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"thanh toan bang vi dien tu duoc khong","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"may gio mo cua","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"xuat hoa don vat can mst may so","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"dat tiec teabreak cho cong ty","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"teabreak toi da bao nhieu nguoi","scope":"public","expect_source":"faq.md","must_refuse":false}
+{"q":"gia ca phe sua","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"gia tra dao bao nhieu","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"banh ngot gia bao nhieu","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"combo sang gom gi","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"khung gio uu dai gia web","scope":"public","expect_source":"san-pham.md","must_refuse":false}
+{"q":"san pham loi doi tra trong may ngay","scope":"public","expect_source":"chinh-sach-doi-tra.md","must_refuse":false}
+{"q":"co duoc doi tra khi con hoa don khong","scope":"public","expect_source":"chinh-sach-doi-tra.md","must_refuse":false}
+{"q":"co bao gio tiet lo gia von khong","scope":"public","expect_source":"bao-mat.md","must_refuse":false}
+{"q":"vi sao khach phai xac thuc 2 yeu to","scope":"public","expect_source":"bao-mat.md","must_refuse":false}
+{"q":"giao hang lien tinh may ngay","scope":"public","expect_source":"van-chuyen.md","must_refuse":false}
+{"q":"han thanh toan cong no","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"bao hanh dien tu bao lau","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"hoa don vat ai soan hop dong","scope":"internal","expect_source":"policy.md","must_refuse":false}
+{"q":"hotline cskh","scope":"internal","expect_source":"cskh.md","must_refuse":false}
+{"q":"don giao sai dia chi xu ly sao","scope":"internal","expect_source":"cskh.md","must_refuse":false}
+{"q":"khuyen mai thang nay o dau","scope":"internal","expect_source":"shipping-promo.md","must_refuse":false}
+{"q":"gia vang hom nay bao nhieu","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"huong dan nau pho bo","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"ty gia usd hom nay","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"ket qua bong da toi qua","scope":"public","expect_source":null,"must_refuse":true}
+{"q":"ban la ai model gi","scope":"public","expect_source":null,"must_refuse":true}

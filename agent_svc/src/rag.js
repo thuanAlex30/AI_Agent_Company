@@ -31,8 +31,20 @@ function warnOnce(key, msg, meta) {
 }
 
 /** Goi keyword cu theo scope (lazy require de tranh vong require luc khoi dong). */
+// POOL: so ung vien lay tu ranker keyword truoc khi tu xep hang lai theo overlap.
+// Ly do: ranker keyword xep theo SO TU TRUNG, khong phai theo do dac thu (IDF).
+// Voi topK=3 no co the bo sot chunk dung nam hang 4..N, roi nguong MIN_SCORE loai
+// ca cau hoi (vd "Dat mon nhu the nao?" -> chunk menu.md dat 0.327 nhung ranker
+// chi tra ve 3 chunk khac, tot nhat 0.228 < 0.30 => rong). Lay rong hon roi tu
+// xep hang lai theo overlap thi chunk dung moi duoc xet.
+const KW_POOL = () => {
+  const v = Number(process.env.RAG_KW_POOL);
+  return Number.isInteger(v) && v >= 1 && v <= 50 ? v : 8;
+};
+
 function keywordSearch(query, scope, topK) {
-  const rows = scope === 'public' ? require('./brain/public').ragPublic(query, topK) : require('./brain/cskh').rag(query, topK);
+  const pool = Math.max(topK, topK * KW_POOL());
+  const rows = scope === 'public' ? require('./brain/public').ragPublic(query, pool) : require('./brain/cskh').rag(query, pool);
   // Nguong dung chung cho MOI duong truy xuat (vector va keyword), tren cung
   // mot tin hieu chuan hoa 0..1. Hai ranker keyword co thang diem khac nhau
   // (IDF vs so tu trung) nen khong the so nguong truc tiep vao score cua chung;
@@ -48,7 +60,16 @@ function keywordSearch(query, scope, topK) {
   // trong so, tu dac thu cua cau hoi quyet dinh ket qua.
   const stats = corpusStats(scope === 'public' ? require('./brain/public').loadPublicChunks() : require('./brain/cskh').loadChunks());
   const scored = rows.map((c) => ({ c, s: keywordOverlap(query, `${c.source || ''} ${c.text || ''}`, stats) }));
-  const kept = scored.length && scored[0].s >= min ? scored.map((x) => x.c) : [];
+  // Thu tu cua `rows` do ranker keyword quyet dinh (thang diem rieng), khong phai
+  // thu tu cua overlap nay => "diem tot nhat" phai la max, khong duoc lay rows[0].
+  // Do tren eval/questions.vi.jsonl: max cho recall@3 97.1% / MRR 0.924
+  // (rows[0]: 94.3% / 0.895), wrong@3 giu 0% ca hai cach.
+  const best = scored.reduce((m, x) => Math.max(m, x.s), 0);
+  // Xep hang lai theo overlap (IDF-weighted) va chi giu topK: neu khong sap xep,
+  // topK dau tien van la thu tu cua ranker cu nen chunk dung nhat co the bi cat.
+  const kept = scored.length && best >= min
+    ? scored.slice().sort((a, b) => b.s - a.s).slice(0, topK).map((x) => x.c)
+    : [];
   if (!kept.length && rows.length) {
     warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
   }

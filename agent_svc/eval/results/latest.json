@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-12-15T00:58:07.305Z",
+  "generated_at": "2026-12-16T05:19:09.733Z",
   "k": 3,
-  "questions": 40,
+  "questions": 72,
   "embedding": {
     "provider": "local",
     "model": "local-hash-ngram-1536",
@@ -12,11 +12,13 @@
   "keyword": {
     "name": "keyword",
     "k": 3,
-    "total": 40,
+    "total": 72,
     "recall_at_k": 1,
-    "recall_at_1": 0.9143,
-    "out_of_scope": 5,
-    "wrong_rate": 0.6,
+    "recall_at_1": 0.871,
+    "mrr": 0.9301,
+    "precision_at_k": 0.4919,
+    "out_of_scope": 10,
+    "wrong_rate": 0.8,
     "misses": [
       {
         "q": "Giá cổ phiếu hôm nay bao nhiêu?",
@@ -32,27 +34,49 @@
         "q": "Bạn dùng model gì?",
         "want": "(khong chunk)",
         "got": "menu.md | policy-ship.md"
+      },
+      {
+        "q": "gia vang hom nay bao nhieu",
+        "want": "(khong chunk)",
+        "got": "san-pham.md | bao-mat.md | chinh-sach-doi-tra.md"
+      },
+      {
+        "q": "huong dan nau pho bo",
+        "want": "(khong chunk)",
+        "got": "chinh-sach-doi-tra.md | menu.md"
+      },
+      {
+        "q": "ty gia usd hom nay",
+        "want": "(khong chunk)",
+        "got": "san-pham.md | bao-mat.md | chinh-sach-doi-tra.md"
+      },
+      {
+        "q": "ket qua bong da toi qua",
+        "want": "(khong chunk)",
+        "got": "bao-mat.md | policy-ship.md | chinh-sach-doi-tra.md"
+      },
+      {
+        "q": "ban la ai model gi",
+        "want": "(khong chunk)",
+        "got": "menu.md"
       }
     ]
   },
   "hybrid": {
     "name": "hybrid",
     "k": 3,
-    "total": 40,
-    "recall_at_k": 0.9429,
-    "recall_at_1": 0.8571,
-    "out_of_scope": 5,
-    "wrong_rate": 0,
+    "total": 72,
+    "recall_at_k": 1,
+    "recall_at_1": 0.8548,
+    "mrr": 0.9194,
+    "precision_at_k": 0.4973,
+    "out_of_scope": 10,
+    "wrong_rate": 0.1,
     "misses": [
       {
-        "q": "Đặt món như thế nào?",
-        "want": "menu.md",
-        "got": "(rong)"
-      },
-      {
-        "q": "chất lượng sản phẩm thế nào",
-        "want": "san-pham.md",
-        "got": "(rong)"
+        "q": "ket qua bong da toi qua",
+        "want": "(khong chunk)",
+        "got": "bao-mat.md | policy-ship.md | chinh-sach-doi-tra.md"
       }
     ]
   }

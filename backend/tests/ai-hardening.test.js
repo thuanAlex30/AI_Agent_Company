@@ -22,7 +22,17 @@ const orchestrator = require('../src/modules/ai/orchestrator');
 const uniq = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`.toUpperCase();
 
 async function aUser(role) {
-  const u = await db.get('SELECT id, username, role FROM users WHERE role=? AND account_status=? ORDER BY id LIMIT 1', [role, 'active']);
+  let u = await db.get('SELECT id, username, role FROM users WHERE role=? AND account_status=? ORDER BY id LIMIT 1', [role, 'active']);
+  if (!u) {
+    // Tu tao du lieu test thay vi phu thuoc file test khac da tao truoc:
+    // seed demo khong co du 18 role, nen "chay ca suite" va "chay rieng file"
+    // tung cho ket qua khac nhau (test isolation).
+    const bcrypt = require('bcryptjs');
+    const uname = uniq(`hardening_${role}`);
+    const hash = await bcrypt.hash('Test@1234', 10);
+    await db.run('INSERT INTO users(username,password_hash,role,account_status) VALUES(?,?,?,?) ON CONFLICT(username) DO NOTHING', [uname, hash, role, 'active']);
+    u = await db.get('SELECT id, username, role FROM users WHERE username=?', [uname]);
+  }
   assert.ok(u, `can user role ${role} trong seed`);
   return { ...u, dept_code: null };
 }
