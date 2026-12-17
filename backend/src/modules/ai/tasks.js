@@ -226,28 +226,49 @@ async function listTasks(conn, { status = null, dept_code = null, assignee_user 
  * Quet task tre SLA: danh dau escalated + mo fallback cho nguoi.
  * Idempotent (chi chuyen task con mo, chua escalated).
  */
-async function scanSlaBreaches(conn, { now = new Date().toISOString() } = {}) {
+/**
+ * Quet task tre SLA va escalate.
+ *
+ * Truoc day chi lay MOT lo 200 dong `ORDER BY id LIMIT 200`. Khi backlog lon hon
+ * 200, cac task co id cao (task moi tao) khong bao gio duoc xu ly vi
+ * `escalated = FALSE` cua lo dau van con day hang doi => task tre SLA bi "doi
+ * vinh vien" (dung loi test sla1 the hien khi chay ca suite). Nay: lap theo
+ * trang cho toi khi hang doi het hoac het ngan sach `maxBatches`.
+ */
+async function scanSlaBreaches(conn, { now = new Date().toISOString(), maxBatches = 20 } = {}) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  const rows = await c.query(
-    "SELECT * FROM ai_tasks WHERE sla_due_at IS NOT NULL AND sla_due_at < ? AND escalated = FALSE AND status NOT IN ('completed','cancelled','failed','escalated') ORDER BY id LIMIT 200",
-    [now]
-  );
+  const BATCH = 200;
+  let checked = 0;
   let escalated = 0;
-  for (const t of rows) {
-    // Khong nem loi ca lan quet vi 1 task o trang thai khong chuyen duoc:
-    // ghi nhan va bo qua (task van con nguyen, se xu ly lan sau).
-    try {
-      await transition(c, t.id, 'escalated', { actor: 'orchestrator', actorType: 'ai', note: 'Tre SLA tu dong escalate' });
-      await c.run('UPDATE ai_tasks SET escalated=TRUE WHERE id=?', [t.id]);
-      // F-02: 1 fallback dang mo cho 1 task (khong tao trung khi quet lap lai).
-      await openFallbackOnce(c, { taskId: t.id, agentKey: t.assignee_agent, reason: `Task tre SLA (${t.code})` });
-      escalated += 1;
-    } catch (e) {
-      try { require('../../common/logger').warn('sla escalate fail', { task: t.id, msg: String(e.message).slice(0, 200) }); } catch { /* best-effort */ }
+  // Cursor theo id: moi vong lay tiep cac dong sau id da xu ly. Neu task khong
+  // chuyen duoc trang thai, `escalated` van FALSE nhung id da qua cursor nen
+  // khong bi xu ly lap vo han trong cung 1 lan quet.
+  let cursor = 0;
+  for (let round = 0; round < maxBatches; round++) {
+    const rows = await c.query(
+      "SELECT * FROM ai_tasks WHERE sla_due_at IS NOT NULL AND sla_due_at < ? AND escalated = FALSE AND status NOT IN ('completed','cancelled','failed','escalated') AND id > ? ORDER BY id LIMIT ?",
+      [now, cursor, BATCH]
+    );
+    if (!rows.length) break;
+    cursor = Number(rows[rows.length - 1].id);
+    checked += rows.length;
+    for (const t of rows) {
+      // Khong nem loi ca lan quet vi 1 task o trang thai khong chuyen duoc:
+      // ghi nhan va bo qua (task van con nguyen, se xu ly lan sau).
+      try {
+        await transition(c, t.id, 'escalated', { actor: 'orchestrator', actorType: 'ai', note: 'Tre SLA tu dong escalate' });
+        await c.run('UPDATE ai_tasks SET escalated=TRUE WHERE id=?', [t.id]);
+        // F-02: 1 fallback dang mo cho 1 task (khong tao trung khi quet lap lai).
+        await openFallbackOnce(c, { taskId: t.id, agentKey: t.assignee_agent, reason: `Task tre SLA (${t.code})` });
+        escalated += 1;
+      } catch (e) {
+        try { require('../../common/logger').warn('sla escalate fail', { task: t.id, msg: String(e.message).slice(0, 200) }); } catch { /* best-effort */ }
+      }
     }
+    if (rows.length < BATCH) break;
   }
-  return { checked: rows.length, escalated };
+  return { checked, escalated };
 }
 
 /**

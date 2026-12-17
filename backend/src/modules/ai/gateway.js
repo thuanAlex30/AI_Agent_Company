@@ -130,7 +130,12 @@ async function resolveProvenance(conn, { agentKey, tool, actor, args = {}, taskI
     }
     // 3. Actor da tung thuc hien hanh dong nay (cung tool + cung idempotency scope)?
     //    Ghi nhan de truy vet, khong ket luan tu duyet chi dua vao day.
-  } catch { /* khong doc duoc => giu false, khong tu mo quyen */ }
+  } catch (e) {
+    // KHONG duoc coi loi DB la "khong tu duyet": do la fail-open. Tra ve
+    // `unknown` de policy.decide() tu choi (fail-closed) thay vi cho chay.
+    require('../../common/logger').warn('resolveProvenance: loi DB - khong xac dinh duoc', { msg: String(e.message).slice(0, 150) });
+    return { selfRequested: null, initiatedByUser, reason: 'khong xac dinh duoc provenance (loi DB)' };
+  }
   return { selfRequested: false, initiatedByUser, reason: 'khong co bang chung tu duyet' };
 }
 

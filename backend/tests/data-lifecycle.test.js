@@ -232,3 +232,48 @@ test('F08-009: load tra dung payload va cap nhat last_used_at', async () => {
     assert.ok(hit.last_used_at);
   } finally { await run('DELETE FROM ai_context_snapshots WHERE scope_key=?', [scopeKey]); }
 });
+
+test('F08-010: checksum tinh tren dung payload duoc luu (khong truncate sai)', async () => {
+  const scopeKey = uniq('snap');
+  // Payload lon hon gioi han luu: checksum phai khop du lieu THAT SU nam trong DB.
+  const big = { blob: 'x'.repeat(snap.MAX_PAYLOAD + 5000) };
+  await snap.save(db, { scopeKey, payload: big, fingerprint: 'fp-big' });
+  try {
+    const row = await get('SELECT payload, checksum FROM ai_context_snapshots WHERE scope_key=?', [scopeKey]);
+    const stored = typeof row.payload === 'string' ? row.payload : JSON.stringify(row.payload);
+    assert.equal(row.checksum, snap.checksumOf(stored), 'checksum phai mo ta dung du lieu da luu');
+    assert.ok(stored.length <= snap.MAX_PAYLOAD);
+    // Va ban ghi do phai load duoc (checksum khop), khong bi coi la bi sua trai phep.
+    const hit = await snap.load(db, { scopeKey, fingerprint: 'fp-big' });
+    assert.ok(hit, 'snapshot hop le phai load duoc');
+  } finally { await run('DELETE FROM ai_context_snapshots WHERE scope_key=?', [scopeKey]); }
+});
+
+test('F08-011: ON CONFLICT cap nhat noi dung moi, khong chi doi trang thai', async () => {
+  const scopeKey = uniq('snap');
+  const fp = 'fp-same';
+  await snap.save(db, { scopeKey, payload: { v: 'cu' }, fingerprint: fp });
+  await snap.save(db, { scopeKey, payload: { v: 'moi' }, fingerprint: fp });
+  try {
+    const row = await get('SELECT payload, checksum FROM ai_context_snapshots WHERE scope_key=? AND fingerprint=?', [scopeKey, fp]);
+    const stored = typeof row.payload === 'string' ? row.payload : JSON.stringify(row.payload);
+    assert.match(stored, /moi/, 'payload phai duoc cap nhat');
+    assert.equal(row.checksum, snap.checksumOf(stored));
+    const hit = await snap.load(db, { scopeKey, fingerprint: fp });
+    assert.match(JSON.stringify(hit.payload), /moi/);
+  } finally { await run('DELETE FROM ai_context_snapshots WHERE scope_key=?', [scopeKey]); }
+});
+
+test('F08-012: hai save dong thoi khong tao 2 snapshot active', async () => {
+  const scopeKey = uniq('snap');
+  try {
+    await Promise.all([
+      snap.save(db, { scopeKey, payload: { n: 1 }, fingerprint: 'fp-c1' }),
+      snap.save(db, { scopeKey, payload: { n: 2 }, fingerprint: 'fp-c2' }),
+    ]);
+    const active = await get("SELECT COUNT(*) c FROM ai_context_snapshots WHERE scope_key=? AND status='active'", [scopeKey]);
+    assert.equal(Number(active.c), 1, 'unique active snapshot phai duoc giu, khong nem loi');
+    assert.ok(await snap.load(db, { scopeKey }));
+  } finally { await run('DELETE FROM ai_context_snapshots WHERE scope_key=?', [scopeKey]); }
+});
+

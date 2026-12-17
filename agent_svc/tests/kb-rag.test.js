@@ -16,7 +16,12 @@ test('kb1: khong co OPENROUTER_API_KEY => fallback dung keyword cu (internal)', 
   try {
     const got = await rag.retrieve('chính sách đổi trả thế nào', { scope: 'internal', topK: 3 });
     const want = cskh.rag('chính sách đổi trả thế nào', 3);
-    assert.deepEqual(got.map((x) => x.source), want.map((x) => x.source));
+    // AI-02: retrieve con loc theo vong doi (status='active' trong PostgreSQL),
+    // nen ky vong la danh sach keyword ranker SAU khi loc, khong phai ban tho.
+    const lifecycle = require('../src/kb-lifecycle');
+    const allowed = new Set(await lifecycle.filterActive(want.map((x) => x.source)));
+    const expected = want.map((x) => x.source).filter((s) => allowed.has(s));
+    assert.deepEqual(got.map((x) => x.source), expected);
     assert.ok(got.length > 0, 'phai co chunk');
   } finally {
     if (key !== undefined) process.env.OPENROUTER_API_KEY = key;

@@ -1,95 +1,104 @@
-// kb-lifecycle.js — AI-02 (V17.957): thu hoi chunk RAG & vong doi tai lieu.
+// kb-lifecycle.js — thu hoi chunk RAG & vong doi tai lieu (AI-02).
 //
-// LO HONG TRUOC FIX
-//   - `kb_chunks` khong co trang thai. Ingest mac dinh KHONG prune (`--prune` la
-//     tuy chon) => chunk cua muc da bi xoa khoi file knowledge van nam lai va
-//     van duoc retrieval vector tra ve.
-//   - Duong keyword doc thang file va CACHE VINH VIEN (`chunkCache`/`pubCache`):
-//     tai lieu da xoa van tra loi duoc den khi restart process.
-//   - Khong co tombstone: khong the "thu hoi ngay" trong khi don dep vat ly la
-//     bat dong bo.
+// NGUYEN TAC (bat buoc)
+//   1. PostgreSQL (`kb_chunks.status`) la NGUON SU THAT BEN VUNG cho vong doi.
+//      KHONG dung tombstone chi trong RAM: process thu hai / sau restart se van
+//      tra tai lieu da thu hoi.
+//   2. Thu hoi co hieu luc NGAY: `status` doi trong 1 cau UPDATE; retrieval
+//      luon loc theo `status='active'` doc tu DB.
+//   3. Loi DB KHONG duoc nuot: neu khong thu hoi duoc thi phai bao loi cho
+//      caller biet (de caller fail-closed), khong duoc coi nhu thanh cong.
+//   4. Moi thao tac idempotent.
 //
-// NGUYEN TAC
-//   1. Nguon su that ve noi dung = file knowledge (ingest) VA bang `kb_chunks`
-//      (vector). Ca hai phai cung thay doi trang thai khi tai lieu bi thu hoi.
-//   2. Retrieval phai kiem tra quyen/trang thai HIEN TAI, khong dua vao cache.
-//   3. Thu hoi co hieu luc NGAY (tombstone), don dep vat ly sau.
-//   4. Moi thu deu idempotent.
+// VONG DOI: active -> superseded -> revoked -> deleted
 
 'use strict';
 
 const db = require('./db');
 const logger = require('./logger');
 
-// Tombstone trong process: source => { at, reason }. Duong keyword (doc file)
-// dung tap nay de loai tru NGAY, khong cho ingest/don dep.
-const tombstones = new Map();
-
 function normalizeSource(s) { return String(s || '').trim(); }
 
 /**
- * Thu hoi 1 tap source: tombstone NGAY trong process + danh dau `revoked`
- * trong kb_chunks (neu bang da co cot status). Idempotent.
+ * Thu hoi 1 tap source: danh dau `revoked` trong kb_chunks. Idempotent.
+ * KHONG bao gio xoa vat ly o day (giu lai de truy vet).
  *
  * @param {string[]} sources
  * @param {{reason?:string, scope?:string}} [opts]
- * @returns {Promise<{revoked:number, tombstoned:number}>}
+ * @returns {Promise<{revoked:number, requested:number}>}
+ * @throws khi DB loi (khong thu hoi duoc thi caller phai biet)
  */
 async function revoke(sources, { reason = 'thu hoi tai lieu', scope = null } = {}) {
   const list = (sources || []).map(normalizeSource).filter(Boolean);
-  if (!list.length) return { revoked: 0, tombstoned: 0 };
-  for (const s of list) if (!tombstones.has(s)) tombstones.set(s, { at: new Date().toISOString(), reason });
-  let revoked = 0;
+  if (!list.length) return { revoked: 0, requested: 0 };
   const at = db.nowISO();
-  try {
-    const r = scope
-      ? await db.run(
-        "UPDATE kb_chunks SET status='revoked', revoked_at=?, revoked_reason=? WHERE scope=? AND source = ANY(?) AND status <> 'revoked'",
-        [at, String(reason).slice(0, 200), scope, list]
-      )
-      : await db.run(
-        "UPDATE kb_chunks SET status='revoked', revoked_at=?, revoked_reason=? WHERE source = ANY(?) AND status <> 'revoked'",
-        [at, String(reason).slice(0, 200), list]
-      );
-    revoked = Number(r.changes || 0);
-  } catch (e) {
-    // Bang chua migrate: tombstone trong process van co hieu luc, ghi log de khong im lang.
-    logger.warn('kb revoke: chua ghi duoc vao kb_chunks', { msg: String(e.message).slice(0, 150) });
-  }
+  const r = scope
+    ? await db.run(
+      "UPDATE kb_chunks SET status='revoked', revoked_at=?, revoked_reason=? WHERE scope=? AND source = ANY(?) AND status <> 'revoked'",
+      [at, String(reason).slice(0, 200), scope, list]
+    )
+    : await db.run(
+      "UPDATE kb_chunks SET status='revoked', revoked_at=?, revoked_reason=? WHERE source = ANY(?) AND status <> 'revoked'",
+      [at, String(reason).slice(0, 200), list]
+    );
+  const revoked = Number(r.changes || 0);
   logger.info('kb revoke', { sources: list.length, revoked, reason });
-  return { revoked, tombstoned: list.length };
+  return { revoked, requested: list.length };
 }
 
 /**
  * Thu hoi toan bo chunk cua 1 scope khong con trong danh sach `keep`
- * (dung sau ingest: muc bi xoa khoi file / ca file bi xoa).
- * KHONG xoa vat ly: chi danh dau revoked de truy vet va de retrieval loai tru.
+ * (sau ingest: muc bi xoa khoi file / ca file bi xoa).
  */
 async function revokeMissing(scope, keep, { reason = 'khong con trong nguon knowledge' } = {}) {
   const keepSet = new Set((keep || []).map(normalizeSource));
-  let rows;
-  try {
-    rows = await db.all("SELECT source FROM kb_chunks WHERE scope=? AND status='active'", [scope]);
-  } catch { return { revoked: 0, tombstoned: 0 }; }
+  const rows = await db.query("SELECT source FROM kb_chunks WHERE scope=? AND status='active'", [scope]);
   const stale = rows.map((r) => r.source).filter((s) => !keepSet.has(s));
-  if (!stale.length) return { revoked: 0, tombstoned: 0 };
+  if (!stale.length) return { revoked: 0, requested: 0 };
   return revoke(stale, { reason, scope });
 }
 
-/** Source co bi tombstone khong (dung boi duong keyword). */
-function isRevoked(source) {
-  return tombstones.has(normalizeSource(source));
+/**
+ * Source con hieu luc hay khong. DOC TU DB (nguon su that), khong tu RAM.
+ * FAIL-CLOSED: loi DB => coi nhu bi thu hoi (false), va ghi log.
+ * Dung cho duong keyword (doc file) de cung dieu kien voi duong vector.
+ */
+async function isRevoked(source) {
+  const s = normalizeSource(source);
+  if (!s) return true;
+  try {
+    const row = await db.get("SELECT status FROM kb_chunks WHERE source=? ORDER BY id DESC LIMIT 1", [s]);
+    if (!row) return false;          // chua tung duoc ingest => khong co tombstone
+    return String(row.status) !== 'active';
+  } catch (e) {
+    logger.warn('kb isRevoked: loi DB - coi nhu da thu hoi (fail-closed)', { msg: String(e.message).slice(0, 150) });
+    return true;
+  }
 }
 
-/** Xoa tombstone (chi dung trong test hoac khi tai lieu duoc phep hoi sinh). */
-function _clearTombstones() { tombstones.clear(); }
-
-/** Danh sach tombstone dang giu (monitoring/debug). */
-function listTombstones() { return Array.from(tombstones.entries()).map(([source, v]) => ({ source, ...v })); }
+/**
+ * Loc 1 danh sach chunk/file source: bo tat ca source khong con `active`.
+ * 1 truy van duy nhat (khong N+1) va fail-closed khi loi DB.
+ */
+async function filterActive(sources) {
+  const list = (sources || []).map(normalizeSource).filter(Boolean);
+  if (!list.length) return [];
+  try {
+    const rows = await db.query("SELECT DISTINCT source FROM kb_chunks WHERE source = ANY(?) AND status='active'", [list]);
+    const active = new Set(rows.map((r) => r.source));
+    // Source chua tung ingest (khong co dong nao) van duoc giu: no den tu file.
+    const known = await db.query('SELECT DISTINCT source FROM kb_chunks WHERE source = ANY(?)', [list]);
+    const knownSet = new Set(known.map((r) => r.source));
+    return list.filter((s) => active.has(s) || !knownSet.has(s));
+  } catch (e) {
+    logger.warn('kb filterActive: loi DB - tra rong (fail-closed)', { msg: String(e.message).slice(0, 150) });
+    return [];
+  }
+}
 
 /**
- * Don dep vat ly chunk da thu hoi qua `retainDays` (mac dinh giu lai de truy vet).
- * Chi xoa khi da 'revoked'/'deleted' qua han, khong bao gio xoa 'active'.
+ * Don dep: chunk da thu hoi qua `retainDays` -> 'deleted'.
+ * Khong bao gio dong toi 'active'.
  */
 async function purge({ retainDays = 30 } = {}) {
   const cutoff = new Date(Date.now() - retainDays * 86400000).toISOString();
@@ -100,10 +109,10 @@ async function purge({ retainDays = 30 } = {}) {
   return { deleted: Number(r.changes || 0) };
 }
 
-/** Thong ke de monitoring (bao nhieu chunk active/revoked moi scope). */
+/** Thong ke monitoring (dung luong theo scope/trang thai). */
 async function stats() {
   const rows = await db.query('SELECT scope, status, COUNT(*) c FROM kb_chunks GROUP BY scope, status ORDER BY scope, status');
-  return { by_status: rows, tombstones: tombstones.size };
+  return { by_status: rows };
 }
 
-module.exports = { revoke, revokeMissing, isRevoked, purge, stats, listTombstones, _clearTombstones };
+module.exports = { revoke, revokeMissing, isRevoked, filterActive, purge, stats };

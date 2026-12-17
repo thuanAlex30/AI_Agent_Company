@@ -65,8 +65,19 @@ ok(!/INSERT\s+INTO\s+debts|INSERT\s+INTO\s+payments|UPDATE\s+debts/i.test(sup), 
 ok(!/INSERT\s+INTO\s+users|INSERT\s+INTO\s+refresh_tokens/i.test(hr), 'hr khong write users/refresh_tokens (auth giu)');
 
 // 4. cron duy nhat
-const schedHits = files.filter(f => /cron\.schedule|setInterval\s*\(/.test(read(f)));
-ok(schedHits.length <= 1 && (schedHits.length === 0 || schedHits[0].endsWith('scheduler.js')), 'cron chi o scheduler.js (thay: ' + (schedHits.join(', ') || 'chua co') + ')');
+//    Phan biet CRON SCHEDULING (cron.schedule) voi HEARTBEAT (setInterval trong
+//    worker de gia han lease khi tool dang chay lau). Heartbeat khong phai cron va
+//    khong duoc phep bi tinh la "cron thu hai" (kiem tra cu chi dem setInterval
+//    nen bao sai worker.js).
+const cronFiles = files.filter(f => /cron\.schedule\s*\(/.test(read(f)));
+ok(cronFiles.length <= 1 && (cronFiles.length === 0 || cronFiles[0].endsWith('scheduler.js')),
+  'cron chi o scheduler.js (thay: ' + (cronFiles.join(', ') || 'chua co') + ')');
+// setInterval ngoai scheduler.js chi duoc la heartbeat co unref (khong giu process song).
+const intervalFiles = files.filter(f => /setInterval\s*\(/.test(read(f)) && !f.endsWith('scheduler.js'));
+for (const f of intervalFiles) {
+  const src = read(f);
+  ok(/unref\s*\(/.test(src), `setInterval o ${path.basename(f)} phai la timer phu va co unref()`);
+}
 
 // 5. openapi + traceability + backdoor
 const openapi = read(path.join(ROOT, 'docs/contract/openapi.yaml'));
@@ -120,8 +131,12 @@ const hasServer = fs.existsSync(path.join(ROOT, 'src/server.js'));
 if (!hasServer) { ok(true, 'trust proxy (chua co server.js — bo qua)'); ok(true, 'helmet (chua co server.js — bo qua)'); }
 else { ok(/trust proxy/i.test(srcAll), 'co trust proxy'); ok(/helmet/i.test(srcAll), 'co helmet'); }
 
-// 6. approval-matrix v6.1: khong con director/cfo gop
-ok(approval.approval_matrix_version === 'v6.1', 'approval-matrix v6.1');
+// 6. approval-matrix: khong con director/cfo gop.
+//    Version KHONG hardcode: matrix la nguon su that (v6.2 hien tai). Chi yeu cau
+//    version dung dinh dang va duoc khai bao nhat quan (truoc day gate ghim 'v6.1'
+//    nen bao sai khi matrix da len v6.2).
+ok(/^v\d+\.\d+$/.test(String(approval.approval_matrix_version)),
+  'approval-matrix co version hop le (' + approval.approval_matrix_version + ')');
 ok(JSON.stringify(approval).indexOf('director/cfo') === -1, 'khong con level director/cfo gop');
 
 // 7. invariants ANSI (khong datetime now cua sqlite)
@@ -661,9 +676,34 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
 })();
 
 // 14.2 — P1-7: khoa dong approval + chong double-decide + decided_at chuan hoa.
+/**
+ * Trich than noi dung 1 ham theo can bang ngoac nhon (khong dung regex "\\n}" de
+ * khoi bi cat som boi nhanh re ben trong ham).
+ */
+function extractFunction(src, name) {
+  const start = src.search(new RegExp(`(async\\s+)?function\\s+${name}\\s*\\(`));
+  if (start < 0) return '';
+  const open = src.indexOf('{', src.indexOf(')', start));
+  if (open < 0) return '';
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') { depth--; if (depth === 0) return src.slice(start, i + 1); }
+  }
+  return src.slice(start);
+}
 (function approvalLockingCheck() {
   const appr = read(path.join(ROOT, 'src/modules/governance/approvals.js'));
-  ok(/lock\('SELECT \* FROM approvals/.test(appr), 'P1-7: decideApproval khoa dong approval (FOR UPDATE)');
+  // Kiem tra CAU TRUC thuc thi, khong chi 1 chuoi: lockDocumentApprovals phai
+  // thuc su phat SELECT ... FOR UPDATE (qua c.lock hoac c.query + FOR UPDATE),
+  // va decideApproval phai GOI no truoc khi kiem tra trang thai/SoD.
+  const lockFn = (appr.match(/async function lockDocumentApprovals[\s\S]*?\n}/) || [''])[0];
+  ok(/FROM approvals/.test(lockFn) && /FOR UPDATE/.test(lockFn),
+    'P1-7: lockDocumentApprovals khoa dong approval (FOR UPDATE)');
+  const decideFn = extractFunction(appr, 'decideApproval');
+  ok(/lockDocumentApprovals\s*\(/.test(decideFn), 'P1-7: decideApproval goi lockDocumentApprovals');
+  ok(decideFn.indexOf('lockDocumentApprovals(') < decideFn.indexOf("status !== 'pending'"),
+    'P1-7: khoa TRUOC khi kiem tra trang thai (tranh race)');
   ok(/WHERE id=\? AND status='pending'/.test(appr), 'P1-7: decideApproval chong double-decide (conditional update)');
   ok(/changes/.test(appr), 'P1-7: check `changes` sau conditional update');
   ok(/nowISO\(\)/.test(appr), 'P1-7: decided_at dung nowISO() (chuuan hoa INV-5)');
@@ -1135,8 +1175,11 @@ function mutationRoutes(src) {
   const code = appr.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
   // (a) khong co `level` lay truc tiep tu client payload.
   ok(!/body\.level|payload\.level|req\.body\.level/.test(code), 'APPROVAL: khong nhan level tu client payload');
-  // (b) decideApproval co lock().
-  ok(/lock\('SELECT \* FROM approvals/.test(code), 'APPROVAL: decideApproval khoa dong approval');
+  // (b) decideApproval khoa dong approval: kiem tra CAU TRUC (goi lockDocumentApprovals
+  //     ma ham do thuc su phat FOR UPDATE), khong chi regex 1 chuoi.
+  const lockFn2 = (appr.match(/async function lockDocumentApprovals[\s\S]*?\n}/) || [''])[0];
+  ok(/lockDocumentApprovals\s*\(/.test(code) && /FOR UPDATE/.test(lockFn2),
+    'APPROVAL: decideApproval khoa dong approval');
   // (c) conditional update chong double-decide.
   ok(/AND status='pending'/.test(code), 'APPROVAL: UPDATE approvals co AND status=pending');
   ok(/changes/.test(code), 'APPROVAL: kiem tra changes sau conditional update');

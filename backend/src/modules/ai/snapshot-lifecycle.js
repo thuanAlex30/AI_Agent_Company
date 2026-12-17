@@ -26,30 +26,93 @@ function ttlDays() {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_TTL_DAYS;
 }
 
+// Payload toi da duoc luu (cot payload la JSONB). Phai chuan hoa TRUOC khi tinh
+// checksum: neu khong, checksum mo ta du lieu khong he duoc luu => load() luon
+// bao "bi sua trai phep" hoac (te hon) chap nhan du lieu da mat mot phan.
+const MAX_PAYLOAD = 200000;
+
 /**
- * Ghi snapshot moi. Ban active cu cua cung (scope_key, kind) bi danh dau
- * `superseded` TRUOC khi chen, de unique index khong bao gio bi vi pham.
+ * Chuan hoa payload ve JSON hop le, <= MAX_PAYLOAD.
+ * KHONG cat chuoi JSON tho (se tao JSON khong hop le). Thay vao do thu nho
+ * CO CAU TRUC: cat cac chuoi dai, roi bo bot key lon nhat, luon serialize lai.
+ * Neu phai cat, ghi ro `_truncated` de khong phai mat du lieu am tham.
+ */
+function storedPayloadText(payload) {
+  const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  if (text == null) return 'null';
+  if (text.length <= MAX_PAYLOAD) return text;
+  let obj;
+  try { obj = JSON.parse(text); } catch { return JSON.stringify({ _truncated: true, note: 'payload khong phai JSON hop le' }); }
+  const shrinkStrings = (v, max) => {
+    if (typeof v === 'string') return v.length > max ? v.slice(0, max) : v;
+    if (Array.isArray(v)) return v.map((x) => shrinkStrings(x, max));
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const [k, x] of Object.entries(v)) out[k] = shrinkStrings(x, max);
+      return out;
+    }
+    return v;
+  };
+  let cur = obj;
+  for (const maxStr of [20000, 4000, 1000, 200]) {
+    cur = shrinkStrings(obj, maxStr);
+    if (JSON.stringify(cur).length <= MAX_PAYLOAD) break;
+  }
+  // Van qua lon: bo dan key lon nhat o cap ngoai cung.
+  if (JSON.stringify(cur).length > MAX_PAYLOAD && cur && typeof cur === 'object' && !Array.isArray(cur)) {
+    const keys = Object.keys(cur).sort((a, b) => JSON.stringify(cur[b]).length - JSON.stringify(cur[a]).length);
+    for (const k of keys) {
+      if (JSON.stringify(cur).length <= MAX_PAYLOAD) break;
+      delete cur[k];
+    }
+  }
+  const marked = { ...cur, _truncated: true };
+  let out = JSON.stringify(marked);
+  // Co the van vuot (nhieu key nho): cat bot key cho toi khi vua.
+  if (out.length > MAX_PAYLOAD && marked && typeof marked === 'object') {
+    const keys = Object.keys(marked).filter((k) => k !== '_truncated');
+    for (const k of keys) {
+      if (JSON.stringify(marked).length <= MAX_PAYLOAD) break;
+      delete marked[k];
+    }
+    out = JSON.stringify(marked);
+  }
+  return out.length > MAX_PAYLOAD ? JSON.stringify({ _truncated: true }) : out;
+}
+
+/**
+ * Ghi snapshot moi. ATOMIC: supersede ban active cu + chen ban moi trong CUNG
+ * transaction, va khoa theo scope de 2 lan save dong thoi khong the tao 2 ban
+ * active (unique partial index uq_ai_ctx_snapshot_active).
  */
 async function save(conn, { kind = 'context', scopeKey, deptCode = null, axes = null, payload, provenance = null, fingerprint, ttl = null }) {
-  const c = conn && typeof conn.run === 'function' ? conn : db;
   if (!scopeKey || !fingerprint || payload == null) throw new Error('snapshot: scopeKey, fingerprint va payload la bat buoc');
-  const payloadText = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  const payloadText = storedPayloadText(payload);
   const expires = new Date(Date.now() + (ttl || ttlDays()) * 86400000).toISOString();
-  await c.run(
-    "UPDATE ai_context_snapshots SET status='superseded', superseded_at=CURRENT_TIMESTAMP WHERE scope_key=? AND kind=? AND status='active'",
-    [scopeKey, kind]
-  );
-  const r = await c.run(
-    `INSERT INTO ai_context_snapshots(kind,scope_key,dept_code,axes,payload,provenance,fingerprint,expires_at,schema_version,checksum,status)
-     VALUES(?,?,?,?,?,?,?,?,?,?,'active')
-     ON CONFLICT(scope_key,fingerprint) DO UPDATE
-       SET status='active', expires_at=EXCLUDED.expires_at, superseded_at=NULL
-     RETURNING id`,
-    [kind, scopeKey, deptCode, axes ? JSON.stringify(axes).slice(0, 4000) : null,
-      payloadText.slice(0, 200000), provenance ? JSON.stringify(provenance).slice(0, 8000) : null,
-      fingerprint, expires, SCHEMA_VERSION, checksumOf(payloadText)]
-  );
-  return r;
+  const run = async (c) => {
+    // Khoa theo (scope, kind): serialize cac lan save dong thoi cua cung scope.
+    await c.query('SELECT pg_advisory_xact_lock(hashtext(?))', [`snapshot:${scopeKey}:${kind}`]);
+    await c.run(
+      "UPDATE ai_context_snapshots SET status='superseded', superseded_at=CURRENT_TIMESTAMP WHERE scope_key=? AND kind=? AND status='active'",
+      [scopeKey, kind]
+    );
+    return c.run(
+      `INSERT INTO ai_context_snapshots(kind,scope_key,dept_code,axes,payload,provenance,fingerprint,expires_at,schema_version,checksum,status)
+       VALUES(?,?,?,?,?,?,?,?,?,?,'active')
+       ON CONFLICT(scope_key,fingerprint) DO UPDATE
+         SET status='active', expires_at=EXCLUDED.expires_at, superseded_at=NULL,
+             payload=EXCLUDED.payload, checksum=EXCLUDED.checksum, axes=EXCLUDED.axes,
+             provenance=EXCLUDED.provenance, dept_code=EXCLUDED.dept_code,
+             schema_version=EXCLUDED.schema_version
+       RETURNING id`,
+      [kind, scopeKey, deptCode, axes ? JSON.stringify(axes).slice(0, 4000) : null,
+        payloadText, provenance ? JSON.stringify(provenance).slice(0, 8000) : null,
+        fingerprint, expires, SCHEMA_VERSION, checksumOf(payloadText)]
+    );
+  };
+  // Da co transaction cua caller => dung no; chua co => mo transaction ngan.
+  if (conn && typeof conn.run === 'function') return run(conn);
+  return db.tx((c) => run(c));
 }
 
 /**
@@ -113,4 +176,4 @@ async function stats(conn = null) {
   return { by_status: byStatus, expiring_7d: Number(expiring?.c || 0), schema_version: SCHEMA_VERSION };
 }
 
-module.exports = { SCHEMA_VERSION, checksumOf, save, load, cleanup, stats, ttlDays };
+module.exports = { SCHEMA_VERSION, MAX_PAYLOAD, checksumOf, save, load, cleanup, stats, ttlDays };

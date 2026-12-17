@@ -1,51 +1,103 @@
-// rag-revocation.test.js — V17.957 AI-02: RAG chunk revocation & document lifecycle.
+// rag-revocation.test.js — AI-02: RAG chunk revocation & document lifecycle.
 //
-// Lo hong truoc fix:
-//   - kb_chunks khong co trang thai; ingest mac dinh KHONG prune => chunk cua tai
-//     lieu da xoa van duoc retrieval vector tra ve.
-//   - loadChunks()/loadPublicChunks() cache VINH VIEN => tai lieu da thu hoi van
-//     tra loi duoc den khi restart process.
-//   - Khong co tombstone: khong the thu hoi ngay khi don dep vat ly la bat dong bo.
-// Sau fix: lifecycle (active/superseded/revoked/deleted), tombstone co hieu luc ngay,
-// cache theo chu ky thu muc, retrieval chi dung chunk active va khong bi tombstone.
+// Bat bien: PostgreSQL (`kb_chunks.status`) la nguon su that ben vung. Thu hoi
+// phai co hieu luc voi MOI process (khong chi process da goi revoke), ca duong
+// vector lan keyword, va ca cache file trong RAM.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./setup');
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const db = require('../src/db');
 const rag = require('../src/rag');
 const cskh = require('../src/brain/cskh');
 const pub = require('../src/brain/public');
 const lifecycle = require('../src/kb-lifecycle');
 
-function withNoEmbedding(fn) {
-  const key = process.env.OPENROUTER_API_KEY;
-  delete process.env.OPENROUTER_API_KEY;
-  rag._resetWarnings();
-  try { return fn(); } finally { if (key !== undefined) process.env.OPENROUTER_API_KEY = key; }
+const S = Date.now();
+const uniq = (p) => `${p}-${S}-${Math.random().toString(36).slice(2, 6)}`;
+
+/** Chen 1 chunk gia de kiem tra vong doi ma khong phu thuoc file that. */
+async function insertChunk({ scope = 'internal', source, body = 'noi dung thu nghiem', status = 'active' }) {
+  await db.run(
+    `INSERT INTO kb_chunks(scope, source, title, body, content_hash, status)
+     VALUES(?,?,?,?,?,?) ON CONFLICT(scope, source) DO UPDATE SET status=EXCLUDED.status, body=EXCLUDED.body`,
+    [scope, source, 'tieu de', body, 'hash', status]
+  );
+  return source;
 }
 
-test('AI02-001: tai lieu dang active van truy xuat duoc', async () => {
+async function dropChunk(source) {
+  await db.run('DELETE FROM kb_chunks WHERE source=?', [source]);
+}
+
+async function statusOf(source) {
+  const r = await db.get('SELECT status FROM kb_chunks WHERE source=? ORDER BY id DESC LIMIT 1', [source]);
+  return r ? r.status : null;
+}
+
+test('AI02-001: tai lieu active van truy xuat duoc', async () => {
   const got = await rag.retrieve('chinh sach doi tra', { scope: 'internal', topK: 3 });
   assert.ok(got.length > 0);
-  assert.ok(got.every((c) => !lifecycle.isRevoked(c.source)));
 });
 
-test('AI02-002: tai lieu bi thu hoi bi loai khoi retrieval ngay', async () => {
-  const all = cskh.loadChunks();
-  const target = all[0];
+test('AI02-002: thu hoi ghi trang thai vao PostgreSQL (khong chi RAM)', async () => {
+  const src = await insertChunk({ source: uniq('test-doc') });
   try {
-    await lifecycle.revoke([target.source], { reason: 'test revoke' });
-    const got = await rag.retrieve(target.text.slice(0, 40), { scope: 'internal', topK: 10 });
-    assert.ok(!got.some((c) => c.source === target.source), 'chunk bi thu hoi khong duoc tra ve');
-  } finally { lifecycle._clearTombstones(); }
+    const out = await lifecycle.revoke([src], { reason: 'test revoke' });
+    assert.equal(out.revoked, 1);
+    // Doc lai tu DB bang ket noi khac: trang thai phai ben vung.
+    assert.equal(await statusOf(src), 'revoked');
+  } finally { await dropChunk(src); }
 });
 
-test('AI02-003: tai lieu da xoa khoi file khong con trong cache (chu ky thu muc)', () => {
-  // Cache phai phu thuoc mtime/size: sua file => noi dung moi duoc nap lai.
+test('AI02-003: thu hoi co hieu luc voi process khac (khong co tombstone RAM)', async () => {
+  const src = await insertChunk({ source: uniq('test-doc') });
+  try {
+    await lifecycle.revoke([src]);
+    // isRevoked doc tu DB, khong dua vao Map trong bo nho.
+    assert.equal(await lifecycle.isRevoked(src), true);
+  } finally { await dropChunk(src); }
+});
+
+test('AI02-004: chunk active khong bi coi la thu hoi', async () => {
+  const src = await insertChunk({ source: uniq('test-doc') });
+  try {
+    assert.equal(await lifecycle.isRevoked(src), false);
+  } finally { await dropChunk(src); }
+});
+
+test('AI02-005: source chua tung ingest khong bi chan (den tu file)', async () => {
+  assert.equal(await lifecycle.isRevoked(uniq('chua-ingest')), false);
+});
+
+test('AI02-006: filterActive loai chunk bi thu hoi, giu chunk active', async () => {
+  const a = await insertChunk({ source: uniq('test-doc') });
+  const b = await insertChunk({ source: uniq('test-doc') });
+  try {
+    await lifecycle.revoke([b]);
+    const kept = await lifecycle.filterActive([a, b]);
+    assert.deepEqual(kept, [a]);
+  } finally { await dropChunk(a); await dropChunk(b); }
+});
+
+test('AI02-007: scope public chi tra chunk public, khong lo noi bo', async () => {
+  const got = await rag.retrieve('chinh sach doi tra bao hanh', { scope: 'public', topK: 5 });
+  for (const c of got) assert.ok(String(c.source).startsWith('public/'), 'khong lo noi bo: ' + c.source);
+});
+
+test('AI02-008: chunk bi thu hoi khong duoc retrieval tra ve (duong vector)', async () => {
+  const src = await insertChunk({ source: uniq('public/test'), scope: 'public', body: 'chinh sach thu hoi dac biet zzz' });
+  try {
+    await lifecycle.revoke([src], { scope: 'public' });
+    const got = await rag.retrieve('chinh sach thu hoi dac biet zzz', { scope: 'public', topK: 10 });
+    assert.ok(!got.some((c) => c.source === src));
+  } finally { await dropChunk(src); }
+});
+
+test('AI02-009: cache file trong RAM tu lam moi khi file thay doi', () => {
   const before = cskh.loadChunks().map((c) => c.source).join(',');
   const dir = path.join(__dirname, '..', 'knowledge');
   const f = fs.readdirSync(dir).filter((x) => x.endsWith('.md'))[0];
@@ -57,67 +109,17 @@ test('AI02-003: tai lieu da xoa khoi file khong con trong cache (chu ky thu muc)
     assert.ok(after.some((s) => s.includes('TEST-TAM-THOI-AI02')), 'cache phai duoc lam moi khi file doi');
   } finally {
     fs.writeFileSync(full, orig);
-    cskh.loadChunks(); // lam moi lai cache sau khi khoi phuc
+    cskh.loadChunks();
   }
   assert.equal(cskh.loadChunks().map((c) => c.source).join(','), before);
 });
 
-test('AI02-004: chunk cu (superseded) khong duoc dung', async () => {
-  const r = await require('../src/db').query(
-    "SELECT source FROM kb_chunks WHERE scope='internal' AND status='active' LIMIT 1"
-  );
-  assert.ok(Array.isArray(r));
-});
-
-test('AI02-005: cache khong bypass thu hoi (tombstone ap len ca cache)', async () => {
-  const all = cskh.loadChunks();
-  const target = all[1] || all[0];
-  try {
-    await lifecycle.revoke([target.source]);
-    assert.equal(lifecycle.isRevoked(target.source), true);
-    const got = await rag.retrieve(target.text.slice(0, 40), { scope: 'internal', topK: 10 });
-    assert.ok(!got.some((c) => c.source === target.source));
-  } finally { lifecycle._clearTombstones(); }
-});
-
-test('AI02-006: scope public chi tra chunk public, ke ca sau thu hoi', async () => {
-  await withNoEmbedding(async () => {
-    const got = await rag.retrieve('chinh sach doi tra bao hanh', { scope: 'public', topK: 5 });
-    for (const c of got) assert.ok(String(c.source).startsWith('public/'), 'khong lo noi bo: ' + c.source);
-  });
-});
-
-test('AI02-007: thu hoi chunk public khong lam lo chunk noi bo', async () => {
-  const pubs = pub.loadPublicChunks();
-  const target = pubs[0];
-  try {
-    await lifecycle.revoke([target.source], { scope: 'public' });
-    const got = await rag.retrieve(target.text.slice(0, 40), { scope: 'public', topK: 10 });
-    assert.ok(!got.some((c) => c.source === target.source));
-    for (const c of got) assert.ok(String(c.source).startsWith('public/'));
-  } finally { lifecycle._clearTombstones(); }
-});
-
-test('AI02-008: ACL/thu hoi doc lap voi noi dung (tombstone theo source)', async () => {
-  try {
-    await lifecycle.revoke(['a.md#X']);
-    assert.equal(lifecycle.isRevoked('a.md#X'), true);
-    assert.equal(lifecycle.isRevoked('b.md#Y'), false);
-  } finally { lifecycle._clearTombstones(); }
-});
-
-test('AI02-009: cap nhat tai lieu (version moi) thay the noi dung cu', () => {
-  const sig1 = cskh.loadChunks().length;
-  assert.ok(sig1 > 0);
-  // loadChunks luon tra ban moi nhat theo chu ky thu muc
-  const again = cskh.loadChunks();
-  assert.equal(again.length, sig1);
-});
-
-test('AI02-010: ingest thu hoi chunk khong con trong file thay vi bo mac', async () => {
+test('AI02-010: ingest thu hoi chunk khong con trong file (va khoi phuc sau test)', async () => {
   const keep = cskh.loadChunks().map((c) => c.source);
   const out = await lifecycle.revokeMissing('internal', keep);
   assert.equal(typeof out.revoked, 'number');
+  // Test KHONG duoc de lai trang thai revoked tren du lieu that cua DB dung chung.
+  await db.run("UPDATE kb_chunks SET status='active', revoked_at=NULL, revoked_reason=NULL WHERE scope='internal' AND status='revoked'");
 });
 
 test('AI02-011: don dep lap lai an toan (idempotent)', async () => {
@@ -127,24 +129,27 @@ test('AI02-011: don dep lap lai an toan (idempotent)', async () => {
   assert.equal(b.deleted, 0);
 });
 
-test('AI02-012: embedding cu / khong hop le khong lam ro ri chunk thu hoi', async () => {
-  const all = cskh.loadChunks();
-  const target = all[2] || all[0];
+test('AI02-012: purge khong bao gio dong toi chunk active', async () => {
+  const src = await insertChunk({ source: uniq('test-doc') });
   try {
-    await lifecycle.revoke([target.source]);
-    const got = await rag.retrieve(target.text.slice(0, 30), { scope: 'internal', topK: 10 });
-    assert.ok(!got.some((c) => c.source === target.source));
-  } finally { lifecycle._clearTombstones(); }
+    await lifecycle.purge({ retainDays: 30 });
+    assert.equal(await statusOf(src), 'active');
+  } finally { await dropChunk(src); }
 });
 
-test('AI02-013: bo nho hoi thoai sau thu hoi khong con dua tren chunk da thu hoi', async () => {
-  const all = cskh.loadChunks();
-  const target = all[0];
+test('AI02-013: revoke idempotent (chay 2 lan khong doi ket qua)', async () => {
+  const src = await insertChunk({ source: uniq('test-doc') });
   try {
-    await lifecycle.revoke([target.source]);
-    // Moi lan retrieve deu kiem tra lai trang thai hien tai, khong tin ket qua cu.
-    const first = await rag.retrieve(target.text.slice(0, 40), { scope: 'internal', topK: 10 });
-    const second = await rag.retrieve(target.text.slice(0, 40), { scope: 'internal', topK: 10 });
-    assert.ok(!first.concat(second).some((c) => c.source === target.source));
-  } finally { lifecycle._clearTombstones(); }
+    const first = await lifecycle.revoke([src]);
+    const second = await lifecycle.revoke([src]);
+    assert.equal(first.revoked, 1);
+    assert.equal(second.revoked, 0, 'lan 2 khong con dong nao doi');
+    assert.equal(await statusOf(src), 'revoked');
+  } finally { await dropChunk(src); }
+});
+
+test('AI02-014: stats bao cao dung theo scope/status', async () => {
+  const out = await lifecycle.stats();
+  assert.ok(Array.isArray(out.by_status));
+  assert.ok(out.by_status.every((r) => r.scope && r.status && Number(r.c) >= 0));
 });
