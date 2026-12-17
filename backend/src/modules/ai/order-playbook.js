@@ -287,12 +287,15 @@ async function bindApprovalAssignee(c, approvalId, userId) {
 async function assignToHuman(c, task, { dept, preferRole = null, excludeUserId = null }) {
   if (!task || task.deduped) return task;
   const workforce = require('./workforce');
-  const pick = await workforce.pickAssignee(c, { dept_code: dept, preferRole, excludeUserId }).catch(() => null);
+  // KHONG nuot loi DB: loi truy van phai noi len (transaction rollback, event
+  // retry co gioi han) thay vi bi hieu nham thanh "khong co nguoi" — task se
+  // treo im lang ma khong ai biet he thong dang loi.
+  const pick = await workforce.pickAssignee(c, { dept_code: dept, preferRole, excludeUserId });
   // Khong tim thay trong phong ban cua don => tim nguoi co tham quyen duyet o
   // cap cao hon (ceo/owner). Khong gia danh AI va khong tu duyet.
   const fallback = pick || await workforce.pickAssignee(c, {
     dept_code: 'ceo', preferRole: 'manager', excludeUserId,
-  }).catch(() => null);
+  });
   if (!fallback) return task;   // khong co ai => de hang doi nguoi (fallback o worker)
   const tasks = require('./tasks');
   return tasks.assign(c, task.id, {

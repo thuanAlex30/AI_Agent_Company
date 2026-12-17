@@ -285,3 +285,76 @@ test('p1-3: assignee khong con active => khong doi executor, khong side effect',
     await run("UPDATE users SET account_status='active' WHERE id=?", [u.id]);
   }
 });
+
+// ---------------------------------------------------------------------------
+// P0.3 moi event dung DUNG verifier cua hanh dong no yeu cau
+// ---------------------------------------------------------------------------
+/** Tao ai_event that (FK trigger_event_id) cho 1 don. */
+async function orderEvent(orderId, eventType, payload = {}) {
+  const key = uniq(`EV-${eventType}`);
+  const r = await run(
+    'INSERT INTO ai_events(event_type,entity_type,entity_id,payload,dedupe_key) VALUES(?,?,?,?,?)',
+    [eventType, 'orders', orderId, JSON.stringify({ order_id: orderId, ...payload }), key]
+  );
+  return get('SELECT * FROM ai_events WHERE id=?', [db.insertedId(r, 'ai_events')]);
+}
+
+test('p0-8: moi event don hang dung verifier rieng, khong dung chung fulfillment', async () => {
+  const c = await cust();
+  const o = await salesService.createOrder(null, {
+    code: `P0-EVT-${S}-${Math.random().toString(36).slice(2, 6)}`, customer_id: c.id,
+    items: [{ sku: 'BANH-01', qty: 1 }], actor: 'p0test',
+  });
+  const expected = {
+    order_rejected: 'order.reversal_state',
+    order_cancelled: 'order.reversal_state',
+    order_refunded: 'order.refund_state',
+    ticket_created: 'ticket.state',
+    shipment_status: 'shipment.state',
+  };
+  for (const [eventType, want] of Object.entries(expected)) {
+    const ev = await orderEvent(o.id, eventType, { shipment_id: 1, shipment_status: 'failed', ticket_id: 1 });
+    const res = await playbook.handleOrderEvent(ev, { createPlan: orchestrator.createPlan });
+    assert.ok(res.steps.length >= 1, `${eventType} phai tao task`);
+    const rows = await query('SELECT verification_method FROM ai_tasks WHERE plan_id=?', [res.plan_id]);
+    const methods = rows.map((r) => r.verification_method);
+    assert.ok(methods.includes(want), `${eventType} phai dung ${want}, nhan: ${JSON.stringify(methods)}`);
+    assert.ok(!methods.includes('order.check_fulfillment'),
+      `${eventType} khong duoc dung fulfillment verifier: ${JSON.stringify(methods)}`);
+  }
+});
+
+test('p0-9: don dang pending_approval => task approval dung approval.verify_decision', async () => {
+  await ensureStockAll(['CF-SUA-01'], 9000); // cac test truoc da xuat kho
+  const o = await bigOrder('EVT-AP');
+  assert.equal(o.fulfillment_status, 'pending_approval');
+  const ev = await orderEvent(o.id, 'order_created');
+  const res = await playbook.handleOrderEvent(ev, { createPlan: orchestrator.createPlan });
+  const rows = await query('SELECT verification_method FROM ai_tasks WHERE plan_id=?', [res.plan_id]);
+  const methods = rows.map((r) => r.verification_method);
+  assert.ok(methods.length >= 1);
+  assert.ok(methods.every((m) => m === 'approval.verify_decision'),
+    `don cho duyet chi duoc xac minh bang approval: ${JSON.stringify(methods)}`);
+});
+
+test('p0-10: loi DB khi doc/xac minh KHONG duoc thanh success hay "khong co du lieu"', async () => {
+  const badConn = {
+    run: async () => ({}),
+    get: async () => { throw new Error('db down'); },
+    query: async () => { throw new Error('db down'); },
+  };
+  // (a) Verifier: loi DB => VERIFICATION_DB_ERROR (worker phan loai verification_error).
+  await assert.rejects(
+    () => verification.verifyByTool(badConn, {
+      tool: 'order.check_fulfillment',
+      action: { input: JSON.stringify({ order_id: 1 }), output: null },
+      task: { id: 0 },
+    }),
+    (e) => { assert.equal(e.code, 'VERIFICATION_DB_ERROR'); return true; }
+  );
+  // (b) Playbook: loi DB khi tim nguoi giao viec phai noi len, khong bi coi la "khong co ai".
+  await assert.rejects(
+    () => playbook.assignToHuman(badConn, { id: 1 }, { dept: 'sales' }),
+    /db down/
+  );
+});
