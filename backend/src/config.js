@@ -79,6 +79,25 @@ const cfg = {
 if (strict && cfg.AGENT_INTERNAL_KEY === cfg.AGENT_PUBLIC_KEY) {
   throw new Error('[config] AGENT_INTERNAL_KEY va AGENT_PUBLIC_KEY phai khac nhau');
 }
+
+// ---------------------------------------------------------------------------
+// F-07 (V17.957): DEVELOPMENT IDENTITY HEADER.
+//
+// Truoc day `authenticate()` tin `x-user-code` chi vi NODE_ENV !== 'production'.
+// Nhu vay moi moi truong khong phai production (staging, demo, may dev mo cong
+// khai, container quen dat NODE_ENV) deu nhan header nay tu BAT KY client nao
+// => gia mao duoc identity/tenant/department.
+//
+// Bat buoc:
+//  - Phai BAT TUONG MINH bang DEV_IDENTITY_HEADER=1 (mac dinh TAT).
+//  - Khong bao gio duoc bat o production (startup fail, khong chi 403 luc chay).
+//  - Khong bat trong test (test dung token that).
+// ---------------------------------------------------------------------------
+const DEV_IDENTITY_ENABLED = String(process.env.DEV_IDENTITY_HEADER || '0') === '1';
+if (DEV_IDENTITY_ENABLED && prod) {
+  throw new Error('[config] DEV_IDENTITY_HEADER bi cam o production (x-user-code co the gia mao identity)');
+}
+cfg.DEV_IDENTITY_ENABLED = DEV_IDENTITY_ENABLED && !prod;
 // [S1] timingSafeEqual cho moi lan so sanh key.
 function safeKeyEq(given, expected) {
   const a = Buffer.from(String(given ?? ''));

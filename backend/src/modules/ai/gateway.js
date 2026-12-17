@@ -78,18 +78,60 @@ function targetDeptFor(tool, args = {}) {
 async function recordAction(c, row) {
   const r = await c.run(
     `INSERT INTO ai_actions(agent_key,task_id,tool,actor_type,delegated_user,autonomy_level,
-       policy_decision,input,output,status,error,idempotency_key,executed_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       policy_decision,input,output,status,error,idempotency_key,executed_at,
+       initiated_by_user,actor_agent,self_requested,correlation_id)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [row.agent_key, row.task_id || null, row.tool, row.actor_type || 'ai', row.delegated_user || null,
       row.autonomy_level || 1,
       row.policy_decision ? JSON.stringify(row.policy_decision) : null,
       row.input ? JSON.stringify(row.input).slice(0, 20000) : null,
       row.output ? JSON.stringify(row.output).slice(0, 20000) : null,
       row.status, row.error ? String(row.error).slice(0, 1000) : null,
-      row.idempotency_key, row.executed_at || null]
+      row.idempotency_key, row.executed_at || null,
+      row.initiated_by_user || null, row.actor_agent || null,
+      row.self_requested === true, row.correlation_id || null]
   );
   const id = db.insertedId(r, 'ai_actions');
   return id;
+}
+
+/**
+ * AI-01 (V17.957) — PROVENANCE do BACKEND tinh, khong phai client khai.
+ *
+ * Xac dinh "de xuat nay do chinh actor tao ra" tu DU LIEU THAT:
+ *  - Hien co approval/task do chinh actor (hoac agent dang thay mat actor)
+ *    tao ra ma hanh dong nay dang duyet/thuc thi => self_requested = true.
+ *  - Khong bao gio doc boolean tu request body.
+ *
+ * @returns {{selfRequested:boolean, initiatedByUser:number|null, reason:string}}
+ */
+async function resolveProvenance(conn, { agentKey, tool, actor, args = {}, taskId = null }) {
+  const initiatedByUser = actor && actor.id ? Number(actor.id) : null;
+  const name = String(tool || '');
+  // Chi hanh dong lien quan den phe duyet/tai chinh moi co the "tu duyet".
+  if (!/^approval|^finance/.test(name)) {
+    return { selfRequested: false, initiatedByUser, reason: 'khong phai hanh dong phe duyet/tai chinh' };
+  }
+  try {
+    // 1. Task dang thuc thi do chinh actor tao ra?
+    if (taskId != null && initiatedByUser) {
+      const t = await conn.get('SELECT assignee_user, created_by_agent FROM ai_tasks WHERE id=?', [taskId]);
+      if (t && Number(t.assignee_user) === initiatedByUser) {
+        return { selfRequested: true, initiatedByUser, reason: 'task do chinh actor phu trach' };
+      }
+    }
+    // 2. Approval lien quan do chinh actor la requester (hoac do agent cua actor tao)?
+    const refId = Number(args.ref_id || args.approval_id || 0);
+    if (refId) {
+      const ap = await conn.get('SELECT requester FROM approvals WHERE id=?', [refId]);
+      if (ap && Number(ap.requester) === initiatedByUser) {
+        return { selfRequested: true, initiatedByUser, reason: 'actor la requester cua approval' };
+      }
+    }
+    // 3. Actor da tung thuc hien hanh dong nay (cung tool + cung idempotency scope)?
+    //    Ghi nhan de truy vet, khong ket luan tu duyet chi dua vao day.
+  } catch { /* khong doc duoc => giu false, khong tu mo quyen */ }
+  return { selfRequested: false, initiatedByUser, reason: 'khong co bang chung tu duyet' };
 }
 
 /**
@@ -147,9 +189,10 @@ async function openFallback(c, { taskId, agentKey, reason, severity = 'high', pa
  * @param {object} [p.args]
  * @param {number} [p.taskId]
  * @param {string} [p.idempotencyKey]
- * @param {boolean} [p.selfRequested]  de xuat nay do chinh actor tao ra
+ * @param {boolean} [p.selfRequested]  DEPRECATED (AI-01): backend tu tinh provenance tu DB,
+ *                                     gia tri tu caller bi bo qua
  */
-async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false }) {
+async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false, correlationId = null }) {
   const agent = registry.getAgent(agentKey);          // nem 404 neu agent la
   const name = String(tool || '').trim();
   const toolImpl = getTool(name);                      // nem 403 neu tool khong ton tai
@@ -158,9 +201,13 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
   const targetDept = targetDeptFor(name, args);
   let spec = { mutates: true };
   try { spec = policy.getToolSpec(name); } catch { spec = { mutates: true }; }
+  // AI-01: KHONG tin `selfRequested` do caller gui. Tinh lai tu du lieu that
+  // (task/approval trong DB). Boolean tu request chi gay hieu nham "da duoc bao ve".
+  const provenance = await resolveProvenance(db, { agentKey: agent.key, tool: name, actor, args, taskId });
+  void selfRequested;
   const decision = policy.decide({
     agentKey: agent.key, tool: name, actor, args,
-    context: { agentDept: agent.dept, targetDept, selfRequested },
+    context: { agentDept: agent.dept, targetDept, selfRequested: provenance.selfRequested },
   });
 
   // --- Chinh sach o muc CODE: chu so huu nghiep vu -------------------------
@@ -223,6 +270,8 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
           agent_key: agent.key, task_id: taskId, tool: name, actor_type: 'ai', delegated_user: actor?.id,
           autonomy_level: decision.level || 1, policy_decision: decision, input: args,
           output: null, status, error: decision.reason, idempotency_key: key,
+          initiated_by_user: provenance.initiatedByUser, actor_agent: agent.key,
+          self_requested: provenance.selfRequested, correlation_id: correlationId,
         });
         if (decision.requiresHuman) {
           fallbackId = await openFallback(c, {
@@ -256,6 +305,8 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
       autonomy_level: decision.level || 1, policy_decision: decision, input: args,
       output: output == null ? null : { result: output, verification }, status: 'executed',
       idempotency_key: key, executed_at: new Date().toISOString(),
+      initiated_by_user: provenance.initiatedByUser, actor_agent: agent.key,
+      self_requested: provenance.selfRequested, correlation_id: correlationId,
     });
     // Ghi bang chung vao task de buoc VERIFY co du lieu that.
     if (taskId != null && spec.mutates) {
@@ -271,5 +322,5 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
 
 module.exports = {
   execute, TOOL_OWNER_DEPT, HUMAN_ONLY, deriveIdempotencyKey, targetDeptFor,
-  openFallback, verifyEntity, parseJson,
+  openFallback, verifyEntity, parseJson, resolveProvenance,
 };

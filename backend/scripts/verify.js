@@ -114,7 +114,7 @@ ok(traceTests.size >= 10, 'trace co it nhat 10 file test duy nhat (co ' + traceT
 ok(trace.includes('order-stock-debt.test.js') && trace.includes('payments.test.js'), 'traceability khong vien dan file test khong ton tai');
 const srcAll = files.map(read).join('\n');
 const hasSrc = files.length > 0;
-ok(!/x-user-code/i.test(srcAll) || /NODE_ENV\s*!==?\s*['"]production['"]/i.test(srcAll), 'x-user-code chi dev (co guard prod)');
+ok(!/x-user-code/i.test(srcAll) || /DEV_IDENTITY_ENABLED/.test(srcAll), 'x-user-code chi dev (bat buoc qua DEV_IDENTITY_HEADER, config fail-fast o production)');
 ok(!/CEO123!/i.test(srcAll), 'khong mat khau mau CEO123!');
 const hasServer = fs.existsSync(path.join(ROOT, 'src/server.js'));
 if (!hasServer) { ok(true, 'trust proxy (chua co server.js — bo qua)'); ok(true, 'helmet (chua co server.js — bo qua)'); }

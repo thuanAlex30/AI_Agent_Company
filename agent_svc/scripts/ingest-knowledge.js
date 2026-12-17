@@ -122,13 +122,16 @@ async function ingestScope(scope, dir, { prune = false, reembed = false } = {}) 
   }
 
   // Xoa chunk khong con trong file hien tai (muc bi xoa / file bi xoa).
+  // AI-02: mac dinh la THU HOI (revoke) chu khong bo mac. Truoc day `--prune` la
+  // tuy chon => chunk cua tai lieu da xoa van duoc retrieval tra ve.
   const stale = existing.filter((r) => !keep.has(r.source)).map((r) => r.source);
   if (stale.length) {
+    const lifecycle = require('../src/kb-lifecycle');
+    const out = await lifecycle.revoke(stale, { reason: 'khong con trong nguon knowledge', scope });
+    console.log(`[ingest] ${scope}: da thu hoi ${out.revoked} chunk khong con trong file (giu lai de truy vet)`);
     if (prune) {
-      await db.query(`DELETE FROM kb_chunks WHERE scope=? AND source = ANY(?)`, [scope, stale]);
-      console.log(`[ingest] ${scope}: da xoa ${stale.length} chunk khong con trong file`);
-    } else {
-      console.log(`[ingest] ${scope}: ${stale.length} chunk khong con trong file (chay lai voi --prune de xoa)`);
+      await db.query(`DELETE FROM kb_chunks WHERE scope=? AND source = ANY(?) AND status <> 'active'`, [scope, stale]);
+      console.log(`[ingest] ${scope}: --prune => da xoa vat ly ${stale.length} chunk da thu hoi`);
     }
   }
   console.log(`[ingest] ${scope}: upsert ${upserted} chunk`);

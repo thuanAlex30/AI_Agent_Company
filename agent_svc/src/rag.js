@@ -70,10 +70,13 @@ function keywordSearch(query, scope, topK) {
   const kept = scored.length && best >= min
     ? scored.slice().sort((a, b) => b.s - a.s).slice(0, topK).map((x) => x.c)
     : [];
+  // AI-02: file knowledge co the da bi thu hoi sau khi chunk duoc nap vao cache.
+  const lifecycle = require('./kb-lifecycle');
+  const filtered = kept.filter((c) => !lifecycle.isRevoked(c.source));
   if (!kept.length && rows.length) {
     warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
   }
-  return kept;
+  return filtered;
 }
 
 function vectorLiteral(vec) {
@@ -190,14 +193,18 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
     const rows = await db.query(
       `SELECT source, title, body, 1 - (embedding <=> ?::vector) AS cosine
          FROM kb_chunks
-        WHERE scope=? AND embedding IS NOT NULL
+        WHERE scope=? AND embedding IS NOT NULL AND status='active'
         ORDER BY embedding <=> ?::vector
         LIMIT 50`,
       [vectorLiteral(vec), safeScope, vectorLiteral(vec)]
     );
     if (!rows.length) return keywordSearch(q, safeScope, k);
     const w = W_VECTOR();
-    const scored = rows.map((r) => {
+    const lifecycle = require('./kb-lifecycle');
+    // AI-02: tombstone co hieu luc NGAY ca khi bang chua kip cap nhat trang thai.
+    const live = rows.filter((r) => !lifecycle.isRevoked(r.source));
+    if (!live.length) return [];
+    const scored = live.map((r) => {
       const cos = Math.max(0, Math.min(1, Number(r.cosine) || 0));
       const kw = keywordOverlap(q, `${r.title || ''} ${r.body || ''}`);
       return { source: r.source, text: r.body, score: w * cos + (1 - w) * kw };

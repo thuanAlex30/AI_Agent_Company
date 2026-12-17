@@ -10,9 +10,29 @@ const SYSTEM_WORDS = SYSTEM.split(/\s+/).length; // ~40
 
 // ---- RAG: knowledge chia ##, overlap tu, top-3 ----
 let chunkCache = null;
+let chunkSig = null;
+
+/**
+ * AI-02: chu ky cua thu muc knowledge (ten file + mtime + size).
+ * Cache chunk theo FILE la khong du: tai lieu bi thu hoi/ghi de sau khi cache
+ * duoc nap thi noi dung cu van duoc tra ve mai mai. Doi chieu chu ky moi lan
+ * doc => cache tu dong vo hieu khi nguon thay doi, khong can restart.
+ */
+function dirSignature(dir) {
+  try {
+    return fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort()
+      .map((f) => {
+        const st = fs.statSync(path.join(dir, f));
+        return `${f}:${st.mtimeMs}:${st.size}`;
+      }).join('|');
+  } catch { return null; }
+}
+
 function loadChunks() {
-  if (chunkCache) return chunkCache;
   const dir = path.join(__dirname, '..', '..', 'knowledge');
+  const sig = dirSignature(dir);
+  if (chunkCache && sig === chunkSig) return chunkCache;
+  chunkSig = sig;
   chunkCache = [];
   if (!fs.existsSync(dir)) return chunkCache;
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md'))) {

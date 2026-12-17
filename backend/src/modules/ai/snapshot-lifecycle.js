@@ -73,8 +73,13 @@ async function load(conn, { kind = 'context', scopeKey, fingerprint = null, dept
   if (deptCodes && deptCodes.length && row.dept_code && !deptCodes.includes(String(row.dept_code))) return null;
   const text = typeof row.payload === 'string' ? row.payload : JSON.stringify(row.payload);
   if (row.checksum && checksumOf(text) !== row.checksum) return null;
-  await c.run('UPDATE ai_context_snapshots SET last_used_at=CURRENT_TIMESTAMP WHERE id=?', [row.id]).catch(() => {});
-  return row;
+  // Cap nhat thoi diem dung (monitoring retention); loi ghi khong duoc chan viec doc.
+  let lastUsed = row.last_used_at || null;
+  try {
+    const used = await c.query('UPDATE ai_context_snapshots SET last_used_at=CURRENT_TIMESTAMP WHERE id=? RETURNING last_used_at', [row.id]);
+    if (used && used[0]) lastUsed = used[0].last_used_at;
+  } catch { /* best-effort */ }
+  return { ...row, last_used_at: lastUsed };
 }
 
 /**

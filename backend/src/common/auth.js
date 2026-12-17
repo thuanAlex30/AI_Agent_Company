@@ -664,13 +664,18 @@ async function adminResetPassword(targetId, newPassword, actorUsername) {
   return { id: rid, changed: true };
 }
 
-async function authenticate(req, res, next) {  // dev-only: x-user-code (cam o prod)
-  if (req.headers['x-user-code'] && process.env.NODE_ENV !== 'production') {
+async function authenticate(req, res, next) {  // dev-only: x-user-code (mac dinh TAT)
+  // F-07: header dinh danh dev chi duoc chap nhan khi BAT TUONG MINH
+  // (DEV_IDENTITY_HEADER=1) va khong phai production (config.js fail-fast).
+  // Moi truong hop khac: tu choi, KHONG dat req.userDev.
+  if (req.headers['x-user-code']) {
+    const devIdentity = require('../config').DEV_IDENTITY_ENABLED === true;
+    if (!devIdentity) {
+      logger.warn('x-user-code bi tu choi', { code: String(req.headers['x-user-code']).slice(0, 40), env: process.env.NODE_ENV || 'unset' });
+      return next(new AppError('FORBIDDEN', 'x-user-code khong duoc phep (chi dev khi bat DEV_IDENTITY_HEADER)', 403));
+    }
     logger.warn('x-user-code dev-only', { code: req.headers['x-user-code'] });
     req.userDev = String(req.headers['x-user-code']);
-  }
-  if (req.headers['x-user-code'] && process.env.NODE_ENV === 'production') {
-    return next(new AppError('FORBIDDEN', 'x-user-code bi cam o production', 403));
   }
   // SPA dung httpOnly cookie (credentials:include) — uu tien Bearer, fallback cookie
   // PHASE 2 (B10): dung chung parseBearer voi csrfGuard.

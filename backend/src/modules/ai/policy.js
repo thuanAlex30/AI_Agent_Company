@@ -131,8 +131,17 @@ function decide({ agentKey, tool, actor, args = {}, context = {} }) {
     };
   }
   // 3. Khong ai duoc tu duyet chinh de xuat cua minh (separation of duties).
-  if (context.selfRequested === true && /^approval|^finance/.test(name)) {
-    return { allow: false, level: 3, requiresHuman: true, permission: spec.permission || null, reason: 'Khong duoc tu duyet de xuat cua chinh minh' };
+  //    AI-01: `selfRequested` do BACKEND tinh (gateway.resolveProvenance), khong
+  //    phai client. FAIL-CLOSED: gia tri khong phai boolean false ro rang cung bi
+  //    coi la "co the tu duyet" => chan. Khong tin `!context.selfRequested`.
+  if (/^approval|^finance/.test(name) && context.selfRequested !== false) {
+    const known = context.selfRequested === true;
+    return {
+      allow: false, level: 3, requiresHuman: true, permission: spec.permission || null,
+      reason: known
+        ? 'Khong duoc tu duyet de xuat cua chinh minh'
+        : 'Chua xac dinh duoc provenance cua de xuat => khong cho tu duyet',
+    };
   }
   // 4. Han muc tien: vuot nguong Level 2 => can nguoi; tren nguong Level 3 => chan han.
   const amount = spec.amountField ? Number(args[spec.amountField] || 0) : 0;

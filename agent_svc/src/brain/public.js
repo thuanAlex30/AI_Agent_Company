@@ -8,9 +8,23 @@ const cskh = require('./cskh');
 const { retrieve } = require('../rag');
 
 let pubCache = null;
+let pubSig = null;
+
+// AI-02: cache theo chu ky thu muc (mtime+size) => tai lieu bi thu hoi/ghi de
+// khong con duoc tra ve tu cache cu; khong can restart process.
+function publicDirSignature(dir) {
+  try {
+    return fs.readdirSync(dir).filter((x) => x.endsWith('.md')).sort()
+      .map((f) => { const st = fs.statSync(path.join(dir, f)); return `${f}:${st.mtimeMs}:${st.size}`; })
+      .join('|');
+  } catch { return null; }
+}
+
 function loadPublicChunks() {
-  if (pubCache) return pubCache;
   const dir = path.join(__dirname, '..', '..', 'knowledge_public');
+  const sig = publicDirSignature(dir);
+  if (pubCache && sig === pubSig) return pubCache;
+  pubSig = sig;
   pubCache = [];
   if (!fs.existsSync(dir)) return pubCache;
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.md'))) {
