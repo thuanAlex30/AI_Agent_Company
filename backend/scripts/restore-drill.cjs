@@ -1,126 +1,250 @@
 // restore-drill.cjs — Drill backup/restore THAT tren database doc lap.
 //
 // Chung minh backup KHONG chi "tao file" ma RESTORE duoc va du lieu con dung:
-// 1. pg_dump database hien tai ra file custom-format.
-// 2. Tao database DRILL rieng (chan tuyet doi neu ten giong DB chinh).
-// 3. pg_restore vao DB drill.
-// 4. Kiem tra schema, migration version, so dong tung bang quan trong
-//    (so voi DB goc) va quan he FK.
-// 5. Drop DB drill + xoa file dump.
+//   1. pg_dump database nguon ra file custom-format (thu muc rieng, 0700).
+//   2. Tao database DRILL RIENG cho lan chay nay (ten duy nhat).
+//   3. pg_restore --exit-on-error vao DB drill.
+//   4. Kiem tra schema, migration version, so dong tung bang quan trong
+//      (so voi DB nguon), FK, index, sequence.
+//   5. Cleanup CHI database do chinh lan chay nay tao ra.
 //
-// Chay: node scripts/restore-drill.cjs
+// AN TOAN (fail-safe): day la cong cu co quyen tao/drop database.
+//   - Phai opt-in: RUN_RESTORE_DRILL=1
+//   - Ten DB drill duy nhat, KHONG dung `DROP DATABASE IF EXISTS`
+//   - Khong bao gio drop DB nguon hay DB ton tai truoc do
+//   - Restore/verify that bai => exit code != 0 (khong bao gio PASS)
+//
+// Chay: RUN_RESTORE_DRILL=1 node scripts/restore-drill.cjs
 // Can: pg_dump/pg_restore/psql tren PATH hoac PG_BIN tro toi thu muc bin.
-// Khong bao gio restore de len database dang chay.
 'use strict';
 require('dotenv').config();
 const { execFileSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { Client } = require('pg');
 
-// Thu muc bin PostgreSQL: PG_BIN, hoac tu PATH, hoac mac dinh cua may dev.
+// Thu muc bin PostgreSQL: PG_BIN, hoac tu PATH.
 const BIN = process.env.PG_BIN || '';
-const DUMP = path.join(__dirname, '_drill.dump');
-const DRILL_DB = process.env.PG_DRILL_DB || 'bizops_restore_drill';
-const PROD_DB = process.env.PG_DB;
+const SOURCE_DB = process.env.PG_DB;
+const TIMEOUT_MS = Number(process.env.PG_DRILL_TIMEOUT_MS || 900000);
+
 const conn = (db) => ({
   host: process.env.PG_HOST, port: Number(process.env.PG_PORT || 5432),
   user: process.env.PG_USER, password: process.env.PG_PASSWORD, database: db,
 });
 
-function run(bin, args, env) {
-  // Dung binary trong PG_BIN neu co, nguoc lai de PATH tu tim.
+function run(bin, args) {
+  // execFileSync + mang tham so: khong qua shell => khong the bi injection.
   const exe = BIN ? path.join(BIN, process.platform === 'win32' ? bin + '.exe' : bin) : bin;
   return execFileSync(exe, args, {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, PGPASSWORD: process.env.PG_PASSWORD, ...(env || {}) },
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024,
+    // Password chi truyen qua env cho client, khong nam trong command line (log).
+    env: { ...process.env, PGPASSWORD: process.env.PG_PASSWORD },
   });
 }
 
-(async () => {
-  if (!PROD_DB || DRILL_DB === PROD_DB || !/drill/.test(DRILL_DB)) {
-    throw new Error('TU CHOI: ten DB drill khong an toan');
+/** Ten database hop le: chi [a-z0-9_], bat dau bang chu cai, <= 63 ky tu. */
+function assertSafeIdentifier(name) {
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(String(name || ''))) {
+    throw new Error(`TU CHOI: ten database khong hop le: ${JSON.stringify(name)} (chi [a-z0-9_], bat dau bang chu cai)`);
   }
-  console.log(`[drill] prod=${PROD_DB} drill=${DRILL_DB}`);
+  if (['postgres', 'template0', 'template1'].includes(name)) {
+    throw new Error(`TU CHOI: ${name} la database he thong PostgreSQL`);
+  }
+}
 
-  // 1. Backup
-  const t0 = Date.now();
-  run('pg_dump', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
-    '-U', process.env.PG_USER, '-d', PROD_DB, '-F', 'c', '--no-owner', '--no-acl', '-f', DUMP]);
-  const size = fs.statSync(DUMP).size;
-  console.log(`[drill] BACKUP OK: ${(size / 1024 / 1024).toFixed(1)} MB, ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-  // File dump khong duoc chua mat khau/secret ro rang.
-  const buf = fs.readFileSync(DUMP);
-  const leaks = ['JWT_SECRET', 'PG_PASSWORD'].filter((k) => buf.includes(Buffer.from(k)));
-  console.log(`[drill] secret trong dump: ${leaks.length ? leaks.join(',') : 'khong co'}`);
+/** Ten drill duy nhat cho lan chay nay: khong bao gio trung mot DB co san. */
+function uniqueDrillName() {
+  const base = process.env.PG_DRILL_DB_PREFIX || 'bizops_restore_drill';
+  const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+  return `${base}_${stamp}_${crypto.randomBytes(3).toString('hex')}`;
+}
 
-  // 2. Tao DB drill
-  const admin = new Client(conn('postgres'));
-  await admin.connect();
-  await admin.query(`DROP DATABASE IF EXISTS ${DRILL_DB}`);
-  await admin.query(`CREATE DATABASE ${DRILL_DB}`);
-  await admin.end();
-  console.log(`[drill] da tao ${DRILL_DB}`);
+const checks = [];
+function check(name, value, okResult) {
+  checks.push({ name, value, ok: !!okResult });
+  return okResult;
+}
+
+(async () => {
+  // ---------- A. Opt-in bat buoc ----------
+  if (process.env.RUN_RESTORE_DRILL !== '1') {
+    console.error('[drill] TU CHOI: can RUN_RESTORE_DRILL=1 (thao tac tao/drop database)');
+    process.exit(2);
+  }
+  if (!SOURCE_DB || !process.env.PG_HOST || !process.env.PG_USER) {
+    console.error('[drill] TU CHOI: thieu PG_HOST/PG_USER/PG_DB');
+    process.exit(2);
+  }
+  assertSafeIdentifier(SOURCE_DB);
+
+  const DRILL_DB = uniqueDrillName();
+  try { assertSafeIdentifier(DRILL_DB); } catch (e) { console.error(`[drill] ${e.message}`); process.exit(2); }
+  if (DRILL_DB === SOURCE_DB) { console.error('[drill] TU CHOI: trung database nguon'); process.exit(2); }
+
+  // Dump nam trong thu muc tam rieng, quyen han che (khong public).
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bizops-drill-'));
+  const DUMP = path.join(workDir, 'backup.dump');
+  try { fs.chmodSync(workDir, 0o700); } catch { /* windows: bo qua */ }
+
+  // Chi drop database do CHINH lan chay nay tao ra.
+  let createdByThisRun = false;
+  let exitCode = 1;
+
+  const adminConn = async () => {
+    const c = new Client(conn('postgres'));
+    await c.connect();
+    return c;
+  };
 
   try {
-    // 3. Restore
+    console.log(`[drill] source=${SOURCE_DB} drill=${DRILL_DB}`);
+
+    // ---------- B. Kiem tra DB drill chua ton tai (khong dung IF EXISTS) ----------
+    let admin = await adminConn();
+    const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [DRILL_DB]);
+    if (exists.rowCount) {
+      await admin.end();
+      throw new Error(`TU CHOI: ${DRILL_DB} da ton tai truoc lan chay nay`);
+    }
+    await admin.end();
+
+    // ---------- C. Backup ----------
+    const t0 = Date.now();
+    run('pg_dump', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
+      '-U', process.env.PG_USER, '-d', SOURCE_DB, '-F', 'c', '--no-owner', '--no-acl', '-f', DUMP]);
+    if (!fs.existsSync(DUMP)) throw new Error('pg_dump khong tao file backup');
+    const size = fs.statSync(DUMP).size;
+    if (size < 1024) throw new Error(`file backup qua nho (${size} bytes) — nghi hong`);
+    check('backup file > 1KB', `${(size / 1048576).toFixed(1)} MB`, true);
+    console.log(`[drill] BACKUP OK ${(size / 1048576).toFixed(1)} MB trong ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+
+    // Khong duoc chua secret ro rang trong dump.
+    const buf = fs.readFileSync(DUMP);
+    const leaks = ['PG_PASSWORD', 'JWT_SECRET', '-----BEGIN'].filter((k) => buf.includes(Buffer.from(k)));
+    check('dump khong chua secret ro rang', leaks.join(',') || 'khong', leaks.length === 0);
+
+    // ---------- D. Tao database drill ----------
+    admin = await adminConn();
+    await admin.query(`CREATE DATABASE ${DRILL_DB}`); // identifier da validate o tren
+    createdByThisRun = true;
+    await admin.end();
+    console.log(`[drill] da tao ${DRILL_DB}`);
+
+    // ---------- E. Restore (bat buoc thanh cong truoc khi verify) ----------
     const t1 = Date.now();
-    let restoreErr = '';
+    let restoreFailed = null;
     try {
+      // --exit-on-error: KHONG duoc tiep tuc nhu the restore da thanh cong.
       run('pg_restore', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
-        '-U', process.env.PG_USER, '-d', DRILL_DB, '--no-owner', '--no-acl', DUMP]);
-    } catch (e) { restoreErr = String(e.stderr || e.message).slice(0, 800); }
-    console.log(`[drill] RESTORE ${restoreErr ? 'co canh bao/loi' : 'OK'} (${((Date.now() - t1) / 1000).toFixed(1)}s)`);
-    if (restoreErr) console.log('[drill] stderr:', restoreErr.replace(/\s+/g, ' ').slice(0, 300));
-
-    // 4. Kiem tra du lieu
-    const d = new Client(conn(DRILL_DB));
-    await d.connect();
-    const checks = [];
-    const one = async (sql, p) => (await d.query(sql, p)).rows[0];
-
-    const tables = await one("SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'");
-    checks.push(['so bang', tables.n, tables.n >= 10]);
-    const mig = await one('SELECT COUNT(*)::int n FROM schema_migrations');
-    checks.push(['migration version', mig.n, mig.n > 0]);
-    // So sanh so dong cac bang quan trong giua goc va ban restore.
-    const prod = new Client(conn(PROD_DB));
-    await prod.connect();
-    const IMPORTANT = ['users', 'employees', 'orders', 'approvals', 'stock_moves', 'payments',
-      'debts', 'notifications', 'ai_tasks', 'ai_events', 'audit_log', 'resource_dept',
-      'products', 'customers', 'schema_migrations'];
-    for (const t of IMPORTANT) {
-      const a = (await prod.query(`SELECT COUNT(*)::int n FROM ${t}`)).rows[0].n;
-      const b = (await d.query(`SELECT COUNT(*)::int n FROM ${t}`)).rows[0].n;
-      checks.push([`${t} rows`, `${b}/${a}`, b === a]);
+        '-U', process.env.PG_USER, '-d', DRILL_DB, '--no-owner', '--no-acl', '--exit-on-error', DUMP]);
+    } catch (e) {
+      restoreFailed = String(e.stderr || e.message).replace(/\s+/g, ' ').slice(0, 400);
     }
-    // Quan he du lieu: moi user co employee_code phai tro toi employee that (hoac NULL).
-    const orphanFk = await one(`SELECT COUNT(*)::int n FROM users u WHERE u.employee_code IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.code=u.employee_code)`);
-    console.log(`[drill] users co employee_code khong ton tai (du lieu goc, khong phai loi restore): ${orphanFk.n}`);
-    // FK integrity thuc su.
-    const fkBad = await one(`SELECT COUNT(*)::int n FROM orders o WHERE o.customer_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.id=o.customer_id)`);
-    checks.push(['orders.customer_id FK', fkBad.n, fkBad.n === 0]);
-    // Beta: backend doc duoc DB restore (dung role that).
-    const health = await one('SELECT COUNT(*)::int n FROM users');
-    checks.push(['users doc duoc', health.n, health.n > 0]);
-
-    let fail = 0;
-    for (const [name, val, okRes] of checks) {
-      if (!okRes) fail++;
-      console.log(`${okRes ? 'PASS' : 'FAIL'} ${name} = ${val}`);
+    if (restoreFailed) {
+      // Restore loi => FAIL. Khong chay verification "cho co" roi bao PASS.
+      console.error(`[drill] RESTORE FAIL: ${restoreFailed}`);
+      throw new Error('restore that bai');
     }
-    await d.end();
-    await prod.end();
-    console.log(fail ? `[drill] DRILL FAIL (${fail} kiem tra khong dat)` : '[drill] DRILL PASS');
-    process.exitCode = fail ? 1 : 0;
+    console.log(`[drill] RESTORE OK trong ${((Date.now() - t1) / 1000).toFixed(1)}s`);
+
+    // ---------- F. Verification ----------
+    const src = new Client(conn(SOURCE_DB));
+    const dst = new Client(conn(DRILL_DB));
+    await src.connect();
+    await dst.connect();
+    try {
+      const one = async (c, sql, p) => (await c.query(sql, p)).rows[0];
+      const tables = await one(dst, "SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'");
+      check('schema: so bang', tables.n, tables.n >= 10);
+      const srcTables = await one(src, "SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'");
+      check('schema: du bang so voi nguon', `${tables.n}/${srcTables.n}`, tables.n === srcTables.n);
+
+      const mig = await one(dst, 'SELECT COUNT(*)::int n FROM schema_migrations');
+      const srcMig = await one(src, 'SELECT COUNT(*)::int n FROM schema_migrations');
+      check('migration version', `${mig.n}/${srcMig.n}`, mig.n === srcMig.n && mig.n > 0);
+
+      // So dong tung bang quan trong: phai bang nguon (cung thoi diem doc).
+      for (const t of ['users', 'employees', 'orders', 'approvals', 'stock_moves', 'payments',
+        'debts', 'notifications', 'ai_tasks', 'ai_events', 'audit_log', 'resource_dept', 'products', 'customers']) {
+        const a = await one(src, `SELECT COUNT(*)::int n FROM ${t}`);
+        const b = await one(dst, `SELECT COUNT(*)::int n FROM ${t}`);
+        check(`rows ${t}`, `${b.n}/${a.n}`, b.n === a.n);
+      }
+
+      // FK integrity that su: khong co con tro mo sau restore.
+      const orphanOrders = await one(dst, `SELECT COUNT(*)::int n FROM orders o WHERE o.customer_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.id=o.customer_id)`);
+      check('FK orders.customer_id', orphanOrders.n, orphanOrders.n === 0);
+      const orphanOutbox = await one(dst, `SELECT COUNT(*)::int n FROM notification_outbox x
+        WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.id=x.notification_id)`);
+      check('FK outbox.notification_id', orphanOutbox.n, orphanOutbox.n === 0);
+      // Constraints + index duoc restore.
+      const ngCons = await one(dst, 'SELECT COUNT(*)::int n FROM pg_constraint WHERE connamespace=\'public\'::regnamespace');
+      const srcCons = await one(src, 'SELECT COUNT(*)::int n FROM pg_constraint WHERE connamespace=\'public\'::regnamespace');
+      check('constraints', `${ngCons.n}/${srcCons.n}`, ngCons.n === srcCons.n);
+      const ngIdx = await one(dst, "SELECT COUNT(*)::int n FROM pg_indexes WHERE schemaname='public'");
+      const srcIdx = await one(src, "SELECT COUNT(*)::int n FROM pg_indexes WHERE schemaname='public'");
+      check('indexes', `${ngIdx.n}/${srcIdx.n}`, ngIdx.n === srcIdx.n);
+      // Sequences: nextval phai chay duoc (khong trung id sau khi restore).
+      const seqs = (await dst.query("SELECT sequencename FROM pg_sequences WHERE schemaname='public' LIMIT 5")).rows;
+      let seqOk = seqs.length > 0;
+      for (const s of seqs) {
+        try { await dst.query(`SELECT nextval('${s.sequencename}'::regclass)`); } catch { seqOk = false; }
+      }
+      check('sequences nextval duoc', seqs.length, seqOk);
+      // Truy van nghiep vu doc that.
+      const biz = await one(dst, `SELECT COUNT(*)::int n FROM orders WHERE status IS NOT NULL`);
+      check('truy van nghiep vu orders', biz.n, biz.n > 0);
+      // Backend runtime role doc duoc sau restore (khong chi admin).
+      if (process.env.PG_BACKEND_USER && process.env.PG_BACKEND_PASSWORD) {
+        const rw = new Client({ ...conn(DRILL_DB), user: process.env.PG_BACKEND_USER, password: process.env.PG_BACKEND_PASSWORD });
+        try {
+          await rw.connect();
+          const r = (await rw.query('SELECT COUNT(*)::int n FROM users')).rows[0];
+          check('runtime role backend_rw doc duoc', r.n, r.n > 0);
+        } finally { await rw.end().catch(() => {}); }
+      }
+    } finally {
+      await src.end(); await dst.end();
+    }
+    // Toi day moi co bang chung restore + verify thanh cong.
+    exitCode = 0;
+  } catch (e) {
+    console.error(`[drill] FAIL: ${e.message}`);
+    exitCode = 1;
   } finally {
-    const a2 = new Client(conn('postgres'));
-    await a2.connect();
-    await a2.query(`DROP DATABASE IF EXISTS ${DRILL_DB}`);
-    await a2.end();
-    fs.unlinkSync(DUMP);
-    console.log('[drill] da don dep');
+    // ---------- G. Cleanup: CHI database do lan chay nay tao ----------
+    if (createdByThisRun) {
+      try {
+        const admin = await adminConn();
+        try {
+          // Dong moi ket noi khac truoc khi drop (neu co client bo quen).
+          await admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()`, [DRILL_DB]);
+          await admin.query(`DROP DATABASE ${DRILL_DB}`);
+          console.log(`[drill] da drop ${DRILL_DB}`);
+        } finally { await admin.end(); }
+      } catch (e) {
+        // Khong giau: cleanup that bai la thong tin rieng admin phai xu ly.
+        console.error(`[drill] CLEANUP FAIL: khong drop duoc ${DRILL_DB} (${e.message}) — can xu ly thu cong`);
+        if (exitCode === 0) exitCode = 1;
+      }
+    }
+    try { fs.unlinkSync(DUMP); } catch { /* co the da xoa */ }
+    try { fs.rmdirSync(workDir); } catch { /* con file la: giu lai */ }
+
+    // ---------- H. Ket luan ----------
+    const failed = checks.filter((c) => !c.ok);
+    for (const c of checks) console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.name} = ${c.value}`);
+    if (exitCode === 0 && failed.length === 0 && checks.length) {
+      console.log('[drill] DRILL PASS');
+      exitCode = 0;
+    } else {
+      console.log(`[drill] DRILL FAIL (${failed.length} kiem tra khong dat)`);
+      exitCode = 1;
+    }
+    process.exit(exitCode);
   }
-})().catch((e) => { console.error('DRILL ERROR:', e.message); process.exit(1); });
+})();

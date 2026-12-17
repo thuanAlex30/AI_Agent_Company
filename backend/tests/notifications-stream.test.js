@@ -235,6 +235,50 @@ test('SSE: reconnect voi Last-Event-ID phat lai thong bao bi lo', async () => {
   st.close();
 });
 
+test('SSE: replay nhieu hon MOT batch (tran 200) khong bo sot event', async () => {
+  // Loi cu: replay chi chay MOT lan voi LIMIT 50 => client bo lo >50 event mat vinh vien.
+  const u = await mkUser({ username: `st_batch_${S}`, role: 'sales', empCode: `STB-${S}`, dept: 'sales' });
+  // Tao 260 notification (nhieu hon 1 batch) truc tiep trong DB cho nhanh.
+  const N = 260;
+  await run(`INSERT INTO notifications(user_id,event_type,category,priority,title,idempotency_key)
+    SELECT ?, 'system.test', 'system', 'low', 'batch-'||g, 'stbatch:${S}:'||g
+      FROM generate_series(1,?) g`, [u.id, N]);
+  const rows = await all('SELECT id FROM notifications WHERE user_id=? ORDER BY id', [u.id]);
+  assert.equal(rows.length, N);
+  const firstId = Number(rows[0].id);
+  const lastId = Number(rows[N - 1].id);
+
+  const frames = await new Promise((resolve, reject) => {
+    const rq = http.request({
+      host: '127.0.0.1', port, path: '/api/notifications/stream', method: 'GET',
+      headers: { Authorization: 'Bearer ' + u.token, Accept: 'text/event-stream', 'Last-Event-ID': String(firstId - 1) },
+    }, (res) => {
+      let buf = ''; const out = [];
+      res.setEncoding('utf8');
+      res.on('data', (c) => {
+        buf += c;
+        let i;
+        while ((i = buf.indexOf('\n\n')) !== -1) {
+          const raw = buf.slice(0, i); buf = buf.slice(i + 2);
+          if (raw.startsWith(':')) continue;
+          const ev = /^event: (.+)$/m.exec(raw);
+          const id = /^id: (.+)$/m.exec(raw);
+          if (ev && id) out.push({ event: ev[1], id: Number(id[1]) });
+        }
+      });
+      resolve({ out, close: () => rq.destroy() });
+    });
+    rq.on('error', reject);
+    rq.end();
+  });
+  const got = await waitFor(() => frames.out.filter((f) => f.event === 'notification').length >= N);
+  assert.ok(got, `phai replay du ${N} event, nhan duoc ${frames.out.length}`);
+  const ids = frames.out.filter((f) => f.event === 'notification').map((f) => f.id);
+  // Khong bo sot event nao trong khoang (firstId-1, lastId].
+  assert.deepEqual(ids, rows.map((r) => Number(r.id)), 'phai nhan dung thu tu, khong thieu, khong trung');
+  frames.close();
+});
+
 test('SSE: user bi khoa -> heartbeat dong ket noi (kiem tra phien dinh ky)', async () => {
   const u = await mkUser({ username: `st_lock_${S}`, role: 'sales', empCode: `STK-${S}`, dept: 'sales' });
   const st = await openStream(u.token);

@@ -28,8 +28,15 @@ let listenClient = null;
 let sweepTimer = null;
 let reconnectTimer = null;
 let stopped = false;
+/** Chong chay chong lan giua NOTIFY, nhip dinh ky va route. */
+let sweeping = false;
 /** userId -> id thong bao lon nhat da day tren instance nay (chong trung). */
 const lastDelivered = new Map();
+/** Metric van hanh (khong chua noi dung thong bao / du lieu nhay cam). */
+const metrics = {
+  notices: 0, sweeps: 0, sweepErrors: 0, sweepLastMs: 0, sweepLastDelivered: 0,
+  delivered: 0, listenReconnects: 0, listenLastOkAt: 0,
+};
 
 /** Payload NOTIFY: chi dinh danh, KHONG chua noi dung thong bao. */
 function payloadFor(userId, outboxId) {
@@ -57,6 +64,50 @@ async function signal(conn, userId, outboxId = 0) {
 }
 
 /**
+ * MOT dispatcher duy nhat: day notification toi cac ket noi SSE cua user tren
+ * INSTANCE NAY, roi tien con tro va ghi nhan outbox.
+ *
+ * Vi sao chi mot ham: truoc day `flushOutbox()` (notify.js) va `sweep()` (file
+ * nay) cung doc/ghi notification_outbox voi hai bo quy tac rieng => co the phat
+ * trung cung mot event hoac danh dau 'sent' khi chua he gui. Moi thay doi trang
+ * thai delivery deu di qua day.
+ *
+ * Semantics (at-least-once, khong he hua exactly-once):
+ *   - `notifications` la event log ben vung; `id` tang dan la cursor chinh.
+ *   - Client nhan theo id on dinh va tu bo qua id trung (useNotifications.remember)
+ *     => giao 2 lan voi cung id khong lam nhan doi thong bao tren UI.
+ *   - Con tro `lastDelivered` chi la toi uu chong trung TRONG instance nay.
+ * @param {number} userId
+ * @param {number[]} ids id notification can day (da thuoc user nay)
+ * @returns {Promise<number>} so event da day
+ */
+async function deliverIds(userId, ids) {
+  const db = require('./db');
+  const hub = require('./notify-hub');
+  const uid = Number(userId);
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  if (!hub.connectionCount(uid)) return 0; // khong co ket noi => khong duoc mark sent
+  let sent = 0;
+  for (const id of ids) {
+    // Rang buoc user_id: khong bao gio day du lieu cua user khac.
+    const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [Number(id), uid]);
+    if (!n) continue;
+    hub.publish(uid, 'notification', require('./notify').serialize(n));
+    metrics.delivered += 1;
+    const cur = lastDelivered.get(uid);
+    if (cur == null || Number(n.id) > cur) lastDelivered.set(uid, Number(n.id));
+    // Outbox la so ghi nhan dispatch, KHONG phai dieu kien de giao: cap nhat
+    // ngay tai day de chi mot noi duy nhat thay doi trang thai.
+    await db.run(
+      "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND status='pending'",
+      [Number(n.id)],
+    ).catch(() => {});
+    sent += 1;
+  }
+  return sent;
+}
+
+/**
  * Quet outbox va day thong bao MOI cho dung user co ket noi tren instance nay.
  *
  * CHONG TRUNG / KHONG MAT SU KIEN:
@@ -71,42 +122,76 @@ async function signal(conn, userId, outboxId = 0) {
  * @returns {Promise<{delivered:number}>}
  */
 async function sweep({ limit = 200 } = {}) {
+  // Chong chay chong lan: NOTIFY + nhip dinh ky + goi tu route co the trung nhau.
+  // Neu da co sweep dang chay thi bo qua lan nay (lan dang chay se lay het du lieu).
+  if (sweeping) return { delivered: 0, skipped: true };
+  sweeping = true;
+  try {
+    return await doSweep({ limit });
+  } finally {
+    sweeping = false;
+  }
+}
+
+async function doSweep({ limit }) {
   const db = require('./db');
   const hub = require('./notify-hub');
+  const t0 = Date.now();
   let delivered = 0;
-  for (const userId of hub.connectedUserIds()) {
-    if (!lastDelivered.has(userId)) continue; // chua watch => khong doan mo
-    const cursor = lastDelivered.get(userId);
-    const rows = await db.all(
-      `SELECT o.id AS outbox_id, n.id AS notification_id
-         FROM notification_outbox o
-         JOIN notifications n ON n.id = o.notification_id
-        WHERE o.user_id = ? AND n.id > ?
-        ORDER BY n.id ASC LIMIT ?`,
-      [userId, cursor, Number(limit)],
-    );
-    for (const row of rows) {
-      // Loc lai theo user_id: khong bao gio gui du lieu ngoai pham vi.
-      const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [row.notification_id, userId]);
-      if (!n) { lastDelivered.set(userId, Number(row.notification_id)); continue; }
-      hub.publish(userId, 'notification', require('./notify').serialize(n));
-      lastDelivered.set(userId, Number(row.notification_id));
-      await db.run("UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'", [row.outbox_id]);
-      delivered += 1;
+  try {
+    for (const userId of hub.connectedUserIds()) {
+      if (!lastDelivered.has(userId)) continue; // chua watch => khong doan mo
+      const cursor = lastDelivered.get(userId);
+      const rows = await db.all(
+        `SELECT n.id AS notification_id
+           FROM notification_outbox o
+           JOIN notifications n ON n.id = o.notification_id
+          WHERE o.user_id = ? AND n.id > ?
+          ORDER BY n.id ASC LIMIT ?`,
+        [userId, cursor, Number(limit)],
+      );
+      if (rows.length) delivered += await deliverIds(userId, rows.map((r) => Number(r.notification_id)));
     }
+    metrics.sweeps += 1;
+    metrics.sweepLastMs = Date.now() - t0;
+    metrics.sweepLastDelivered = delivered;
+    return { delivered };
+  } catch (e) {
+    metrics.sweepErrors += 1;
+    throw e;
   }
-  return { delivered };
 }
 
 /**
- * Bat dau theo doi 1 user vua ket noi: con tro = id thong bao moi nhat hien tai.
- * Route da replay phan lich su bang Last-Event-ID truoc khi goi ham nay.
+ * Bat dau theo doi 1 user vua ket noi.
+ *
+ * THU TU QUAN TRONG: route phai replay theo Last-Event-ID XONG roi moi goi watch.
+ * Con tro duoc dat theo SNAPSHOT cua thoi diem replay:
+ *   - Replay doc `id > lastId` (Last-Event-ID) va tra ve id lon nhat da gui.
+ *   - Neu dat con tro = MAX(id) hien tai, event commit trong khoang [replay, MAX]
+ *     se bi bo qua (cua so mat event).
+ * => Nhan vao `replayedThrough` (id lon nhat da replay) va dat con tro = no.
+ * Khong co replay (client moi) => con tro = MAX(id): client da co lich su day du
+ * qua REST.
  * @param {number} userId
+ * @param {{replayedThrough?:number}} [opts]
  */
-async function watch(userId) {
+async function watch(userId, { replayedThrough = null, watermark = null } = {}) {
   const db = require('./db');
-  const row = await db.get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [Number(userId)]);
-  lastDelivered.set(Number(userId), Number(row ? row.m : 0));
+  const uid = Number(userId);
+  let cursor;
+  if (Number.isFinite(Number(replayedThrough)) && replayedThrough != null) {
+    cursor = Number(replayedThrough);
+  } else {
+    // Client moi (khong co Last-Event-ID): da co lich su day du qua REST.
+    const row = await db.get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [uid]);
+    cursor = Number(row ? row.m : 0);
+  }
+  // Chi tien con tro qua vung da dispatch (id <= watermark). Vung > watermark
+  // co the con 'pending' (commit muon) => phai de sweep xu ly, khong nhay qua.
+  if (watermark != null) cursor = Math.min(cursor, Number(watermark));
+  lastDelivered.set(uid, cursor);
+  return cursor;
 }
 
 /** Bo theo doi khi ket noi cuoi cung cua user dong lai. */
@@ -121,12 +206,15 @@ function unwatch(userId) {
 async function onNotice(payload) {
   state.lastNotice = Date.now();
   state.received += 1;
+  metrics.notices += 1;
   let msg = null;
   try { msg = JSON.parse(String(payload || '{}')); } catch { return; }
   const userId = Number(msg && msg.u);
   if (!Number.isInteger(userId) || userId <= 0) return;
   const hub = require('./notify-hub');
-  if (!hub.connectionCount(userId)) return; // khong co ai tren instance nay => bo qua
+  // Khong co ai tren instance nay => bo qua. Nhung neu user DUOC WATCH (dang mo
+  // stream) thi van phai quet: id co the da tang trong khi ket noi dang mo.
+  if (!hub.connectionCount(userId)) return;
   // Doc lai tu DB (nguon su that), khong tin payload.
   await sweep({ limit: 50 });
 }
@@ -203,6 +291,46 @@ async function stop() {
   state.mode = 'off';
 }
 
-function status() { return { ...state, channel: CHANNEL }; }
+function status() {
+  return {
+    ...state,
+    channel: CHANNEL,
+    watched_users: lastDelivered.size,
+  };
+}
 
-module.exports = { CHANNEL, signal, sweep, watch, unwatch, onNotice, begin, stop, status, payloadFor };
+/**
+ * Suc khoe outbox: phat hien backlog tang vo han.
+ *
+ * Nguong lay tu cau hinh (khong hardcode):
+ *   NOTIFY_PENDING_WARN    = 50000  (mac dinh)
+ *   NOTIFY_PENDING_AGE_MIN = 1440   phut (24h)
+ * Co so chon mac dinh: backlog hien tai tren he thong demo ~4e5 dong, nhung
+ * phan lon la thong bao cua user OFFLINE (giu lai de replay). Canh bao som hon
+ * muc do mot dem van hanh co the phat sinh hop ly, va canh bao khi event cu
+ * nhat ton qua 24h (vuot xa chu ky quet/luu tru thong thuong).
+ * @returns {Promise<{pending:number,oldest_age_min:number,level:string}>}
+ */
+async function outboxHealth() {
+  const db = require('./db');
+  const warnCount = Number(process.env.NOTIFY_PENDING_WARN || 50000);
+  const warnAgeMin = Number(process.env.NOTIFY_PENDING_AGE_MIN || 1440);
+  const row = await db.get(
+    `SELECT COUNT(*)::int n,
+            COALESCE(EXTRACT(EPOCH FROM (now()-MIN(created_at)))/60, 0)::int age
+       FROM notification_outbox WHERE status='pending'`,
+  );
+  const pending = Number(row ? row.n : 0);
+  const oldest = Number(row ? row.age : 0);
+  let level = 'ok';
+  if (pending >= warnCount || oldest >= warnAgeMin) level = 'warn';
+  if (pending >= warnCount * 4 || oldest >= warnAgeMin * 4) level = 'crit';
+  metrics.outboxPending = pending;
+  metrics.oldestPendingAgeMin = oldest;
+  return { pending, oldest_age_min: oldest, level, thresholds: { count: warnCount, age_min: warnAgeMin } };
+}
+
+/** Metric van hanh: chi so dem, khong chua noi dung thong bao. */
+function getMetrics() { return { ...metrics }; }
+
+module.exports = { CHANNEL, signal, sweep, deliverIds, watch, unwatch, onNotice, begin, stop, status, getMetrics, outboxHealth, payloadFor };

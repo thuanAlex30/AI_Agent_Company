@@ -64,6 +64,27 @@ router.get('/notifications/unread-count', async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
+// GET /notifications/status  (chan doan realtime cua CHINH user dang dang nhap)
+// Khong lo noi dung thong bao hay du lieu cua user khac: chi so dem va trang thai.
+router.get('/notifications/status', async (req, res) => {
+  try {
+    const bridge = require('../common/notify-bridge');
+    const me = Number(req.user.id);
+    const health = await bridge.outboxHealth();
+    const row = await get(
+      "SELECT COUNT(*)::int pending, COALESCE(EXTRACT(EPOCH FROM (now()-MIN(created_at))),0)::int oldest_age_s FROM notification_outbox WHERE status='pending' AND user_id=?",
+      [me],
+    );
+    return ok(res, {
+      connections: hub.connectionCount(me),
+      total_connections: hub.totalConnections(),
+      outbox: { my_pending: row?.pending || 0, my_oldest_pending_age_s: row?.oldest_age_s || 0, health },
+      bridge: bridge.status(),
+      metrics: bridge.getMetrics(),
+    });
+  } catch (e) { return fail(res, e); }
+});
+
 // POST /notifications/:id/read
 router.post('/notifications/:id/read', async (req, res) => {
   try {
@@ -155,17 +176,48 @@ router.get('/notifications/stream', async (req, res) => {
     streams.set(userId, current + 1);
     const sub = hub.createSubscriber({ userId, res });
     // Mo lai theo Last-Event-ID: phat lai thong bao moi hon moc client da nhan.
+    //
+    // LOI CU (da sua):
+    //   1. Chi replay MOT lan `LIMIT 50` => client bo lo >50 event thi mat vinh vien.
+    //   2. `watch()` dat con tro = MAX(id) SAU replay => event commit trong khoang
+    //      [replay xong, MAX] bi bo qua (cua so mat event).
+    // CACH DUNG: replay theo batch toi khi het (co tran), ghi nho id lon nhat DA
+    // gui, roi dat con tro = id do. Moi event > id do do sweep (hoac lan replay
+    // sau) dam nhiem => khong con khoang trong.
     const lastId = Number(req.headers['last-event-id'] || req.query.lastEventId || 0);
+    let replayedThrough = null;
     if (Number.isInteger(lastId) && lastId > 0) {
-      const missed = await all(
-        'SELECT * FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT 50', [userId, lastId]
-      );
-      for (const n of missed) hub.writeFrame(sub, { id: n.id, event: 'notification', data: notify.serialize(n) });
+      replayedThrough = lastId;
+      const BATCH = 200;
+      const MAX_BATCHES = 25; // tran: phan con lai do sweep tiep tuc tu con tro nay
+      let more = true;
+      for (let i = 0; i < MAX_BATCHES && more; i++) {
+        const missed = await all(
+          'SELECT * FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT ?',
+          [userId, replayedThrough, BATCH],
+        );
+        for (const n of missed) {
+          hub.writeFrame(sub, { id: n.id, event: 'notification', data: notify.serialize(n) });
+          replayedThrough = Number(n.id);
+        }
+        more = missed.length === BATCH;
+        // Client da nhan batch nay: cho socket day du lieu truoc khi doc tiep.
+        if (more && !hub.writeRaw(res, ': replay\n\n')) break;
+      }
     }
+    // Moc "da phat" trong outbox: id lon nhat da duoc dispatch (boi BAT KY instance).
+    // Con tro chi tien qua id <= moc nay => khong bao gio nhay qua mot event dang
+    // 'pending' (id co the commit muon hon id lon hon do sequence cap truoc).
+    const wm = await get("SELECT COALESCE(MAX(notification_id),0) AS m FROM notification_outbox WHERE status='sent'");
+    // THU TU QUAN TRONG: dat con tro TRUOC khi bao 'ready'.
+    // Loi cu: ghi 'ready' roi moi watch() => notification tao trong khoang giua
+    // duoc coi la "da co" (id <= MAX luc watch) va bi bo qua den nhip quet sau.
+    // Dat cursor truoc => moi event phat sinh sau thoi diem nay deu > cursor.
+    await require('../common/notify-bridge').watch(userId, {
+      replayedThrough, watermark: Number(wm ? wm.m : 0),
+    });
     const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
     hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } });
-    // Theo doi tu day: con tro = thong bao moi nhat (lich su da replay o tren).
-    await require('../common/notify-bridge').watch(userId);
 
     // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
     // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".
@@ -222,6 +274,10 @@ router.get('/notifications/stream', async (req, res) => {
     res.on('error', cleanup);
     // Socket-level: bat truong hop proxy cat TCP ma res khong phat close.
     if (res.socket) res.socket.on('close', cleanup);
+    // req 'error' (vd ECONNRESET khi client dong tab / proxy cat) PHAI duoc bat:
+    // IncomingMessage la EventEmitter, 'error' khong co listener => process crash.
+    req.on('error', cleanup);
+    if (req.socket) req.socket.on('error', cleanup);
     // Client chu dong dong (EventSource.close) => chuan hoa qua res.close.
     req.on('aborted', cleanup);
     return undefined;
@@ -240,7 +296,9 @@ router.post('/notifications/test', requirePerm('approvals.request'), async (req,
     }
     const out = await notify.notify(null, [req.user.id], {
       eventType: 'system.test', category: 'system', priority: 'low',
-      title: 'Thông báo thử', body: 'Kênh realtime hoạt động.',
+      // title do client gui chi dung de kiem tra kenh realtime end-to-end.
+      title: String((req.body && req.body.title) || 'Thông báo thử').slice(0, 120),
+      body: 'Kênh realtime hoạt động.',
       link: '/notifications', idempotencyKey: 'test:' + req.user.id + ':' + Date.now(),
     });
     await notify.flushOutbox();

@@ -80,6 +80,7 @@ POST,/api/campaigns,backend/src/routes/marketing.js,campaigns.write,NO (chi requ
 GET,/api/marketing/roi,backend/src/routes/marketing.js,marketing.reports.read,YES (requireScoped middleware),ceo coo director manager marketing owner,owner ceo coo director manager marketing,tab-marketing,(chua co test),PARTIALLY_IMPLEMENTED
 GET,/api/notifications,backend/src/routes/notifications.js,(authenticated only),N/A,,,hooks/useNotifications.js,iam-account-status.test.js notifications-stream.test.js notifications.test.js rbac-escalation.test.js,IMPLEMENTED_AND_VERIFIED
 GET,/api/notifications/unread-count,backend/src/routes/notifications.js,(authenticated only),N/A,,,hooks/useNotifications.js,notifications.test.js,IMPLEMENTED_AND_VERIFIED
+GET,/api/notifications/status,backend/src/routes/notifications.js,(authenticated only),N/A,,,hooks/useNotifications.js,multi-process-sse.test.js,IMPLEMENTED_AND_VERIFIED
 POST,/api/notifications/:id/read,backend/src/routes/notifications.js,(authenticated only),N/A,,,hooks/useNotifications.js,(chua co test),PARTIALLY_IMPLEMENTED
 POST,/api/notifications/read-all,backend/src/routes/notifications.js,(authenticated only),N/A,,,hooks/useNotifications.js,notifications.test.js,IMPLEMENTED_AND_VERIFIED
 DELETE,/api/notifications/:id,backend/src/routes/notifications.js,(authenticated only),N/A,,,hooks/useNotifications.js,iam-account-status.test.js notifications-stream.test.js notifications.test.js rbac-escalation.test.js,IMPLEMENTED_AND_VERIFIED

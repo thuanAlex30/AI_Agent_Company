@@ -25,18 +25,20 @@ async function mkUser({ username, role, empCode, dept, title }) {
 }
 
 /** Gia lap 1 ket noi SSE de kiem tra fan-out (khong mo mang that). */
-function fakeSub(userId) {
+async function fakeSub(userId) {
   const frames = [];
   const sub = hub.createSubscriber({
     userId,
     res: { write: (f) => { frames.push(f); return true; } },
   });
-  return { sub, frames, close: () => hub.removeSubscriber(sub) };
+  // Nhu route that: dat con tro delivery khi ket noi mo (truoc khi co event moi).
+  await require('../src/common/notify-bridge').watch(userId);
+  return { sub, frames, close: () => { hub.removeSubscriber(sub); require('../src/common/notify-bridge').unwatch(userId); } };
 }
 
 test('notify: tao thong bao dung nguoi nhan, day outbox va phat SSE', async () => {
   const u = await mkUser({ username: `ntf_u_${S}`, role: 'staff', empCode: `NTF-${S}`, dept: 'qa' });
-  const f = fakeSub(u.id);
+  const f = await fakeSub(u.id);
   try {
     const out = await notify.notify(null, [u.id], {
       eventType: 'test.created', category: 'system', title: 'Xin chao', body: 'Noi dung',
@@ -68,7 +70,7 @@ test('notify: idempotency — cung key khong tao trung', async () => {
 test('notify: khong gui cho nguoi khac room (co lap theo user id)', async () => {
   const a = await mkUser({ username: `ntf_iso_a_${S}`, role: 'staff', empCode: `NTFA-${S}`, dept: 'qa' });
   const b = await mkUser({ username: `ntf_iso_b_${S}`, role: 'staff', empCode: `NTFB-${S}`, dept: 'qa' });
-  const fa = fakeSub(a.id); const fb = fakeSub(b.id);
+  const fa = await fakeSub(a.id); const fb = await fakeSub(b.id);
   try {
     await notify.notify(null, [a.id], { eventType: 'iso', category: 'system', title: 'Cho A', idempotencyKey: `iso:${S}` });
     await notify.flushOutbox();
@@ -208,7 +210,7 @@ test('approval: nguoi ngoai phong ban khong nhan thong bao (scope)', async () =>
 });
 
 test('hub: publish chi toi ket noi cua dung user, closeUser dong het', async () => {
-  const f1 = fakeSub(90001); const f2 = fakeSub(90002);
+  const f1 = await fakeSub(90001); const f2 = await fakeSub(90002);
   hub.publish(90001, 'notification', { id: 1 });
   assert.ok(f1.frames.length === 1);
   assert.ok(f2.frames.length === 0);
