@@ -224,8 +224,13 @@ test('order moi: chi phong ban cua don nhan thong bao, khong lo sang phong khac'
   const outU = await mkUser({ username: `ntf_ord_w_${S}`, role: 'warehouse', empCode: `NTFOW-${S}`, dept: 'supply' });
   const cust = await get("SELECT id FROM customers WHERE code='KH001'");
   // products dung sku lam khoa chinh (khong co cot id).
-  const prod = await get('SELECT sku FROM products LIMIT 1');
-  assert.ok(cust && prod, 'can seed customers/products');
+  // Chon san pham CON TON: `LIMIT 1` co the tra ve SKU ton 0 con lai tu test
+  // race truoc => don hang bi STOCK_SHORTAGE, test fail khong do loi nghiep vu.
+  const prod = await get(
+    `SELECT p.sku FROM products p
+      WHERE COALESCE((SELECT SUM(qty) FROM stock_moves m WHERE m.product_sku=p.sku),0) >= 1
+      ORDER BY p.sku LIMIT 1`);
+  assert.ok(cust && prod, 'can seed customers/products co ton');
 
   const res = await request(app).post('/api/orders')
     .set('Authorization', 'Bearer ' + salesU.token)

@@ -164,6 +164,8 @@ router.get('/notifications/stream', async (req, res) => {
     }
     const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
     hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } });
+    // Theo doi tu day: con tro = thong bao moi nhat (lich su da replay o tren).
+    await require('../common/notify-bridge').watch(userId);
 
     // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
     // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".
@@ -210,6 +212,7 @@ router.get('/notifications/stream', async (req, res) => {
       cleanedUp = true;
       if (heartbeat) { clearTimeout(heartbeat); heartbeat = null; }
       hub.removeSubscriber(sub);
+      require('../common/notify-bridge').unwatch(userId);
       const n = (streams.get(userId) || 1) - 1;
       if (n <= 0) streams.delete(userId); else streams.set(userId, n);
     };

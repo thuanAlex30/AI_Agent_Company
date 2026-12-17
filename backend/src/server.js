@@ -131,6 +131,11 @@ if (require.main === module) {
     .then((r) => console.log('AI agents:', r))
     .catch((e) => console.error('AI agent register fail', e.message));
   const server = app.listen(PORT, () => console.log(`Backend chay tai http://localhost:${PORT}`));
+  // Realtime da instance: LISTEN/NOTIFY chi de DANH THUC, outbox la nguon su that.
+  // Khong bat duoc LISTEN => van chay che do quet dinh ky (degraded, khong mat thong bao).
+  require('./common/notify-bridge').begin()
+    .then((s) => console.log('notify-bridge:', s.mode))
+    .catch((e) => console.error('notify-bridge fail', e.message));
   // OPS (Phase 3): graceful shutdown. Docker/Compose gui SIGTERM khi redeploy;
   // khong bat SIGTERM => process bi kill ngay => request dang chay bi cat giua
   // transaction VA pool khong dong ket noi sach.
@@ -158,6 +163,7 @@ if (require.main === module) {
     //
     // Dung: dong SSE TRUOC de giai phong socket, roi moi dong server.
     try { require('./common/notify-hub').closeAll(); } catch (e) { console.error('close notify hub fail', e.message); }
+    try { require('./common/notify-bridge').stop().catch(() => {}); } catch (e) { console.error('stop notify bridge fail', e.message); }
 
     server.close(async () => {
       try { await require('./db/database').closePool(); } catch (e) { console.error('closePool fail', e.message); }

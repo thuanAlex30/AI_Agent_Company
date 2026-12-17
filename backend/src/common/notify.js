@@ -149,6 +149,9 @@ async function notify(conn, recipients, payload) {
       "INSERT INTO notification_outbox(notification_id,user_id) VALUES(?,?) ON CONFLICT(notification_id) DO NOTHING",
       [Number(nid), userId]
     );
+    // Danh thuc MOI instance (ke ca instance dang giu ket noi SSE cua user nay).
+    // Chi la tin hieu: instance nhan se doc lai outbox tu DB (nguon su that).
+    await require('./notify-bridge').signal(db, userId, Number(nid));
   }
   return { ids, userIds };
 }
@@ -162,8 +165,22 @@ async function notify(conn, recipients, payload) {
 async function flushOutbox({ limit = 100 } = {}) {
   const db = require('./db');
   const hub = require('./notify-hub');
+  // CHI xu ly thong bao cua user DANG CO ket noi SSE tren instance nay.
+  //
+  // LOI CU (da sua): truoc day lay 100 dong pending CU NHAT bat ke ai dang ket noi.
+  // Hau qua 1: instance A claim va danh dau 'sent' thong bao cua user dang mo ket
+  // noi o instance B, publish vao hub rong => user MAT thong bao vinh vien.
+  // Hau qua 2: mot dong ton dong (vd seed hang loat) chiem het 100 slot moi lan
+  // => thong bao MOI khong bao gio duoc day.
+  // Dong cua user dang offline duoc giu 'pending' (khong mat: khi ket noi lai
+  // route replay theo Last-Event-ID tu bang notifications).
+  const userIds = hub.connectedUserIds();
+  if (!userIds.length) return 0;
   const rows = await db.all(
-    "SELECT id, notification_id, user_id FROM notification_outbox WHERE status='pending' ORDER BY id LIMIT " + Number(limit)
+    `SELECT id, notification_id, user_id FROM notification_outbox
+      WHERE status='pending' AND user_id IN (${userIds.map(() => '?').join(',')})
+      ORDER BY id LIMIT ?`,
+    [...userIds, Number(limit)],
   );
   let sent = 0;
   for (const row of rows) {
@@ -172,7 +189,8 @@ async function flushOutbox({ limit = 100 } = {}) {
       [row.id]
     );
     if (!Number(claim?.changes || 0)) continue; // request khac da phat
-    const n = await db.get('SELECT * FROM notifications WHERE id=?', [row.notification_id]);
+    // Rang buoc user_id: khong bao gio day du lieu cua user khac.
+    const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [row.notification_id, row.user_id]);
     if (!n) continue;
     hub.publish(row.user_id, 'notification', serialize(n));
     sent++;

@@ -55,6 +55,13 @@ function totalConnections() {
   return n;
 }
 
+/** Danh sach user_id dang co it nhat 1 ket noi (de quet outbox dung pham vi). */
+function connectedUserIds() {
+  const out = [];
+  for (const [userId, set] of rooms.entries()) if (set.size) out.push(Number(userId));
+  return out;
+}
+
 /** Ghi 1 frame SSE cho 1 subscriber. Tra false neu ket noi da hong. */
 function writeFrame(sub, { id, event, data }) {
   try {
@@ -131,4 +138,4 @@ function writeRaw(res, text) {
   } catch { return false; }
 }
 
-module.exports = { createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, closeUser, closeAll, writeFrame, writeRaw };
+module.exports = { createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };
