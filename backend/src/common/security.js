@@ -205,7 +205,9 @@ const loginUserLimiter = rateLimit({
 const CSRF_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // PHASE 2 (B4): /api/auth/refresh BAT BUOC CSRF (chua co session nhung da co
 // cookie refresh sau login) — bo khoi EXEMPT. Chi login duoc mien.
-const CSRF_EXEMPT_PATHS = [/^\/api\/public\//, /^\/api\/auth\/login$/];
+// Kich hoat tai khoan: nguoi dung CHUA co phien, bao ve bang token mot lan
+// (giong login) => CSRF khong ap dung.
+const CSRF_EXEMPT_PATHS = [/^\/api\/public\//, /^\/api\/auth\/login$/, /^\/api\/auth\/activate$/];
 
 // CSRF_ENABLED=0 tat guard (chi dung cho test/tool CLI).
 // Production BAT BUOC bat: fail-fast neu production tat.

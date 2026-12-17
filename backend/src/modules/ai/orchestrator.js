@@ -181,11 +181,13 @@ async function delegatePlan(conn, plan, diagnosis) {
   // V15.1: nguon luc do PLANNING ENGINE quyet dinh (allocate) - khong lap lai
   // logic phan bo o day. Allocate xet phong ban, agent, tai dang lam, quyen.
   const planning = require('./planning');
+  // KHONG nuot loi DB cua allocate: loi phai noi len (event retry co gioi han /
+  // fallback nguoi), khong duoc lang le coi nhu "khong phan bo duoc".
   const allocation = causes.length
     ? await planning.allocate(conn, causes.map((rc) => ({
       cause: rc.cause, dept: registry.DEPARTMENT_AGENTS.some((a) => a.dept === rc.dept) ? rc.dept : 'ceo',
       tool: rc.tool || null, verifiable: rc.verifiable === true,
-    }))).catch(() => null)
+    })))
     : null;
 
   for (let i = 0; i < causes.length; i += 1) {
@@ -199,7 +201,8 @@ async function delegatePlan(conn, plan, diagnosis) {
     let kind = alloc ? alloc.kind : 'analysis';
     // Nguoi phu trach that trong phong ban khi agent khong co / qua tai.
     if (!assigneeUser && (!agent || rc.confidence === 'low' || rc.needs_human === true)) {
-      const pick = await workforce.pickAssignee(conn, { dept_code: dept }).catch(() => null);
+      // Loi DB phai noi len, khong duoc coi nhu "khong co nguoi".
+      const pick = await workforce.pickAssignee(conn, { dept_code: dept });
       if (pick && pick.user_id) { assigneeUser = pick.user_id; assigneeAgent = null; kind = 'human'; }
     }
     if (!assigneeUser && !assigneeAgent) {
@@ -568,15 +571,25 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
  */
 async function queueStatus(conn = null) {
   const c = conn && typeof conn.get === 'function' ? conn : db;
-  const pending = await c.get("SELECT COUNT(*) c, MIN(created_at) oldest FROM ai_events WHERE status='pending'").catch(() => null);
-  const processing = await c.get("SELECT COUNT(*) c FROM ai_events WHERE status='processing'").catch(() => ({ c: 0 }));
-  const fallbackOpen = await c.get("SELECT COUNT(*) c FROM ai_fallback WHERE status IN ('open','taken_over')").catch(() => ({ c: 0 }));
+  // Observability KHONG duoc lam hong /api/ready, nhung cung KHONG duoc bao
+  // "0 event" khi thuc chat la loi DB: ghi lai db_error de nguoi van hanh phan biet
+  // "hang doi rong" voi "khong doc duoc hang doi".
+  const dbErrors = [];
+  const safeGet = async (sql, params, label) => {
+    try { return await c.get(sql, params); } catch (e) {
+      dbErrors.push({ query: label, error: String(e.message || e).slice(0, 200) });
+      return null;
+    }
+  };
+  const pending = await safeGet("SELECT COUNT(*) c, MIN(created_at) oldest FROM ai_events WHERE status='pending'", [], 'ai_events.pending');
+  const processing = await safeGet("SELECT COUNT(*) c FROM ai_events WHERE status='processing'", [], 'ai_events.processing');
+  const fallbackOpen = await safeGet("SELECT COUNT(*) c FROM ai_fallback WHERE status IN ('open','taken_over')", [], 'ai_fallback.open');
   // Executor: cau hinh tuong minh (AI_EXECUTOR_USER) va user do co hoat dong khong.
   const configured = Number(process.env.AI_EXECUTOR_USER || 0);
   let executor = null;
   let executorActive = false;
   if (Number.isInteger(configured) && configured > 0) {
-    executor = await c.get('SELECT id, username, role, account_status FROM users WHERE id=?', [configured]).catch(() => null);
+    executor = await safeGet('SELECT id, username, role, account_status FROM users WHERE id=?', [configured], 'users.executor');
     executorActive = !!(executor && String(executor.account_status || 'active') === 'active');
   }
   const oldest = pending && pending.oldest ? pending.oldest : null;
@@ -587,8 +600,13 @@ async function queueStatus(conn = null) {
     const ev = require('./event-integrity');
     backlog = await ev.measureBacklog(c);
     alerts = await ev.openAlerts(c, { limit: 20 });
-  } catch { /* bang ai_events/ai_alerts chua migrate: khong lam hong /api/ready */ }
+  } catch (e) {
+    dbErrors.push({ query: 'event-integrity', error: String(e.message || e).slice(0, 200) });
+  }
   return {
+    // Rong danh sach = so lieu doc duoc tu DB; co phan tu = so lieu KHONG dang tin.
+    db_error: dbErrors.length ? dbErrors : null,
+    db_ok: dbErrors.length === 0,
     events: {
       pending: Number(pending?.c || 0),
       processing: Number(processing?.c || 0),

@@ -86,9 +86,51 @@ test('compose: agent dung role agent_ro, KHONG dung PG_USER toan quyen', () => {
 
 test('compose: backend van dung role rieng va khong share mat khau agent', () => {
   const backendBlock = compose.slice(compose.indexOf('\n  backend:'), compose.indexOf('\n  agent:'));
-  assert.ok(/PG_USER=\$\{PG_BACKEND_USER:-backend_rw\}|PG_USER=\$\{PG_USER:/.test(backendBlock),
-    'backend co role cau hinh duoc');
+  assert.ok(/PG_USER=\$\{PG_BACKEND_USER:-backend_rw\}/.test(backendBlock),
+    'backend runtime phai dung backend_rw (khong phai role bootstrap/admin)');
+  assert.ok(/PG_PASSWORD=\$\{PG_BACKEND_PASSWORD:/.test(backendBlock),
+    'backend phai co mat khau rieng cua backend_rw');
   assert.ok(!/PG_AGENT_PASSWORD/.test(backendBlock), 'backend khong dung mat khau agent');
+});
+
+test('compose: buoc release bootstrap role least-privilege', () => {
+  const migrateBlock = compose.slice(compose.indexOf('\n  migrate:'), compose.indexOf('\n  backend:'));
+  assert.ok(/bootstrap-roles\.js/.test(migrateBlock),
+    'buoc release phai chay bootstrap-roles (tao/verify quyen that)');
+  assert.ok(/PG_AGENT_PASSWORD=\$\{PG_AGENT_PASSWORD:/.test(migrateBlock),
+    'migrate phai co PG_AGENT_PASSWORD de tao agent_ro');
+  assert.ok(/PG_BACKEND_PASSWORD=\$\{PG_BACKEND_PASSWORD:/.test(migrateBlock),
+    'migrate phai co PG_BACKEND_PASSWORD de tao backend_rw');
+  // Buoc release dung role admin bootstrap (co quyen tao role) - dung vai tro cua no.
+  assert.ok(/PG_USER=\$\{PG_USER:-bizops\}/.test(migrateBlock),
+    'migrate dung role bootstrap de tao role');
+});
+
+test('bootstrap-roles: idempotent, khong mat khau mac dinh, verify quyen THAT', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'backend', 'src', 'db', 'bootstrap-roles.js'), 'utf8');
+  // Doc lai roles.sql lam nguon su that, khong chep danh sach quyen.
+  assert.ok(/roles\.sql/.test(src), 'phai chay roles.sql (1 nguon su that)');
+  assert.ok(/--check/.test(src) && /--dry-run/.test(src), 'phai co che do check/dry-run');
+  // Verify bang ket noi duoi chinh role, khong chi information_schema.
+  assert.ok(/new Client\(/.test(src), 'phai ket noi duoi chinh role de thu quyen that');
+  assert.ok(/permission denied|insufficient_privilege/.test(src), 'phai phan biet bi tu choi quyen');
+  // Khong duoc co mat khau mac dinh/fallback.
+  assert.ok(!/CHANGE_ME|password\s*\|\|\s*'/.test(src), 'khong duoc co mat khau mac dinh');
+});
+
+test('env example: khai bao day du bien PostgreSQL cua ca 3 lop', () => {
+  const rootEnv = fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8');
+  for (const k of ['PG_USER', 'PG_PASSWORD', 'PG_BACKEND_USER', 'PG_BACKEND_PASSWORD', 'PG_AGENT_USER', 'PG_AGENT_PASSWORD']) {
+    assert.ok(new RegExp(`^${k}=`, 'm').test(rootEnv) || new RegExp(`# ${k}=`).test(rootEnv),
+      `.env.example phai khai bao ${k}`);
+  }
+});
+
+test('compose: version khong bi dong bang bang mot so cu', () => {
+  // Compose tung dat APP_VERSION mac dinh 11.1.0 trong khi VERSION la 15.3.0.
+  const version = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
+  assert.ok(!/APP_VERSION=\$\{APP_VERSION:-1\d\.\d/.test(compose),
+    'compose khong duoc hardcode version cu (nguon su that la VERSION): ' + version);
 });
 
 test('compose: agent co hardening container (read-only, no-new-privileges)', () => {

@@ -30,6 +30,8 @@ services:
   # Release job: chay migration + seed (chi 1 lan theo release).
   # Khong chay migration tu dong trong moi container backend — tranh
   # nhieu instance chay migration cung luc (P0-04 / OPS-01).
+  # Sau migration: bootstrap role least-privilege (backend_rw / agent_ro)
+  # va tu choi neu quyen THAT khong dat (xem src/db/bootstrap-roles.js).
   # ---------------------------------------------------------------------
   migrate:
     build: ./backend
@@ -37,10 +39,16 @@ services:
       - NODE_ENV=production
       - PG_HOST=postgres
       - PG_PORT=5432
+      # Role BOOTSTRAP (admin) chi dung cho migration + tao role.
       - PG_USER=${PG_USER:-bizops}
       - PG_PASSWORD=${PG_PASSWORD:?dat PG_PASSWORD trong .env truoc khi up}
       - PG_DB=${PG_DB:-bizops}
-    command: ["node", "src/db/migrate.js"]
+      # Mat khau role runtime do bootstrap tao ra (KHONG dung chung voi admin).
+      - PG_AGENT_USER=${PG_AGENT_USER:-agent_ro}
+      - PG_BACKEND_USER=${PG_BACKEND_USER:-backend_rw}
+      - PG_AGENT_PASSWORD=${PG_AGENT_PASSWORD:?dat PG_AGENT_PASSWORD trong .env truoc khi up}
+      - PG_BACKEND_PASSWORD=${PG_BACKEND_PASSWORD:?dat PG_BACKEND_PASSWORD trong .env truoc khi up}
+    command: ["sh", "-c", "node src/db/migrate.js && node src/db/bootstrap-roles.js"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -62,8 +70,11 @@ services:
       - NODE_ENV=production
       - PG_HOST=postgres
       - PG_PORT=5432
-      - PG_USER=${PG_USER:-bizops}
-      - PG_PASSWORD=${PG_PASSWORD:?dat PG_PASSWORD trong .env truoc khi up}
+      # LEAST PRIVILEGE: backend chay bang role runtime `backend_rw` (do buoc
+      # bootstrap tao), KHONG dung role admin bootstrap. PG_USER chi danh cho
+      # buoc release (migrate + bootstrap-roles).
+      - PG_USER=${PG_BACKEND_USER:-backend_rw}
+      - PG_PASSWORD=${PG_BACKEND_PASSWORD:?dat PG_BACKEND_PASSWORD trong .env truoc khi up}
       - PG_DB=${PG_DB:-bizops}
       - JWT_SECRET=${JWT_SECRET:?dat JWT_SECRET trong .env truoc khi up}
       - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:5173,http://localhost:5174}
@@ -89,7 +100,9 @@ services:
       - ACCESS_TTL=${ACCESS_TTL:-30m}
       - REFRESH_DAYS=${REFRESH_DAYS:-7}
       - MAX_SESSIONS_PER_USER=${MAX_SESSIONS_PER_USER:-5}
-      - APP_VERSION=${APP_VERSION:-11.1.0}
+      # KHONG truyen APP_VERSION: nguon su that la VERSION (config.js
+      # readRepoVersion). Truoc day compose dat mac dinh 11.1.0 va .env co the
+      # ghi de => container hien thi version khac source.
     volumes:
       - ./logs:/app/logs
     depends_on:

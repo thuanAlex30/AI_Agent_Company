@@ -116,7 +116,9 @@ async function allocate(conn, actions = [], { maxPerPerson = null } = {}) {
     // Can nguoi that khi: khong co agent, hoac agent phong ban dang qua tai.
     const overloaded = load.per_person != null && load.per_person >= cap;
     if (!agent || overloaded) {
-      const pick = await workforce.pickAssignee(c, { dept_code: dept, maxLoad: cap }).catch(() => null);
+      // KHONG nuot loi DB: neu truy van nhan su loi, phai noi len de event retry
+      // (hoac chuyen nguoi), khong duoc lang le coi nhu "khong co ai".
+      const pick = await workforce.pickAssignee(c, { dept_code: dept, maxLoad: cap });
       if (pick && pick.user_id) {
         item.assignee_user = pick.user_id;
         item.assignee_agent = null;

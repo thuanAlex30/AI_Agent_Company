@@ -247,3 +247,24 @@ test('F09-009: event version la khi xu ly => khong done, khong mat event', async
     assert.match(String(row.last_error), /version/i);
   } finally { await cleanup([a]); }
 });
+
+test('F05-008: loi DB khi doc hang doi => bao db_error, KHONG bao "0 event"', async () => {
+  // Connection gia lap loi DB: truoc day .catch(() => ({c:0})) bien loi he thong
+  // thanh "hang doi rong" => nguoi van hanh tuong he thong khoe.
+  const broken = {
+    get: async () => { throw new Error('connection refused'); },
+    query: async () => { throw new Error('connection refused'); },
+  };
+  const st = await orchestrator.queueStatus(broken);
+  assert.equal(st.db_ok, false, 'phai danh dau db khong doc duoc');
+  assert.ok(Array.isArray(st.db_error) && st.db_error.length >= 1, 'phai co chi tiet loi');
+  assert.match(String(st.db_error[0].error), /connection refused/);
+  // Khong duoc coi la khoe: khong co executor => fallback_reason phai noi ro.
+  assert.equal(st.executor.active, false);
+});
+
+test('F05-009: DB binh thuong => db_ok=true, khong co db_error', async () => {
+  const st = await orchestrator.queueStatus(db);
+  assert.equal(st.db_ok, true, JSON.stringify(st.db_error));
+  assert.equal(st.db_error, null);
+});

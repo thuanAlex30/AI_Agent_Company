@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
+import ActivateAccount from './components/ActivateAccount.jsx';
 import { AppSidebar, CommandBar } from './components/shell.jsx';
 import { Icon, NAV_ICON } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
@@ -196,6 +197,10 @@ export default function App() {
   // PASSWORD_CHANGE_REQUIRED). UI phai hien man doi mat khau thay vi dashboard
   // toan loi 403.
   const [mustChange, setMustChange] = useState(false);
+  // Link kich hoat tai khoan (?token=...) — hien man dat mat khau truoc khi dang nhap.
+  const [activationToken] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('token') || ''; } catch { return ''; }
+  });
   const [search, setSearch] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -461,7 +466,12 @@ export default function App() {
             <li><Icon name="spark" size={16} />Trợ lý AI có guardrail</li>
           </ul>
         </div>
-        <main id="main" className="auth-main"><Login onDone={boot} toast={toast} /></main>
+        <main id="main" className="auth-main">
+          {/* Link kich hoat (?token=...) tu HR/IT: dat mat khau truoc khi dang nhap. */}
+          {activationToken
+            ? <ActivateAccount toast={toast} onDone={() => { window.location.href = window.location.pathname; }} />
+            : <Login onDone={boot} toast={toast} />}
+        </main>
         {renderToasts()}
       </div>
     );

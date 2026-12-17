@@ -3,7 +3,7 @@ const {
   login, refresh, logout, logoutAll, authenticate, userPermissions,
   listSessions, revokeSession, changePassword, setUserRole, lockUser, adminResetPassword,
 } = require('../common/auth');
-const { ok, fail } = require('../common/errors');
+const { ok, fail, AppError } = require('../common/errors');
 const { loginLimiter, loginUserLimiter, refreshLimiter, changePasswordLimiter, newCsrfToken } = require('../common/security');
 const { requirePerm } = require('../common/auth');
 
@@ -95,6 +95,33 @@ router.post('/refresh', refreshLimiter, async (req, res) => {
     const csrf = issueCsrf(res);
     return ok(res, authBody(out, csrf));
   } catch (e) { return fail(res, e); }
+});
+
+// ---------------------------------------------------------------------------
+// Kich hoat tai khoan bang token MOT LAN (migration 013: user_activation_tokens
+// chi luu hash, co han). Truoc day activateAccount() co trong service nhung
+// KHONG co route => token duoc phat hanh ma khong bao gio dung duoc, tai khoan
+// provisioning nam `pending` vinh vien.
+//
+// Bao mat:
+//  - PUBLIC (nguoi dung chua dang nhap duoc) nhung rate-limit chat + token dai.
+//  - Loi tra ve CHUNG MOT thong bao: khong tiet lo tai khoan co ton tai hay khong.
+//  - Mat khau phai dat policy (kiem tra trong activateAccount).
+// ---------------------------------------------------------------------------
+router.post('/activate', changePasswordLimiter, async (req, res) => {
+  const { activateAccount } = require('../modules/iam/provision-service');
+  const { token, password } = req.body || {};
+  const GENERIC = 'Link kich hoat khong hop le hoac da het han.';
+  if (!token || !password) return fail(res, new AppError('VALIDATION', GENERIC, 400));
+  try {
+    await activateAccount(String(token), String(password));
+    return ok(res, { activated: true });
+  } catch (e) {
+    // Khong phan biet "khong ton tai"/"het han"/"da dung" ra ngoai.
+    if (e.code === 'INVALID_TOKEN') return fail(res, new AppError('AUTH', GENERIC, 400));
+    if (e.code === 'VALIDATION') return fail(res, new AppError('VALIDATION', 'Mat khau chua dap ung chinh sach.', 400));
+    return fail(res, e);
+  }
 });
 
 router.post('/logout', async (req, res) => {

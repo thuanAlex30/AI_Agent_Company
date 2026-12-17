@@ -12,13 +12,20 @@ const FORBIDDEN = new Set(['', 'changeme', _dflt]);
  * Khong tim thay file => '0.0.0-dev' (khong bia ra so cu the).
  */
 function readRepoVersion() {
+  const fs = require('fs');
+  const path = require('path');
   try {
-    const fs = require('fs');
-    const path = require('path');
-    // backend/src/config.js -> ../../VERSION (goc repo)
+    // backend/src/config.js -> ../../VERSION (goc repo, 1 nguon su that).
     const v = fs.readFileSync(path.join(__dirname, '..', '..', 'VERSION'), 'utf8').trim();
-    return v || '0.0.0-dev';
-  } catch (e) { return '0.0.0-dev'; }
+    if (v) return v;
+  } catch (e) { /* khong co VERSION (vd trong Docker image chi copy ./backend) */ }
+  try {
+    // Trong image chi co ./backend: package.json version duoc verify.js (D1)
+    // bat buoc BANG VERSION, nen day la nguon du phong dang tin, khong phai so bia.
+    const pkg = require(path.join(__dirname, '..', 'package.json'));
+    if (pkg && pkg.version) return String(pkg.version);
+  } catch (e) { /* bo qua */ }
+  return '0.0.0-dev';
 }
 
 function secret(name) {

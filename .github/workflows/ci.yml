@@ -39,6 +39,27 @@ jobs:
           PG_USER: bizops
           PG_PASSWORD: bizops
           PG_DB: bizops_test
+      # Quyen that: tao agent_ro/backend_rw va TU CHOI neu quyen khong dat.
+      - name: Bootstrap role least-privilege (verify quyen that)
+        working-directory: backend
+        env:
+          PG_HOST: localhost
+          PG_USER: bizops
+          PG_PASSWORD: bizops
+          PG_DB: bizops_test
+          PG_AGENT_PASSWORD: ci-agent-role-password
+          PG_BACKEND_PASSWORD: ci-backend-role-password
+        run: node src/db/bootstrap-roles.js
+      - name: Bootstrap lan 2 (idempotent)
+        working-directory: backend
+        env:
+          PG_HOST: localhost
+          PG_USER: bizops
+          PG_PASSWORD: bizops
+          PG_DB: bizops_test
+          PG_AGENT_PASSWORD: ci-agent-role-password
+          PG_BACKEND_PASSWORD: ci-backend-role-password
+        run: node src/db/bootstrap-roles.js --check
       - run: npm run seed:storefront
         working-directory: backend
         env:
@@ -439,6 +460,8 @@ jobs:
         run: |
           cat > .env <<'EOF'
           PG_PASSWORD=bizops
+          PG_BACKEND_PASSWORD=ci-smoke-backend-pw
+          PG_AGENT_PASSWORD=ci-smoke-agent-pw
           JWT_SECRET=ci-smoke-secret-32-chars-minimum-long
           AGENT_INTERNAL_KEY=ci-smoke-internal-key-32-chars-long
           AGENT_PUBLIC_KEY=ci-smoke-public-key-32-chars-long

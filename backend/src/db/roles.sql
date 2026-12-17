@@ -66,7 +66,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM agent_ro;
 GRANT SELECT ON
   -- catalog / storefront (cong khai)
   products, product_features, product_combos, product_prices,
-  services, banners, promotions, categories,
+  services, banners, promotions,
   -- don hang (KHONG co du lieu thanh toan chi tiet)
   orders, order_items, shipments,
   -- khach hang: CHI qua view da che PII (xem muc 3)
