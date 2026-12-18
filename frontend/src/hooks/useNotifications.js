@@ -11,6 +11,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 
 const MAX_KEEP = 100;
+// Gioi han bo nho danh dau id da thay: tab mo hang gio van khong phinh vo han.
+// 500 id du xa hon MAX_KEEP (100 dong hien thi) nen van chong trung hieu qua.
+const MAX_SEEN = 500;
 
 // MULTI-TAB: cac tab cung 1 tai khoan phai dong bo trang thai da doc.
 // Khong co buoc nay thi tab A danh dau da doc, tab B van hien badge cu => nguoi
@@ -91,6 +94,13 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
   // co hieu luc (nguoi dung tat am thanh van nghe chuong).
   const prefsRef = useRef(prefs);
 
+  // items/unread qua ref: listener dong bo tab duoc dang ky 1 lan, doc state
+  // qua closure se thay gia tri cu.
+  const itemsRef = useRef(items);
+  const unreadRef = useRef(unread);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+  useEffect(() => { unreadRef.current = unread; }, [unread]);
+
   // Callback moi nhat nhung khong lam ket noi lai.
   useEffect(() => { onNotifyRef.current = onNotify; });
   useEffect(() => { prefsRef.current = prefs; }, [prefs]);
@@ -99,6 +109,11 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     if (!n || n.id == null) return false;
     if (seenRef.current.has(n.id)) return false; // chong trung (reconnect/retry)
     seenRef.current.add(n.id);
+    // Gioi han: bo id cu nhat khi vuot nguong (Set giu thu tu chen).
+    if (seenRef.current.size > MAX_SEEN) {
+      const keep = [...seenRef.current].slice(-MAX_KEEP);
+      seenRef.current = new Set(keep);
+    }
     setItems((cur) => [n, ...cur.filter((x) => x.id !== n.id)].slice(0, MAX_KEEP));
     setLastEvent({ id: n.id, at: Date.now() });
     return true;
@@ -165,7 +180,7 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
       // Backend bao phien bi thu hoi => dong, de tang tren xu ly auth:expired.
       try { es.close(); } catch { /* da dong */ }
       esRef.current = null;
-      setState('idle');
+      setState('expired'); // phan biet voi 'retrying' (mat mang tam thoi)
       // Du lieu dang hien co the da bi thu hoi quyen doc => xoa ngay, khong de
       // thong bao cua phien cu tren man hinh. reload() se nap lai neu con phien.
       setItems([]);
@@ -174,7 +189,10 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
 
     es.onerror = () => {
       // EventSource tu thu lai; hien trang thai de nguoi dung biet.
-      setState('retrying');
+      // Mat mang (offline) khac voi server dang khoi phuc (reconnecting):
+      // hien dung trang thai that, khong hien "online" gia.
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      setState(offline ? 'offline' : 'reconnecting');
       retryRef.current += 1;
       // Sau vai lan loi: dong han va thu lai co backoff de khong spam server.
       if (retryRef.current > 5) {
@@ -201,8 +219,11 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     const unsub = syncRef.current.subscribe((msg) => {
       if (!msg || !msg.type) return;
       if (msg.type === 'read' && msg.id != null) {
+        // Chi giam badge khi dong nay THUC SU chua doc o tab nay. Neu tab nay
+        // da danh dau doc truoc do, giam lan nua se lam badge sai.
+        const target = itemsRef.current.find((n) => n.id === msg.id);
+        if (target && !target.read_at) setUnread((c) => Math.max(0, c - 1));
         setItems((cur) => cur.map((n) => (n.id === msg.id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n)));
-        setUnread((c) => Math.max(0, c - 1));
       } else if (msg.type === 'read-all') {
         setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
         setUnread(0);

@@ -185,6 +185,7 @@ router.get('/notifications/stream', async (req, res) => {
     // gui, roi dat con tro = id do. Moi event > id do do sweep (hoac lan replay
     // sau) dam nhiem => khong con khoang trong.
     const lastId = Number(req.headers['last-event-id'] || req.query.lastEventId || 0);
+    const replayedIds = [];
     let replayedThrough = null;
     if (Number.isInteger(lastId) && lastId > 0) {
       replayedThrough = lastId;
@@ -199,23 +200,17 @@ router.get('/notifications/stream', async (req, res) => {
         for (const n of missed) {
           hub.writeFrame(sub, { id: n.id, event: 'notification', data: notify.serialize(n) });
           replayedThrough = Number(n.id);
+          replayedIds.push(Number(n.id));
         }
         more = missed.length === BATCH;
         // Client da nhan batch nay: cho socket day du lieu truoc khi doc tiep.
         if (more && !hub.writeRaw(res, ': replay\n\n')) break;
       }
     }
-    // Moc "da phat" trong outbox: id lon nhat da duoc dispatch (boi BAT KY instance).
-    // Con tro chi tien qua id <= moc nay => khong bao gio nhay qua mot event dang
-    // 'pending' (id co the commit muon hon id lon hon do sequence cap truoc).
-    const wm = await get("SELECT COALESCE(MAX(notification_id),0) AS m FROM notification_outbox WHERE status='sent'");
-    // THU TU QUAN TRONG: dat con tro TRUOC khi bao 'ready'.
-    // Loi cu: ghi 'ready' roi moi watch() => notification tao trong khoang giua
-    // duoc coi la "da co" (id <= MAX luc watch) va bi bo qua den nhip quet sau.
-    // Dat cursor truoc => moi event phat sinh sau thoi diem nay deu > cursor.
-    await require('../common/notify-bridge').watch(userId, {
-      replayedThrough, watermark: Number(wm ? wm.m : 0),
-    });
+    // Danh dau user dang mo stream + cac id da replay (de sweep khong gui lai).
+    // `replayedThrough` chi la con tro cho delivery truc tiep; dong outbox con
+    // 'pending' khong bi con tro chan (xem notify-bridge.sweep()).
+    await require('../common/notify-bridge').watch(userId, { replayedThrough, replayedIds });
     const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
     hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } });
 

@@ -14,6 +14,41 @@ const cache = new Map();
 const CACHE_TTL = 60000;
 const inflight = new Map();
 
+// ---------------------------------------------------------------------------
+// CACHE BY ALLOWLIST (khong mac dinh)
+//
+// LOI CU: `useCache = isGet` va `cacheKey = method + path`. Endpoint tra cuu don
+// hang xac thuc bang HEADER (X-Contact / X-Lookup-Token), nen hai khach hang
+// khac nhau goi CUNG path se chia se cung mot entry cache va cung mot inflight
+// promise => khach B co the nhan don hang / trang thai thanh toan cua khach A.
+// Header xac minh KHONG duoc phep dua vao cache key (se luu PII/token trong bo
+// nho), nen cach duy nhat dung la KHONG CACHE cac endpoint do.
+//
+// Chi cac duong dan duoi day duoc cache: du lieu catalog CONG KHAI, khong phu
+// thuoc nguoi dung, khong co header xac minh.
+// ---------------------------------------------------------------------------
+const CACHEABLE = [
+  /^\/api\/public\/products(\?|$)/,
+  /^\/api\/public\/products\/[^/]+$/,
+  /^\/api\/public\/services(\?|$)/,
+  /^\/api\/public\/banners(\?|$)/,
+  /^\/api\/public\/promotions(\?|$)/,
+];
+
+// Header nhan dang nguoi dung: co mat => KHONG BAO GIO cache/gop, bat ke path.
+const SENSITIVE_HEADERS = ['x-contact', 'x-lookup-token', 'authorization', 'cookie', 'x-csrf-token'];
+
+function hasSensitiveHeaders(headers) {
+  if (!headers) return false;
+  return Object.keys(headers).some((k) => SENSITIVE_HEADERS.includes(String(k).toLowerCase()));
+}
+
+function isCacheable(method, path, headers) {
+  if (method !== 'GET') return false;
+  if (hasSensitiveHeaders(headers)) return false; // phong thu nhieu lop
+  return CACHEABLE.some((re) => re.test(path));
+}
+
 function friendlyError(code, status, msg) {
   if (code === 'RATE_LIMIT') {
     return 'Bạn thao tác hơi nhanh, vui lòng thử lại sau ít phút.';
@@ -38,7 +73,8 @@ function err(code, status, msg, extra) {
 export async function request(path, opts = {}) {
   const method = (opts.method || 'GET').toUpperCase();
   const isGet = method === 'GET';
-  const useCache = isGet && opts.cache !== false;
+  // Chi cache khi nam trong allowlist VA caller khong tat cache.
+  const useCache = isCacheable(method, path, opts.headers) && opts.cache !== false;
   const cacheKey = method + ' ' + path;
 
   // 1. Cache in-memory (stale-while-revalidate don gian)

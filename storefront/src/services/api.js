@@ -8,7 +8,12 @@ import { request, clearCache } from './http.js';
 export { clearCache as clearPubCache };
 
 export async function pub(path, opts = {}) {
-  return request(path, opts);
+  const method = (opts.method || 'GET').toUpperCase();
+  const out = await request(path, opts);
+  // Mutation => du lieu catalog trong cache co the da cu (ton kho, gia, trang
+  // thai don). Xoa cache sau khi mutation thanh cong.
+  if (method !== 'GET') clearCache();
+  return out;
 }
 
 export const getProducts = (q = '') => pub('/api/public/products' + (q ? `?${q}` : ''));

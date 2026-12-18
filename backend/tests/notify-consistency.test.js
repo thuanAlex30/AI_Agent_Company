@@ -125,22 +125,21 @@ test('NC-5: retry cung idempotency key khong tao thong bao thu 2', async () => {
   } finally { await cleanupUser(u); }
 });
 
-test('NC-6: con tro khong nhay qua event dang pending (id lon hon commit muon)', async () => {
+test('NC-6: delivery dua tren trang thai outbox, khong dua tren thu tu id', async () => {
   const u = await makeUser();
   const res = fakeRes();
   const sub = hub.createSubscriber({ userId: u.id, res });
   try {
     const first = await notify.notify(null, [u.id], { eventType: 'nc', category: 'system', title: 'NC6-a', idempotencyKey: `nc6a-${S}` });
-    // Mo phong: id nho hon da 'sent', id lon hon van 'pending' (commit muon).
+    // Mo phong: id nho hon da 'sent', id lon hon van 'pending'.
     await run("UPDATE notification_outbox SET status='sent' WHERE notification_id=?", [first.ids[0]]);
     const second = await notify.notify(null, [u.id], { eventType: 'nc', category: 'system', title: 'NC6-b', idempotencyKey: `nc6b-${S}` });
-    // watermark = id da sent lon nhat (khong tinh second)
-    const wm = await get("SELECT COALESCE(MAX(notification_id),0) AS m FROM notification_outbox WHERE status='sent' AND notification_id<>?", [second.ids[0]]);
-    const cursor = await bridge.watch(u.id, { replayedThrough: Number(second.ids[0]), watermark: Number(wm.m) });
-    assert.ok(cursor <= Number(wm.m), `con tro phai bi chan boi watermark (cursor=${cursor} wm=${wm.m})`);
-    // Event dang pending van phai con co hoi duoc gui.
+    await bridge.watch(u.id);
+    // Event dang pending phai duoc gui du id cua no lon hon event da sent.
     await bridge.sweep();
     assert.equal(countEvents(res.frames), 1, 'event pending phai duoc gui: ' + JSON.stringify(res.frames));
+    const row = await get('SELECT status FROM notification_outbox WHERE notification_id=?', [second.ids[0]]);
+    assert.equal(row.status, 'sent');
   } finally {
     hub.removeSubscriber(sub); bridge.unwatch(u.id); await cleanupUser(u);
   }

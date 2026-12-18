@@ -30,8 +30,16 @@ let reconnectTimer = null;
 let stopped = false;
 /** Chong chay chong lan giua NOTIFY, nhip dinh ky va route. */
 let sweeping = false;
-/** userId -> id thong bao lon nhat da day tren instance nay (chong trung). */
+/** userId dang co stream mo tren instance nay. */
+const watching = new Set();
+/**
+ * userId -> id lon nhat da gui tren instance nay.
+ * CHI dung cho dieu kien (b) `n.id > cursor` (delivery truc tiep, nhieu tab /
+ * nhieu instance). KHONG BAO GIO dung de chan dong outbox con 'pending'.
+ */
 const lastDelivered = new Map();
+/** userId -> Set(id da gui tren instance nay) (chong trung). */
+const deliveredOn = new Map();
 /** Metric van hanh (khong chua noi dung thong bao / du lieu nhay cam). */
 const metrics = {
   notices: 0, sweeps: 0, sweepErrors: 0, sweepLastMs: 0, sweepLastDelivered: 0,
@@ -76,7 +84,7 @@ async function signal(conn, userId, outboxId = 0) {
  *   - `notifications` la event log ben vung; `id` tang dan la cursor chinh.
  *   - Client nhan theo id on dinh va tu bo qua id trung (useNotifications.remember)
  *     => giao 2 lan voi cung id khong lam nhan doi thong bao tren UI.
- *   - Con tro `lastDelivered` chi la toi uu chong trung TRONG instance nay.
+ *   - Tap id da gui (`deliveredOn`) chi la toi uu chong trung TRONG instance nay.
  * @param {number} userId
  * @param {number[]} ids id notification can day (da thuoc user nay)
  * @returns {Promise<number>} so event da day
@@ -87,43 +95,55 @@ async function deliverIds(userId, ids) {
   const uid = Number(userId);
   if (!Array.isArray(ids) || !ids.length) return 0;
   if (!hub.connectionCount(uid)) return 0; // khong co ket noi => khong duoc mark sent
+  if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
+  const seen = deliveredOn.get(uid);
   let sent = 0;
   for (const id of ids) {
+    const nid = Number(id);
+    if (seen.has(nid)) continue; // da gui tren instance nay
     // Rang buoc user_id: khong bao gio day du lieu cua user khac.
-    const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [Number(id), uid]);
+    const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [nid, uid]);
     if (!n) continue;
     hub.publish(uid, 'notification', require('./notify').serialize(n));
     metrics.delivered += 1;
+    seen.add(nid);
     const cur = lastDelivered.get(uid);
-    if (cur == null || Number(n.id) > cur) lastDelivered.set(uid, Number(n.id));
-    // Outbox la so ghi nhan dispatch, KHONG phai dieu kien de giao: cap nhat
-    // ngay tai day de chi mot noi duy nhat thay doi trang thai.
+    if (cur == null || nid > cur) lastDelivered.set(uid, nid);
+    // Ghi nhan dispatch SAU khi da gui. Neu update that bai, dong van 'pending'
+    // va se duoc gui lai (at-least-once; client chong trung theo id).
     await db.run(
       "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND status='pending'",
-      [Number(n.id)],
+      [nid],
     ).catch(() => {});
     sent += 1;
   }
+  // Giu bo nho co gioi han: id cu da qua con tro khong con duoc hoi lai.
+  if (seen.size > 2000) deliveredOn.set(uid, new Set([...seen].slice(-1000)));
   return sent;
 }
 
 /**
- * Quet outbox va day thong bao MOI cho dung user co ket noi tren instance nay.
+ * Quet outbox va day thong bao cho dung user co ket noi o day.
  *
- * CHONG TRUNG / KHONG MAT SU KIEN:
- *   - Moi instance giu con tro `lastDelivered[userId]` (id thong bao lon nhat da
- *     day tren instance nay). Chi day id > con tro.
- *   - Con tro khoi tao tai thoi diem ket noi (watch), sau khi route da replay
- *     theo Last-Event-ID => khong gui lai lich su, khong bo sot thong bao moi.
- *   - Khong "claim" dong outbox truoc khi day: neu claim truoc, instance khong
- *     giu ket noi cua user se danh dau 'sent' va user MAT thong bao.
- *   - `notification_outbox` van la nguon su that (quyet dinh cai gi can day).
+ * VI SAO KHONG DUNG CON TRO ID DON DIEU LAM DIEU KIEN DUY NHAT
+ * (loi P0 tai hien trong notify-ordering.test.js):
+ *   PostgreSQL cap sequence value TRUOC khi transaction commit, nen id lon hon
+ *   co the commit va duoc gui TRUOC id nho hon. Neu con tro chi tang theo id lon
+ *   nhat da gui, event id nho hon commit sau se BI BO QUA VINH VIEN.
+ *   => Khong duoc coi MAX(id) la committed watermark.
+ *
+ * HAI DIEU KIEN SONG SONG (bo sung, khong thay the nhau):
+ *   (a) `status='pending'`  => dong outbox da commit nhung chua dispatch.
+ *       Duoc gui BAT KE id nho hon con tro => vá dung lo hong commit lech thu tu.
+ *   (b) `n.id > cursor`     => delivery truc tiep tren instance nay. Can cho
+ *       truong hop nhieu tab / nhieu instance: instance khac da danh 'sent'
+ *       nhung tab o day van chua nhan.
+ *   Con tro chi gioi han (b) nen khong the phat lai vo han lich su cu.
  * @param {{limit?:number}} [opts]
  * @returns {Promise<{delivered:number}>}
  */
 async function sweep({ limit = 200 } = {}) {
   // Chong chay chong lan: NOTIFY + nhip dinh ky + goi tu route co the trung nhau.
-  // Neu da co sweep dang chay thi bo qua lan nay (lan dang chay se lay het du lieu).
   if (sweeping) return { delivered: 0, skipped: true };
   sweeping = true;
   try {
@@ -140,13 +160,13 @@ async function doSweep({ limit }) {
   let delivered = 0;
   try {
     for (const userId of hub.connectedUserIds()) {
-      if (!lastDelivered.has(userId)) continue; // chua watch => khong doan mo
-      const cursor = lastDelivered.get(userId);
+      if (!watching.has(userId)) continue; // chua mo stream => khong doan mo
+      const cursor = lastDelivered.get(userId) || 0;
       const rows = await db.all(
         `SELECT n.id AS notification_id
            FROM notification_outbox o
            JOIN notifications n ON n.id = o.notification_id
-          WHERE o.user_id = ? AND n.id > ?
+          WHERE o.user_id = ? AND (o.status = 'pending' OR n.id > ?)
           ORDER BY n.id ASC LIMIT ?`,
         [userId, cursor, Number(limit)],
       );
@@ -176,27 +196,43 @@ async function doSweep({ limit }) {
  * @param {number} userId
  * @param {{replayedThrough?:number}} [opts]
  */
-async function watch(userId, { replayedThrough = null, watermark = null } = {}) {
+/**
+ * Bat dau theo doi 1 user khi stream mo.
+ *
+ * Khong con con tro id don dieu: dieu kien giao dich la trang thai outbox
+ * (xem sweep). Ham nay chi danh dau user dang mo stream va ghi nho cac id DA
+ * replay tren ket noi nay de sweep khong gui lai chung ngay lap tuc.
+ * @param {number} userId
+ * @param {{replayedIds?:number[]}} [opts] id da gui trong phan replay
+ */
+async function watch(userId, { replayedThrough = null, replayedIds = [] } = {}) {
   const db = require('./db');
   const uid = Number(userId);
-  let cursor;
+  watching.add(uid);
+  if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
+  const seen = deliveredOn.get(uid);
+  for (const id of replayedIds || []) seen.add(Number(id));
+  // Con tro cho dieu kien (b) - delivery truc tiep:
+  //   - co replay => id lon nhat da replay (client da co lich su den do).
+  //   - client moi  => MAX(id) hien tai (da co lich su day du qua REST).
+  // An toan vi dong con 'pending' (dieu kien (a)) khong bi con tro chan, nen
+  // event commit lech thu tu van duoc giao.
   if (Number.isFinite(Number(replayedThrough)) && replayedThrough != null) {
-    cursor = Number(replayedThrough);
+    lastDelivered.set(uid, Number(replayedThrough));
   } else {
-    // Client moi (khong co Last-Event-ID): da co lich su day du qua REST.
     const row = await db.get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [uid]);
-    cursor = Number(row ? row.m : 0);
+    lastDelivered.set(uid, Number(row ? row.m : 0));
   }
-  // Chi tien con tro qua vung da dispatch (id <= watermark). Vung > watermark
-  // co the con 'pending' (commit muon) => phai de sweep xu ly, khong nhay qua.
-  if (watermark != null) cursor = Math.min(cursor, Number(watermark));
-  lastDelivered.set(uid, cursor);
-  return cursor;
+  return lastDelivered.get(uid);
 }
 
 /** Bo theo doi khi ket noi cuoi cung cua user dong lai. */
 function unwatch(userId) {
-  if (!require('./notify-hub').connectionCount(userId)) lastDelivered.delete(Number(userId));
+  const uid = Number(userId);
+  if (require('./notify-hub').connectionCount(uid)) return;
+  watching.delete(uid);
+  deliveredOn.delete(uid);
+  lastDelivered.delete(uid);
 }
 
 /**
@@ -295,7 +331,7 @@ function status() {
   return {
     ...state,
     channel: CHANNEL,
-    watched_users: lastDelivered.size,
+    watched_users: watching.size,
   };
 }
 
