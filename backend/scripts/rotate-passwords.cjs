@@ -14,6 +14,7 @@ const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { all, tx, closePool } = require('../src/common/db');
+const { confirmAccountOp } = require('./_safety.cjs');
 
 const APPLY = process.argv.includes('--apply');
 
@@ -44,6 +45,8 @@ const genPassword = () => crypto.randomBytes(15).toString('base64url');
     await closePool();
     return;
   }
+  // V19.3: xac nhan ro rang + chan chay nham production.
+  if (!confirmAccountOp('rotate-passwords')) { await closePool().catch(() => {}); return; }
 
   for (const r of rows) {
     const hash = await bcrypt.hash(r.password, 10);

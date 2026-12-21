@@ -22,15 +22,18 @@ const MAX_SEEN = 500;
 const SYNC_CHANNEL = 'bizops-notifications';
 const SYNC_KEY = 'bizops-notif-sync';
 
-function makeSync() {
+function makeSync(identity = '') {
   if (typeof window === 'undefined') return { post: () => {}, subscribe: () => () => {} };
   let ch = null;
-  try { if (typeof window.BroadcastChannel === 'function') ch = new window.BroadcastChannel(SYNC_CHANNEL); } catch { ch = null; }
+  // V19.3: kenh dong bo PHAN BIET theo identity. Khong cung kenh giua A va B.
+  const channel = `${SYNC_CHANNEL}:${identity || 'anon'}`;
+  const key = `${SYNC_KEY}:${identity || 'anon'}`;
+  try { if (typeof window.BroadcastChannel === 'function') ch = new window.BroadcastChannel(channel); } catch { ch = null; }
   return {
     post(msg) {
       try {
         if (ch) ch.postMessage(msg);
-        else if (window.localStorage) window.localStorage.setItem(SYNC_KEY, JSON.stringify({ ...msg, at: Date.now() }));
+        else if (window.localStorage) window.localStorage.setItem(key, JSON.stringify({ ...msg, at: Date.now() }));
       } catch { /* trinh duyet chan storage => bo qua, khong lam hong UI */ }
     },
     subscribe(fn) {
@@ -40,12 +43,13 @@ function makeSync() {
         return () => ch.removeEventListener('message', h);
       }
       const h = (ev) => {
-        if (!ev || ev.key !== SYNC_KEY || !ev.newValue) return;
+        if (!ev || ev.key !== key || !ev.newValue) return;
         try { fn(JSON.parse(ev.newValue)); } catch { /* bo qua payload hong */ }
       };
       window.addEventListener('storage', h);
       return () => window.removeEventListener('storage', h);
     },
+    close() { try { ch?.close(); } catch { /* bo qua */ } },
   };
 }
 
@@ -73,9 +77,10 @@ function playChime() {
 /**
  * @param {object} opts
  * @param {boolean} opts.enabled  (false khi chua dang nhap => khong ket noi)
+ * @param {string} [opts.identity] id nguoi dung dang xac thuc — thay doi => xoa state cu
  * @param {(n: object) => void} [opts.onNotify]  goi khi co thong bao moi
  */
-export function useNotifications({ enabled = true, onNotify } = {}) {
+export function useNotifications({ enabled = true, identity = '', onNotify } = {}) {
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
   const [state, setState] = useState('idle'); // idle | connecting | live | retrying | offline
@@ -85,10 +90,12 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
   const seenRef = useRef(new Set());
   const esRef = useRef(null);
   const syncRef = useRef(null);
+  const identityRef = useRef(identity);
   // Khoi tao sync LA UC TRONG EFFECT (khong doc/ghi ref trong render):
-  // tao moi khi can, chi mot lan cho moi lan mount.
+  // tao moi khi can, chi mot lan cho moi lan mount / moi identity.
   useEffect(() => {
-    if (!syncRef.current) syncRef.current = makeSync();
+    if (syncRef.current) return;
+    syncRef.current = makeSync(identityRef.current);
   }, []);
   const onNotifyRef = useRef(onNotify);
   const connectRef = useRef(() => {});
@@ -169,6 +176,8 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     });
 
     es.addEventListener('notification', (ev) => {
+      // V19.3: event tu ket noi cua identity cu KHONG duoc ghi vao identity moi.
+      if (identityRef.current !== identity) return;
       let n = null;
       try { n = JSON.parse(ev.data || 'null'); } catch { n = null; }
       if (!n) return;
@@ -209,9 +218,31 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
       }
     };
     return es;
-  }, [enabled, remember]);
+  }, [enabled, remember, identity]);
 
   useEffect(() => { connectRef.current = connect; }, [connect]);
+
+  // V19.3: identity doi (A logout / B login) => XOA TOAN BO du lieu va tai nguyen
+  // cua nguoi cu TRUOC khi ket noi nguoi moi. Khong de notification cua A duoc
+  // merge vao B thong qua items/unread/seenRef/BroadcastChannel.
+  useEffect(() => {
+    if (identityRef.current === identity) return;
+    identityRef.current = identity;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setItems([]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setUnread(0);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLastEvent(null);
+    seenRef.current = new Set();
+    retryRef.current = 0;
+    clearTimeout(timerRef.current);
+    if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
+    // Dong kenh cu, tao kenh moi gan identity moi.
+    try { syncRef.current?.close?.(); } catch { /* bo qua */ }
+    syncRef.current = makeSync(identity);
+    setState('idle');
+  }, [identity]);
 
   useEffect(() => {
     if (!enabled) {

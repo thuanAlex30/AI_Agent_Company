@@ -43,8 +43,8 @@ function emitFromOtherTab(data) {
 }
 
 /** Harness: hook + o input de kiem tra du lieu form khong bi mat khi co thong bao. */
-function Harness({ enabled = true, onNotify }) {
-  const notif = useNotifications({ enabled, onNotify });
+function Harness({ enabled = true, onNotify, identity = '' }) {
+  const notif = useNotifications({ enabled, onNotify, identity });
   const [text, setText] = useState('');
   return (
     <div>
@@ -163,6 +163,34 @@ describe('useNotifications — ket noi realtime', () => {
     // Khong duoc de thong bao cua phien da thu hoi tren man hinh.
     await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
     expect(screen.getByTestId('ids').textContent).not.toContain('301');
+  });
+
+  it('V19.3: doi identity (A logout / B login) -> khong thay thong bao cua A', async () => {
+    const { rerender } = render(<Harness enabled identity="user-A" />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const esA = FakeEventSource.instances[0];
+    act(() => esA.emit('ready', { unread: 0 }));
+    act(() => esA.emit('notification', N(900)));
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('1'));
+
+    // Chuyen sang user B: state A phai bi xoa, ket noi A phai dong.
+    rerender(<Harness enabled identity="user-B" />);
+    await waitFor(() => expect(esA.closed).toBe(true));
+    expect(screen.getByTestId('unread').textContent).toBe('0');
+    expect(screen.getByTestId('count').textContent).toBe('0');
+    expect(screen.getByTestId('ids').textContent).not.toContain('900');
+
+    // Event tu ket noi cu (A) gui muon cung khong duoc ghi vao B.
+    act(() => esA.emit('notification', N(901)));
+    expect(screen.getByTestId('ids').textContent).not.toContain('901');
+    expect(screen.getByTestId('unread').textContent).toBe('0');
+  });
+
+  it('V19.3: BroadcastChannel duoc tach theo identity', async () => {
+    render(<Harness enabled identity="user-C" />);
+    await waitFor(() => expect(FakeBroadcastChannel.instances.length).toBeGreaterThan(0));
+    const ch = FakeBroadcastChannel.instances.at(-1);
+    expect(ch.name).toContain('user-C');
   });
 
   it('multi-tab: tab khac danh dau da doc => badge tab nay cung giam', async () => {

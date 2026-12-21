@@ -68,3 +68,40 @@ test('HC-6: response loi KHONG duoc luu vao cache', async () => {
   const r = await request('/api/public/services');
   assert.equal(r.fresh, true, 'khong duoc tra lai ket qua loi cu');
 });
+
+test('V193-7: timeout tra TIMEOUT (khong phai ABORTED)', async () => {
+  responder = (url, init) => new Promise((resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    setTimeout(() => resolve(json({ ok: true })), 1000);
+  });
+  await assert.rejects(
+    () => request('/api/public/products?timeout=1', { timeoutMs: 10 }),
+    (e) => e.code === 'TIMEOUT'
+  );
+});
+
+test('V193-8: huy trong luc backoff -> ABORTED, khong retry tiep', async () => {
+  let n = 0;
+  responder = () => { n += 1; return json(null, 500); };
+  const ctrl = new AbortController();
+  const p = request('/api/public/products', { signal: ctrl.signal });
+  await new Promise((r) => setTimeout(r, 30));
+  ctrl.abort();
+  await assert.rejects(() => p, (e) => e.code === 'ABORTED');
+  assert.equal(n, 1, 'khong gui them request sau khi huy trong backoff');
+});
+
+test('V193-9: GET cu khong restore cache sau mutation (generation-aware)', async () => {
+  let resolveFirst;
+  responder = () => new Promise((resolve) => { resolveFirst = resolve; });
+  const old = request('/api/public/products?gen=1');
+  await new Promise((r) => setTimeout(r, 10));
+  clearCache();
+  responder = () => json({ items: ['moi'] });
+  const fresh = await request('/api/public/products?gen=1');
+  assert.deepEqual(fresh.items, ['moi']);
+  resolveFirst(json({ items: ['cu'] }));
+  await old;
+  const after = await request('/api/public/products?gen=1');
+  assert.deepEqual(after.items, ['moi'], 'response cu khong duoc phuc hoi vao cache');
+});

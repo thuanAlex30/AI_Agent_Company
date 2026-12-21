@@ -57,6 +57,27 @@ app.use('/api/', csrfGuard);
 // Phase 5: version lay tu config.APP_VERSION (1 nguon) — FE doc /api/health.
 const { APP_VERSION } = require('./config');
 app.get('/api/health', (req, res) => ok(res, { status: 'up', service: 'backend', version: APP_VERSION, time: new Date().toISOString() }));
+// V19.3: public readiness PHAI tra trong thoi gian ngan. Probe TCP thay vi
+// fetch/undici (AbortSignal.timeout co the khong fires kieu goi nay trong moi
+// truong nostd) — khong lo URL/loi internal, chi mot boolean.
+function probeTcp(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    const net = require('net');
+    const socket = net.createConnection({ host, port });
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      try { socket.destroy(); } catch { /* da dong */ }
+      resolve(v);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
 app.get('/api/ready', async (req, res) => {
   const { get } = require('./common/db');
   const checks = { db: false };
@@ -65,37 +86,29 @@ app.get('/api/ready', async (req, res) => {
     checks.db = true;
   } catch (e) {
     checks.db = false;
-    // PHASE 1B (B8): khong lo dbError ra response cong khai — chi log server.
     try { require('./common/logger').error('readiness db fail', { msg: String((e && e.message) || e).slice(0, 300) }); } catch (logErr) { void logErr; }
   }
-  // Phase 6 (OPS-04): kiem tra CA dependency (agent_svc). Agent offline =>
-  // chat/CSKH khong hoat dong => readiness phai bao "degraded" (van 200
-  // de khong restart loop backend, nhung bao ro).
-  const agentUrl = (process.env.AGENT_URL || 'http://localhost:3100').replace(/\/$/, '');
+  // Phase 6 (OPS-04): agent_svc la dependency "soft" — offline => degraded
+  // (van 200 de khong restart loop backend). Chi bao boolean, khong bao loi.
   try {
-    const ac = await fetch(agentUrl + '/ready', { signal: AbortSignal.timeout(1500) });
-    checks.agent = ac.ok;
-  } catch (e) {
+    const u = new URL(process.env.AGENT_URL || 'http://localhost:3100');
+    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    checks.agent = await probeTcp(u.hostname, port, 1500);
+  } catch {
     checks.agent = false;
-    checks.agentError = String(e.message || e).slice(0, 120);
   }
   // DB la dependency BAT BUOC — backend khong the chay khong co DB.
   // Agent la dependency "soft" (degraded) — van ready de khong restart loop.
   const ready = checks.db;
-  // Hang doi AI: event dang cho, event cu nhat, co executor hay khong.
-  // Loi doc queue KHONG duoc lam hong readiness (chi la thong tin van hanh).
-  let ai = null;
-  if (checks.db) {
-    try { ai = await require('./modules/ai/orchestrator').queueStatus(); }
-    catch (e) { ai = { error: String(e.message || e).slice(0, 120) }; }
-  }
+  // V19.3: public readiness CHI thong tin tien trinh + dependency boolean.
+  // Khong expose queue depth, executor username/user id, DB error hay alerts:
+  // nhung thong tin nay chi co tai /api/ai/control-tower (requirePerm ai.agents.read).
   return res.status(ready ? 200 : 503).json({
     ok: ready,
     status: ready ? (checks.agent ? 'ready' : 'degraded') : 'not_ready',
     service: 'backend',
     version: APP_VERSION,
     checks,
-    ai,
     time: new Date().toISOString(),
   });
 });

@@ -248,6 +248,9 @@ export default function App() {
   // onNotify chi hien toast ngan, KHONG reload trang / khong mat du lieu form.
   const notif = useNotifications({
     enabled: !!user,
+    // V19.3: identity that dinh danh nguoi dung. Thay doi identity => xoa sach
+    // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
+    identity: user ? String(user.id ?? user.username ?? '') : '',
     onNotify: (n) => toast(String(n.title || 'Thông báo mới'), n.priority === 'urgent' || n.priority === 'high' ? 'err' : 'ok'),
   });
 

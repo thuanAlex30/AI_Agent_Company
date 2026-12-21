@@ -6,13 +6,16 @@
 // - khong bao gio ghi PII (SDT/email/lookup token) vao console
 
 const BASE = '';
-const TIMEOUT_MS = 10000;
+const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_GET_RETRY = 2;
 const BACKOFF_MS = [500, 1500];
 
 const cache = new Map();
 const CACHE_TTL = 60000;
 const inflight = new Map();
+// V19.3: moi lan invalidate tang generation. GET cu (bat dau truoc mutation)
+// khong duoc phep ghi vao cache cua generation moi.
+let cacheGeneration = 0;
 
 // ---------------------------------------------------------------------------
 // CACHE BY ALLOWLIST (khong mac dinh)
@@ -72,6 +75,7 @@ function err(code, status, msg, extra) {
  */
 export async function request(path, opts = {}) {
   const method = (opts.method || 'GET').toUpperCase();
+  const timeoutMs = Number(opts.timeoutMs || DEFAULT_TIMEOUT_MS);
   const isGet = method === 'GET';
   // Chi cache khi nam trong allowlist VA caller khong tat cache.
   const useCache = isCacheable(method, path, opts.headers) && opts.cache !== false;
@@ -80,22 +84,28 @@ export async function request(path, opts = {}) {
   // 1. Cache in-memory (stale-while-revalidate don gian)
   if (useCache) {
     const hit = cache.get(cacheKey);
-    if (hit && Date.now() - hit.at < CACHE_TTL) return hit.data;
+    if (hit && hit.gen === cacheGeneration && Date.now() - hit.at < CACHE_TTL) return hit.data;
   }
-  // 2. Gop request trung lap (tranh N+1)
-  if (useCache && inflight.has(cacheKey)) return inflight.get(cacheKey);
+  // 2. Gop request trung lap (tranh N+1) — chi trong generation hien tai.
+  if (useCache && inflight.has(cacheKey)) {
+    const f = inflight.get(cacheKey);
+    if (f.gen === cacheGeneration) return f.run;
+  }
 
+  const startedGen = cacheGeneration;
   const run = (async () => {
     const retries = isGet ? MAX_GET_RETRY : 0;
     let lastErr = null;
 
     for (let attempt = 0; attempt <= retries; attempt++) {
+      // Neu caller da huy TRUOC khi bat dau (hoac trong luc backoff) => dung ngay.
+      if (opts.signal && opts.signal.aborted) throw err('ABORTED', 0, 'Da huy');
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
       // Ket noi signal ben ngoai (doi route / doi tu khoa)
       const onAbort = () => controller.abort();
       if (opts.signal) {
-        if (opts.signal.aborted) { clearTimeout(timer); throw err('ABORTED', 0, 'Da huy'); }
         opts.signal.addEventListener('abort', onAbort, { once: true });
       }
 
@@ -122,17 +132,32 @@ export async function request(path, opts = {}) {
         }
 
         const data = body?.data !== undefined ? body.data : body;
-        if (useCache) cache.set(cacheKey, { at: Date.now(), data });
+        // Chi ghi cache neu generation chua doi trong luc request chay.
+        if (useCache && startedGen === cacheGeneration) {
+          cache.set(cacheKey, { at: Date.now(), gen: startedGen, data });
+        }
         return data;
       } catch (e) {
-        // Huy co y dieu -> khong thu lai
-        if (e.code === 'ABORTED' || e.name === 'AbortError') throw err('ABORTED', 0, 'Da huy');
+        // Phan biet HUY TU NGUOI DUNG vs TIMEOUT: cung la AbortError nhung y nghia khac.
+        if (e.code === 'ABORTED') throw e;
+        if (timedOut) throw err('TIMEOUT', 0, 'Mạng chậm, thử lại sau');
+        if (opts.signal && opts.signal.aborted) throw err('ABORTED', 0, 'Da huy');
+        if (e.name === 'AbortError') throw err('ABORTED', 0, 'Da huy');
         if (e.code === 'RATE_LIMIT' || (e.status >= 400 && e.status < 500)) throw e;
-        lastErr = e.code === 'TIMEOUT' || e.name === 'AbortError'
-          ? err('TIMEOUT', 0, 'Mạng chậm, thử lại sau')
-          : err('NETWORK', 0, 'Không kết nối được máy chủ');
+        lastErr = err('NETWORK', 0, 'Không kết nối được máy chủ');
         if (attempt < retries) {
-          await new Promise((r) => setTimeout(r, BACKOFF_MS[attempt] || BACKOFF_MS[BACKOFF_MS.length - 1]));
+          // Backoff co the bi huy: khong tiep tuc retry sau khi nguoi dung huy.
+          const waitMs = BACKOFF_MS[attempt] || BACKOFF_MS[BACKOFF_MS.length - 1];
+          await new Promise((resolve, reject) => {
+            let done = false;
+            const finish = (fn) => { if (done) return; done = true; opts.signal?.removeEventListener('abort', onAbortBackoff); fn(); };
+            const t = setTimeout(() => finish(resolve), waitMs);
+            function onAbortBackoff() { clearTimeout(t); finish(() => reject(err('ABORTED', 0, 'Da huy'))); }
+            if (opts.signal) {
+              if (opts.signal.aborted) onAbortBackoff();
+              else opts.signal.addEventListener('abort', onAbortBackoff, { once: true });
+            }
+          });
         }
       } finally {
         clearTimeout(timer);
@@ -143,12 +168,17 @@ export async function request(path, opts = {}) {
   })();
 
   if (useCache) {
-    inflight.set(cacheKey, run);
-    run.finally(() => inflight.delete(cacheKey)).catch(() => {});
+    inflight.set(cacheKey, { run, gen: startedGen });
+    run.finally(() => {
+      const cur = inflight.get(cacheKey);
+      if (cur && cur.run === run) inflight.delete(cacheKey);
+    }).catch(() => {});
   }
   return run;
 }
 
 export function clearCache() {
+  cacheGeneration += 1;
   cache.clear();
+  inflight.clear(); // GET cu khong duoc ghi lai sau invalidation
 }

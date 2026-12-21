@@ -8,8 +8,10 @@ const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { all, get, tx, closePool } = require('../src/common/db');
+const { confirmAccountOp } = require('./_safety.cjs');
 
 (async () => {
+  if (!confirmAccountOp('demo-activate-all')) { await closePool().catch(() => {}); return; }
   const pending = await all(
     "SELECT id, username, employee_code, role FROM users WHERE account_status = 'pending' ORDER BY id",
   );

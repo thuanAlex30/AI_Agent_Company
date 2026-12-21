@@ -166,6 +166,9 @@ async function claimTask(id) {
     `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=?, lease_heartbeat_at=?, claim_generation=COALESCE(claim_generation,0)+1,
             attempts=COALESCE(attempts,0)+1, updated_at=?
       WHERE id=? AND status IN ${RUNNABLE}
+        -- V19.3: task co human fallback DANG MO khong duoc worker claim lai
+        -- (tranh hot loop: tao fallback -> retry -> tao fallback ...).
+        AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))
         -- F-06: so sanh han lease bang dong ho DB, khong bang dong ho worker.
         AND (claim_expires_at IS NULL OR claim_expires_at < NOW())
         AND (next_retry_at IS NULL OR next_retry_at <= NOW())
@@ -209,11 +212,14 @@ async function heartbeat(task) {
  * claim cua worker moi.
  */
 async function releaseClaim(id, task = null) {
-  // Khong co task (caller cu) => van giai phong, nhung chi khi khong bi worker
-  // khac chiem: giu nguyen hanh vi an toan cho duong khong co token.
+  // Khong co task => KHONG duoc phep ghi. V19.3: duong goi cu `releaseClaim(id)`
+  // tung xoa claimed_by CUA WORKER KHAC (vi khong kem owner/generation) — day la
+  // lo hong fencing. Moi caller phai truyen task dang giu claim cua chinh no.
   if (!task) {
-    await db.run('UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL WHERE id=?', [id]);
-    return true;
+    const f = await db.get('SELECT claimed_by, claim_generation FROM ai_tasks WHERE id=?', [id]);
+    if (!f || f.claimed_by == null) return false; // khong co gi de nha
+    logger.warn('releaseClaim tu choi: thieu task/fence', { task: id, instance: INSTANCE });
+    return false;
   }
   const r = await fencedRun(task, 'UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL WHERE id=?', [id]);
   if (!Number(r?.changes || 0)) { await markStale(task, 'release'); return false; }
@@ -321,7 +327,9 @@ async function runTask(task) {
         payload: { tool, args, need: 'delegated_identity' },
       });
     });
-    await releaseClaim(task.id);
+    // V19.3: truyen `task` de nha claim co fence. Goi `releaseClaim(id)` khong
+    // task se khong con xoa claim cua worker khac.
+    await releaseClaim(task.id, task);
     return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'thieu danh tinh uy quyen' };
   }
 
@@ -387,11 +395,12 @@ async function runTask(task) {
   if (!out.ok) {
     // Bi chan boi policy / can nguoi: KHONG danh dau that bai gia, de hang doi nguoi.
     // FENCING: chi nha claim cua chinh minh.
-    await releaseClaim(task.id, task);
     if (out.status === 'denied' && !out.requiresHuman) {
-      // Bi tu choi vi quyen/du lieu => khong retry mu quang (se lap vo ich).
+      // Fencing: cap nhat truoc khi nha claim (neu khong con owner, cap nhat
+      // bi chan va khong duoc ghi de ket qua cua worker khac).
       await fencedRun(task, 'UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?', [String(out.reason || '').slice(0, 500), new Date().toISOString(), task.id]);
     }
+    await releaseClaim(task.id, task);
     return { task_id: task.id, code: task.code, status: out.status, reason: out.reason };
   }
 
@@ -430,23 +439,31 @@ async function runTask(task) {
     // khong phai loi: giu nguyen trang thai cho nguoi duyet, khong dot attempts
     // va khong day sang fallback (se retry vo han / leo thang sai).
     if (outcome === 'pending') {
+      // Cap nhat TRUOC khi nha claim: neu mat quyen, khong duoc ghi de trang
+      // thai cua worker khac. Khong de task o verification_pending mai mai:
+      // chuyen ve in_progress de nguoi duyet xong se duoc xac minh lai.
+      const wrote = Number((await fencedRun(task,
+        'UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?',
+        ['dang cho quyet dinh phe duyet', new Date().toISOString(), task.id])).changes || 0);
+      if (!wrote) { await markStale(task, 'verification pending'); return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' }; }
+      try { await fencedTransition(task, 'in_progress', { actor: 'worker', actorType: 'system', note: 'cho quyet dinh phe duyet, se xac minh lai' }); }
+      catch (e2) { if (!isStaleError(e2)) throw e2; }
       await releaseClaim(task.id, task);
-      await fencedRun(task, 'UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?',
-        ['dang cho quyet dinh phe duyet', new Date().toISOString(), task.id]);
       return { task_id: task.id, code: task.code, status: 'awaiting_approval', action_id: out.actionId, reason: 'cho_phe_duyet' };
     }
     // APPROVAL REJECTED: terminal outcome rieng. Khong retry vo han.
+    // Khong nha claim truoc khi chuyen trang thai (fencing phai con hieu luc).
     if (outcome === 'rejected') {
-      await releaseClaim(task.id, task);
-      await fencedRun(task, 'UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?',
-        ['phe duyet bi tu choi', new Date().toISOString(), task.id]);
       await noteFailure(task, 'phe duyet bi tu choi', { retryable: false });
+      await releaseClaim(task.id, task);
       return { task_id: task.id, code: task.code, status: 'rejected', action_id: out.actionId, reason: 'da_bi_tu_choi' };
     }
-    await releaseClaim(task.id, task);
+    // Retryable: noteFailure chuyen ve 'assigned' + next_retry_at => runnable.
+    // Goi TRUOC releaseClaim de fence con hieu luc trong luc chuyen trang thai.
     const r = await noteFailure({ ...task, attempts: Number(task.attempts || 0) },
       isDbError ? `verification_error: ${e.message}` : e.message,
       { retryable: true });
+    await releaseClaim(task.id, task);
     return {
       task_id: task.id, code: task.code,
       status: isDbError ? 'verification_error' : 'verification_failed',
@@ -513,7 +530,10 @@ async function runOnce({ limit = 10 } = {}) {
       results.push({ ...r, plan_id: t.plan_id || null });
     } catch (e) {
       logger.error('ai task worker fail', { task: t.id, msg: String(e.message).slice(0, 300) });
-      try { await noteFailure(t, e.message, { retryable: true }); } catch (e2) { await releaseClaim(t.id).catch(() => {}); void e2; }
+      // Fencing: neu noteFailure that bai (worker khac da tiep quan) thi KHONG
+      // duoc goi releaseClaim(id) khong task — se xoa claim cua worker moi.
+      try { await noteFailure(t, e.message, { retryable: true }); }
+      catch (e2) { logger.warn('noteFailure sau exception that bai', { task: t.id, msg: String(e2.message || e2).slice(0, 150) }); }
       results.push({ task_id: t.id, code: t.code, status: 'error', reason: String(e.message).slice(0, 200), plan_id: t.plan_id || null });
     }
   }

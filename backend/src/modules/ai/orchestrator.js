@@ -25,6 +25,24 @@ const tasks = require('./tasks');
 const MAX_EVENTS_PER_RUN = Number(process.env.AI_MAX_EVENTS_PER_RUN || 20);
 const MAX_ATTEMPTS = Number(process.env.AI_EVENT_MAX_ATTEMPTS || 5);
 const EVENT_LEASE_MINUTES = Number(process.env.AI_EVENT_LEASE_MINUTES || 15);
+// Identity duy nhat MOI instance (pid co the tai su dung sau restart).
+const CONSUMER_ID = `${require('os').hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
+
+/**
+ * Gia han lease cho event dang xu ly dai. Chi thanh cong khi con giu claim
+ * (owner + generation) VA lease chua het han theo dong ho DB.
+ */
+async function renewEventLease(ev) {
+  if (!ev || !ev.locked_by || ev.locked_generation == null) return false;
+  const until = new Date(Date.now() + EVENT_LEASE_MINUTES * 60000).toISOString();
+  const r = await db.run(
+    `UPDATE ai_events SET locked_until=?
+      WHERE id=? AND locked_by=? AND locked_generation=? AND status='processing'
+        AND locked_until IS NOT NULL AND locked_until > NOW()`,
+    [until, ev.id, ev.locked_by, Number(ev.locked_generation)]
+  );
+  return Number(r?.changes || 0) > 0;
+}
 
 /**
  * Chan doan co biet ket qua khong. "Khong biet" (thieu du lieu / chua co
@@ -117,36 +135,63 @@ async function emitEvent({ event_type, entity_type = null, entity_id = null, dep
 async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
   const now = new Date().toISOString();
   const until = new Date(Date.now() + EVENT_LEASE_MINUTES * 60000).toISOString();
-  // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done').
+  // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done'). Tang generation
+  // de consumer cu (da treo) khong the ghi de sau khi tinh day.
   await db.run(
-    "UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=COALESCE(last_error,'lease het han') WHERE status='processing' AND locked_until IS NOT NULL AND locked_until < ?",
-    [now]
+    `UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL,
+            locked_generation=COALESCE(locked_generation,0)+1,
+            last_error=COALESCE(last_error,'lease het han')
+      WHERE status='processing' AND locked_until IS NOT NULL AND locked_until < NOW()`
   );
   // 2. Claim nguyen tu: UPDATE ... RETURNING de 2 instance khong cung xu ly 1 event.
+  //    locked_generation tang moi lan => token cua lan chiem huu nay.
   const rows = await db.query(
-    `UPDATE ai_events SET status='processing', attempts=attempts+1, locked_until=?, locked_by=?
+    `UPDATE ai_events SET status='processing', attempts=attempts+1, locked_until=?, locked_by=?,
+            locked_generation=COALESCE(locked_generation,0)+1
       WHERE id IN (SELECT id FROM ai_events WHERE status='pending' ORDER BY id
                    LIMIT ${Number(limit) || 20} FOR UPDATE SKIP LOCKED)
       RETURNING *`,
-    [until, `pid:${process.pid}`]
+    [until, CONSUMER_ID]
   );
   return rows || [];
 }
 
-async function finishEvent(id, { ok, error = null }) {
+/** Consumer con giu claim cua chinh no khong (owner + generation tu DB). */
+async function stillEventOwner(ev) {
+  if (!ev || !ev.locked_by) return false;
+  const row = await db.get('SELECT status, locked_by, locked_generation FROM ai_events WHERE id=?', [ev.id]);
+  return !!row && row.status === 'processing'
+    && String(row.locked_by) === String(ev.locked_by)
+    && Number(row.locked_generation) === Number(ev.locked_generation);
+}
+
+/**
+ * Ket thuc event CHI khi consumer van giu claim (fencing). Tra false neu da mat
+ * quyen —consumer cu khong duoc danh dau 'done' cua nguoi khac.
+ */
+async function finishEvent(id, { ok, error = null, claim = null } = {}) {
+  const fence = claim ? ' AND locked_by=? AND locked_generation=?' : '';
+  const fp = claim ? [claim.locked_by, Number(claim.locked_generation)] : [];
   if (ok) {
-    await db.run("UPDATE ai_events SET status='done', processed_at=?, last_error=NULL, locked_until=NULL, locked_by=NULL WHERE id=?", [new Date().toISOString(), id]);
-    return;
+    const r = await db.run(
+      `UPDATE ai_events SET status='done', processed_at=?, last_error=NULL, locked_until=NULL, locked_by=NULL WHERE id=?${fence}`,
+      [new Date().toISOString(), id, ...fp]
+    );
+    return Number(r?.changes || 0) > 0;
   }
   const ev = await db.get('SELECT attempts FROM ai_events WHERE id=?', [id]);
   const dead = Number(ev?.attempts || 0) >= MAX_ATTEMPTS;
-  await db.run("UPDATE ai_events SET status=?, last_error=?, locked_until=NULL, locked_by=NULL WHERE id=?",
-    [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id]);
+  const r = await db.run(
+    `UPDATE ai_events SET status=?, last_error=?, locked_until=NULL, locked_by=NULL WHERE id=?${fence}`,
+    [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id, ...fp]
+  );
+  if (!Number(r?.changes || 0)) return false;
   if (dead) {
     // Het thu lai => dua vao hang doi nguoi, khong im lang mat su kien.
     await db.run("INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,'normal','open',?)",
       ['orchestrator', 'Su kien dieu hanh bi loi qua so lan thu', JSON.stringify({ event_id: id, error: String(error || '').slice(0, 300) })]);
   }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -250,13 +295,22 @@ async function handleEvent(ev) {
   const verdict = require('./event-integrity').validateEvent(ev);
   if (!verdict.ok) {
     logger.warn('ai event khong hop le', { event_id: ev.id, type: ev.event_type, reason: verdict.reason });
+    // Fencing: neu consumer khac da chiem event (lease het han) thi khong duoc
+    // ghi de trang thai cua no.
+    const fp = [verdict.reason, ev.id];
+    let fence = '';
+    let fargs = [];
+    if (ev.locked_by && ev.locked_generation != null) {
+      fence = ' AND locked_by=? AND locked_generation=?';
+      fargs = [ev.locked_by, Number(ev.locked_generation)];
+    }
     if (verdict.action === 'defer') {
       // Producer moi hon consumer: tra event ve hang doi, xu ly sau khi nang cap.
-      await db.run("UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?", [verdict.reason, ev.id]);
+      await db.run(`UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence}`, [...fp, ...fargs]);
       return { deferred: true, reason: verdict.reason };
     }
     // Khong bao gio xu ly duoc: dua vao hang doi nguoi de dieu tra.
-    await db.run("UPDATE ai_events SET status='dead', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?", [verdict.reason, ev.id]);
+    await db.run(`UPDATE ai_events SET status='dead', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence}`, [...fp, ...fargs]);
     return { dead_letter: true, reason: verdict.reason };
   }
 
@@ -528,15 +582,38 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
   const events = await claimEvents(limit);
   const results = [];
   for (const ev of events) {
+    // Lease renewal trong khi handleEvent chay dai (tranh bi consumer khac
+    // thu hoi giua chung). Dung timer nho hon 1/3 lease, co fence.
+    const renewMs = Math.max(1000, Math.floor((EVENT_LEASE_MINUTES * 60000) / 3));
+    let lost = false;
+    const timer = setInterval(() => {
+      renewEventLease(ev).then((ok) => { if (!ok) lost = true; }).catch(() => { lost = true; });
+    }, renewMs);
+    if (typeof timer.unref === 'function') timer.unref();
     try {
+      if (!(await stillEventOwner(ev))) {
+        lost = true;
+        results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: 'consumer khac da chiem event' });
+        continue;
+      }
       const r = await handleEvent(ev);
+      if (lost || !(await stillEventOwner(ev))) {
+        // Khong ghi ket qua len event dang do consumer khac xu ly.
+        results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: 'mat lease trong khi xu ly' });
+        continue;
+      }
       // F-09: event bi defer/dead-letter da duoc handleEvent tu dat trang thai.
-      if (!r || (!r.deferred && !r.dead_letter)) await finishEvent(ev.id, { ok: true });
+      // Truyen claim de finishEvent chi ghi khi con giu owner+generation.
+      if (!r || (!r.deferred && !r.dead_letter)) {
+        await finishEvent(ev.id, { ok: true, claim: ev });
+      }
       results.push({ event_id: ev.id, type: ev.event_type, ...r });
     } catch (e) {
       logger.error('ai event fail', { event_id: ev.id, msg: String(e.message).slice(0, 300) });
-      await finishEvent(ev.id, { ok: false, error: e.message });
+      await finishEvent(ev.id, { ok: false, error: e.message, claim: ev });
       results.push({ event_id: ev.id, type: ev.event_type, error: String(e.message).slice(0, 200) });
+    } finally {
+      clearInterval(timer);
     }
   }
   // Ke hoach khong con task mo thi phai duoc dong (khong de 'running' vinh vien).
@@ -810,7 +887,8 @@ async function reconcilePlanStatus(conn, planId) {
 }
 
 module.exports = {
-  emitEvent, claimEvents, finishEvent, createPlan, delegatePlan, handleEvent, handleAgentFinding,
+  emitEvent, claimEvents, finishEvent, stillEventOwner, renewEventLease, CONSUMER_ID,
+  createPlan, delegatePlan, handleEvent, handleAgentFinding,
   runOnce, agentStatus, seedDailyEvents, ensureAgents, reconcilePlanStatus, EVENT_TO_ISSUE, MAX_ATTEMPTS,
   queueStatus,
   measureBacklog: (...a) => require('./event-integrity').measureBacklog(...a),
