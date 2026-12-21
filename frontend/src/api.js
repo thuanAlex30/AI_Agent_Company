@@ -76,8 +76,10 @@ export async function api(path, opts = {}, _retry = true) {
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...(opts.headers || {}),
+      // CSRF phai LA GIA TRI COOKIE MOI NHAT: dat CUOI cung de caller khong
+      // the ghi de bang token cu sau khi refresh xoay vong.
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
     },
   });
 
@@ -118,8 +120,9 @@ export async function apiUpload(path, formData, opts = {}, _retry = true) {
     method: opts.method || 'POST',
     credentials: 'include',
     headers: {
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...(opts.headers || {}),
+      // CSRF tu cookie luon co gia tri cuoi cung (xem api()).
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
     },
     body: formData,
   });

@@ -85,8 +85,13 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
   const seenRef = useRef(new Set());
   const esRef = useRef(null);
   const syncRef = useRef(null);
-  if (!syncRef.current) syncRef.current = makeSync();
+  // Khoi tao sync LA UC TRONG EFFECT (khong doc/ghi ref trong render):
+  // tao moi khi can, chi mot lan cho moi lan mount.
+  useEffect(() => {
+    if (!syncRef.current) syncRef.current = makeSync();
+  }, []);
   const onNotifyRef = useRef(onNotify);
+  const connectRef = useRef(() => {});
   const retryRef = useRef(0);
   const timerRef = useRef(null);
   // prefs phai doc qua ref: listener SSE duoc dang ky 1 lan luc ket noi, nen neu
@@ -200,21 +205,28 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
         esRef.current = null;
         const wait = Math.min(30000, 2000 * retryRef.current);
         clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => { if (enabled) { retryRef.current = 0; connect(); } }, wait);
+        timerRef.current = setTimeout(() => { if (enabled) { retryRef.current = 0; connectRef.current(); } }, wait);
       }
     };
     return es;
   }, [enabled, remember]);
 
+  useEffect(() => { connectRef.current = connect; }, [connect]);
+
   useEffect(() => {
     if (!enabled) {
       if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
-      setState('idle');
+      // Khong setState dong bo trong effect: state duoc suy tu `enabled` o gia tri
+      // tra ve (xem dong state hien thi ben duoi).
       return undefined;
     }
+    // ESLint react-hooks/set-state-in-effect: reload()/loadPrefs() cap nhat
+    // state tu API (he thong ngoai) ngay sau mount, khong phai cong thuc render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadPrefs();
-    connect();
+    connect(); // ket noi ngay: EventSource la he thong ngoai.
     // Dong bo da doc giua cac tab: ap dung trang thai tu tab khac, KHONG goi lai API.
     const unsub = syncRef.current.subscribe((msg) => {
       if (!msg || !msg.type) return;
@@ -281,10 +293,14 @@ export function useNotifications({ enabled = true, onNotify } = {}) {
     } catch { setPrefs(prev); }
   }, [prefs]);
 
+  // Khi khong dang nhap, hien that trang thai idle thay vi gia tri con ton
+  // tu phien truoc (logout phan biet ro voi mat mang).
+  const shownState = enabled ? state : 'idle';
+
   return useMemo(() => ({
-    items, unread, state, prefs, lastEvent,
+    items, unread, state: shownState, prefs, lastEvent,
     markRead, markAllRead, remove, savePref, reload,
-  }), [items, unread, state, prefs, lastEvent, markRead, markAllRead, remove, savePref, reload]);
+  }), [items, unread, shownState, prefs, lastEvent, markRead, markAllRead, remove, savePref, reload]);
 }
 
 export default useNotifications;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { lookupByToken, lookupOrder } from '../services/api.js';
 import { fmtVND, statusVN, payMethodVN, deliveryTypeVN, normalizePhoneVN } from '../utils/format.js';
@@ -31,6 +31,7 @@ export default function Lookup({ toast }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const reqRef = useRef(0); // chong stale response ghi de ket qua moi
 
   usePageMeta('Tra cứu đơn (demo F&B)', 'Tra cứu đơn demo bằng mã đơn và SĐT/email — bảo mật 2 yếu tố.');
 
@@ -42,11 +43,14 @@ export default function Lookup({ toast }) {
     let tok = '';
     try { tok = sessionStorage.getItem('bizops-lookup:' + c) || ''; } catch {}
     if (!tok) return;
-    setBusy(true);
+    const seq = ++reqRef.current;
+    setBusy(true); setData(null); setNotFound(false);
+    // Token het han / khong hop le: khong im lang, khong giu du lieu cu.
+    // (van dung thong bao chung de khong tiet lo su ton tai cua don).
     lookupByToken(c, tok)
-      .then(setData)
-      .catch(() => {})
-      .finally(() => setBusy(false));
+      .then((d) => { if (seq === reqRef.current) setData(d); })
+      .catch(() => { if (seq === reqRef.current) { setData(null); setNotFound(true); } })
+      .finally(() => { if (seq === reqRef.current) setBusy(false); });
   }, [sp]);
 
   async function submit(e) {
@@ -55,15 +59,19 @@ export default function Lookup({ toast }) {
       toast && toast('Nhập đủ mã đơn + SĐT/email');
       return;
     }
+    const seq = ++reqRef.current;
     setBusy(true); setData(null); setNotFound(false);
     try {
-      setData(await lookupOrder(code.trim(), normalizePhoneVN(contact.trim())));
+      const d = await lookupOrder(code.trim(), normalizePhoneVN(contact.trim()));
+      if (seq !== reqRef.current) return; // response cu khong ghi de ket qua moi
+      setData(d);
     } catch (ex) {
+      if (seq !== reqRef.current) return;
       // Khong tiet lo don ton tai hay khong — thong bao chung
       setNotFound(true);
       toast && toast('Không tìm thấy đơn (kiểm tra mã + SĐT/email)');
     } finally {
-      setBusy(false);
+      if (seq === reqRef.current) setBusy(false);
     }
   }
 

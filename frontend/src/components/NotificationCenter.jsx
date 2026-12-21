@@ -89,6 +89,8 @@ export function NotificationRow({ n, onOpen, onRead, onRemove, compact, flash })
 export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
+const BUSY = ['retrying', 'reconnecting'];
+
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
   const panelId = useId();
@@ -170,12 +172,12 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-label={unread ? `Thông báo (${unread} chưa đọc)` : 'Thông báo'}
-        title={state === 'retrying' ? 'Đang kết nối lại…' : 'Thông báo'}
+        title={BUSY.includes(state) ? 'Đang kết nối lại…' : (state === 'expired' ? 'Phiên đã hết hiệu lực' : (state === 'offline' ? 'Ngoại tuyến' : 'Thông báo'))}
         onClick={() => setOpen((v) => !v)}
       >
         <Icon name="bell" size={17} />
         {unread > 0 && <span className="notif-dot" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
-        {state === 'retrying' && <span className="notif-retry" aria-hidden="true" />}
+        {BUSY.includes(state) && <span className="notif-retry" aria-hidden="true" />}
       </button>
       {open && (
         <div ref={panelRef} id={panelId} className="popover popover-notif" role="dialog" aria-label="Thông báo gần đây">
@@ -185,7 +187,9 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
               <button type="button" className="btn small ghost" onClick={() => notif.markAllRead()}>Đọc tất cả</button>
             )}
           </div>
-          {state === 'retrying' && <div className="notif-banner warn"><Icon name="refresh" size={13} />Mất kết nối tạm thời, đang tự kết nối lại…</div>}
+          {BUSY.includes(state) && <div className="notif-banner warn"><Icon name="refresh" size={13} />Mất kết nối tạm thời, đang tự kết nối lại…</div>}
+          {state === 'expired' && <div className="notif-banner warn"><Icon name="lock" size={13} />Phiên đã hết hiệu lực. Vui lòng đăng nhập lại.</div>}
+          {state === 'offline' && <div className="notif-banner neutral"><Icon name="offline" size={13} />Ngoại tuyến — nội dung có thể cũ. Bấm tải lại khi có mạng.</div>}
           {!items.length ? (
             <div className="popover-empty"><Icon name="bell" size={18} /><span>Không có thông báo</span></div>
           ) : (

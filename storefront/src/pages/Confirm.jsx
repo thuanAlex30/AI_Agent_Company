@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { lookupByToken } from '../services/api.js';
 import { fmtVND, statusVN, payMethodVN, deliveryTypeVN } from '../utils/format.js';
@@ -43,6 +43,8 @@ export default function Confirm({ toast }) {
   const awaiting = sp.get('awaiting') === '1';
   const [copied, setCopied] = useState('');
   const [checking, setChecking] = useState('');
+  const [checkBusy, setCheckBusy] = useState(false);
+  const checkSeqRef = useRef(0);
   const [token, setToken] = useState('');
   const [vietqr, setVietqr] = useState(null);
   const [liveAwaiting, setLiveAwaiting] = useState(awaiting);
@@ -69,10 +71,14 @@ export default function Confirm({ toast }) {
   }
 
   async function checkPaid() {
+    if (checkBusy) return; // chong double-click gui 2 request
     if (!token) { setChecking('Nhập SĐT/email ở trang Tra cứu để xem trạng thái thanh toán.'); return; }
+    const seq = ++checkSeqRef.current;
+    setCheckBusy(true);
     setChecking('Đang kiểm tra…');
     try {
       const d = await lookupByToken(code, token);
+      if (seq !== checkSeqRef.current) return; // response cu khong ghi de ket qua moi
       if (d.vietqr) setVietqr(d.vietqr);
       if (typeof d.awaiting_approval === 'boolean') setLiveAwaiting(d.awaiting_approval);
       if (d.awaiting_approval) setChecking('Đơn hàng đang chờ duyệt. Bạn chưa cần thanh toán lúc này — shop sẽ thông báo khi đơn được duyệt.');
@@ -80,7 +86,9 @@ export default function Confirm({ toast }) {
         ? `Đã thanh toán đủ ${fmtVND(d.paid)} — đơn đang được xử lý.`
         : `Còn lại ${fmtVND(d.remain)} (đã trả ${fmtVND(d.paid)}). Quét VietQR ở trên với nội dung = ${code} để thanh toán.`);
     } catch {
-      setChecking('Chưa ghi nhận thanh toán — hệ thống có thể mất ~1 phút, bấm lại sau nhé.');
+      if (seq === checkSeqRef.current) setChecking('Chưa ghi nhận thanh toán — hệ thống có thể mất ~1 phút, bấm lại sau nhé.');
+    } finally {
+      if (seq === checkSeqRef.current) setCheckBusy(false);
     }
   }
 
@@ -116,7 +124,7 @@ export default function Confirm({ toast }) {
 
       {pay === 'bank' && !liveAwaiting ? (
       <div className="row">
-        <Button size="sm" icon="refresh" onClick={checkPaid}>Kiểm tra thanh toán</Button>
+        <Button size="sm" icon="refresh" onClick={checkPaid} loading={checkBusy} disabled={checkBusy}>Kiểm tra thanh toán</Button>
       </div>) : null}
       {checking ? <div className="alert" role="status">{checking}</div> : null}
 

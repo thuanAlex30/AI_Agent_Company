@@ -141,12 +141,12 @@ describe('useNotifications — ket noi realtime', () => {
     expect(txt('unread')).toBe('0');
   });
 
-  it('mat ket noi -> hien "retrying" (khong im lang)', async () => {
+  it('mat ket noi -> hien "reconnecting" (khong im lang, khong bao online gia)', async () => {
     render(<Harness />);
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     act(() => FakeEventSource.instances[0].emit('ready', { unread: 0 }));
     act(() => FakeEventSource.instances[0].error());
-    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('retrying'));
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('reconnecting'));
   });
 
   it('server bao thu hoi phien -> dong ket noi va xoa du lieu phien cu', async () => {
@@ -157,7 +157,9 @@ describe('useNotifications — ket noi realtime', () => {
     act(() => es.emit('notification', N(301)));
     act(() => es.emit('session', { reason: 'revoked' }));
     await waitFor(() => expect(es.closed).toBe(true));
-    expect(screen.getByTestId('state').textContent).toBe('idle');
+    // Phan biet ro: phien het hieu luc KHONG phai dang retry (retrying) va
+    // KHONG phai chua ket noi (idle). UI phai hien that trang thai expired.
+    expect(screen.getByTestId('state').textContent).toBe('expired');
     // Khong duoc de thong bao cua phien da thu hoi tren man hinh.
     await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
     expect(screen.getByTestId('ids').textContent).not.toContain('301');
@@ -173,6 +175,30 @@ describe('useNotifications — ket noi realtime', () => {
     // Gia lap message tu tab khac qua kenh dong bo.
     act(() => { emitFromOtherTab({ type: 'read', id: 401 }); });
     await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
+  });
+
+  it('multi-tab: nhan cung su kien read 2 lan -> badge khong giam 2 lan', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    act(() => es.emit('notification', N(405)));
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('1'));
+    act(() => { emitFromOtherTab({ type: 'read', id: 405 }); });
+    act(() => { emitFromOtherTab({ type: 'read', id: 405 }); }); // trung lap
+    await waitFor(() => expect(screen.getByTestId('unread').textContent).toBe('0'));
+  });
+
+  it('seen id KHONG tang vo han sau nhieu notification', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => es.emit('ready', { unread: 0 }));
+    // Gui hon nguong 500: bo nho nhan phai gioi han, UI chi giu 100 dong.
+    for (let i = 1000; i < 1520; i++) act(() => es.emit('notification', N(i)));
+    await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('100'));
+    act(() => es.emit('notification', N(1000))); // id cu da bi cat -> co the nhan lai
+    await waitFor(() => expect(screen.getByTestId('ids').textContent).toContain('1000'));
   });
 
   it('multi-tab: tab khac danh dau tat ca da doc => badge ve 0', async () => {

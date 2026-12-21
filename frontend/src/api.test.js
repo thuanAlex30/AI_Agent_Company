@@ -74,4 +74,41 @@ describe('api client (ERP)', () => {
     mockFetch({ '/api/auth/refresh': () => ({ status: 401, body: { ok: false, error: { code: 'AUTH' } } }) });
     await expect(tryRefresh()).resolves.toBe(false);
   });
+
+  it('Idempotency-Key duoc GIU NGUYEN qua vong retry sau refresh', async () => {
+    let hits = 0;
+    const fetchFn = mockFetch({
+      '/api/auth/refresh': () => ({ body: okBody({ csrf_token: 'fresh' }) }),
+      '/api/orders': () => {
+        hits += 1;
+        if (hits === 1) return { status: 401, body: { ok: false, error: { code: 'AUTH' } } };
+        return { body: okBody({ id: 9 }) };
+      },
+    });
+    await api('/api/orders', { method: 'POST', headers: { 'Idempotency-Key': 'fixed-key-123' }, body: '{}' });
+    const calls = fetchFn.mock.calls.filter(([u]) => String(u) === '/api/orders');
+    expect(calls).toHaveLength(2);
+    expect(calls[0][1].headers['Idempotency-Key']).toBe('fixed-key-123');
+    expect(calls[1][1].headers['Idempotency-Key']).toBe('fixed-key-123', 'retry khong duoc sinh key moi');
+  });
+
+  it('CSRF khong bi opts.headers ghi de thanh gia tri cu', async () => {
+    writeCsrf('csrf-current');
+    const fetchFn = mockFetch({ '/api/x': () => ({ body: okBody(1) }) });
+    // caller truyen header CSRF cu (stale) -> phai dung cookie moi nhat.
+    await api('/api/x', { headers: { 'X-CSRF-Token': 'stale' } });
+    expect(fetchFn.mock.calls[0][1].headers['X-CSRF-Token']).toBe('csrf-current',
+      'CSRF tu cookie phai thang caller de khong gui token cu');
+  });
+
+  it('phan biet 429 (kem retryAfter) va 500/409/422', async () => {
+    mockFetch({ '/api/rate': () => ({ status: 429, body: { ok: false, error: { code: 'RATE_LIMIT', message: 'qua nhanh' } } }) });
+    await expect(api('/api/rate')).rejects.toMatchObject({ status: 429, code: 'RATE_LIMIT' });
+    mockFetch({ '/api/conflict': () => ({ status: 409, body: { ok: false, error: { code: 'CONFLICT', message: 'da thay doi' } } }) });
+    await expect(api('/api/conflict')).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    mockFetch({ '/api/val': () => ({ status: 422, body: { ok: false, error: { code: 'VALIDATION', message: 'sai' } } }) });
+    await expect(api('/api/val')).rejects.toMatchObject({ status: 422, code: 'VALIDATION' });
+    mockFetch({ '/api/down': () => ({ status: 500, body: { ok: false, error: { code: 'SERVER', message: 'loi he thong' } } }) });
+    await expect(api('/api/down')).rejects.toMatchObject({ status: 500, code: 'SERVER' });
+  });
 });

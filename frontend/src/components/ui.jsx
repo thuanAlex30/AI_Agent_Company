@@ -177,8 +177,11 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
 
   const rowKeyOf = useCallback((r, i) => (keyOf ? keyOf(r, i) : (r.id ?? i)), [keyOf]);
 
+  // Dong vua cap nhat: nhay 1 lan roi tu tat. Day la dong bo voi timer ngoai,
+  // khong phai cong thuc render, nen set state trong effect la dung o day.
   useEffect(() => {
     if (highlightKey == null) return undefined;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setFlash(String(highlightKey));
     const t = setTimeout(() => setFlash(null), 1600);
     return () => clearTimeout(t);
@@ -496,15 +499,14 @@ export function CountUp({ value, format = (v) => v, duration = 620 }) {
   const target = Number(value);
   const valid = Number.isFinite(target);
 
-  // Quyết định 1 lần lúc mount: có chạy hiệu ứng hay không.
-  const canAnimateRef = useRef(null);
-  if (canAnimateRef.current === null) {
-    const hasRaf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
-    const reduce = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  // Quyet dinh 1 lan luc mount (khong doc ref trong render): luu thanh state.
+  const [canAnimate] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return false;
+    const reduce = typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    canAnimateRef.current = hasRaf && !reduce;
-  }
-  const [done, setDone] = useState(() => !canAnimateRef.current);
+    return !reduce;
+  });
+  const [done, setDone] = useState(() => !canAnimate);
   const [shown, setShown] = useState(0);
   const mountTargetRef = useRef(valid ? target : 0);
 

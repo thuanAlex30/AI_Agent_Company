@@ -48,8 +48,10 @@ export default function NotificationsTab({ notif, toast }) {
             <Icon name="bell" size={13} />
             {unread ? unread + ' chưa đọc' : 'Đã đọc hết'}
             {notif && notif.state === 'live' && <span className="badge mini ok"><i className="badge-dot" />Realtime</span>}
-            {notif && notif.state === 'retrying' && <span className="badge mini warn"><i className="badge-dot" />Đang kết nối lại</span>}
+            {notif && notif.state === 'connecting' && <span className="badge mini neutral"><i className="badge-dot" />Đang kết nối…</span>}
+            {(notif && (notif.state === 'reconnecting' || notif.state === 'retrying')) && <span className="badge mini warn"><i className="badge-dot" />Đang kết nối lại</span>}
             {notif && notif.state === 'offline' && <span className="badge mini neutral"><i className="badge-dot" />Chỉ tải lại tay</span>}
+            {notif && notif.state === 'expired' && <span className="badge mini danger"><i className="badge-dot" />Phiên hết hiệu lực</span>}
           </span>
         )}
         actions={(
