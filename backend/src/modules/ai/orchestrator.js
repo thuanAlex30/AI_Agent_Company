@@ -133,7 +133,6 @@ async function emitEvent({ event_type, entity_type = null, entity_id = null, dep
  * (process chet / restart khong de event ket vinh vien).
  */
 async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
-  const now = new Date().toISOString();
   const until = new Date(Date.now() + EVENT_LEASE_MINUTES * 60000).toISOString();
   // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done'). Tang generation
   // de consumer cu (da treo) khong the ghi de sau khi tinh day.
@@ -156,34 +155,57 @@ async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
   return rows || [];
 }
 
-/** Consumer con giu claim cua chinh no khong (owner + generation tu DB). */
+/**
+ * UPDATE co fence DAY DU cho event: event_id + locked_by + locked_generation
+ * + status='processing' + lease con hieu luc (locked_until > NOW()).
+ * Mac dinh DB NOW() — khong tin dong ho worker.
+ */
+function eventFence(claim) {
+  // Event chua duoc claim (goi truc tiep tu test/tool thao tac) => khong co
+  // owner/generation de kiem tra; khong duoc phep ghi vao event dang co lock.
+  if (!claim || !claim.locked_by || claim.locked_generation == null) {
+    return { sql: " AND status='pending' AND locked_by IS NULL", params: [] };
+  }
+  return {
+    sql: ` AND status='processing' AND locked_by=? AND locked_generation=?
+           AND locked_until IS NOT NULL AND locked_until > NOW()`,
+    params: [claim.locked_by, Number(claim.locked_generation)],
+  };
+}
+
+/** Consumer con giu claim cua chinh no va lease con hieu luc khong. */
 async function stillEventOwner(ev) {
-  if (!ev || !ev.locked_by) return false;
-  const row = await db.get('SELECT status, locked_by, locked_generation FROM ai_events WHERE id=?', [ev.id]);
-  return !!row && row.status === 'processing'
-    && String(row.locked_by) === String(ev.locked_by)
-    && Number(row.locked_generation) === Number(ev.locked_generation);
+  if (!ev || !ev.locked_by || ev.locked_generation == null) return false;
+  const f = eventFence(ev);
+  const row = await db.get(
+    `SELECT id FROM ai_events WHERE id=?${f.sql}`, [ev.id, ...f.params]
+  );
+  return !!row;
 }
 
 /**
- * Ket thuc event CHI khi consumer van giu claim (fencing). Tra false neu da mat
- * quyen —consumer cu khong duoc danh dau 'done' cua nguoi khac.
+ * Ket thuc event CHI khi consumer van giu claim va lease con hieu luc.
+ * Khong co claim => TU CHOI (khong co duong ghi khong fence).
  */
 async function finishEvent(id, { ok, error = null, claim = null } = {}) {
-  const fence = claim ? ' AND locked_by=? AND locked_generation=?' : '';
-  const fp = claim ? [claim.locked_by, Number(claim.locked_generation)] : [];
+  // finishEvent luon yeu cau claim that (owner + generation). Khong co => tu choi.
+  if (!claim || !claim.locked_by || claim.locked_generation == null) {
+    logger.warn('finishEvent tu choi: thieu claim/fence', { event: id });
+    return false;
+  }
+  const fence = eventFence(claim);
   if (ok) {
     const r = await db.run(
-      `UPDATE ai_events SET status='done', processed_at=?, last_error=NULL, locked_until=NULL, locked_by=NULL WHERE id=?${fence}`,
-      [new Date().toISOString(), id, ...fp]
+      `UPDATE ai_events SET status='done', processed_at=?, last_error=NULL, locked_until=NULL, locked_by=NULL WHERE id=?${fence.sql}`,
+      [new Date().toISOString(), id, ...fence.params]
     );
     return Number(r?.changes || 0) > 0;
   }
   const ev = await db.get('SELECT attempts FROM ai_events WHERE id=?', [id]);
   const dead = Number(ev?.attempts || 0) >= MAX_ATTEMPTS;
   const r = await db.run(
-    `UPDATE ai_events SET status=?, last_error=?, locked_until=NULL, locked_by=NULL WHERE id=?${fence}`,
-    [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id, ...fp]
+    `UPDATE ai_events SET status=?, last_error=?, locked_until=NULL, locked_by=NULL WHERE id=?${fence.sql}`,
+    [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id, ...fence.params]
   );
   if (!Number(r?.changes || 0)) return false;
   if (dead) {
@@ -295,22 +317,18 @@ async function handleEvent(ev) {
   const verdict = require('./event-integrity').validateEvent(ev);
   if (!verdict.ok) {
     logger.warn('ai event khong hop le', { event_id: ev.id, type: ev.event_type, reason: verdict.reason });
-    // Fencing: neu consumer khac da chiem event (lease het han) thi khong duoc
-    // ghi de trang thai cua no.
-    const fp = [verdict.reason, ev.id];
-    let fence = '';
-    let fargs = [];
-    if (ev.locked_by && ev.locked_generation != null) {
-      fence = ' AND locked_by=? AND locked_generation=?';
-      fargs = [ev.locked_by, Number(ev.locked_generation)];
-    }
+    // Fencing DAY DU: event_id + owner + generation + status + lease con song.
+    const fence = eventFence(ev);
+    const fp = [verdict.reason, ev.id, ...fence.params];
     if (verdict.action === 'defer') {
       // Producer moi hon consumer: tra event ve hang doi, xu ly sau khi nang cap.
-      await db.run(`UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence}`, [...fp, ...fargs]);
+      const r = await db.run(`UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence.sql}`, fp);
+      if (!Number(r?.changes || 0)) return { stale: true, reason: 'consumer khong con giu event' };
       return { deferred: true, reason: verdict.reason };
     }
     // Khong bao gio xu ly duoc: dua vao hang doi nguoi de dieu tra.
-    await db.run(`UPDATE ai_events SET status='dead', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence}`, [...fp, ...fargs]);
+    const r = await db.run(`UPDATE ai_events SET status='dead', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence.sql}`, fp);
+    if (!Number(r?.changes || 0)) return { stale: true, reason: 'consumer khong con giu event' };
     return { dead_letter: true, reason: verdict.reason };
   }
 
@@ -585,26 +603,31 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
     // Lease renewal trong khi handleEvent chay dai (tranh bi consumer khac
     // thu hoi giua chung). Dung timer nho hon 1/3 lease, co fence.
     const renewMs = Math.max(1000, Math.floor((EVENT_LEASE_MINUTES * 60000) / 3));
-    let lost = false;
     const timer = setInterval(() => {
-      renewEventLease(ev).then((ok) => { if (!ok) lost = true; }).catch(() => { lost = true; });
+      renewEventLease(ev).catch((e) => {
+        logger.warn('ai event lease renew fail', { event: ev.id, msg: String(e.message || e).slice(0, 120) });
+      });
     }, renewMs);
     if (typeof timer.unref === 'function') timer.unref();
     try {
       if (!(await stillEventOwner(ev))) {
-        lost = true;
         results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: 'consumer khac da chiem event' });
         continue;
       }
       const r = await handleEvent(ev);
-      if (lost || !(await stillEventOwner(ev))) {
+      if (!(await stillEventOwner(ev))) {
         // Khong ghi ket qua len event dang do consumer khac xu ly.
         results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: 'mat lease trong khi xu ly' });
         continue;
       }
       // F-09: event bi defer/dead-letter da duoc handleEvent tu dat trang thai.
       // Truyen claim de finishEvent chi ghi khi con giu owner+generation.
-      if (!r || (!r.deferred && !r.dead_letter)) {
+      // stale: handleEvent da tu xac nhan khong con giu lease — KHONG finish.
+      if (!r || (r.stale || (!r.deferred && !r.dead_letter))) {
+        if (r && r.stale) {
+          results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: r.reason });
+          continue;
+        }
         await finishEvent(ev.id, { ok: true, claim: ev });
       }
       results.push({ event_id: ev.id, type: ev.event_type, ...r });
@@ -887,7 +910,7 @@ async function reconcilePlanStatus(conn, planId) {
 }
 
 module.exports = {
-  emitEvent, claimEvents, finishEvent, stillEventOwner, renewEventLease, CONSUMER_ID,
+  emitEvent, claimEvents, finishEvent, stillEventOwner, renewEventLease, eventFence, CONSUMER_ID,
   createPlan, delegatePlan, handleEvent, handleAgentFinding,
   runOnce, agentStatus, seedDailyEvents, ensureAgents, reconcilePlanStatus, EVENT_TO_ISSUE, MAX_ATTEMPTS,
   queueStatus,

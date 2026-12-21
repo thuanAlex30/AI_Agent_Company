@@ -318,4 +318,47 @@ describe('useNotifications — du lieu nguoi dung', () => {
     await act(async () => { screen.getByRole('button', { name: 'doc' }).click(); });
     await waitFor(() => expect(txt('unread')).toBe('1'));
   });
+
+  it('V194-8: A -> B khi enabled van true -> SSE cu dong, SSE moi mo', async () => {
+    const { rerender } = render(<Harness enabled identity="A" />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const esA = FakeEventSource.instances[0];
+    rerender(<Harness enabled identity="B" />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
+    expect(esA.closed).toBe(true);
+    expect(FakeEventSource.instances[1].closed).toBe(false);
+    expect(FakeEventSource.instances[1].url).toBe('/api/notifications/stream');
+  });
+
+  it('V194-9: response reload cua A den sau khi chuyen B -> khong ghi vao B', async () => {
+    let resolveA;
+    let calls = 0;
+    fetchMock = mockFetch({
+      '/api/notifications': () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise((resolve) => { resolveA = resolve; });
+        }
+        return { body: okBody([N(999)]) };
+      },
+      '/api/notifications/unread-count': () => ({ body: okBody({ unread: calls === 1 ? 1 : 0 }) }),
+      '/api/notifications/preferences': () => ({ body: okBody([]) }),
+    });
+    const { rerender } = render(<Harness enabled identity="A" />);
+    await waitFor(() => expect(typeof resolveA).toBe('function'));
+    // Chuyen sang B trong luc reload cua A con treo.
+    rerender(<Harness enabled identity="B" />);
+    await waitFor(() => expect(txt('count')).toBe('1')); // reload cua B -> N(999)
+    // Response cua A tro lai muon => khong duoc merge vao B.
+    let resolved = false;
+    await act(async () => {
+      resolveA({ body: okBody([N(111)]) });
+      resolved = true;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(resolved).toBe(true);
+    expect(txt('ids')).not.toContain('111');
+    expect(txt('ids')).toContain('999');
+  });
 });

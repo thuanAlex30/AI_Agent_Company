@@ -228,12 +228,41 @@ async function releaseClaim(id, task = null) {
 
 /**
  * Ghi nhan loi: retry co backoff den max, het luot => fallback cho nguoi
- * (khong de task ket trong in_progress, khong retry vo han).
+ * (khong de task ket trong in_progress/verification_pending, khong retry vo han).
  *
  * FENCING (F-01): chi chu claim hien tai duoc ghi. Worker cu khong duoc danh dau
  * that bai task dang chay thanh cong cua worker moi, va khong duoc mo fallback sai.
  * Claim chi duoc nha SAU khi da chuyen trang thai (de transition van con fence).
  */
+/**
+ * Dat lai task ve trang thai RUNNABLE sau verification fail. Khong bao gio de
+ * task o `verification_pending`.
+ *
+ * State machine cho phep verification_pending -> in_progress -> assigned,
+ * KHONG cho verification_pending -> assigned. Ca 2 buoc nam trong 1 transaction
+ * va deu kem owner + claim_generation (fence).
+ */
+async function requeueForRetry(task, next, msg) {
+  const f = fenceOf(task);
+  const fenceSql = f ? ' AND claimed_by=? AND claim_generation=?' : '';
+  const fp = f ? [f.owner, f.generation] : [];
+  return db.tx(async (c) => {
+    // Buoc 1: verification_pending -> in_progress (trang thai runnable hop le).
+    await c.run(
+      `UPDATE ai_tasks SET status='in_progress', updated_at=? WHERE id=? AND status='verification_pending'${fenceSql}`,
+      [new Date().toISOString(), task.id, ...fp]
+    );
+    // Buoc 2: in_progress -> assigned + backoff + nha claim (fence van con).
+    const r = await c.run(
+      `UPDATE ai_tasks SET status='assigned', next_retry_at=?, last_error=?,
+              claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL, updated_at=?
+        WHERE id=? AND status IN ('in_progress','assigned','accepted')${fenceSql}`,
+      [next, msg, new Date().toISOString(), task.id, ...fp]
+    );
+    return Number(r?.changes || 0) > 0;
+  });
+}
+
 async function noteFailure(task, reason, { retryable = true } = {}) {
   const attempts = Number(task.attempts || 1);
   const msg = String(reason || '').slice(0, 500);
@@ -243,11 +272,8 @@ async function noteFailure(task, reason, { retryable = true } = {}) {
   if (retryable && attempts < MAX_ATTEMPTS) {
     const backoffMin = Math.min(60, Math.pow(2, attempts)); // 2, 4, 8... phut
     const next = new Date(Date.now() + backoffMin * 60000).toISOString();
-    const r = await db.run(
-      `UPDATE ai_tasks SET status=CASE WHEN status='in_progress' THEN 'assigned' ELSE status END, next_retry_at=?, last_error=?, claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL, updated_at=? WHERE id=?${fenceSql}`,
-      [next, msg, new Date().toISOString(), task.id, ...fenceParams]
-    );
-    if (!Number(r?.changes || 0)) { await markStale(task, 'noteFailure(retry)'); return { stale: true, attempts }; }
+    const ok = await requeueForRetry(task, next, msg);
+    if (!ok) { await markStale(task, 'noteFailure(retry)'); return { stale: true, attempts }; }
     return { retry_at: next, attempts };
   }
   const r = await db.run(`UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?${fenceSql}`,
@@ -441,13 +467,17 @@ async function runTask(task) {
     if (outcome === 'pending') {
       // Cap nhat TRUOC khi nha claim: neu mat quyen, khong duoc ghi de trang
       // thai cua worker khac. Khong de task o verification_pending mai mai:
-      // chuyen ve in_progress de nguoi duyet xong se duoc xac minh lai.
-      const wrote = Number((await fencedRun(task,
-        'UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?',
-        ['dang cho quyet dinh phe duyet', new Date().toISOString(), task.id])).changes || 0);
-      if (!wrote) { await markStale(task, 'verification pending'); return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' }; }
-      try { await fencedTransition(task, 'in_progress', { actor: 'worker', actorType: 'system', note: 'cho quyet dinh phe duyet, se xac minh lai' }); }
-      catch (e2) { if (!isStaleError(e2)) throw e2; }
+      // chuyen ve in_progress va dat backoff de khong hot-loop luc cho duyet.
+      const next = new Date(Date.now() + 2 * 60000).toISOString();
+      const wrote = await fencedRun(task,
+        'UPDATE ai_tasks SET last_error=?, next_retry_at=?, updated_at=? WHERE id=?',
+        ['dang cho quyet dinh phe duyet', next, new Date().toISOString(), task.id]);
+      if (!Number(wrote?.changes || 0)) { await markStale(task, 'verification pending'); return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' }; }
+      const row = await db.get('SELECT status FROM ai_tasks WHERE id=?', [task.id]);
+      if (row?.status === 'verification_pending') {
+        try { await fencedTransition(task, 'in_progress', { actor: 'worker', actorType: 'system', note: 'cho quyet dinh phe duyet, se xac minh lai' }); }
+        catch (e2) { if (!isStaleError(e2)) throw e2; }
+      }
       await releaseClaim(task.id, task);
       return { task_id: task.id, code: task.code, status: 'awaiting_approval', action_id: out.actionId, reason: 'cho_phe_duyet' };
     }
@@ -470,11 +500,23 @@ async function runTask(task) {
       action_id: out.actionId, reason: String(e.message).slice(0, 200), ...r,
     };
   }
-  await db.run(
-    'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
-    [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }).slice(0, 4000),
-      `Hoan thanh ${tool} va xac minh tu DB (${vmethod})`]
-  );
+  // Fencing: ghi learning CHI khi con giu claim (tranh stale worker ghi ket qua
+  // thanh cong sai cho task da duoc worker khac tiep quan).
+  const learned = await db.tx(async (c) => {
+    const row = await c.lock('SELECT status, claimed_by, claim_generation FROM ai_tasks WHERE id=?', [task.id]);
+    const f = fenceOf(task);
+    if (!f || !row || String(row.claimed_by || '') !== f.owner || Number(row.claim_generation || 0) !== f.generation) return false;
+    await c.run(
+      'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
+      [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }).slice(0, 4000),
+        `Hoan thanh ${tool} va xac minh tu DB (${vmethod})`]
+    );
+    return true;
+  });
+  if (!learned) {
+    await markStale(task, 'learning sau complete');
+    return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' };
+  }
   await releaseClaim(task.id, task);
   return { task_id: task.id, code: task.code, status: done.status, action_id: out.actionId, verification: verification, method: vmethod };
 }

@@ -91,6 +91,9 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
   const esRef = useRef(null);
   const syncRef = useRef(null);
   const identityRef = useRef(identity);
+  // V19.3: generation tang moi lan identity doi. Moi async cure (reload/loadPrefs)
+  // phai kiem tra gen truoc khi ghi state — response cua A khong duoc ghi vao B.
+  const epochRef = useRef(0);
   // Khoi tao sync LA UC TRONG EFFECT (khong doc/ghi ref trong render):
   // tao moi khi can, chi mot lan cho moi lan mount / moi identity.
   useEffect(() => {
@@ -133,27 +136,32 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
 
   /** Nap lai lich su tu API (nguon su that khi reconnect / sai lech). */
   const reload = useCallback(async () => {
+    const epoch = epochRef.current;
     try {
       const [rows, count] = await Promise.all([
         api('/api/notifications?limit=30'),
         api('/api/notifications/unread-count'),
-      ]);
+    ]);
+      if (epochRef.current !== epoch) return; // response cua identity cu => bo
       const list = Array.isArray(rows) ? rows : [];
       // HOP NHAT, khong thay the: thong bao vua den qua SSE co the chua vao 30
       // dong dau cua API (hoac API cham hon). Thay the se lam CHUNG bien mat
       // tren man hinh du nguoi dung vua thay no.
       setItems((cur) => {
+        if (epochRef.current !== epoch) return cur;
         const fromApi = new Set(list.map((n) => n.id));
         const keep = cur.filter((n) => !fromApi.has(n.id));
         return [...keep, ...list].slice(0, MAX_KEEP);
       });
+      if (epochRef.current !== epoch) return;
       for (const n of list) seenRef.current.add(n.id);
       setUnread(Number((count && count.unread) || 0));
     } catch { /* khong co quyen / offline: giu du lieu cu */ }
   }, []);
 
   const loadPrefs = useCallback(async () => {
-    try { setPrefs((await api('/api/notifications/preferences')) || []); } catch { /* giu mac dinh */ }
+    const epoch = epochRef.current;
+    try { const p = await api('/api/notifications/preferences'); if (epochRef.current === epoch) setPrefs(p || []); } catch { /* giu mac dinh */ }
   }, []);
 
   const connect = useCallback(() => {
@@ -167,6 +175,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
     esRef.current = es;
 
     es.addEventListener('ready', (ev) => {
+      if (identityRef.current !== identity) return;
       retryRef.current = 0;
       setState('live');
       try {
@@ -191,6 +200,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
     });
 
     es.addEventListener('session', () => {
+      if (identityRef.current !== identity) return;
       // Backend bao phien bi thu hoi => dong, de tang tren xu ly auth:expired.
       try { es.close(); } catch { /* da dong */ }
       esRef.current = null;
@@ -228,20 +238,22 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
   useEffect(() => {
     if (identityRef.current === identity) return;
     identityRef.current = identity;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    epochRef.current += 1; // vo hieu hoa moi response cua identity cu
     setItems([]);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setUnread(0);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLastEvent(null);
+    setPrefs([]);
+    setState('idle');
     seenRef.current = new Set();
+    itemsRef.current = [];
+    unreadRef.current = 0;
+    prefsRef.current = [];
     retryRef.current = 0;
     clearTimeout(timerRef.current);
     if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
     // Dong kenh cu, tao kenh moi gan identity moi.
     try { syncRef.current?.close?.(); } catch { /* bo qua */ }
     syncRef.current = makeSync(identity);
-    setState('idle');
   }, [identity]);
 
   useEffect(() => {
@@ -253,7 +265,6 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
     }
     // ESLint react-hooks/set-state-in-effect: reload()/loadPrefs() cap nhat
     // state tu API (he thong ngoai) ngay sau mount, khong phai cong thuc render.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadPrefs();
@@ -284,7 +295,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify } = {
       if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled]);
+  }, [enabled, identity]);
 
   const markRead = useCallback(async (id) => {
     const target = items.find((n) => n.id === id);
