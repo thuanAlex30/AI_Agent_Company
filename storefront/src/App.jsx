@@ -1,9 +1,11 @@
 // App.jsx — Shell + routing.
 //
 // B2 chia ma theo route (React.lazy + Suspense) — JS ban dau giam, cac trang tai ve sau
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
+import { bootAuth } from './store/auth.js';
 import Layout from './components/Layout.jsx';
+import RequireAuth from './components/RequireAuth.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { ToastProvider, useToast } from './components/ui/Toast.jsx';
 import { SkeletonCard } from './components/ui/Skeleton.jsx';
@@ -23,6 +25,15 @@ const Lookup = lazy(() => import('./pages/Lookup.jsx'));
 const SearchPage = lazy(() => import('./pages/SearchPage.jsx'));
 const Promos = lazy(() => import('./pages/Promos.jsx'));
 const Support = lazy(() => import('./pages/Support.jsx'));
+// Tai khoan khach hang (IAM rieng, tach khoi nhan vien ERP)
+const Login = lazy(() => import('./pages/account/Login.jsx'));
+const Register = lazy(() => import('./pages/account/Register.jsx'));
+const ForgotPassword = lazy(() => import('./pages/account/Password.jsx').then((m) => ({ default: m.ForgotPassword })));
+const ResetPassword = lazy(() => import('./pages/account/Password.jsx').then((m) => ({ default: m.ResetPassword })));
+const Account = lazy(() => import('./pages/account/Account.jsx'));
+const MyOrders = lazy(() => import('./pages/account/MyOrders.jsx'));
+const MyOrderDetail = lazy(() => import('./pages/account/MyOrders.jsx').then((m) => ({ default: m.MyOrderDetail })));
+
 // ChatWidget lazy: phu add-on, khong can nam trong JS ban dau
 const ChatWidget = lazy(() => import('./components/ChatWidget.jsx'));
 
@@ -46,6 +57,8 @@ function NotFound() {
 
 function Shell() {
   const toast = useToast();
+  // Kiem tra phien khach hang 1 lan khi app khoi dong (khong chan render).
+  useEffect(() => { bootAuth(); }, []);
   return (
     <ErrorBoundary name="shell">
       <Layout>
@@ -66,6 +79,14 @@ function Shell() {
               <Route path="/tim-kiem" element={<SearchPage toast={toast} />} />
               <Route path="/khuyen-mai" element={<Promos toast={toast} />} />
               <Route path="/ho-tro" element={<Support toast={toast} />} />
+              {/* --- Tai khoan khach hang (IAM rieng cho B2C) --- */}
+              <Route path="/tai-khoan" element={<RequireAuth><Account toast={toast} /></RequireAuth>} />
+              <Route path="/tai-khoan/dang-nhap" element={<Login toast={toast} />} />
+              <Route path="/tai-khoan/dang-ky" element={<Register toast={toast} />} />
+              <Route path="/tai-khoan/quen-mat-khau" element={<ForgotPassword toast={toast} />} />
+              <Route path="/tai-khoan/dat-lai-mat-khau" element={<ResetPassword toast={toast} />} />
+              <Route path="/tai-khoan/don-hang" element={<RequireAuth><MyOrders /></RequireAuth>} />
+              <Route path="/tai-khoan/don-hang/:code" element={<RequireAuth><MyOrderDetail /></RequireAuth>} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

@@ -618,3 +618,29 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
   .quick { gap: var(--s-2); }
   .site-footer-inner { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------------------
+   Tai khoan khach hang (IAM B2C) + checkout bo sung
+   --------------------------------------------------------------------------- */
+.account-chip { gap: 6px; }
+.auth-wrap { display: flex; justify-content: center; padding-block: var(--s-5); }
+.auth-card { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: var(--s-3); }
+.auth-h { margin: 0; }
+.auth-sub { margin: 0; color: var(--ink-400); font-size: var(--fs-sm); }
+.auth-links { display: flex; gap: var(--s-3); justify-content: space-between; flex-wrap: wrap; font-size: var(--fs-sm); }
+.auth-check { display: flex; gap: var(--s-2); align-items: flex-start; font-size: var(--fs-sm); color: var(--ink-500); }
+.auth-check input { width: auto; margin-top: 3px; accent-color: var(--accent-600); }
+.account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--s-4); align-items: start; }
+.addr-list { display: flex; flex-direction: column; gap: var(--s-2); }
+.addr-item { display: flex; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); }
+.addr-form { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.addr-form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+.order-list { display: flex; flex-direction: column; gap: var(--s-2); }
+.order-row { display: flex; justify-content: space-between; gap: var(--s-3); align-items: center; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: inherit; }
+.order-row:hover { border-color: var(--line-strong); }
+.order-row-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.promo-box { margin-top: var(--s-3); }
+@media (max-width: 720px) {
+  .addr-form-2 { grid-template-columns: 1fr; }
+  .order-row { align-items: flex-start; }
+}

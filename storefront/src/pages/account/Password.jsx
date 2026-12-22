@@ -1,0 +1,94 @@
+// pages/account/ForgotPassword.jsx + ResetPassword: 2 trang nho trong 1 file,
+// export rieng de route lazy-load cung 1 chunk.
+import { useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { customerApi } from '../../services/customer.js';
+import usePageMeta from '../../hooks/usePageMeta.js';
+import Field, { Input } from '../../components/ui/Field.jsx';
+import Button from '../../components/ui/Button.jsx';
+
+export function ForgotPassword({ toast }) {
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  usePageMeta('Quên mật khẩu', 'Đặt lại mật khẩu tài khoản khách hàng BizOps AI.');
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      const out = await customerApi.forgotPassword(email.trim().toLowerCase());
+      // Thong bao chung: khong tiet lo email co ton tai hay khong.
+      setMsg(out.message || 'Nếu email đã đăng ký, hướng dẫn đặt lại mật khẩu sẽ được gửi.');
+      if (out.dev_reset_token) {
+        setMsg((m) => m + ' [dev] token: ' + out.dev_reset_token);
+      }
+      toast && toast.success('Đã gửi yêu cầu');
+    } catch (ex) {
+      setErr((ex && ex.message) || 'Chưa gửi được yêu cầu');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="auth-wrap">
+      <form className="card auth-card" onSubmit={submit} noValidate>
+        <h1 className="page-h1 auth-h">Quên mật khẩu</h1>
+        <p className="auth-sub">Nhập email đã đăng ký. Bộ phận hỗ trợ sẽ xác minh và gửi liên kết đặt lại.</p>
+        {err ? <div className="alert err" role="alert">{err}</div> : null}
+        {msg ? <div className="alert ok" role="status">{msg}</div> : null}
+        <Field label="Email" required>
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" maxLength={160} />
+        </Field>
+        <Button type="submit" size="lg" full loading={busy}>Gửi yêu cầu</Button>
+        <div className="auth-links"><Link to="/tai-khoan/dang-nhap">Về trang đăng nhập</Link></div>
+      </form>
+    </div>
+  );
+}
+
+export function ResetPassword({ toast }) {
+  const [sp] = useSearchParams();
+  const nav = useNavigate();
+  const [token, setToken] = useState(sp.get('token') || '');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  usePageMeta('Đặt lại mật khẩu', 'Tạo mật khẩu mới cho tài khoản khách hàng.');
+
+  async function submit(e) {
+    e.preventDefault();
+    if (password !== confirm) { setErr('Mật khẩu nhập lại không khớp'); return; }
+    setBusy(true); setErr('');
+    try {
+      await customerApi.resetPassword(token.trim(), password);
+      toast && toast.success('Đã đổi mật khẩu — đăng nhập lại nhé');
+      nav('/tai-khoan/dang-nhap', { replace: true });
+    } catch (ex) {
+      setErr((ex && ex.message) || 'Không đặt lại được mật khẩu');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="auth-wrap">
+      <form className="card auth-card" onSubmit={submit} noValidate>
+        <h1 className="page-h1 auth-h">Đặt lại mật khẩu</h1>
+        {err ? <div className="alert err" role="alert">{err}</div> : null}
+        <Field label="Mã đặt lại" required hint="Lấy từ liên kết hỗ trợ gửi cho bạn">
+          <Input value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" maxLength={200} />
+        </Field>
+        <Field label="Mật khẩu mới" required hint="Ít nhất 8 ký tự, có chữ và số">
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" maxLength={128} />
+        </Field>
+        <Field label="Nhập lại mật khẩu" required>
+          <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" maxLength={128} />
+        </Field>
+        <Button type="submit" size="lg" full loading={busy}>Đổi mật khẩu</Button>
+        <div className="auth-links"><Link to="/tai-khoan/dang-nhap">Về trang đăng nhập</Link></div>
+      </form>
+    </div>
+  );
+}

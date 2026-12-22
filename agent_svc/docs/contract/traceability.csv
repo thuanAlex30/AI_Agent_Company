@@ -163,3 +163,4 @@ US-RT-06,"Multi-instance THAT: 2 backend process doc lap (PID/pool/LISTEN rieng)
 US-RT-06,"ID sequence khong phai commit order: event commit muon (id nho hon) khong bi bo qua; pham vi theo user_id",notifications,notify-ordering.test.js,tab-notifications
 US-PRIVACY-01,"Tra cuu don hang: khong cache/gop inflight khi co header xac minh; cache theo allowlist cho catalog cong khai",orders,storefront-privacy.test.js,storefront-tra-cuu
 US-AI-FENCE-02,"V19.3/V19.4 worker, event lease, notification identity va storefront cache hardening","ai_tasks,ai_events,ai_fallback,notifications",v193-hardening.test.js,tab-ai
+US-CUST-01,"Khach hang B2C: IAM rieng (session xoay vong, reuse detection), cach ly voi IAM nhan vien, IDOR don hang, pricing/checkout server-side (ma giam gia + phi ship tu PostgreSQL)","customer_accounts,customer_sessions,customer_addresses,promotions,promotion_redemptions,shipping_methods,orders",storefront-customer.test.js,storefront-tai-khoan

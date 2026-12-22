@@ -1,0 +1,187 @@
+// pages/account/Account.jsx — trang tai khoan khach: ho so + so dia chi + dang xuat
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { customerApi } from '../../services/customer.js';
+import { logoutCustomer, updateAccount, useAuth, invalidateAuth } from '../../store/auth.js';
+import usePageMeta from '../../hooks/usePageMeta.js';
+import Field, { Input } from '../../components/ui/Field.jsx';
+import Button from '../../components/ui/Button.jsx';
+import { Skeleton } from '../../components/ui/Skeleton.jsx';
+import { ErrorState } from '../../components/ui/States.jsx';
+
+const EMPTY_ADDR = { label: '', recipient_name: '', phone: '', address: '', ward: '', district: '', city: '', is_default: false };
+
+export default function Account({ toast }) {
+  const { account } = useAuth();
+  const [profile, setProfile] = useState({ name: '', phone: '', marketing_opt_in: false });
+  const [addr, setAddr] = useState([]);
+  const [addrErr, setAddrErr] = useState('');
+  const [editing, setEditing] = useState(null); // null | { id?, ...fields }
+  const [pw, setPw] = useState({ old_password: '', new_password: '', confirm: '' });
+  const [busy, setBusy] = useState('');
+
+  usePageMeta('Tài khoản của tôi', 'Hồ sơ, địa chỉ nhận hàng và bảo mật tài khoản khách hàng.');
+
+  useEffect(() => {
+    if (account) setProfile({ name: account.name || '', phone: account.phone || '', marketing_opt_in: account.marketing_opt_in === true });
+  }, [account]);
+
+  function loadAddresses() {
+    setAddrErr('');
+    customerApi.addresses()
+      .then((d) => setAddr(d.items || []))
+      .catch((e) => setAddrErr((e && e.message) || 'Không tải được địa chỉ'));
+  }
+  useEffect(() => { loadAddresses(); }, []);
+
+  async function saveProfile(e) {
+    e.preventDefault();
+    setBusy('profile');
+    try {
+      const d = await customerApi.updateProfile({ name: profile.name.trim(), phone: profile.phone.trim() || null, marketing_opt_in: profile.marketing_opt_in });
+      updateAccount(d.account);
+      toast && toast.success('Đã lưu hồ sơ');
+    } catch (ex) { toast && toast.error((ex && ex.message) || 'Chưa lưu được'); }
+    finally { setBusy(''); }
+  }
+
+  async function saveAddress(e) {
+    e.preventDefault();
+    setBusy('addr');
+    try {
+      const body = { ...editing };
+      delete body.id;
+      if (editing.id) await customerApi.updateAddress(editing.id, body);
+      else await customerApi.addAddress(body);
+      setEditing(null);
+      loadAddresses();
+      toast && toast.success('Đã lưu địa chỉ');
+    } catch (ex) { toast && toast.error((ex && ex.message) || 'Chưa lưu được địa chỉ'); }
+    finally { setBusy(''); }
+  }
+
+  async function removeAddress(id) {
+    setBusy('addr-' + id);
+    try { await customerApi.deleteAddress(id); loadAddresses(); toast && toast.success('Đã xoá địa chỉ'); }
+    catch (ex) { toast && toast.error((ex && ex.message) || 'Chưa xoá được'); }
+    finally { setBusy(''); }
+  }
+
+  async function changePassword(e) {
+    e.preventDefault();
+    if (pw.new_password !== pw.confirm) { toast && toast.error('Mật khẩu nhập lại không khớp'); return; }
+    setBusy('pw');
+    try {
+      await customerApi.changePassword(pw.old_password, pw.new_password);
+      setPw({ old_password: '', new_password: '', confirm: '' });
+      // Doi mat khau => backend thu hoi moi phien => phai dang nhap lai.
+      invalidateAuth();
+      toast && toast.success('Đã đổi mật khẩu — đăng nhập lại');
+    } catch (ex) { toast && toast.error((ex && ex.message) || 'Chưa đổi được mật khẩu'); }
+    finally { setBusy(''); }
+  }
+
+  async function doLogout() {
+    await logoutCustomer();
+    toast && toast.success('Đã đăng xuất');
+  }
+
+  if (!account) return <Skeleton h={200} />;
+
+  return (
+    <>
+      <div className="sechd">
+        <h1 className="page-h1">Tài khoản của tôi</h1>
+        <div className="row">
+          <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
+          <Button size="sm" variant="subtle" icon="logout" onClick={doLogout}>Đăng xuất</Button>
+        </div>
+      </div>
+
+      <div className="account-grid">
+        <form className="card" onSubmit={saveProfile}>
+          <h2 className="ck-h">Hồ sơ</h2>
+          <Field label="Họ tên" required>
+            <Input value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} maxLength={120} autoComplete="name" />
+          </Field>
+          <Field label="Số điện thoại" hint="Dùng để liên hệ giao hàng">
+            <Input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} inputMode="tel" autoComplete="tel" maxLength={20} />
+          </Field>
+          <Field label="Email" hint="Email đăng nhập không đổi được tại đây">
+            <Input value={account.email} readOnly disabled />
+          </Field>
+          <label className="auth-check">
+            <input type="checkbox" checked={profile.marketing_opt_in} onChange={(e) => setProfile({ ...profile, marketing_opt_in: e.target.checked })} />
+            <span>Nhận thông tin khuyến mãi</span>
+          </label>
+          <Button type="submit" loading={busy === 'profile'}>Lưu hồ sơ</Button>
+        </form>
+
+        <div className="card">
+          <h2 className="ck-h">Địa chỉ nhận hàng</h2>
+          {addrErr ? <ErrorState title="Không tải được địa chỉ" description={addrErr} onRetry={loadAddresses} /> : null}
+          {!addrErr && !addr.length ? <p style={{ color: 'var(--ink-400)' }}>Chưa có địa chỉ nào.</p> : null}
+          <div className="addr-list">
+            {addr.map((a) => (
+              <div className="addr-item" key={a.id}>
+                <div>
+                  <strong>{a.recipient_name}</strong> · {a.phone}
+                  {a.is_default ? <span className="ui-badge bd-ok" style={{ marginLeft: 6 }}>Mặc định</span> : null}
+                  <small style={{ display: 'block', color: 'var(--ink-400)' }}>
+                    {[a.address, a.ward, a.district, a.city].filter(Boolean).join(', ')}
+                  </small>
+                </div>
+                <div className="row">
+                  <Button size="sm" variant="ghost" icon="settings" onClick={() => setEditing({ ...a })}>Sửa</Button>
+                  <Button size="sm" variant="ghost" icon="trash" loading={busy === 'addr-' + a.id} onClick={() => removeAddress(a.id)}>Xoá</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+          {editing ? (
+            <form className="addr-form" onSubmit={saveAddress}>
+              <Field label="Tên người nhận" required>
+                <Input value={editing.recipient_name} onChange={(e) => setEditing({ ...editing, recipient_name: e.target.value })} maxLength={120} />
+              </Field>
+              <Field label="SĐT" required>
+                <Input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} inputMode="tel" maxLength={20} />
+              </Field>
+              <Field label="Địa chỉ" required>
+                <Input value={editing.address} onChange={(e) => setEditing({ ...editing, address: e.target.value })} maxLength={300} />
+              </Field>
+              <div className="addr-form-2">
+                <Field label="Phường/Xã"><Input value={editing.ward || ''} onChange={(e) => setEditing({ ...editing, ward: e.target.value })} maxLength={80} /></Field>
+                <Field label="Quận/Huyện"><Input value={editing.district || ''} onChange={(e) => setEditing({ ...editing, district: e.target.value })} maxLength={80} /></Field>
+              </div>
+              <Field label="Tỉnh/Thành"><Input value={editing.city || ''} onChange={(e) => setEditing({ ...editing, city: e.target.value })} maxLength={80} /></Field>
+              <label className="auth-check">
+                <input type="checkbox" checked={editing.is_default === true} onChange={(e) => setEditing({ ...editing, is_default: e.target.checked })} />
+                <span>Đặt làm địa chỉ mặc định</span>
+              </label>
+              <div className="row">
+                <Button type="submit" loading={busy === 'addr'}>Lưu</Button>
+                <Button type="button" variant="ghost" onClick={() => setEditing(null)}>Huỷ</Button>
+              </div>
+            </form>
+          ) : (
+            <Button variant="subtle" icon="plus" onClick={() => setEditing({ ...EMPTY_ADDR })}>Thêm địa chỉ</Button>
+          )}
+        </div>
+
+        <form className="card" onSubmit={changePassword}>
+          <h2 className="ck-h">Đổi mật khẩu</h2>
+          <Field label="Mật khẩu hiện tại" required>
+            <Input type="password" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} autoComplete="current-password" />
+          </Field>
+          <Field label="Mật khẩu mới" required hint="Ít nhất 8 ký tự, có chữ và số">
+            <Input type="password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} autoComplete="new-password" />
+          </Field>
+          <Field label="Nhập lại mật khẩu mới" required>
+            <Input type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} autoComplete="new-password" />
+          </Field>
+          <Button type="submit" loading={busy === 'pw'}>Đổi mật khẩu</Button>
+        </form>
+      </div>
+    </>
+  );
+}

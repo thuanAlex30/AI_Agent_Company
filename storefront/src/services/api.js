@@ -52,6 +52,15 @@ export const postOrder = (body, key) =>
   });
 export const postServiceReq = (body) =>
   pub('/api/public/service-requests', { method: 'POST', body: JSON.stringify(body) });
+
+// --- Gia / giao hang / khuyen mai: server la nguon su that -------------------
+// Gio hang chi gui SKU + so luong + ma giam gia + phuong thuc giao; moi con so
+// (don gia, giam gia, phi ship, tong) deu do backend tinh tu PostgreSQL.
+export const quoteCart = (body) =>
+  pub('/api/public/orders/quote', { method: 'POST', body: JSON.stringify(body) });
+export const getShippingMethods = () => pub('/api/public/shipping-methods').then((d) => d.items || []);
+export const validateCoupon = (body) =>
+  pub('/api/public/coupons/validate', { method: 'POST', body: JSON.stringify(body) });
 // PRIVACY: thong tin lien he gui qua HEADER, khong qua query string.
 // Query string bi luu vao browser history, access log cua nginx/CDN, referer
 // va analytics => lo PII (SDT/email) cho ben thu ba. Header khong bi luu o

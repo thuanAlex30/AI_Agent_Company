@@ -1,6 +1,7 @@
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
+import { useAuth } from '../store/auth.js';
 
 // Dung `localhost` (khong phai 127.0.0.1): Vite co the chi lang nghe IPv6 (::1),
 // khi do 127.0.0.1 bi tu choi ket noi con localhost van phan giai dung.
@@ -46,8 +47,8 @@ const MOBILE_NAV = [
   { to: '/', label: 'Tổng quan', icon: 'home', end: true },
   { to: '/nen-tang', label: 'Nền tảng', icon: 'layers' },
   { to: '/ai-agent', label: 'AI Agent', icon: 'sparkle' },
-  { to: '/demo-fb', label: 'Demo F&B', icon: 'service' },
-  { to: '/ho-tro', label: 'Hỗ trợ', icon: 'chat' },
+  { to: '/san-pham', label: 'Sản phẩm', icon: 'grid' },
+  { to: '/tai-khoan', label: 'Tài khoản', icon: 'user' },
 ];
 
 const FOOTER = [  {
@@ -73,6 +74,15 @@ const FOOTER = [  {
       { label: 'Demo F&B', to: '/demo-fb' },
       { label: 'Trung tâm hỗ trợ', to: '/ho-tro' },
       { label: 'Hỏi đáp', href: '/#faq' },
+    ],
+  },
+  {
+    h: 'Tài khoản',
+    links: [
+      { label: 'Đăng nhập', to: '/tai-khoan/dang-nhap' },
+      { label: 'Đăng ký', to: '/tai-khoan/dang-ky' },
+      { label: 'Đơn hàng của tôi', to: '/tai-khoan/don-hang' },
+      { label: 'Tra cứu đơn', to: '/tra-cuu' },
     ],
   },
 ];
@@ -212,6 +222,20 @@ function NavMenu({ label, items, id, onNavigate }) {
 }
 
 
+// Tai khoan khach hang (khong phai dang nhap nhan vien ERP).
+// Chua dang nhap => /tai-khoan/dang-nhap. Da dang nhap => ten + menu tai khoan.
+function AccountLink() {
+  const { status, account } = useAuth();
+  if (status === 'authed' && account) {
+    return (
+      <Link className="ui-btn btn-ghost ui-btn-sm hide-sm account-chip" to="/tai-khoan">
+        <Icon name="user" size={16} /> {String(account.name || 'Tài khoản').split(' ').slice(-1)[0]}
+      </Link>
+    );
+  }
+  return <Link className="ui-btn btn-ghost ui-btn-sm hide-sm" to="/tai-khoan/dang-nhap">Đăng nhập</Link>;
+}
+
 export default function Layout({ children }) {
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -323,7 +347,7 @@ export default function Layout({ children }) {
           </nav>
 
           <div className="site-actions">
-            <a className="ui-btn btn-ghost ui-btn-sm hide-sm" href={ERP_URL} target="_blank" rel="noreferrer">Đăng nhập</a>
+            <AccountLink />
             <Link className="ui-btn btn-primary ui-btn-sm" to="/#demo">Đăng ký tư vấn</Link>
             <button
               ref={menuBtnRef}
@@ -357,8 +381,11 @@ export default function Layout({ children }) {
                 </NavLink>
               ))}
               <div className="drawer-sep" />
+              <Link className="drawer-link" to="/tai-khoan/dang-nhap">
+                <Icon name="user" size={18} /> Tài khoản khách hàng
+              </Link>
               <a className="drawer-link" href={ERP_URL} target="_blank" rel="noreferrer">
-                <Icon name="user" size={18} /> Đăng nhập ERP
+                <Icon name="lock" size={18} /> Đăng nhập ERP (nhân viên)
               </a>
               <Link className="ui-btn btn-primary ui-btn-full" to="/#demo" style={{ marginTop: 'var(--s-3)' }}>
                 Đăng ký tư vấn

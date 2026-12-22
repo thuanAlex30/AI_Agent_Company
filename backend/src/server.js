@@ -17,6 +17,7 @@ const aiRoutes = require('./routes/ai');
 const notificationRoutes = require('./routes/notifications');
 const publicCatalog = require('./public/catalog');
 const publicOrders = require('./public/orders');
+const publicCustomer = require('./public/customer');
 const publicLookup = require('./public/lookup');
 const publicWebhook = require('./public/webhook');
 const publicChat = require('./public/chat');
@@ -115,6 +116,7 @@ app.get('/api/ready', async (req, res) => {
 app.get('/favicon.ico', (req, res) => res.status(204).end());
 // Public storefront truoc (khong auth NV) — phai mount truoc cac router authenticate
 app.use('/api/public', publicCatalog);
+app.use('/api/public/customer', publicCustomer);
 app.use('/api/public', publicOrders);
 app.use('/api/public', publicLookup);
 app.use('/api/public', publicWebhook);

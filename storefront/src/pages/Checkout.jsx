@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { getProductsBySkus, postOrder } from '../services/api.js';
+import { getProductsBySkus, postOrder, quoteCart, getShippingMethods } from '../services/api.js';
 import { fmtVND, uuid, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
 import { getCart, clearCart } from '../store/cart.js';
+import { useAuth } from '../store/auth.js';
 import Stepper from '../components/ui/Stepper.jsx';
 import Button from '../components/ui/Button.jsx';
 import Field, { Input, Select, Textarea } from '../components/ui/Field.jsx';
@@ -27,6 +28,7 @@ const PAY_METHODS = [
 
 export default function Checkout({ toast }) {
   const nav = useNavigate();
+  const auth = useAuth();
   const [rows, setRows] = useState(null);
   // 'loading' | 'ok' | 'error'  — 'error' KHONG duoc hieu la "san pham khong ton tai".
   const [loadState, setLoadState] = useState('loading');
@@ -38,12 +40,47 @@ export default function Checkout({ toast }) {
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
+  // --- Gia tri do SERVER tinh (khong tu cong tru o client) ---
+  const [shipMethods, setShipMethods] = useState([]);
+  const [shippingMethod, setShippingMethod] = useState('');
+  const [promoInput, setPromoInput] = useState('');
+  const [quote, setQuote] = useState(null);
+  const [quoteErr, setQuoteErr] = useState('');
+  const quoteSeq = useRef(0);
+  const [addresses, setAddresses] = useState([]);
 
   // Idempotency-Key: sinh 1 key/lan dat, GIU LAI khi that bai de gui lai cung key (tranh don trung)
   const idemKey = useRef(uuid());
   const submitLock = useRef(false);
 
   usePageMeta('Thanh toán (demo F&B)', 'Luồng checkout mẫu trong khu demo F&B — dữ liệu minh họa.');
+
+  // Phuong thuc giao hang lay tu DB (quan tri cau hinh), khong hardcode o FE.
+  useEffect(() => {
+    let alive = true;
+    getShippingMethods()
+      .then((items) => {
+        if (!alive) return;
+        setShipMethods(items || []);
+        setShippingMethod((cur) => cur || (items && items[0] ? items[0].code : ''));
+      })
+      .catch(() => { /* khong tai duoc: checkout van dat duoc, phi ship se do server tinh khi dat */ });
+    return () => { alive = false; };
+  }, []);
+
+  // Khach da dang nhap: dien san ho so + dia chi da luu (van sua duoc).
+  useEffect(() => {
+    if (auth.status !== 'authed' || !auth.account) return;
+    setF((cur) => ({
+      ...cur,
+      name: cur.name || auth.account.name || '',
+      phone: cur.phone || auth.account.phone || '',
+      email: cur.email || auth.account.email || '',
+    }));
+    import('../services/customer.js').then(({ customerApi }) => customerApi.addresses())
+      .then((d) => setAddresses(d.items || []))
+      .catch(() => setAddresses([]));
+  }, [auth.status, auth.account]);
 
   useEffect(() => {
     let alive = true;
@@ -79,6 +116,29 @@ export default function Checkout({ toast }) {
     })();
     return () => { alive = false; };
   }, [reloadTick]);
+
+  // Bao gia tu server: chay lai khi gio / ma giam gia / phuong thuc giao doi.
+  // Chi hien thi ket qua MOI NHAT (seq) — tranh response cu ghi de.
+  const cartKey = rows && rows.length ? rows.map((r) => r.sku + 'x' + r.qty).join(',') : '';
+  useEffect(() => {
+    if (!cartKey) { setQuote(null); return; }
+    const cart = getCart();
+    if (!cart.length) { setQuote(null); return; }
+    const seq = ++quoteSeq.current;
+    setQuoteErr('');
+    quoteCart({
+      items: cart.map((i) => ({ sku: i.sku, qty: Number(i.qty) })),
+      promo_code: promoInput.trim() || undefined,
+      shipping_method: shippingMethod || undefined,
+      delivery_type: f.delivery_type,
+    })
+      .then((q) => { if (seq === quoteSeq.current) setQuote(q); })
+      .catch((e) => { if (seq === quoteSeq.current) { setQuote(null); setQuoteErr((e && e.message) || 'Không tính được tạm tính'); } });
+  }, [cartKey, promoInput, shippingMethod, f.delivery_type]);
+
+  const displayTotal = quote ? quote.total : total;
+  const discount = quote ? quote.discount : 0;
+  const shipFee = quote ? Number(quote.shipping && quote.shipping.fee) || 0 : 0;
 
   function validateStep(s) {
     const e = {};
@@ -130,6 +190,9 @@ export default function Checkout({ toast }) {
         phone: normalizePhoneVN(f.phone),
         email: f.email.trim().toLowerCase(),
         items: rows.map((r) => ({ sku: r.sku, qty: Number(r.qty) })),
+        // Ma giam gia + phuong thuc giao: server tinh lai, khach gui chi la goi y.
+        promo_code: promoInput.trim() || undefined,
+        shipping_method: shippingMethod || undefined,
       }, idemKey.current);
       clearCart();
       // Lookup token CHI giu trong sessionStorage — KHONG dua vao URL (spec §8)
@@ -219,9 +282,44 @@ export default function Checkout({ toast }) {
                 </div>
               </Field>
               {f.delivery_type==='delivery' ? (
+              <>
+                {addresses.length ? (
+                  <Field label="Chọn địa chỉ đã lưu">
+                    <Select
+                      value=""
+                      onChange={(e) => {
+                        const a = addresses.find((x) => String(x.id) === e.target.value);
+                        if (!a) return;
+                        setF({
+                          ...f,
+                          address: [a.address, a.ward, a.district, a.city].filter(Boolean).join(', '),
+                          name: a.recipient_name || f.name,
+                          phone: a.phone || f.phone,
+                        });
+                      }}
+                    >
+                      <option value="">— Nhập địa chỉ mới bên dưới —</option>
+                      {addresses.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {(a.label ? a.label + ': ' : '') + [a.address, a.ward, a.district, a.city].filter(Boolean).join(', ')}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                ) : null}
               <Field label="Địa chỉ giao" required error={errs.address} hint="Số nhà, đường, quận/huyện">
                 <Input value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="số nhà, đường, quận/huyện" autoComplete="street-address" />
-              </Field>) : null}
+              </Field>
+              <Field label="Phương thức giao" hint="Phí do shop cấu hình, tính tự động">
+                <Select value={shippingMethod} onChange={(e) => setShippingMethod(e.target.value)}>
+                  {shipMethods.map((m) => (
+                    <option key={m.code} value={m.code}>
+                      {m.name}{Number(m.fee) ? ' · ' + fmtVND(m.fee) : ''}{m.free_over ? ' (miễn phí từ ' + fmtVND(m.free_over) + ')' : ''}{m.eta_text ? ' · ' + m.eta_text : ''}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              </>) : null}
               <Field label="Ghi chú">
                 <Textarea value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="ít đá, giao giờ hành chính…" maxLength={500} rows={3} />
               </Field>
@@ -288,7 +386,7 @@ export default function Checkout({ toast }) {
               <div className="row" style={{ marginTop: 'var(--s-4)' }}>
                 <Button type="button" variant="ghost" icon="chevronLeft" onClick={() => setStep(1)} disabled={busy}>Quay lại</Button>
                 <Button type="submit" size="lg" loading={busy} disabled={busy || hasOut} icon="check">
-                  {busy ? 'Đang đặt…' : `Đặt hàng · ${fmtVND(total)}`}
+                  {busy ? 'Đang đặt…' : `Đặt hàng · ${fmtVND(displayTotal)}`}
                 </Button>
               </div>
               {busy ? <small style={{ color: 'var(--ink-400)' }}>Đừng bấm lần hai — hệ thống đang xử lý.</small> : null}
@@ -304,9 +402,24 @@ export default function Checkout({ toast }) {
               <span>{fmtVND(r.price * r.qty)}{r.missing ? ' (ngừng bán)' : ''}</span>
             </div>
           ))}
+          {quote ? (
+            <>
+              <div className="line"><span>Tạm tính</span><span>{fmtVND(quote.subtotal)}</span></div>
+              {discount ? <div className="line"><span>Giảm giá {quote.promo && quote.promo.code ? '(' + quote.promo.code + ')' : ''}</span><span>-{fmtVND(discount)}</span></div> : null}
+              <div className="line"><span>Phí giao{quote.shipping && quote.shipping.code ? ' (' + quote.shipping.name + ')' : ''}</span><span>{shipFee ? fmtVND(shipFee) : 'Miễn phí'}</span></div>
+            </>
+          ) : null}
           <div className="sum-total">
             <span>Tổng</span>
-            <span>{fmtVND(total)}</span>
+            <span>{fmtVND(displayTotal)}</span>
+          </div>
+          {quoteErr ? <small style={{ color: 'var(--err)' }}>{quoteErr}</small> : null}
+          <div className="promo-box">
+            <Field label="Mã giảm giá" hint={quote && quote.promo && quote.promo.code
+              ? (quote.promo.applied ? 'Đã áp dụng' : (quote.promo.reason || 'Mã chưa áp dụng được'))
+              : 'Nhập mã khuyến mãi nếu có'}>
+              <Input value={promoInput} onChange={(e) => setPromoInput(e.target.value.toUpperCase())} placeholder="VD: SALE10" maxLength={40} />
+            </Field>
           </div>
           <small style={{ color: 'var(--ink-400)', display: 'block', marginTop: 'var(--s-2)' }}>
             Giá do server quyết định theo giờ/kênh · combo trừ kho theo thành phần

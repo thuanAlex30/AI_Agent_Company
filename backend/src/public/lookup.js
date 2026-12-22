@@ -3,8 +3,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const { ok, fail } = require('../common/errors');
-const { get, all } = require('../common/db');
-const { nowISO } = require('../common/db');
+const { get, all, isExpired } = require('../common/db');
 const { publicLookupLimiter } = require('./limiters');
 
 const router = express.Router();
@@ -133,8 +132,13 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
       customer = await get('SELECT * FROM customers WHERE id=?', [order.customer_id]);
       if (token) {
         const h = crypto.createHash('sha256').update(token).digest('hex');
-        const row2 = await get('SELECT * FROM order_lookup_tokens WHERE order_id=? AND token_hash=? AND expires_at > ?', [order.id, h, nowISO()]);
-        if (row2) authed = true;
+        // `order_lookup_tokens.expires_at` la TEXT (migration 003) va trong DB
+        // ton tai CA HAI dinh dang: ISO-UTC ('...T...Z') va gio VN khong TZ
+        // ('YYYY-MM-DD HH:mm:ss'). So sanh CHUOI (hoac so sanh trong SQL) giua
+        // hai dinh dang nay sai: '2026-12-22T19:00Z' < '2026-12-23 01:00' theo
+        // chuoi du thuc te con han. => So sanh thoi diem that bang isExpired.
+        const row2 = await get('SELECT id, expires_at FROM order_lookup_tokens WHERE order_id=? AND token_hash=?', [order.id, h]);
+        if (row2 && !isExpired(row2.expires_at)) authed = true;
       } else if (contact) {
         // SO SANH HANG THOI GIAN: `===` thoat som o ky tu khac nhau => do dai
         // thoi gian tiet lo tien to dung. Hash ve cung do dai roi timingSafeEqual.
