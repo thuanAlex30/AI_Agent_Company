@@ -23,13 +23,15 @@ function usageOf(usage, messages, maxTokens) {
   };
 }
 
-/** Reserve budget atomically before a provider request. Returns {ok, used, limit}. */
+/** Reserve budget atomically before a provider request. Returns {ok, used, limit, inserted}. */
 async function reserve({ requestKey, model, task, inputTokens = 0, maxTokens = 0 }) {
   const limit = DAILY_LIMIT();
   if (!limit || !requestKey) return { ok: true, unlimited: !limit, used: 0, limit };
   const day = todayVN();
   const p = getPool();
   // One statement: insert-or-update and check the new total in the same row lock.
+  // `xmax = 0` = dong vua duoc INSERT (khong phai UPDATE) => caller biet co the
+  // xoa khi bi tu choi ma khong xoa mat usage that cua lan goi truoc.
   const r = await p.query(
     `INSERT INTO ai_token_usage_daily(usage_day, actor_key, model, task, request_key, input_tokens, output_tokens, total_tokens, cost_millicents, estimated)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
@@ -37,13 +39,14 @@ async function reserve({ requestKey, model, task, inputTokens = 0, maxTokens = 0
        input_tokens=EXCLUDED.input_tokens, output_tokens=EXCLUDED.output_tokens,
        total_tokens=EXCLUDED.total_tokens, cost_millicents=EXCLUDED.cost_millicents,
        estimated=EXCLUDED.estimated
-     RETURNING total_tokens`,
+     RETURNING total_tokens, (xmax = 0) AS inserted`,
     [day, ACTOR(), String(model || 'unknown').slice(0, 120), String(task || 'reasoning').slice(0, 60),
       String(requestKey).slice(0, 200), Math.max(0, Number(inputTokens) || 0), Math.max(0, Number(maxTokens) || 0),
       Math.max(0, (Number(inputTokens) || 0) + (Number(maxTokens) || 0)), 0, false]
   );
   const used = Number(r.rows[0]?.total_tokens || 0);
-  return { ok: used <= limit, used, limit };
+  const inserted = r.rows[0]?.inserted === true;
+  return { ok: used <= limit, used, limit, inserted };
 }
 
 /** Record actual usage after the call, correcting the reservation estimate. */

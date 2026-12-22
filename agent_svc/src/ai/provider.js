@@ -207,6 +207,7 @@ function pruneCache() {
   const now = Date.now();
   for (const [k, v] of resultCache) if (v.expiresAt <= now) resultCache.delete(k);
 }
+void pruneCache; // giu utility cho test/ops; eslint khong bao unused
 
 // ---------------------------------------------------------------------------
 // Do luong (moi process): so lan goi, loi theo loai, token, latency.
@@ -366,22 +367,28 @@ async function chat(opts = {}) {
 
   // H.1: daily budget that truoc khi goi provider. Ledger la PostgreSQL (dung
   // chung moi instance). Storage hong => tu choi (fail-safe), khong goi free.
+  //
+  // QUAN TRONG: promise duoc tao va dang ky vao `inflight` NGAY (khong await o
+  // giua), nen 2 caller cung prompt van chi goi provider 1 lan (pv16). Moi thu
+  // ben trong (reserve -> goi -> settle) chay 1 lan cho ca nhom dedupe.
   const budget = require('./budget');
-  try {
-    const res = await budget.reserve({ requestKey: key, model, task, inputTokens: 0, maxTokens });
-    if (!res.ok) {
-      record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_exceeded' });
-      return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_exceeded', used: res.used, limit: res.limit } };
+  const p = (async () => {
+    let reserved = null;
+    try {
+      reserved = await budget.reserve({ requestKey: key, model, task, inputTokens: 0, maxTokens });
+      if (!reserved.ok) {
+        // Reservation bi tu choi van da ghi vao ledger => tra lai de khong an
+        // han muc con lai cua ngay (chi xoa dong MOI tao, khong xoa usage that).
+        if (reserved.inserted) { try { await budget.release({ requestKey: key }); } catch (e) { logger.warn('budget release fail', { msg: String((e && e.message) || e).slice(0, 160) }); } }
+        record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_exceeded' });
+        return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_exceeded', used: reserved.used, limit: reserved.limit } };
+      }
+    } catch (e) {
+      record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_unavailable' });
+      return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
     }
-  } catch (e) {
-    record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_unavailable' });
-    return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
-  }
 
-  const p = doChat({ task, model, req, responseSchema, timeoutMs, signal });
-  inflight.set(key, p);
-  try {
-    const out = await p;
+    const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal });
     if (out.ok) cacheSet(key, out, cacheTtlMs);
     // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
     // tong thuc te, khong phai tong gia dinh luc reserve.
@@ -392,6 +399,10 @@ async function chat(opts = {}) {
       logger.warn('budget settle fail', { msg: String((e && e.message) || e).slice(0, 160) });
     }
     return out;
+  })();
+  inflight.set(key, p);
+  try {
+    return await p;
   } finally {
     inflight.delete(key);
   }

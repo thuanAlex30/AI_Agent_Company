@@ -30,8 +30,6 @@
 
 'use strict';
 
-const crypto = require('crypto');
-
 const DEFAULT_DIM = 1536; // khop cot kb_chunks.embedding vector(1536) hien tai
 
 const providerKind = () => String(process.env.EMBEDDING_PROVIDER || 'local').toLowerCase();

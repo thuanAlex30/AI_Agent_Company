@@ -182,6 +182,7 @@ async function synthesizeIntelligence({ agents = {}, issue = null, maxTokens = p
   // Model chi duoc tong hop tren nhung gi da kiem chung duoc.
   const clusters = correlateFindings(agents);
   const clusterCodes = new Set(clusters.flatMap((c) => c.evidence_codes));
+  void clusterCodes;
 
   const out = await provider.chat({
     task: 'intelligence',
