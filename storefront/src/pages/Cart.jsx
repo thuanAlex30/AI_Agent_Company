@@ -58,16 +58,14 @@ export default function Cart({ toast }) {
     const before = getCart();
     setQty(r.sku, 0);
     if (toast) {
-      toast.push
-        ? toast.push(`Đã xóa ${r.name}`, {
-          tone: 'info',
-          duration: 5000,
-          action: {
-            label: 'Hoàn tác',
-            onClick: () => { before.forEach((i) => setQty(i.sku, i.qty)); },
-          },
-        })
-        : toast(`Đã xóa ${r.name}`);
+      toast.push(`Đã xóa ${r.name}`, {
+        tone: 'info',
+        duration: 5000,
+        action: {
+          label: 'Hoàn tác',
+          onClick: () => { before.forEach((i) => setQty(i.sku, i.qty)); },
+        },
+      });
     }
   }
 

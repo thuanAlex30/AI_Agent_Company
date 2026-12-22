@@ -109,12 +109,12 @@ export default function Checkout({ toast }) {
     if (submitLock.current) return;            // chong bam dup
     // Chua xac minh duoc du lieu san pham (loi mang) => KHONG cho dat hang.
     if (loadState !== 'ok') {
-      toast && toast('Chưa tải được thông tin sản phẩm — thử lại trước khi đặt');
+      toast && toast.success('Chưa tải được thông tin sản phẩm — thử lại trước khi đặt');
       return;
     }
-    if (!rows || !rows.length) { toast && toast('Giỏ trống'); return; }
+    if (!rows || !rows.length) { toast && toast.info('Giỏ trống'); return; }
     if (rows.some((r) => r.missing || r.stock === 'out_of_stock')) {
-      toast && toast('Có món hết/ngừng bán — quay lại giỏ');
+      toast && toast.error('Có món hết/ngừng bán — quay lại giỏ');
       return;
     }
     if (!validateStep(0) || !validateStep(1)) { setStep(0); return; }

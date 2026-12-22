@@ -22,8 +22,12 @@ export default function NotificationsTab({ notif, toast }) {
   const [filter, setFilter] = useState('all');
   const [prefsOpen, setPrefsOpen] = useState(false);
   const query = useSearch() || '';
-  const items = notif ? notif.items : [];
   const prefs = notif ? notif.prefs : [];
+
+  // `items` KHONG duoc tinh ngoai useMemo: `notif ? notif.items : []` tao mang MOI
+  // moi lan render, nen useMemo se tinh lai lien tuc (mat tac dung). Doc trong
+  // callback thi deps chi la `notif` (tham chieu on dinh do hook tra ve).
+  const items = useMemo(() => (notif ? notif.items : []), [notif]);
 
   const shown = useMemo(() => {
     const q = String(query || '').trim().toLowerCase();
@@ -34,7 +38,6 @@ export default function NotificationsTab({ notif, toast }) {
       return true;
     });
   }, [items, filter, query]);
-
   const unread = notif ? notif.unread : 0;
 
   return (

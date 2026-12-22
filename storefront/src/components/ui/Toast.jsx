@@ -31,17 +31,18 @@ export function ToastProvider({ children, defaultDuration = 4000 }) {
     return id;
   }, [dismiss, defaultDuration]);
 
-  const api = useMemo(() => {
-    // API vua la HAM (toast('...')) vua la OBJECT (toast.success / .error / .info)
-    // -> giu tuong thich cho code cu: pages goi toast('Da them ...')
-    const fn = (message, opts) => push(message, { ...(opts || {}), tone: 'success' });
-    fn.push = push;
-    fn.dismiss = dismiss;
-    fn.success = (m, o) => push(m, { ...(o || {}), tone: 'success' });
-    fn.error = (m, o) => push(m, { ...(o || {}), tone: 'error', duration: (o?.duration ?? 6000) });
-    fn.info = (m, o) => push(m, { ...(o || {}), tone: 'info' });
-    return fn;
-  }, [push, dismiss]);
+  // API la OBJECT (toast.success / .error / .info / .push).
+  // Truoc day ham duoc gan thuoc tinh (`fn.push = ...`) de vua goi duoc vua co
+  // method; React coi gia tri tao trong render la BAT BIEN nen pattern do bi
+  // bao loi (react-hooks/immutability). Nay la object thuan, va cac call site
+  // goi truc tiep `toast('...')` da doi sang `toast.success('...')`.
+  const api = useMemo(() => ({
+    push,
+    dismiss,
+    success: (m, o) => push(m, { ...(o || {}), tone: 'success' }),
+    error: (m, o) => push(m, { ...(o || {}), tone: 'error', duration: (o?.duration ?? 6000) }),
+    info: (m, o) => push(m, { ...(o || {}), tone: 'info' }),
+  }), [push, dismiss]);
 
   return (
     <ToastCtx.Provider value={api}>

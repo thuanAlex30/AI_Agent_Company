@@ -234,6 +234,10 @@ export default function Layout({ children }) {
 
   // Doi route -> dong drawer. Danh dau de effect focus biet day KHONG phai
   // nguoi dung chu dong dong: khong gianh lai focus sau khi da dieu huong.
+  //
+  // setState trong effect la dung o day: drawer phai dong DONG BO voi su kien
+  // dieu huong (he thong ngoai React = router), khong the tinh tu du lieu render.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { routeCloseRef.current = true; setDrawer(false); }, [loc.pathname]);
 
   // Scroll toi hash khi dieu huong tu trang khac (React Router khong tu scroll)
@@ -256,6 +260,9 @@ export default function Layout({ children }) {
       ? document.activeElement
       : menuBtnRef.current;
     const panel = drawerRef.current;
+    // Chup gia tri ref NGAY trong effect: cleanup chay sau nay, ref co the da tro
+    // sang node khac (hoac null) => focus se tra ve sai cho.
+    const menuBtn = menuBtnRef.current;
     document.body.style.overflow = 'hidden';
 
     const focusables = () => Array.from(panel ? panel.querySelectorAll(FOCUSABLE) : []);
@@ -289,7 +296,7 @@ export default function Layout({ children }) {
       }
       // Tra focus ve noi da mo drawer de nguoi dung ban phim khong mat ngu canh.
       if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
-      else menuBtnRef.current?.focus();
+      else menuBtn?.focus();
     };
   }, [drawer]);
 

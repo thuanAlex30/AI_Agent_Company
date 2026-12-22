@@ -94,7 +94,7 @@ export default function Detail({ toast }) {
               icon="cart"
               onClick={() => {
                 const added = addToCart(p.sku, qty);
-                toast && toast(added === false ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
+                toast && toast.success(added === false ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
               }}
             >
               {out ? 'Hết hàng' : 'Thêm giỏ'}
@@ -118,7 +118,7 @@ export default function Detail({ toast }) {
             icon="cart"
             onClick={() => {
               const added = addToCart(p.sku, qty);
-              toast && toast(added === false ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
+              toast && toast.success(added === false ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
             }}
           >
             {out ? 'Hết hàng' : 'Thêm vào giỏ'}

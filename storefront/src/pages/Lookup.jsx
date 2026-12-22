@@ -56,7 +56,7 @@ export default function Lookup({ toast }) {
   async function submit(e) {
     e && e.preventDefault();
     if (!code.trim() || !contact.trim()) {
-      toast && toast('Nhập đủ mã đơn + SĐT/email');
+      toast && toast.info('Nhập đủ mã đơn + SĐT/email');
       return;
     }
     const seq = ++reqRef.current;
@@ -69,7 +69,7 @@ export default function Lookup({ toast }) {
       if (seq !== reqRef.current) return;
       // Khong tiet lo don ton tai hay khong — thong bao chung
       setNotFound(true);
-      toast && toast('Không tìm thấy đơn (kiểm tra mã + SĐT/email)');
+      toast && toast.error('Không tìm thấy đơn (kiểm tra mã + SĐT/email)');
     } finally {
       if (seq === reqRef.current) setBusy(false);
     }

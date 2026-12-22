@@ -76,9 +76,9 @@ export default function Services({ toast }) {
         party_size: Number(f.party_size) || undefined,
       });
       setDone(d);
-      toast && toast('Đã nhận yêu cầu ' + d.code);
+      toast && toast.success('Đã nhận yêu cầu ' + d.code);
     } catch (ex) {
-      toast && toast(friendlyOrderError(ex));
+      toast && toast.error(friendlyOrderError(ex));
     } finally {
       sendingRef.current = false;
       setBusy(false);

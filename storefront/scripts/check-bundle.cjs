@@ -53,12 +53,10 @@ function main() {
   }
 
   // File CSS rieng (neu con)
-  let cssRaw = 0;
   let cssGz = 0;
   for (const f of files) {
     if (!f.endsWith('.css')) continue;
     const buf = fs.readFileSync(path.join(assetsDir, f));
-    cssRaw += buf.length;
     cssGz += gzipSize(buf);
   }
 

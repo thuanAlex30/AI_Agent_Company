@@ -38,6 +38,10 @@ export default function ChatWidget() {
   const [inp, setInp] = useState('');
   const [busy, setBusy] = useState(false);
   const logRef = useRef(null);
+  // Bo dem cho id tin nhan "dang go": Date.now() la ham khong tinh khiet nen bi
+  // lint (react-hooks/purity) chan trong than render. Bo dem tang dan cho ket qua
+  // duy nhat ma khong phu thuoc dong ho, va khong trung khi 2 tin trong cung 1ms.
+  const typingSeq = useRef(0);
   const nav = useNavigate();
 
   useEffect(() => {
@@ -68,7 +72,7 @@ export default function ChatWidget() {
     }
 
     setBusy(true);
-    const typingId = Date.now();
+    const typingId = ++typingSeq.current;
     setMsgs((m) => [...m, { me: false, text: '…', typing: typingId }]);
     try {
       const d = await postChat({ message: q.slice(0, MAX_LEN) });

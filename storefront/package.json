@@ -16,7 +16,9 @@
     "bench": "node scripts/bench.cjs 5",
     "e2e:idempotency": "node scripts/e2e-idempotency.cjs",
     "fonts:subset": "python scripts/subset-fonts.py",
-    "e2e:browser": "node scripts/e2e-browser.cjs"
+    "e2e:browser": "node scripts/e2e-browser.cjs",
+    "lint": "eslint .",
+    "test": "node --test test/"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -25,8 +27,12 @@
     "three": "^0.169.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@fontsource/be-vietnam-pro": "^5.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "lighthouse": "^12.8.2",
     "puppeteer-core": "^24.43.1",
     "vite": "^5.4.0"

@@ -66,7 +66,7 @@ export default function Confirm({ toast }) {
       setCopied(label);
       setTimeout(() => setCopied(''), 2000);
     } catch {
-      toast && toast('Không copy được — bạn ghi tay mã nhé');
+      toast && toast.success('Không copy được — bạn ghi tay mã nhé');
     }
   }
 

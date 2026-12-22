@@ -28,7 +28,11 @@ export function CountUp({ to = 0, format = (n) => String(Math.round(n)), duratio
   const [done, setDone] = useState(() => prefersReduced());
 
   useEffect(() => {
-    if (prefersReduced()) { setShown(to); setDone(true); return undefined; }
+    // Khong can nhanh "reduced motion" o day: useState khoi tao da tra ve gia tri
+    // cuoi (done=true) khi nguoi dung chon giam chuyen dong, nen effect khong co
+    // viec gi de lam. Truoc day nhanh nay goi setState ngay trong effect (lint
+    // react-hooks/set-state-in-effect) va gay them 1 lan render vo ich.
+    if (done) return undefined;
     const el = ref.current;
     if (!el) return undefined;
 
@@ -61,7 +65,7 @@ export function CountUp({ to = 0, format = (n) => String(Math.round(n)), duratio
     io.observe(el);
 
     return () => { io.disconnect(); cancelAnimationFrame(raf); };
-  }, [to, duration]);
+  }, [to, duration, done]);
 
   return (
     <span ref={ref} className={(className + (done ? ' is-settled' : '')).trim()}>

@@ -25,6 +25,19 @@ export default function Home({ toast, pageTitle, pageDesc }) {
   const [err, setErr] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
+  // Moc ket thuc flash-sale (9h sang, neu da qua thi 9h ngay mai).
+  // Tinh 1 lan luc mount bang lazy initializer cua useState: goi Date.now()/new Date()
+  // trong than render la ham khong tinh khiet (react-hooks/purity) va gia tri doi
+  // moi lan render du khong co gi doi.
+  const [flashUntil] = useState(() => {
+    const now = new Date();
+    const nine = new Date(now).setHours(9, 0, 0, 0);
+    if (nine > now.getTime()) return nine;
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return tomorrow.setHours(9, 0, 0, 0);
+  });
+
   usePageMeta(
     pageTitle || 'Đặt món & Teabreak văn phòng',
     pageDesc || 'BizOps Café — cà phê, trà, bánh & teabreak văn phòng. Giao nội thành 1–2 ngày, đổi trả 7 ngày, tra cứu đơn 2 yếu tố.'
@@ -97,9 +110,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
             <div className="price">{fmtVND(combo.price)}</div>
             <small style={{ color: 'var(--ink-400)' }}>Giá theo giờ — server quyết định lúc checkout</small>
           </div>
-          <Countdown until={new Date(new Date().setHours(9, 0, 0, 0)).getTime() > Date.now()
-            ? new Date(new Date().setHours(9, 0, 0, 0)).getTime()
-            : new Date(new Date().setDate(new Date().getDate() + 1)).setHours(9, 0, 0, 0)} />
+          <Countdown until={flashUntil} />
           <Link className="ui-btn btn-primary" to={`/san-pham/${combo.slug}`}>Mua ngay</Link>
         </Reveal>
       ) : null}
