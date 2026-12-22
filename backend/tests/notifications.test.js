@@ -51,6 +51,15 @@ test('notify: tao thong bao dung nguoi nhan, day outbox va phat SSE', async () =
     assert.equal(f.frames.length, 0, 'chua commit/chua flush thi khong duoc phat');
     await notify.flushOutbox();
     assert.ok(f.frames.some((x) => x.includes('event: notification')), 'sau flush phai phat SSE');
+    // I.2: day SSE khong dong nghia client da nhan => outbox giu 'pending'.
+    const pushed = await get('SELECT * FROM notification_outbox WHERE notification_id=?', [out.ids[0]]);
+    assert.equal(pushed.status, 'pending', 'chua ack thi phai giu pending');
+    // Ack cua client (dung user) moi chuyen sang 'sent'.
+    const ack = await run(
+      "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND user_id=? AND status='pending'",
+      [out.ids[0], u.id]
+    );
+    assert.equal(Number(ack.changes), 1, 'ack phai chuyen duoc pending -> sent');
     const sent = await get('SELECT * FROM notification_outbox WHERE notification_id=?', [out.ids[0]]);
     assert.equal(sent.status, 'sent');
   } finally { f.close(); }

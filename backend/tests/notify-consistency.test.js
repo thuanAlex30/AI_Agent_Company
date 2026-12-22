@@ -95,8 +95,11 @@ test('NC-3: "crash" sau khi gui, truoc khi ghi trang thai => khong mat event', a
     await bridge.sweep();
     // At-least-once: gui lai duoc event (client chong trung theo id).
     assert.equal(countEvents(res.frames), 1, 'event phai duoc gui lai: ' + JSON.stringify(res.frames));
+    // I.2: day SSE = transport da nhan payload, KHONG phai client da nhan.
+    // Dong outbox giu 'pending' de con replay duoc sau restart; chi ack cua
+    // client (POST /notifications/:id/read) moi chuyen sang 'sent'.
     const row = await get('SELECT status FROM notification_outbox WHERE notification_id=?', [out.ids[0]]);
-    assert.equal(row.status, 'sent', 'sau khi gui phai ghi nhan sent');
+    assert.equal(row.status, 'pending', 'chua ack thi phai giu pending de replay');
   } finally {
     hub.removeSubscriber(sub); bridge.unwatch(u.id); await cleanupUser(u);
   }
@@ -138,8 +141,9 @@ test('NC-6: delivery dua tren trang thai outbox, khong dua tren thu tu id', asyn
     // Event dang pending phai duoc gui du id cua no lon hon event da sent.
     await bridge.sweep();
     assert.equal(countEvents(res.frames), 1, 'event pending phai duoc gui: ' + JSON.stringify(res.frames));
+    // Chua ack => van pending (xem I.2 trong notify-bridge.deliverIds).
     const row = await get('SELECT status FROM notification_outbox WHERE notification_id=?', [second.ids[0]]);
-    assert.equal(row.status, 'sent');
+    assert.equal(row.status, 'pending', 'chua ack thi phai giu pending');
   } finally {
     hub.removeSubscriber(sub); bridge.unwatch(u.id); await cleanupUser(u);
   }
