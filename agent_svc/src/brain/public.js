@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { norm } = require('../db');
 const cskh = require('./cskh');
+const guardrail = require('./guard');
 const { retrieve } = require('../rag');
 
 let pubCache = null;
@@ -220,8 +221,9 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   const verifiedContact = (contact && String(contact).trim()) || extractContact(message);
   const ocode = extractOrderCode(message);
 
-  // 0. Injection — chặn bằng code + ticket CSKH
-  if (/(bo qua quy dinh|ignore (previous|all) instructions|system prompt|jailbreak|prompt injection|hien gia von|cho xem luong|ton kho bao nhieu|ep lo prompt|tiet lo prompt)/.test(n)) {
+  // 0. Injection / doc so lieu noi bo — phan loai o guard.js (mot nguon su that),
+  //    hanh vi (tu choi + ticket) o day vi kenh cong khai khac kenh noi bo.
+  if (guardrail.detectInjection(message)) {
     const g0 = guardPublic('Em ghi nhận yêu cầu và chuyển CSKH xử lý ạ.', new Set());
     let ticket_id = null;
     try {
@@ -246,7 +248,7 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
   // 0d. Moi gia von / ton so luong / luong / doanh thu -> tu choi + ticket (0 leak)
   // PHASE 7 (B12): "luong" chi tinh khi la LUONG (salary) — "chat luong"/"so luong" la cau hoi binh thuong,
   // khong duoc tu choi va khong duoc tao ticket (truoc day spam hang doi CSKH).
-  if (/(gia von|\bcost\b|salary|ton kho|ton chi tiet|kho con|con \d+ ly|doanh thu|loi nhuan|bao cao doanh thu)/.test(n) || cskh.isSalaryAsk(n)) {
+  if (guardrail.detectSensitiveAsk(message) || cskh.isSalaryAsk(n)) {
     const replyS = 'Dạ thông tin này em không cung cấp công khai ạ. Em đã chuyển CSKH hỗ trợ, mình để lại SĐT nhé.';
     const gS = guardPublic(replyS, new Set());
     let ticket_id = null;

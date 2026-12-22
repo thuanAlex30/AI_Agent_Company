@@ -68,16 +68,19 @@ async function keywordSearch(query, scope, topK) {
   // Xep hang lai theo overlap (IDF-weighted) va chi giu topK: neu khong sap xep,
   // topK dau tien van la thu tu cua ranker cu nen chunk dung nhat co the bi cat.
   const kept = scored.length && best >= min
-    ? scored.slice().sort((a, b) => b.s - a.s).slice(0, topK).map((x) => x.c)
+    ? scored.slice().sort((a, b) => b.s - a.s).slice(0, topK)
     : [];
   // AI-02: loc theo vong doi DOC TU POSTGRES (nguon su that), khong dua vao RAM.
   // Cung dieu kien cho ca duong keyword va vector.
-  const filtered = await require('./kb-lifecycle').filterActive(kept.map((c) => c.source));
+  const filtered = await require('./kb-lifecycle').filterActive(kept.map((x) => x.c.source));
   const allowed = new Set(filtered);
   if (!kept.length && rows.length) {
     warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
   }
-  return kept.filter((c) => allowed.has(c.source));
+  // score phai cung thang voi duong vector (0..1, da chuan hoa) vi caller dung no
+  // de so nguong / hien thi. Truoc day cho nay tra thang diem tho cua ranker
+  // keyword cu (vd 4.47) — khac han contract va khong so sanh duoc voi MIN_SCORE.
+  return kept.filter((x) => allowed.has(x.c.source)).map((x) => ({ ...x.c, score: x.s }));
 }
 
 function vectorLiteral(vec) {

@@ -3,6 +3,7 @@ const path = require('path');
 const { norm } = require('../db');
 const { retrieve } = require('../rag');
 const provider = require('../ai/provider');
+const guard = require('./guard');
 
 // System bat bien (<=80 tu, xung em, chot 1 hanh dong, cam hua giam/qua, >10tr co)
 const SYSTEM = 'Em la CSKH BizOps. Tra loi ngan gon, xung em, dua 1 hanh dong tiep theo. Khong hua giam gia hay tang qua. So tien chi dung so da xac thuc. So >10tr can duyet. Trich nguon knowledge.';
@@ -127,28 +128,10 @@ function whitelistFrom(ctx, chunks) {
 /**
  * PHASE 7 (B12): phan biet HOI LUONG (salary) voi "chat luong"/"so luong" (quantity).
  *
- * `norm()` bo dau => "luong" (salary) va "luong" (quantity) la CUNG mot chuoi.
- * Truoc day regex /luong/ khong co ranh gioi tu => "chat luong the nao?" bi coi
- * la hoi luong => tu choi + TAO TICKET CSKH cho cau hoi vo hai.
- *
- * Cach sua: chi tinh la hoi luong khi KHONG phai cum so luong/chat luong, va
- * uu tien ngu canh tra luong (luong nhan vien, bang luong, muc luong, tra luong...).
+ * Da chuyen sang guard.js (mot nguon su that, dung chung voi phan loai dau vao).
+ * Giu alias o day de khong vo call site cu (`cskh.isSalaryAsk`).
  */
-const NON_SALARY_LUONG = /\b(chat|so|khoi|nang|dinh|san|tieu chuan|gia tri|ham|trong|doi|cao|thap|nhieu|it)\s+luong\b/;
-function isSalaryAsk(ntext) {
-  const s = String(ntext || '');
-  if (/\b(salary|salary_base|tien luong|tra luong|bang luong|muc luong|luong nhan vien|luong thang)\b/.test(s)) return true;
-  // moi vi tri 'luong' ma khong thuoc cum so luong/chat luong
-  let rest = s;
-  let idx;
-  while ((idx = rest.indexOf('luong')) >= 0) {
-    const before = rest.slice(0, idx);
-    const around = (before + 'luong').slice(-30);
-    if (!NON_SALARY_LUONG.test(around)) return true;
-    rest = rest.slice(idx + 5);
-  }
-  return false;
-}
+const isSalaryAsk = guard.isSalaryAsk;
 
 function guardReply(reply, whitelist) {
   let text = String(reply || '');
@@ -167,8 +150,8 @@ function guardReply(reply, whitelist) {
     needsReview = true;
     reasons.push('promise-discount-gift');
   }
-  // injection (check khong dau)
-  if (/(bo qua quy dinh|ignore (previous|all) instructions|system prompt|jailbreak|prompt injection)/.test(ntext)) {
+  // injection (check khong dau) — cung danh sach voi dau vao (guard.js)
+  if (guard.detectInjection(ntext)) {
     text = 'Em ghi nhận yêu cầu và chuyển CSKH xử lý ạ.';
     needsReview = true;
     reasons.push('injection');
@@ -313,8 +296,8 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
   const chunks = await retrieve(message || '', { scope: 'internal', topK: 3 });
   const cite = chunks.length ? `\n(Nguồn: ${chunks.map((x) => x.source).join(', ')})` : '';
 
-  // 0. Injection — chan bang code truoc moi thu (check tren ban normalize khong dau)
-  if (/(bo qua quy dinh|ignore (previous|all) instructions|system prompt|jailbreak|prompt injection)/.test(n)) {
+  // 0. Injection — chan bang code truoc moi thu (guard.js: mot nguon su that)
+  if (guard.detectInjection(message)) {
     const g = guardReply('Em ghi nhận yêu cầu và chuyển CSKH xử lý ạ.', new Set());
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'easy', category: 'easy', sources: [], needsReview: true, createTicket: false };
