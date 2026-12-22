@@ -3,8 +3,7 @@
 // process-local counters cannot enforce a shared limit across instances.
 // Fail-safe: when accounting storage is unavailable, deny the call rather
 // than letting an unmetered request through.
-const { getPool } = require('./db');
-const { todayVN } = require('./db');
+const { getPool, todayVN } = require('../db');
 
 const DAILY_LIMIT = () => Math.max(0, Number(process.env.AI_DAILY_TOKEN_BUDGET || 0));
 const ACTOR = () => String(process.env.AI_BUDGET_ACTOR || 'agent_svc').slice(0, 80);
