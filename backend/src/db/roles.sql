@@ -126,6 +126,10 @@ GRANT SELECT, INSERT ON resource_dept TO agent_ro;
 GRANT SELECT, INSERT ON audit_log TO agent_ro;
 -- Audit la append-only: khong sua/xoa du lieu dieu tra.
 REVOKE UPDATE, DELETE ON audit_log FROM agent_ro;
+-- BIGSERIAL INSERT can USAGE/SELECT tren sequence tuong ung; khong cap
+-- USAGE tren moi sequence (chi 4 sequence cua bang duoc phep ghi).
+GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq, ratings_id_seq,
+  messages_id_seq, audit_log_id_seq TO agent_ro;
 
 -- ---------------------------------------------------------------------------
 -- 3. ROLE backend_rw — toan quyen schema public cua DB nay, NHUNG khong tao

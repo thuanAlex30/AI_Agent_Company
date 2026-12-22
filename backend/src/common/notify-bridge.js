@@ -43,7 +43,7 @@ const deliveredOn = new Map();
 /** Metric van hanh (khong chua noi dung thong bao / du lieu nhay cam). */
 const metrics = {
   notices: 0, sweeps: 0, sweepErrors: 0, sweepLastMs: 0, sweepLastDelivered: 0,
-  delivered: 0, listenReconnects: 0, listenLastOkAt: 0,
+  dispatched: 0, acknowledged: 0, delivered: 0, listenReconnects: 0, listenLastOkAt: 0,
 };
 
 /** Payload NOTIFY: chi dinh danh, KHONG chua noi dung thong bao. */
@@ -105,16 +105,12 @@ async function deliverIds(userId, ids) {
     const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [nid, uid]);
     if (!n) continue;
     hub.publish(uid, 'notification', require('./notify').serialize(n));
-    metrics.delivered += 1;
+    metrics.dispatched += 1;
     seen.add(nid);
+    // I.2: transport accepted the payload, NOT client receipt. Keep the outbox
+    // row pending; the client's read ack promotes it to acknowledged/sent.
     const cur = lastDelivered.get(uid);
     if (cur == null || nid > cur) lastDelivered.set(uid, nid);
-    // Ghi nhan dispatch SAU khi da gui. Neu update that bai, dong van 'pending'
-    // va se duoc gui lai (at-least-once; client chong trung theo id).
-    await db.run(
-      "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND status='pending'",
-      [nid],
-    ).catch(() => {});
     sent += 1;
   }
   // Giu bo nho co gioi han: id cu da qua con tro khong con duoc hoi lai.
@@ -161,16 +157,25 @@ async function doSweep({ limit }) {
   try {
     for (const userId of hub.connectedUserIds()) {
       if (!watching.has(userId)) continue; // chua mo stream => khong doan mo
-      const cursor = lastDelivered.get(userId) || 0;
-      const rows = await db.all(
-        `SELECT n.id AS notification_id
-           FROM notification_outbox o
-           JOIN notifications n ON n.id = o.notification_id
-          WHERE o.user_id = ? AND (o.status = 'pending' OR n.id > ?)
-          ORDER BY n.id ASC LIMIT ?`,
-        [userId, cursor, Number(limit)],
-      );
-      if (rows.length) delivered += await deliverIds(userId, rows.map((r) => Number(r.notification_id)));
+      // I.3: consume all pending for this user in one tick (bounded). The old
+      // LIMIT 200 starved older rows whenever newer notifications kept arriving.
+      let left = Math.max(0, Number(limit));
+      let guard = 0;
+      while (left > 0 && guard++ < 20) {
+        const batch = await db.all(
+          `SELECT n.id AS notification_id
+             FROM notification_outbox o
+             JOIN notifications n ON n.id = o.notification_id
+            WHERE o.user_id = ? AND (o.status = 'pending' OR n.id > ?)
+            ORDER BY n.id ASC LIMIT ?`,
+          [userId, lastDelivered.get(userId) || 0, Math.min(left, 200)],
+        );
+        if (!batch.length) break;
+        const n = await deliverIds(userId, batch.map((r) => Number(r.notification_id)));
+        delivered += n;
+        if (!n) break; // no live connection / everything already dispatched here
+        left -= n;
+      }
     }
     metrics.sweeps += 1;
     metrics.sweepLastMs = Date.now() - t0;

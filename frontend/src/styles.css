@@ -160,8 +160,8 @@ code, kbd, pre { font-family: var(--font-mono); }
   border: 1px solid rgba(110, 155, 255, .32);
   border-radius: var(--r-pill); padding: 1px 8px; font-size: 10.5px; font-weight: 650; letter-spacing: .02em;
 }
-.side-close { display: none !important; color: rgba(255, 255, 255, .6) !important; }
-.side-close:hover { background: rgba(255, 255, 255, .1) !important; color: #fff !important; }
+.erp-side .side-close { display: none; color: rgba(255, 255, 255, .6); }
+.erp-side .side-close:hover { background: rgba(255, 255, 255, .1); color: #fff; }
 
 .erp-nav {
   position: relative; z-index: 1;
@@ -211,14 +211,14 @@ code, kbd, pre { font-family: var(--font-mono); }
   border-top: 1px solid rgba(255, 255, 255, .07);
 }
 .side-foot-inner { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
-.role-pill {
-  background: rgba(47, 107, 255, .14) !important; color: #A9C4FF !important;
-  border: 1px solid rgba(110, 155, 255, .26) !important;
+.erp-side .role-pill {
+  background: rgba(47, 107, 255, .14); color: #A9C4FF;
+  border: 1px solid rgba(110, 155, 255, .26);
   align-self: flex-start; text-transform: capitalize;
 }
 .side-foot-meta { font-size: 10.5px; color: rgba(255, 255, 255, .38); line-height: 1.4; }
-.collapse-btn { color: rgba(255, 255, 255, .45) !important; flex: none; }
-.collapse-btn:hover { background: rgba(255, 255, 255, .1) !important; color: #fff !important; }
+.erp-side .collapse-btn { color: rgba(255, 255, 255, .45); flex: none; }
+.erp-side .collapse-btn:hover { background: rgba(255, 255, 255, .1); color: #fff; }
 
 /* sidebar thu gọn (desktop) */
 .erp.side-collapsed .erp-side { width: var(--sidebar-w-collapsed); }
@@ -658,8 +658,8 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 }
 .toast-icon { flex: none; margin-top: 1px; color: #9CBCFF; display: inline-flex; }
 .toast-msg { flex: 1; min-width: 0; }
-.toast-close { color: rgba(255, 255, 255, .55) !important; width: 26px; height: 26px; margin: -2px -2px 0 0; }
-.toast-close:hover { background: rgba(255, 255, 255, .12) !important; color: #fff !important; }
+.toast .toast-close { color: rgba(255, 255, 255, .55); width: 26px; height: 26px; margin: -2px -2px 0 0; }
+.toast .toast-close:hover { background: rgba(255, 255, 255, .12); color: #fff; }
 .toast.ok { background: #06301F; border-color: rgba(52, 211, 153, .28); }
 .toast.ok .toast-icon { color: #6EE7B7; }
 .toast.err { background: #380D0A; border-color: rgba(248, 113, 113, .3); }
@@ -1080,15 +1080,15 @@ th.num .th-btn { justify-content: flex-end; }
 @media (max-width: 1024px) {
   /* visibility: hidden khi dong => link trong sidebar khong con nam trong tab
      order (truoc day nguoi dung ban phim phai Tab qua toan bo menu vo hinh). */
-  .erp-side { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-104%); box-shadow: none; width: var(--sidebar-w) !important; visibility: hidden; }
+  .erp-side { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-104%); box-shadow: none; visibility: hidden; }
+  .erp-side, .erp.side-collapsed .erp-side { width: var(--sidebar-w); }
   .erp-side.mobile-open { transform: none; box-shadow: var(--shadow-pop); visibility: visible; }
-  .erp.side-collapsed .erp-side { width: var(--sidebar-w) !important; }
   .erp.side-collapsed .brand-text, .erp.side-collapsed .erp-brand .ver,
   .erp.side-collapsed .nav-label, .erp.side-collapsed .erp-nav-group,
   .erp.side-collapsed .side-foot-inner { display: revert; }
   .erp.side-collapsed .nav-item { justify-content: flex-start; padding: 8px 10px; }
-  .collapse-btn { display: none !important; }
-  .side-close { display: inline-flex !important; margin-left: auto; }
+  .collapse-btn { display: none; }
+  .erp-side .side-close { display: inline-flex; margin-left: auto; }
   .erp-brand .ver { margin-left: 0; }
   .menu-btn { display: inline-flex; }
   /* Scrim la <button> "Đóng menu": bo vien/nut mac dinh de chi con lop phu. */

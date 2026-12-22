@@ -66,8 +66,8 @@
   /* ---------- Type ----------
      Display: dùng cho số liệu lớn + tiêu đề trang (nhịp chặt, tracking âm).
      Sans: dữ liệu dày (bảng, form) — ưu tiên khả đọc hơn phong cách. */
-  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Be Vietnam Pro", Roboto, sans-serif;
-  --font-display: "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, "Be Vietnam Pro", sans-serif;
+  --font-sans: "Be Vietnam Pro", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-display: "Be Vietnam Pro", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
 
   --fs-display: clamp(1.95rem, 1.4rem + 1.5vw, 2.7rem);

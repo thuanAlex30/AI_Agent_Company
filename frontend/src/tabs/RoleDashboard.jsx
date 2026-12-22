@@ -15,17 +15,6 @@ import { focusForRole } from '../roleFocus.js';
 //  - Mỗi role chỉ thấy khối thuộc quyền của mình. Khối 403 bị ẨN, không làm sập tab.
 //  - KHÔNG có số liệu giả: khối nào không lấy được dữ liệu thì không hiển thị.
 //  - Mọi số hiển thị đều đọc trực tiếp từ API đã có; không suy diễn thêm.
-//
-// THAY ĐỔI (bản nâng cấp giao diện):
-//  - Thông tin được xếp theo THỨ TỰ ƯU TIÊN ĐIỀU HÀNH thay vì đổ phẳng mọi khối:
-//      1. Bối cảnh (ai, vai gì, phạm vi dữ liệu, thời điểm số liệu)
-//      2. Chỉ số hiệu suất (KPI)              -> "Performance Intelligence"
-//      3. Việc phải quyết (chờ duyệt)         -> "Pending Actions"
-//      4. Sức khỏe vận hành (cảnh báo/tồn)    -> "Operational Health"
-//      5. Bức tranh tổ chức (phòng ban)       -> "Business Overview"
-//      6. Bản ghi chi tiết (bảng dữ liệu)     -> "Records"
-//  - Thêm dải "Cần xử lý ngay" chỉ đếm từ dữ liệu THẬT đã tải được.
-//  - Thêm nhịp xuất hiện so le (stagger) và số liệu đếm lên cho KPI.
 // =============================================================================
 
 // Định nghĩa khối theo vai: [id, nhãn, endpoint, kiểu hiển thị].
@@ -114,16 +103,14 @@ const ROLE_BLOCKS = {
   ],
 };
 
-function blocksFor(role) {
-  return ROLE_BLOCKS[role] || [];
-}
+export const blocksFor = (role) => ROLE_BLOCKS[role] || [];
 
 // Thứ tự ưu tiên điều hành: việc phải quyết đứng trước việc để xem.
 const KIND_PRIORITY = { kpi: 1, appr: 2, alerts: 3, dept: 4, inc: 4, risks: 5, list: 6, prod: 6, kv: 6 };
 const rankOf = (kind) => KIND_PRIORITY[kind] ?? 9;
 
 // Nạp song song; 403 -> null (ẩn khối), lỗi khác -> giữ để hiện ErrorState.
-async function loadRoleDashboard(blocks) {
+export async function loadRoleDashboard(blocks) {
   const settled = await Promise.allSettled(blocks.map(([, , url]) => api(url)));
   const out = {};
   let firstErr = null;
@@ -135,7 +122,7 @@ async function loadRoleDashboard(blocks) {
   return { out, firstErr };
 }
 
-function kvRows(obj, limit = 8) {
+export function kvRows(obj, limit = 8) {
   if (!obj || typeof obj !== 'object') return [];
   return Object.entries(obj)
     .filter(([, v]) => typeof v === 'number' || typeof v === 'string')
@@ -158,7 +145,7 @@ function cell(v) {
   return s.length > 60 ? s.slice(0, 57) + '…' : s;
 }
 
-function listColumns(rows) {
+export function listColumns(rows) {
   if (!rows.length) return [];
   const keys = Object.keys(rows[0])
     .filter((k) => typeof rows[0][k] !== 'object' || rows[0][k] === null)
@@ -204,6 +191,88 @@ const ROLE_LABEL = {
   qa: 'Chất lượng', product: 'Sản phẩm',
 };
 
+// Việc AI giao cho tôi / AI đang làm thay tôi / chờ tôi tiếp quản.
+// P1-02, tách khỏi RoleDashboard để mỗi file giữ một việc; 403 => ẩn khối.
+function AiWorkQueue({ ai, takeover, takingId }) {
+  const aiData = ai.data || null;
+  if (!aiData) return null;
+  const myAiTasks = aiData.tasks || [];
+  const aiDoing = aiData.ai_doing || [];
+  const takeoverItems = aiData.takeover || [];
+  return (
+    <>
+      {takeoverItems.length > 0 && (
+        <SectionCard
+          title="Cần tôi tiếp quản"
+          desc="AI không xử lý được, vượt quyền tự động hoặc đã mất kết nối. Tiếp quản xong, AI sẽ đối soát lại và không ghi đè kết quả của tôi."
+          actions={<span className="badge warn">{takeoverItems.length} mục</span>}
+        >
+          <DataTable
+            caption="Hàng đợi tiếp quản"
+            keyOf={(r) => String(r.id)}
+            columns={[
+              { key: 'task_code', head: 'Việc', render: (r) => r.task_code || (r.task_id ? `#${r.task_id}` : '—') },
+              { key: 'agent_key', head: 'Từ AI', render: (r) => <code>{r.agent_key || '—'}</code> },
+              { key: 'reason', head: 'Lý do' },
+              { key: 'severity', head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} tone={r.severity === 'urgent' || r.severity === 'high' ? 'err' : 'warn'} /> },
+              {
+                key: 'action', head: '', render: (r) => (
+                  <button type="button" className="btn small" disabled={takingId === r.id} onClick={() => takeover(r.id)}>
+                    {takingId === r.id ? 'Đang nhận…' : 'Tiếp quản'}
+                  </button>
+                ),
+              },
+            ]}
+            rows={takeoverItems}
+            empty={<EmptyState title="Không có việc chờ tiếp quản" icon="check" />}
+          />
+        </SectionCard>
+      )}
+
+      {myAiTasks.length > 0 && (
+        <SectionCard
+          title="Việc AI giao cho tôi"
+          desc="Ưu tiên, hạn SLA và cách xác minh do AI đặt ra. Chỉ được đóng khi có bằng chứng."
+        >
+          <DataTable
+            caption="Nhiệm vụ của tôi"
+            keyOf={(r) => String(r.id)}
+            columns={[
+              { key: 'code', head: 'Mã' },
+              { key: 'objective', head: 'Mục tiêu' },
+              { key: 'priority', head: 'Ưu tiên', render: (r) => <StatusBadge value={r.priority} tone={r.priority === 'urgent' || r.priority === 'high' ? 'err' : 'neutral'} /> },
+              { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
+              { key: 'sla_due_at', head: 'Hạn SLA', render: (r) => (r.sla_due_at ? timeLeft(r.sla_due_at) : '—') },
+            ]}
+            rows={myAiTasks}
+            empty={<EmptyState title="Chưa có việc nào" />}
+          />
+        </SectionCard>
+      )}
+
+      {aiDoing.length > 0 && (
+        <SectionCard
+          title="AI đang xử lý thay tôi"
+          desc={`Công việc phòng ${aiData.dept_code || 'của tôi'} do AI đảm nhiệm. Không cần tôi làm lại trừ khi được yêu cầu tiếp quản.`}
+        >
+          <DataTable
+            caption="AI đang làm"
+            keyOf={(r) => String(r.id)}
+            columns={[
+              { key: 'code', head: 'Mã' },
+              { key: 'objective', head: 'Mục tiêu' },
+              { key: 'assignee_agent', head: 'Agent', render: (r) => <code>{r.assignee_agent}</code> },
+              { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
+            ]}
+            rows={aiDoing}
+            empty={<EmptyState title="AI không có việc đang chạy" />}
+          />
+        </SectionCard>
+      )}
+    </>
+  );
+}
+
 export default function RoleDashboard({ user, toast }) {
   const role = user?.role;
   const blocks = useMemo(() => blocksFor(role), [role]);
@@ -214,7 +283,6 @@ export default function RoleDashboard({ user, toast }) {
   const ai = useQuery(async () => {
     try { return await api('/api/ai/me'); } catch (e) { if (e && e.status === 403) return null; throw e; }
   }, []);
-  const aiData = ai.data || null;
   const [takingId, setTakingId] = useState(null);
 
   async function takeover(id) {
@@ -260,7 +328,7 @@ export default function RoleDashboard({ user, toast }) {
   const alertBlock = blocks.find(([, , , k]) => k === 'alerts');
   if (alertBlock && Array.isArray(out[alertBlock[0]]) && out[alertBlock[0]].length) {
     priorities.push({
-        key: 'stock', tone: 'err', icon: 'ops',
+      key: 'stock', tone: 'err', icon: 'ops',
       label: 'SKU dưới định mức tồn', value: out[alertBlock[0]].length, unit: 'SKU',
     });
   }
@@ -293,10 +361,6 @@ export default function RoleDashboard({ user, toast }) {
   }
 
   const focus = focusForRole(role);
-  const aiSum = (aiData && aiData.summary) || {};
-  const myAiTasks = (aiData && aiData.tasks) || [];
-  const aiDoing = (aiData && aiData.ai_doing) || [];
-  const takeoverItems = (aiData && aiData.takeover) || [];
 
   return (
     <>
@@ -345,74 +409,7 @@ export default function RoleDashboard({ user, toast }) {
       </section>
 
       {/* ================= 1b. VIỆC AI ĐIỀU HÀNH CHO TÔI (P1-02) ============ */}
-      {aiData && takeoverItems.length > 0 && (
-        <SectionCard
-          title="Cần tôi tiếp quản"
-          desc="AI không xử lý được, vượt quyền tự động hoặc đã mất kết nối. Tiếp quản xong, AI sẽ đối soát lại và không ghi đè kết quả của tôi."
-          actions={<span className="badge warn">{takeoverItems.length} mục</span>}
-        >
-          <DataTable
-            caption="Hàng đợi tiếp quản"
-            keyOf={(r) => String(r.id)}
-            columns={[
-              { key: 'task_code', head: 'Việc', render: (r) => r.task_code || (r.task_id ? `#${r.task_id}` : '—') },
-              { key: 'agent_key', head: 'Từ AI', render: (r) => <code>{r.agent_key || '—'}</code> },
-              { key: 'reason', head: 'Lý do' },
-              { key: 'severity', head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} tone={r.severity === 'urgent' || r.severity === 'high' ? 'err' : 'warn'} /> },
-              {
-                key: 'action', head: '', render: (r) => (
-                  <button type="button" className="btn small" disabled={takingId === r.id} onClick={() => takeover(r.id)}>
-                    {takingId === r.id ? 'Đang nhận…' : 'Tiếp quản'}
-                  </button>
-                ),
-              },
-            ]}
-            rows={takeoverItems}
-            empty={<EmptyState title="Không có việc chờ tiếp quản" icon="check" />}
-          />
-        </SectionCard>
-      )}
-
-      {aiData && myAiTasks.length > 0 && (
-        <SectionCard
-          title="Việc AI giao cho tôi"
-          desc="Ưu tiên, hạn SLA và cách xác minh do AI đặt ra. Chỉ được đóng khi có bằng chứng."
-        >
-          <DataTable
-            caption="Nhiệm vụ của tôi"
-            keyOf={(r) => String(r.id)}
-            columns={[
-              { key: 'code', head: 'Mã' },
-              { key: 'objective', head: 'Mục tiêu' },
-              { key: 'priority', head: 'Ưu tiên', render: (r) => <StatusBadge value={r.priority} tone={r.priority === 'urgent' || r.priority === 'high' ? 'err' : 'neutral'} /> },
-              { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
-              { key: 'sla_due_at', head: 'Hạn SLA', render: (r) => (r.sla_due_at ? timeLeft(r.sla_due_at) : '—') },
-            ]}
-            rows={myAiTasks}
-            empty={<EmptyState title="Chưa có việc nào" />}
-          />
-        </SectionCard>
-      )}
-
-      {aiData && aiDoing.length > 0 && (
-        <SectionCard
-          title="AI đang xử lý thay tôi"
-          desc={`Công việc phòng ${aiData.dept_code || 'của tôi'} do AI đảm nhiệm. Không cần tôi làm lại trừ khi được yêu cầu tiếp quản.`}
-        >
-          <DataTable
-            caption="AI đang làm"
-            keyOf={(r) => String(r.id)}
-            columns={[
-              { key: 'code', head: 'Mã' },
-              { key: 'objective', head: 'Mục tiêu' },
-              { key: 'assignee_agent', head: 'Agent', render: (r) => <code>{r.assignee_agent}</code> },
-              { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
-            ]}
-            rows={aiDoing}
-            empty={<EmptyState title="AI không có việc đang chạy" />}
-          />
-        </SectionCard>
-      )}
+      <AiWorkQueue ai={ai} takeover={takeover} takingId={takingId} />
 
       {!visible.length && (
         <EmptyState
@@ -425,7 +422,7 @@ export default function RoleDashboard({ user, toast }) {
       {error && !data && <ErrorState error={error} onRetry={reload} />}
 
       {/* ================= 2..6. CÁC KHỐI THEO THỨ TỰ ƯU TIÊN ================= */}
-      {ordered.map(([id, title, , kind], idx) => {
+      {ordered.map(([id, title, , kind]) => {
         const v = out[id];
         if (v === null || v === undefined) return null; // 403 -> ẩn
 

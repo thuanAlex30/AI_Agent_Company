@@ -3,6 +3,8 @@ import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { DataTable, ErrorState, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, Tabs, useMutation, EmptyState } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
+import IntelligenceCenter from './IntelligenceCenter.jsx';
+import DecisionCenter from './DecisionCenter.jsx';
 
 async function loadTower() {
   const tower = await api('/api/ai/control-tower');
@@ -11,21 +13,6 @@ async function loadTower() {
   try { model = await api('/api/ai/model-status'); } catch { model = { reachable: false, degraded: true }; }
   return { ...tower, model_status: model };
 }
-
-// Intelligence Center nap rieng khi mo tab (reasoning chay tren du lieu that,
-// nen khong gop vao lan tai dau tien cua Control Tower).
-async function loadIntelligence(issue) {
-  return api(`/api/ai/intelligence?issue=${encodeURIComponent(issue || 'revenue_drop')}`);
-}
-
-const ISSUES = [
-  { id: 'revenue_drop', label: 'Doanh thu giảm' },
-  { id: 'stock_out_risk', label: 'Nguy cơ hết hàng' },
-  { id: 'cash_gap', label: 'Thiếu tiền mặt' },
-  { id: 'sla_breach', label: 'Vi phạm SLA' },
-  { id: 'approval_backlog', label: 'Tồn phê duyệt' },
-  { id: 'it_incident', label: 'Sự cố IT' },
-];
 
 const KIND_TONE = { fact: 'ok', strong_inference: 'ok', weak_inference: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 const CONF_TONE = { verified: 'ok', strong: 'ok', weak: 'warn', hypothesis: 'warn', unknown: 'neutral' };
@@ -52,150 +39,6 @@ function AgentGrid({ agents }) {
   );
 }
 
-/** Intelligence Center: RCA + findings + mau thuan + thong tin thieu. */
-function IntelligenceCenter() {
-  const [issue, setIssue] = useState('revenue_drop');
-  const { data, loading, error, reload } = useQuery(() => loadIntelligence(issue), [issue]);
-  const rca = data?.rca || null;
-  return (
-    <>
-      <SectionCard
-        title="Phân tích nguyên nhân gốc rễ"
-        desc="Central Intelligence hỏi các phòng ban liên quan, tổng hợp bằng chứng và giữ lại cả mâu thuẫn."
-        actions={(
-          <span className="btn-row">
-            <select className="input" value={issue} onChange={(e) => setIssue(e.target.value)} aria-label="Chọn vấn đề">
-              {ISSUES.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
-            </select>
-            <button type="button" className="btn small ghost" onClick={() => reload()}>Phân tích lại</button>
-          </span>
-        )}
-      >
-        {loading && <LoadingState />}
-        {error && <ErrorState error={error} onRetry={reload} />}
-        {rca && (
-          <>
-            <div className="kpis" role="list" aria-label="Kết luận phân tích">
-              <KpiCard label="Độ tin cậy" value={rca.confidence?.label || 'unknown'} hint={rca.confidence?.score == null ? 'chưa đủ bằng chứng' : `điểm ${rca.confidence.score}`} icon="spark" tone={CONF_TONE[rca.confidence?.label] || 'neutral'} />
-              <KpiCard label="Mức độ" value={rca.severity || 'unknown'} hint="tính từ dữ liệu thật" icon="alert" tone={rca.severity === 'high' ? 'err' : rca.severity === 'medium' ? 'warn' : 'neutral'} />
-              <KpiCard label="Phòng ban đã hỏi" value={(rca.domains || []).length} hint={(rca.domains || []).map((d) => d.dept).join(', ') || '—'} icon="team" tone="neutral" />
-              <KpiCard label="Mâu thuẫn" value={(rca.conflicts || []).length} hint="không tự chọn bên thuận tiện" icon="alert" tone={(rca.conflicts || []).length ? 'warn' : 'ok'} />
-            </div>
-            <pre className="muted" style={{ whiteSpace: 'pre-wrap', fontSize: 13 }}>{data.summary}</pre>
-          </>
-        )}
-      </SectionCard>
-
-      <SectionCard title="Nguyên nhân khả năng nhất" desc="Xếp theo loại bằng chứng (fact mạnh nhất) rồi độ tin cậy.">
-        <DataTable
-          rows={rca?.likely_causes || []}
-          keyOf={(r) => `${r.dept}-${r.cause}`}
-          empty="Chưa đủ bằng chứng để xếp hạng nguyên nhân."
-          columns={[
-            { key: 'cause', head: 'Nguyên nhân' },
-            { key: 'dept', head: 'Phòng' },
-            { key: 'kind', head: 'Loại', render: (r) => <StatusBadge value={r.kind} tone={KIND_TONE[r.kind] || 'neutral'} /> },
-            { key: 'confidence', head: 'Tin cậy', render: (r) => (r.confidence == null ? '—' : Number(r.confidence).toFixed(2)) },
-            { key: 'evidence_against', head: 'Phản bác', render: (r) => ((r.evidence_against || []).length ? r.evidence_against.join('; ') : '—') },
-          ]}
-        />
-      </SectionCard>
-
-      <SectionCard title="Mâu thuẫn dữ liệu" desc="Hai phòng ban cho số khác nhau: giữ cả hai phía để người kiểm tra.">
-        <DataTable
-          rows={rca?.conflicts || []}
-          keyOf={(r) => r.group}
-          empty="Không có mâu thuẫn."
-          columns={[
-            { key: 'group', head: 'Nhóm' },
-            { key: 'sides', head: 'Các phía', render: (r) => (r.sides || []).join(' | ') },
-            { key: 'resolution', head: 'Xử lý', render: (r) => <span className="muted">{r.resolution}</span> },
-          ]}
-        />
-      </SectionCard>
-
-      <SectionCard title="Cần điều tra tiếp" desc="Thông tin còn thiếu và việc nên kiểm tra trước khi kết luận.">
-        <DataTable
-          rows={[...(rca?.missing_information || []).map((x) => ({ kind: 'thiếu dữ liệu', text: x })), ...(rca?.recommended_investigation || []).map((x) => ({ kind: 'điều tra', text: x }))]}
-          keyOf={(r) => `${r.kind}-${r.text}`}
-          empty="Không có."
-          columns={[
-            { key: 'kind', head: 'Loại', render: (r) => <StatusBadge value={r.kind} tone={r.kind === 'thiếu dữ liệu' ? 'warn' : 'neutral'} /> },
-            { key: 'text', head: 'Nội dung' },
-          ]}
-        />
-      </SectionCard>
-    </>
-  );
-}
-
-/** Decision Center: quyet dinh dang cho nguoi, co uu tien + phuong an. */
-function DecisionCenter({ toast, onChanged }) {
-  const { data, loading, error, reload } = useQuery(() => api('/api/ai/decisions?needs_approval=1'), []);
-  const [open, setOpen] = useState(null);
-  const detail = useQuery(() => (open ? api(`/api/ai/decisions/${open}`) : Promise.resolve(null)), [open]);
-  const m = useMutation(async (id, decision) => {
-    await api(`/api/ai/decisions/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) });
-    toast(decision === 'accepted' ? 'Đã chấp nhận quyết định' : 'Đã từ chối quyết định', 'ok');
-    reload(); onChanged?.();
-  });
-  return (
-    <>
-      <SectionCard title="Quyết định cần thẩm quyền" desc="Mức 3–4 phải có người phê duyệt. AI không tự nâng mức tự chủ.">
-        {loading && <LoadingState />}
-        {error && <ErrorState error={error} onRetry={reload} />}
-        {!loading && !error && (
-          <DataTable
-            rows={data || []}
-            keyOf={(r) => r.id}
-            empty="Không có quyết định nào đang chờ."
-            columns={[
-              { key: 'code', head: 'Mã', render: (r) => <code>{r.code}</code> },
-              { key: 'problem', head: 'Vấn đề' },
-              { key: 'dept_code', head: 'Phòng' },
-              { key: 'governance_level', head: 'Mức', render: (r) => <StatusBadge value={`L${r.governance_level}`} tone={r.governance_level >= 4 ? 'err' : 'warn'} /> },
-              { key: 'priority_score', head: 'Ưu tiên' },
-              { key: 'confidence', head: 'Tin cậy', render: (r) => <StatusBadge value={r.confidence || 'unknown'} tone={CONF_TONE[r.confidence] || 'neutral'} /> },
-              {
-                key: 'act', head: '', render: (r) => (
-                  <span className="btn-row">
-                    <button type="button" className="btn small ghost" onClick={() => setOpen(r.id)}>Xem</button>
-                    <button type="button" className="btn small" disabled={m.busy} onClick={() => m.run(r.id, 'accepted').catch((e) => toast(friendlyErr(e), 'err'))}>Chấp nhận</button>
-                    <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run(r.id, 'rejected').catch((e) => toast(friendlyErr(e), 'err'))}>Từ chối</button>
-                  </span>
-                ),
-              },
-            ]}
-          />
-        )}
-      </SectionCard>
-      {open && (
-        <SectionCard title={`Chi tiết quyết định #${open}`} desc="Bằng chứng, nguyên nhân, phương án — tất cả từ DB.">
-          {detail.loading && <LoadingState />}
-          {detail.error && <ErrorState error={detail.error} onRetry={detail.reload} />}
-          {detail.data && (
-            <>
-              <DataTable
-                rows={detail.data.findings || []}
-                keyOf={(r) => r.id}
-                empty="Chưa ghi finding nào cho quyết định này."
-                columns={[
-                  { key: 'dept_code', head: 'Phòng' },
-                  { key: 'finding', head: 'Finding' },
-                  { key: 'kind', head: 'Loại', render: (r) => <StatusBadge value={r.kind} tone={KIND_TONE[r.kind] || 'neutral'} /> },
-                  { key: 'source_system', head: 'Nguồn' },
-                ]}
-              />
-              <pre className="muted" style={{ whiteSpace: 'pre-wrap', fontSize: 12, marginTop: 12 }}>
-                {JSON.stringify({ alternatives: detail.data.decision?.alternatives, impact: detail.data.decision?.impact, risks: detail.data.decision?.risks }, null, 2)}
-              </pre>
-            </>
-          )}
-        </SectionCard>
-      )}
-    </>
-  );
-}
 
 export default function AiControlTower({ toast }) {
   const { data, loading, error, reload } = useQuery(loadTower, []);

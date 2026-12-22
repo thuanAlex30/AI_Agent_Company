@@ -222,12 +222,18 @@ async function finishEvent(id, { ok, error = null, claim = null } = {}) {
 async function createPlan(conn, { objective, dept_code = null, diagnosis = null, decision = null, trigger_event_id = null, autonomy_level = 1, agentKey = 'orchestrator', status = 'proposed' }) {
   const code = newPlanCode();
   const r = await conn.run(
-    'INSERT INTO ai_plans(code,trigger_event_id,objective,dept_code,diagnosis,decision,autonomy_level,status,created_by_agent) VALUES(?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO ai_plans(code,trigger_event_id,objective,dept_code,diagnosis,decision,autonomy_level,status,created_by_agent) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT (trigger_event_id) WHERE trigger_event_id IS NOT NULL DO NOTHING',
     [code, trigger_event_id, String(objective).slice(0, 1000), dept_code,
       diagnosis ? JSON.stringify(diagnosis).slice(0, 20000) : null,
       decision ? JSON.stringify(decision).slice(0, 20000) : null,
       autonomy_level, status, agentKey]
   );
+  if (Number(r?.changes || 0) !== 1 && trigger_event_id != null) {
+    // Cung event da tao plan (crash sau INSERT / duplicate delivery) => tra plan
+    // cu thay vi tao ban sao. DB unique la nguon su that, khong phai SELECT.
+    const existing = await conn.get('SELECT * FROM ai_plans WHERE trigger_event_id=? ORDER BY id LIMIT 1', [trigger_event_id]);
+    if (existing) return { ...existing, deduped: true };
+  }
   const id = db.insertedId(r, 'ai_plans');
   return conn.get('SELECT * FROM ai_plans WHERE id=?', [id]);
 }

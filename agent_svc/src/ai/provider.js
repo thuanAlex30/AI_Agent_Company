@@ -364,11 +364,33 @@ async function chat(opts = {}) {
     return { ...shared, deduped: true };
   }
 
+  // H.1: daily budget that truoc khi goi provider. Ledger la PostgreSQL (dung
+  // chung moi instance). Storage hong => tu choi (fail-safe), khong goi free.
+  const budget = require('./budget');
+  try {
+    const res = await budget.reserve({ requestKey: key, model, task, inputTokens: 0, maxTokens });
+    if (!res.ok) {
+      record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_exceeded' });
+      return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_exceeded', used: res.used, limit: res.limit } };
+    }
+  } catch (e) {
+    record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_unavailable' });
+    return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
+  }
+
   const p = doChat({ task, model, req, responseSchema, timeoutMs, signal });
   inflight.set(key, p);
   try {
     const out = await p;
     if (out.ok) cacheSet(key, out, cacheTtlMs);
+    // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
+    // tong thuc te, khong phai tong gia dinh luc reserve.
+    try {
+      if (out.ok) await budget.settle({ requestKey: key, model, task, usage: out.usage, messages: input, maxTokens });
+      else await budget.release({ requestKey: key });
+    } catch (e) {
+      logger.warn('budget settle fail', { msg: String((e && e.message) || e).slice(0, 160) });
+    }
     return out;
   } finally {
     inflight.delete(key);

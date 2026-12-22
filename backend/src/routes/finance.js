@@ -57,16 +57,21 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
     // `duplicate` (trung bank_ref) vs `invalid` (du lieu sai) — 2 nhom rieng.
     const out = await tx(async (c) => {
       const { writeAudit } = require('../common/audit');
-      let imported = 0, duplicate = 0, invalid = 0, lastId = null;
-      for (const r of records.slice(0, 1000)) {
+      let imported = 0, duplicate = 0, invalid = 0, lastId = null, truncated = 0;
+      const rows = records.slice(0, 1000);
+      truncated = Math.max(0, records.length - rows.length);
+      for (const r of rows) {
         const bank_ref = String(r.bank_ref || r.ref || '').trim();
         const amount = Number(String(r.amount || '').replace(/[^\d-]/g, ''));
         const trans_date = String(r.trans_date || r.date || '').trim().slice(0, 10);
-        if (!bank_ref || !amount || !trans_date) { invalid++; continue; }
+        if (!bank_ref || !amount || !trans_date || !Number.isFinite(amount)) { invalid++; continue; }
+        // SAVEPOINT: mot row loi khong lam abort cac row con lai trong cung tx.
         let res2;
         try {
-          res2 = await c.run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(?,?,?,?,'unmatched') ON CONFLICT(bank_ref) DO NOTHING",
-            [trans_date, amount, r.content || r.noi_dung || null, bank_ref]);
+          res2 = await c.savepoint(async (sp) => sp.run(
+            "INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(?,?,?,?,'unmatched') ON CONFLICT(bank_ref) DO NOTHING",
+            [trans_date, amount, r.content || r.noi_dung || null, bank_ref]
+          ));
         } catch { invalid++; continue; }
         if (Number(res2?.changes || 0) === 1) {
           imported++;
@@ -84,7 +89,7 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
       if (lastId) {
         await writeAudit(c, req.user.username, 'update', 'transactions', lastId, null, { action: 'import-csv-summary', imported, duplicate, invalid, total: records.length });
       }
-      return { imported, skipped, duplicate, invalid, total: records.length };
+      return { imported, skipped, duplicate, invalid, truncated, total: records.length, processed: rows.length };
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }

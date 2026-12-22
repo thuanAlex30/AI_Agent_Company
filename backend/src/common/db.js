@@ -345,6 +345,14 @@ async function tx(fn, opts = {}) {
   const maxRetries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
   for (let attempt = 0; ; attempt++) {
     const client = await getPool().connect();
+    // mot client = mot lan BEGIN/COMMIT/ROLLBACK va CHI 1 lan release. Khong
+    // goi release o nhanh catch/retry (finally ben duoi da lo phan bo).
+    let released = false;
+    const releaseOnce = (err) => {
+      if (released) return;
+      released = true;
+      client.release(err);
+    };
     try {
       await client.query('BEGIN');
       let spSeq = 0;
@@ -400,18 +408,17 @@ async function tx(fn, opts = {}) {
       await client.query('COMMIT');
       return out;
     } catch (e) {
-      try { await client.query('ROLLBACK'); } catch (rbErr) {
-        client.release(rbErr);
-        throw e;
-      }
+      let rollbackError = null;
+      try { await client.query('ROLLBACK'); } catch (rbErr) { rollbackError = rbErr; }
       const sqlState = String((e && e.code) || '');
-      if ((sqlState === '40P01' || sqlState === '40001') && attempt < maxRetries) {
+      const retryable = (sqlState === '40P01' || sqlState === '40001') && !rollbackError && attempt < maxRetries;
+      if (retryable) {
         try { require('../common/logger').warn('pg tx retry', { attempt: attempt + 1, code: sqlState }); } catch (logErr) { void logErr; }
-        client.release();
-        continue;
       }
-      throw e;
-    } finally { client.release(); }
+      // Client da o trang thai hong sau ROLLBACK that bai => tra ve pool kem error
+      // de pg huy no. Khong retry tren connection hong.
+      throw rollbackError && !retryable ? rollbackError : e;
+    } finally { releaseOnce(); }
   }
 }
 

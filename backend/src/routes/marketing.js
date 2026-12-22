@@ -1,8 +1,8 @@
 const express = require('express');
-const { authenticate, requirePerm } = require('../common/auth');
+const { authenticate } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
 const { tx, insertedId } = require('../common/db');
-const { requireScoped, scopedList, setBusinessScope } = require('../common/scope');
+const { requireScoped, scopedList, setBusinessScope, enforceDept } = require('../common/scope');
 const mkt = require('../modules/marketing/service');
 
 const router = express.Router();
@@ -16,8 +16,9 @@ router.get('/campaigns', requireScoped('marketing.campaigns.read'), async (req, 
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
-router.post('/campaigns', requirePerm('campaigns.write'), async (req, res) => {
+router.post('/campaigns', requireScoped('campaigns.write'), async (req, res) => {
   try {
+    enforceDept(req.user, 'marketing', 'campaign');
     // Phase 3 + GOV-01: ghi resource_dept (marketing) + audit trong CUNG tx.
     const { writeAudit } = require('../common/audit');
     const out = await tx(async (c) => {

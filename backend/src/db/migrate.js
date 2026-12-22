@@ -142,50 +142,55 @@ async function migrate(opts = {}) {
 
   const client = await pool.connect();
   try {
+    // MIG-02/MIG-03: moi migration la 1 don vi nguyen tu va duoc khoa bang
+    // advisory lock CUNG TRANSACTION. Toan bo DDL + dong version nam trong tx;
+    // that bai => ROLLBACK (khong ghi version, khong de schema dang do).
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)', [SEED_LOCK_KEY]);
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)'
     );
-    // Chong 2 process migration cung luc (advisory lock giu den cuoi transaction).
-    await client.query('SELECT pg_advisory_lock($1)', [SEED_LOCK_KEY]);
-    try {
-      await client.query(
-        'ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT'
-      );
-      const { rows } = await client.query('SELECT version, checksum FROM schema_migrations');
-      const applied = new Map(rows.map((r) => [r.version, r.checksum]));
+    await client.query(
+      'ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT'
+    );
+    const { rows } = await client.query('SELECT version, checksum FROM schema_migrations');
+    const applied = new Map(rows.map((r) => [r.version, r.checksum]));
 
-      for (const file of migrationFiles()) {
-        const ver = fileVersion(file);
-        const sum = fileChecksum(file);
-        if (applied.has(ver)) {
-          // Migration da ap dung bi sua sau do => canh bao (khong tu chay lai).
-          if (applied.get(ver) && applied.get(ver) !== sum) {
-            console.warn(`CANH BAO: migration ${ver} da bi chinh sua sau khi ap dung (checksum khac). Khong chay lai.`);
-          }
-          console.log('Skip (da apply):', ver);
-          continue;
+    for (const file of migrationFiles()) {
+      const ver = fileVersion(file);
+      const sum = fileChecksum(file);
+      if (applied.has(ver)) {
+        // Migration da ap dung bi sua sau do => canh bao (khong tu chay lai).
+        if (applied.get(ver) && applied.get(ver) !== sum) {
+          console.warn(`CANH BAO: migration ${ver} da bi chinh sua sau khi ap dung (checksum khac). Khong chay lai.`);
         }
-        const sql = fs.readFileSync(path.join(MIG_DIR, file), 'utf8');
-        for (const stmt of splitStatements(sql)) {
-          try {
-            await client.query(stmt);
-          } catch (e) {
-            if (IGNORABLE_PG.test(String(e.message || ''))) {
-              console.warn('Skip (da co):', stmtLabel(stmt));
-              continue;
-            }
-            throw new Error(`[migrate] ${ver}: ${stmtLabel(stmt)}\n  -> ${e.message}`);
-          }
-        }
-        await client.query(
-          'INSERT INTO schema_migrations(version, checksum, applied_at) VALUES($1, $2, CURRENT_TIMESTAMP) ON CONFLICT(version) DO NOTHING',
-          [ver, sum]
-        );
-        console.log('Migrated:', ver);
+        console.log('Skip (da apply):', ver);
+        continue;
       }
-    } finally {
-      await client.query('SELECT pg_advisory_unlock($1)', [SEED_LOCK_KEY]).catch(() => {});
+      const sql = fs.readFileSync(path.join(MIG_DIR, file), 'utf8');
+      for (const stmt of splitStatements(sql)) {
+        try {
+          await client.query(stmt);
+        } catch (e) {
+          if (IGNORABLE_PG.test(String(e.message || ''))) {
+            console.warn('Skip (da co):', stmtLabel(stmt));
+            continue;
+          }
+          throw new Error(`[migrate] ${ver}: ${stmtLabel(stmt)}\n  -> ${e.message}`);
+        }
+      }
+      await client.query(
+        'INSERT INTO schema_migrations(version, checksum, applied_at) VALUES($1, $2, CURRENT_TIMESTAMP) ON CONFLICT(version) DO NOTHING',
+        [ver, sum]
+      );
+      console.log('Migrated:', ver);
     }
+    await client.query('COMMIT');
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (rbErr) {
+      console.warn('migrate rollback fail:', String((rbErr && rbErr.message) || rbErr).slice(0, 200));
+    }
+    throw e;
   } finally {
     client.release();
     if (ownPool) await closePool();

@@ -499,25 +499,43 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
     const debts = await c.query('SELECT * FROM debts WHERE order_id=? AND type=\'receivable\'', [orderId]);
     for (const d of debts) {
       if (Number(d.paid) > 0) {
-        await financeService.recordPayment(c, { debt_id: d.id, order_id: orderId, amount: -Number(d.paid), method: 'cash', actor, note: `Refund ${o.code}` });
+        // G.2: ban ghi am chi la BUT TOAN NOI BO. Khong duoc goi la da hoan tien
+        // khi chua co bang chung giao dich ngoai (bank_ref / phieu chi).
+        await financeService.recordPayment(c, { debt_id: d.id, order_id: orderId, amount: -Number(d.paid), method: 'cash', actor, note: `REFUND_LEDGER_ONLY ${o.code} — can bang chung settlement truoc khi xac nhan da hoan` });
       }
     }
+    // Neu tien khach dang o hang doi chua gan cong no (unallocated), phai xe
+    // sang hang doi hoan TAI DAY — khong de tien "mat" trong no.
+    await financeService.queueUnallocatedRefund(c, orderId, actor);
     // PHASE 5 (A3): hoan kho theo ledger, doi xung voi luc xuat.
     await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
     const legacy = deriveLegacyStatus(o.fulfillment_status, 'refunded');
+    // G.2: giu contract payment_status hien co ('refunded') de khong vo CHECK/UI,
+    // nhung gan nhan `settlement_evidence='ledger_only'` de verifier va API khong
+    // duoc coi but toan am la da chuyen tien that cho khach.
     const up = await updateIfUnchanged(c, 'orders',
       'payment_status=?, status=?', ['refunded', legacy], orderId, 'payment_status',
       o.payment_status == null ? null : o.payment_status);
     if (Number(up?.changes || 0) !== 1) {
       throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
     }
+    // G.2: bang chung NOI BO chi la but toan am; khong duoc coi la da chuyen
+    // tien cho khach. Luu ro danh muc de verifier/api khong bao "da hoan tien".
+    await c.run(
+      `INSERT INTO refund_settlement_evidence(order_id,order_code,amount,provider_ref,created_by,note)
+       VALUES(?,?,?,?,?,?)`,
+      [orderId, o.code, Number(o.amount), `LEDGER-REFUND-${orderId}-${Date.now()}`, actor || 'system',
+       `But toan am ${o.code} — can doi chieu bank_ref/phieu chi truoc khi xac nhan da tra tien khach`]
+    ).catch(async (evidenceErr) => {
+      require('../../common/logger').warn('refund evidence unavailable', { msg: String((evidenceErr && evidenceErr.message) || evidenceErr).slice(0, 160) });
+      await c.run('UPDATE orders SET status=? WHERE id=?', ['refund_requested', orderId]);
+    });
     await financeService.markDebtCancelled(c, orderId, actor);
     await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
-      { payment_status: oldPay, status: o.status }, { payment_status: 'refunded', status: legacy });
-    // OUTBOX: AI xac minh hoan tien + hoan kho da ghi nhan (cung transaction).
+      { payment_status: oldPay, status: o.status }, { payment_status: 'refunded', status: legacy, settlement_evidence: 'ledger_only' });
     const refundedRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
-    if (refundedRow) await require('../../common/order-events').emitOrderEvent(c, refundedRow, 'order_refunded', { from: oldPay });
-    return { id: orderId, payment_status: 'refunded', status: legacy };
+    if (refundedRow) await require('../../common/order-events').emitOrderEvent(c, refundedRow, 'order_refunded', { from: oldPay, settlement_evidence: 'ledger_only' });
+    return { id: orderId, payment_status: 'refunded', status: legacy, settlement_evidence: 'ledger_only' };
   }, conn);
 }
 

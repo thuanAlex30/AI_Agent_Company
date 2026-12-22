@@ -42,8 +42,9 @@ router.post('/products', requirePerm('products.write'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.post('/stock/in', requirePerm('stock.write'), async (req, res) => {
+router.post('/stock/in', requireScoped('stock.write'), async (req, res) => {
   try {
+    enforceDept(req.user, 'supply', 'stock');
     // P1-14: mutation trong tx (audit cung tx — INV-2).
     const out = await tx((conn) => supplyService.moveStock(conn, {
       sku: reqCode(req.body, 'sku'), type: 'in', qty: reqIntPos(req.body, 'qty'),
@@ -55,8 +56,9 @@ router.post('/stock/in', requirePerm('stock.write'), async (req, res) => {
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
-router.post('/stock/out', requirePerm('stock.write'), async (req, res) => {
+router.post('/stock/out', requireScoped('stock.write'), async (req, res) => {
   try {
+    enforceDept(req.user, 'supply', 'stock');
     const qty = reqIntPos(req.body, 'qty');
     // P1-14: mutation trong tx (audit cung tx — INV-2).
     const out = await tx((conn) => supplyService.moveStock(conn, {
@@ -96,8 +98,9 @@ router.get('/suppliers', requireScoped('suppliers.read'), async (req, res) => {
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
-router.post('/suppliers', requirePerm('po.write'), async (req, res) => {
+router.post('/suppliers', requireScoped('po.write'), async (req, res) => {
   try {
+    enforceDept(req.user, 'supply', 'supplier');
     const code = reqCode(req.body, 'code');
     const name = reqStr(req.body, 'name', { max: 200 });
     const { writeAudit } = require('../common/audit');
@@ -121,8 +124,10 @@ router.get('/purchase-orders', requireScoped('purchase_orders.read'), async (req
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
-router.post('/purchase-orders', requirePerm('po.write'), async (req, res) => {
+router.post('/purchase-orders', requireScoped('po.write'), async (req, res) => {
   try {
+    enforceDept(req.user, 'supply', 'purchase order');
+    if (req.body.supplier_id) await assertBusinessScope(null, req.user, 'suppliers', req.body.supplier_id);
     return ok(res, await supplyService.createPO(null, {
       code: reqCode(req.body, 'code'), supplier_id: req.body.supplier_id || null,
       amount: reqIntPos(req.body, 'amount'), need_date: req.body.need_date || null,
@@ -131,7 +136,7 @@ router.post('/purchase-orders', requirePerm('po.write'), async (req, res) => {
     }));
   } catch (e) { return fail(res, e); }
 });
-router.post('/purchase-orders/:id/receive', requirePerm('po.write'), async (req, res) => {
+router.post('/purchase-orders/:id/receive', requireScoped('po.write'), async (req, res) => {
   try {
     // Phase 3 (P0-4): khong nhan PO cua phong ban khac.
     await assertBusinessScope(null, req.user, 'purchase_orders', req.params.id);
@@ -197,6 +202,10 @@ router.post('/qa-checks', requireScoped('qa.write'), async (req, res) => {
     const qaService = require('../modules/qa/service');
     // Phase 3: QA thuoc phong ban qa; ghi resource_dept + audit trong cung tx.
     const out = await tx(async (c) => {
+      // A.3: tham chieu cua QA check (order/shipment) phai nam trong scope.
+      if (refType === 'order' || refType === 'shipment') {
+        await assertBusinessScope(c, req.user, refType === 'order' ? 'orders' : 'shipments', refId);
+      }
       const r = await qaService.create(c, {
         ref_type: refType, ref_id: refId,
         result: reqStr(req.body, 'result', { enum: ['pass', 'fail'] }),

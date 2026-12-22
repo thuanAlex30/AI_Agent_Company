@@ -89,8 +89,17 @@ router.get('/notifications/status', async (req, res) => {
 router.post('/notifications/:id/read', async (req, res) => {
   try {
     const row = await ownedNotification(req.user, req.params.id);
+    const { run } = require('../common/db');
     if (!row.read_at) await run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND read_at IS NULL', [row.id, req.user.id]);
-    return ok(res, { id: Number(row.id), read: true });
+    const up = await run(
+      "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND user_id=? AND status='pending'",
+      [row.id, req.user.id]
+    );
+    if (Number(up?.changes || 0)) {
+      const m = require('../common/notify-bridge').getMetrics();
+      m.acknowledged += 1;
+    }
+    return ok(res, { id: Number(row.id), read: true, acknowledged: Number(up?.changes || 0) > 0 });
   } catch (e) { return fail(res, e); }
 });
 

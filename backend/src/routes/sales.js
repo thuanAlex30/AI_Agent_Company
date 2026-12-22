@@ -30,6 +30,13 @@ async function assertOwnerInScope(conn, user, ownerEmployeeId) {
   return id;
 }
 
+/** Chu so huu mac dinh phai co pham vi hop le — khong cho fallback am thang vao dept khac. */
+async function assertDefaultDeptForWrite(user, deptCode) {
+  if (deptCode) enforceDept(user, deptCode, 'ban ghi moi');
+  else enforceDept(user, null, 'ban ghi moi');
+  return true;
+}
+
 // Phase 3 (P0-5): moi list doc qua scopedList (JOIN resource_dept) — KHONG
 // doc toan bo du lieu cong ty rồi loc o JS.
 //
@@ -54,10 +61,11 @@ router.post('/customers', requireScoped('customers.write'), async (req, res) => 
       // IDOR GHI: owner_employee_id do client gui => phai thuoc scope nguoi goi,
       // neu khong se tao KH "cua" phong ban khac (hoac ngoai phong ban).
       const ownerId = await assertOwnerInScope(c, req.user, req.body.owner_employee_id);
+      const dept = await resolveResourceDept(c, 'customers', { ownerEmployeeId: ownerId });
+      await assertDefaultDeptForWrite(req.user, dept);
       const r = await c.run('INSERT INTO customers(code,name,phone,type,owner_employee_id) VALUES(?,?,?,?,?)',
         [code, name, phone || null, type, ownerId]);
       const id = insertedId(r, 'customers');
-      const dept = await resolveResourceDept(c, 'customers', { ownerEmployeeId: ownerId });
       await setBusinessScope(c, 'customers', id, dept, ownerId);
       await writeAudit(c, req.user.username, 'create', 'customers', id, null, { code, name, dept });
       return { id, code };
@@ -92,10 +100,11 @@ router.post('/leads', requireScoped('leads.write'), async (req, res) => {
       // Phase 3: lead thuoc ve nhan vien tao (owner) — khong cho client
       // chi dinh owner_employee_id bat ky (chong IDOR ghi vao phong ban khac).
       const ownerId = await assertOwnerInScope(c, req.user, req.body.owner_employee_id);
+      const dept = await resolveResourceDept(c, 'leads', { ownerEmployeeId: ownerId });
+      await assertDefaultDeptForWrite(req.user, dept);
       const r = await c.run('INSERT INTO leads(name,phone,source,stage,owner_employee_id) VALUES(?,?,?,?,?)',
         [name, phone, req.body.source || null, 'new', ownerId]);
       const id = insertedId(r, 'leads');
-      const dept = await resolveResourceDept(c, 'leads', { ownerEmployeeId: ownerId });
       await setBusinessScope(c, 'leads', id, dept, ownerId);
       await writeAudit(c, req.user.username, 'create', 'leads', id, null, { name, phone, dept });
       return { id };
@@ -123,8 +132,9 @@ router.post('/quotes', requireScoped('quotes.write'), async (req, res) => {
     const code = reqCode(req.body, 'code');
     const amount = reqIntPos(req.body, 'amount');
     const out = await tx(async (c) => {
-      // IDOR: KH duoc gan vao bao gia phai thuoc scope nguoi goi.
+      // IDOR: KH va LEAD gan vao bao gia deu phai thuoc scope nguoi goi.
       if (req.body.customer_id) await assertBusinessScope(c, req.user, 'customers', req.body.customer_id);
+      if (req.body.lead_id) await assertBusinessScope(c, req.user, 'leads', req.body.lead_id);
       const r = await c.run('INSERT INTO quotes(code,lead_id,customer_id,amount,status,created_by) VALUES(?,?,?,?,?,?)',
         [code, req.body.lead_id || null, req.body.customer_id || null, amount, 'draft', actorId(req.user)]);
       const id = insertedId(r, 'quotes');
@@ -153,6 +163,7 @@ router.post('/contracts', requireScoped('quotes.write'), async (req, res) => {
     const out = await tx(async (c) => {
       // IDOR: KH cua hop dong phai thuoc scope nguoi goi.
       await assertBusinessScope(c, req.user, 'customers', customer_id);
+      if (req.body.quote_id) await assertBusinessScope(c, req.user, 'quotes', req.body.quote_id);
       const r = await c.run('INSERT INTO contracts(code,customer_id,quote_id,amount,status,created_by) VALUES(?,?,?,?,?,?)',
         [code, customer_id, req.body.quote_id || null, amount, 'draft', actorId(req.user)]);
       const id = insertedId(r, 'contracts');
@@ -224,9 +235,15 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
     // khong ghi duoc thi don phai rollback (khong duoc mat event nghiep vu).
     // Thong bao cho nguoi la viec PHU TRO: chay sau commit, loi khong lam hong don.
     const created = await tx(async (c) => {
+      const cid = reqIntPos(req.body, 'customer_id');
+      await assertBusinessScope(c, req.user, 'customers', cid);
+      if (req.body.contract_id) {
+        const ctId = Number(req.body.contract_id);
+        if (Number.isInteger(ctId) && ctId > 0) await assertBusinessScope(c, req.user, 'contracts', ctId);
+      }
       const row = await salesService.createOrder(c, {
         code: req.body.code ? reqCode(req.body, 'code') : null, // [U3] server tu sinh ma don
-        customer_id: reqIntPos(req.body, 'customer_id'),
+        customer_id: cid,
         items: req.body.items,
         employee_id: employeeId,
         created_by: actorId(req.user), actor: req.user.username,

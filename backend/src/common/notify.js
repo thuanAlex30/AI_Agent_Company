@@ -80,8 +80,15 @@ async function resolveRecipients(conn, { permission, deptCode = null, excludeUse
     `SELECT u.id, u.role, u.username, e.dept_code
        FROM users u LEFT JOIN employees e ON e.code = u.employee_code`
   );
-  const out = new Set();
+    const out = new Set();
+  // Only fully active accounts may receive new notifications. Pending/disabled
+  // users are never silently included via extraUserIds.
+  const activeIds = new Set(
+    rows.filter((u) => String(u.account_status || 'active') === 'active' && u.id != null)
+      .map((u) => Number(u.id))
+  );
   for (const u of rows) {
+    if (!activeIds.has(Number(u.id))) continue;
     if (excludeUserId != null && Number(u.id) === Number(excludeUserId)) continue;
     if (permission && !roleHas(u.role, permission)) continue;
     // Scope: chi nguoi thuc su xem duoc du lieu cua phong ban nguon.
@@ -91,7 +98,10 @@ async function resolveRecipients(conn, { permission, deptCode = null, excludeUse
     }
     out.add(Number(u.id));
   }
-  for (const id of extraUserIds || []) if (id != null) out.add(Number(id));
+  for (const id of extraUserIds || []) {
+    if (activeIds.has(Number(id))) out.add(Number(id));
+    else require('./logger').warn('notify: bo qua recipient khong hop le', { user: Number(id) });
+  }
   return [...out];
 }
 

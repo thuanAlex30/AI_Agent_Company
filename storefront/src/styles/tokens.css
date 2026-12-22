@@ -94,8 +94,10 @@
   /* Thang thời gian premium (dùng trong three.css + motion.css) */
   --d-fast: 180ms; --d-base: 300ms; --d-slow: 520ms;
 
-  /* ---------- Alias tương thích (dùng trong three.css) ---------- */
-  --accent: #8B5CF6;
+  /* ---------- Alias tương thích ----------
+     --accent tro ve CUNG mau accent chinh (truoc day la violet #8B5CF6, lech
+     voi --accent-600 xanh) de ca app chi con MOT mau hanh dong. */
+  --accent: var(--accent-600);
   --ink-2: #334155;
   --ink-3: #64748B;
 
