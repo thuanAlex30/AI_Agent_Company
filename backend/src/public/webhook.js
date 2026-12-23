@@ -73,6 +73,21 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     catch { throw new AppError('VALIDATION', 'Webhook body khong phai JSON', 400); }
     const { bank_ref, order_code, amount, provider } = payload || {};
     if (!bank_ref || !order_code || amount == null) throw new AppError('VALIDATION', 'Webhook can bank_ref + order_code + amount', 400);
+    // Kiem tra TINH HOP LE cua so lieu truoc khi cham vao nghiep vu:
+    //  - amount phai la so duong huu han (khong tin chuoi tu provider).
+    //  - currency (neu provider gui) phai la VND.
+    //  - tai khoan nhan (neu cau hinh VIETQR_ACCOUNT_NO) phai khop: webhook cua
+    //    merchant khac khong duoc cong tien vao don cua minh.
+    const amountNum = Number(amount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) throw new AppError('VALIDATION', 'amount khong hop le', 400);
+    if (payload.currency != null && String(payload.currency).toUpperCase() !== 'VND') {
+      throw new AppError('VALIDATION', 'currency khong ho tro', 400);
+    }
+    const expectedAccount = String(process.env.VIETQR_ACCOUNT_NO || '').trim();
+    if (expectedAccount && payload.account_no != null && String(payload.account_no).trim() !== expectedAccount) {
+      logger.warn('webhook account-mismatch', { bank_ref: String(bank_ref) });
+      throw new AppError('AUTH', 'Webhook khong thuoc tai khoan nhan da cau hinh', 401);
+    }
     const payloadHash = crypto.createHash('sha256').update(rawBuf).digest('hex');
     const out = await tx(async (c) => {
       const existed = await c.get('SELECT * FROM pay_webhook_logs WHERE bank_ref=?', [String(bank_ref)]);

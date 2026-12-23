@@ -102,4 +102,7 @@ export const customerApi = {
   orders: (q = '') => authGet('/api/public/customer/orders' + (q ? `?${q}` : '')),
   order: (code) => authGet(`/api/public/customer/orders/${encodeURIComponent(code)}`),
   linkOrder: (body) => mut('/api/public/customer/orders/link', 'POST', body),
+  requestLinkOtp: (code) => mut('/api/public/customer/orders/link/request-otp', 'POST', { code }),
+  requestVerification: (target_type) => mut('/api/public/customer/verification/request', 'POST', { target_type }),
+  confirmVerification: (token) => mut('/api/public/customer/verification/confirm', 'POST', { token }),
 };

@@ -14,17 +14,27 @@ const iam = require('./customer-iam');
 const router = express.Router();
 router.use(express.json({ limit: '100kb' }));
 
+// Nguong doc tu env (khong hardcode trong test) de bo test chay nhieu request
+// ma khong bi 429 gia tao; limiter VAN hoat dong, khong bi tat.
+const AUTH_MAX = Number(process.env.CUSTOMER_AUTH_RATE_MAX || 30);
+const RESET_MAX = Number(process.env.CUSTOMER_RESET_RATE_MAX || 10);
+const OTP_MAX = Number(process.env.CUSTOMER_OTP_RATE_MAX || 10);
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
+  windowMs: 15 * 60 * 1000, max: AUTH_MAX, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => clientIp(req) + ':' + publicKey(req),
 });
 const resetLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
+  windowMs: 15 * 60 * 1000, max: RESET_MAX, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => clientIp(req) + ':' + publicKey(req),
 });
 const meLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false,
   keyGenerator: (req) => publicKey(req),
+});
+// Gui OTP / lien ket xac minh: chat hon authLimiter (gui tin ra ben ngoai, ton tien).
+const otpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: OTP_MAX, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => clientIp(req) + ':' + publicKey(req),
 });
 
 // --- Cookie -----------------------------------------------------------------
@@ -194,11 +204,34 @@ router.get('/orders/:code', meLimiter, iam.authenticateCustomer, async (req, res
   try { return ok(res, await iam.getOrder(req.customer.id, req.params.code)); }
   catch (e) { return fail(res, e); }
 });
-// Lien ket don guest da mua (can bang chung quyen so huu: lookup_token hoac lien he khop).
-router.post('/orders/link', meLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {
+// Lien ket don guest da mua. Bang chung quyen so huu: lookup_token (phat luc dat
+// hang) hoac OTP gui toi lien he gan voi don. Khong con chap nhan "biet ma don +
+// email/SDT" (kien thuc khong phai quyen so huu).
+router.post('/orders/link/request-otp', otpLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {
   try {
     const b = req.body || {};
-    return ok(res, await iam.linkOrder(req.customer.id, { code: b.code, lookup_token: b.lookup_token, contact: b.contact }));
+    return ok(res, await iam.requestOrderLinkOtp(req.customer.id, { code: b.code }, req));
+  } catch (e) { return fail(res, e); }
+});
+router.post('/orders/link', otpLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return ok(res, await iam.linkOrder(req.customer.id, { code: b.code, lookup_token: b.lookup_token, otp: b.otp }));
+  } catch (e) { return fail(res, e); }
+});
+
+// --- Xac minh email / so dien thoai -----------------------------------------
+router.post('/verification/request', otpLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {
+  try {
+    const b = req.body || {};
+    return ok(res, await iam.requestVerification(req.customer.id, { target_type: b.target_type }, req));
+  } catch (e) { return fail(res, e); }
+});
+// Xac nhan bang token gui trong email/SMS => khong can phien (co the mo o thiet bi khac).
+router.post('/verification/confirm', resetLimiter, iam.customerCsrf, async (req, res) => {
+  try {
+    if (!(req.body || {}).token) throw new AppError('VALIDATION', 'Thieu token xac minh', 400);
+    return ok(res, await iam.confirmVerification((req.body || {}).token));
   } catch (e) { return fail(res, e); }
 });
 

@@ -30,6 +30,7 @@ const Login = lazy(() => import('./pages/account/Login.jsx'));
 const Register = lazy(() => import('./pages/account/Register.jsx'));
 const ForgotPassword = lazy(() => import('./pages/account/Password.jsx').then((m) => ({ default: m.ForgotPassword })));
 const ResetPassword = lazy(() => import('./pages/account/Password.jsx').then((m) => ({ default: m.ResetPassword })));
+const VerifyContact = lazy(() => import('./pages/account/Password.jsx').then((m) => ({ default: m.VerifyContact })));
 const Account = lazy(() => import('./pages/account/Account.jsx'));
 const MyOrders = lazy(() => import('./pages/account/MyOrders.jsx'));
 const MyOrderDetail = lazy(() => import('./pages/account/MyOrders.jsx').then((m) => ({ default: m.MyOrderDetail })));
@@ -85,6 +86,7 @@ function Shell() {
               <Route path="/tai-khoan/dang-ky" element={<Register toast={toast} />} />
               <Route path="/tai-khoan/quen-mat-khau" element={<ForgotPassword toast={toast} />} />
               <Route path="/tai-khoan/dat-lai-mat-khau" element={<ResetPassword toast={toast} />} />
+              <Route path="/tai-khoan/xac-minh" element={<VerifyContact toast={toast} />} />
               <Route path="/tai-khoan/don-hang" element={<RequireAuth><MyOrders /></RequireAuth>} />
               <Route path="/tai-khoan/don-hang/:code" element={<RequireAuth><MyOrderDetail /></RequireAuth>} />
               <Route path="*" element={<NotFound />} />

@@ -8,10 +8,89 @@ import { fmtVND, statusVN, payMethodVN, deliveryTypeVN } from '../../utils/forma
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
+import Field, { Input } from '../../components/ui/Field.jsx';
 import { Skeleton } from '../../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../../components/ui/States.jsx';
 
 const TONE = (s) => (s === 'done' || s === 'delivered' ? 'ok' : s === 'cancelled' || s === 'rejected' ? 'err' : 'info');
+
+// Lien ket don mua truoc khi co tai khoan (guest checkout).
+// Bang chung quyen so huu: OTP gui toi lien he GAN VOI DON, hoac lookup_token
+// (ma in luc dat hang). Chi biet ma don + SDT/email la KHONG du.
+function LinkOrderCard({ onLinked }) {
+  const [code, setCode] = useState('');
+  const [otp, setOtp] = useState('');
+  const [stage, setStage] = useState('idle'); // idle | sent | linked
+  const [info, setInfo] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function sendOtp(e) {
+    e.preventDefault();
+    if (!code.trim()) { setErr('Nhập mã đơn cần liên kết'); return; }
+    setBusy(true); setErr(''); setInfo('');
+    try {
+      const d = await customerApi.requestLinkOtp(code.trim());
+      if (d.already) { setStage('linked'); setInfo('Đơn này đã nằm trong tài khoản của bạn.'); onLinked && onLinked(); return; }
+      if (d.delivered) {
+        setStage('sent');
+        // Khong tiet lo dia chi cu the: chi noi kenh da gui.
+        setInfo(`Đã gửi mã xác minh tới ${d.channel === 'sms' ? 'số điện thoại' : 'email'} đã dùng khi đặt đơn. Mã hết hạn sau ${d.expires_in_minutes || 10} phút.`);
+      } else {
+        setErr(d.reason === 'not_configured'
+          ? 'Cửa hàng chưa cấu hình kênh gửi mã. Vui lòng dùng mã tra cứu trong hoá đơn hoặc liên hệ hỗ trợ.'
+          : 'Chưa gửi được mã xác minh. Vui lòng thử lại sau.');
+      }
+    } catch (ex) { setErr((ex && ex.message) || 'Không gửi được mã xác minh'); }
+    finally { setBusy(false); }
+  }
+
+  async function confirm(e) {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(otp.trim())) { setErr('Mã xác minh gồm 6 chữ số'); return; }
+    setBusy(true); setErr('');
+    try {
+      const d = await customerApi.linkOrder({ code: code.trim(), otp: otp.trim() });
+      setStage('linked');
+      setInfo(`Đã liên kết đơn ${d.code} vào tài khoản.`);
+      onLinked && onLinked();
+    } catch (ex) { setErr((ex && ex.message) || 'Mã xác minh không đúng hoặc đã hết hạn'); }
+    finally { setBusy(false); }
+  }
+
+  if (stage === 'linked') {
+    return <div className="card"><p style={{ margin: 0 }}>{info}</p></div>;
+  }
+
+  return (
+    <form className="card" onSubmit={stage === 'sent' ? confirm : sendOtp}>
+      <h2 className="page-h1" style={{ fontSize: 'var(--fs-xl)' }}>Liên kết đơn đã mua</h2>
+      <p style={{ color: 'var(--ink-400)' }}>
+        Nhập mã đơn đã đặt trước đây. Chúng tôi gửi mã xác minh tới email/SĐT dùng khi đặt đơn đó.
+      </p>
+      <Field label="Mã đơn" required>
+        <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="DHW-…" autoComplete="off" disabled={stage === 'sent'} />
+      </Field>
+      {stage === 'sent' ? (
+        <Field label="Mã xác minh (6 số)" required hint="Mã chỉ dùng được một lần">
+          <Input value={otp} onChange={(e) => setOtp(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
+        </Field>
+      ) : null}
+      {info ? <p style={{ color: 'var(--ink-400)' }}>{info}</p> : null}
+      {err ? <p className="form-err" role="alert">{err}</p> : null}
+      <div className="row">
+        <Button type="submit" loading={busy} disabled={busy}>
+          {stage === 'sent' ? 'Xác nhận liên kết' : 'Gửi mã xác minh'}
+        </Button>
+        {stage === 'sent' ? (
+          <Button type="button" variant="ghost" onClick={() => { setStage('idle'); setOtp(''); setInfo(''); setErr(''); }} disabled={busy}>
+            Đổi mã đơn
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
 
 export default function MyOrders() {
   const [data, setData] = useState(null);
@@ -31,13 +110,16 @@ export default function MyOrders() {
   if (!data) return <div className="card"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div>;
   if (!data.items.length) {
     return (
-      <EmptyState
-        heading="Đơn hàng của tôi"
-        icon="receipt"
-        title="Chưa có đơn nào"
-        description="Đơn đặt khi đang đăng nhập sẽ xuất hiện ở đây. Đơn mua trước đây có thể liên kết bằng mã đơn + thông tin xác minh."
-        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
-      />
+      <>
+        <EmptyState
+          heading="Đơn hàng của tôi"
+          icon="receipt"
+          title="Chưa có đơn nào"
+          description="Đơn đặt khi đang đăng nhập sẽ xuất hiện ở đây. Đơn mua trước đây có thể liên kết bằng mã đơn + mã xác minh gửi tới email/SĐT đã dùng khi đặt."
+          action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
+        />
+        <LinkOrderCard onLinked={() => setTick((t) => t + 1)} />
+      </>
     );
   }
 

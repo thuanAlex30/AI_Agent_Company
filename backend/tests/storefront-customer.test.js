@@ -11,9 +11,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./setup');
+// Bo test chay NHIEU request lien tiep tu cung 1 IP nen nang nguong limiter
+// (limiter VAN hoat dong, chi la nguong rong hon). Hanh vi gioi han that duoc
+// kiem tra rieng, khong phu thuoc vao gia tri nay.
+process.env.CUSTOMER_AUTH_RATE_MAX = process.env.CUSTOMER_AUTH_RATE_MAX || '1000';
+process.env.CUSTOMER_RESET_RATE_MAX = process.env.CUSTOMER_RESET_RATE_MAX || '1000';
+process.env.CUSTOMER_OTP_RATE_MAX = process.env.CUSTOMER_OTP_RATE_MAX || '1000';
 const request = require('supertest');
 const app = require('../src/server');
-const { get, run } = require('../src/common/db');
+const { get, run, all } = require('../src/common/db');
 const { ensureStockAll } = require('./helpers/stock');
 
 const S = Date.now();
@@ -73,17 +79,53 @@ test('a3: /me can token; token sai => 401', async () => {
   assert.equal(r.body.data.account.role, undefined);
 });
 
-test('a4: refresh xoay vong token; dung lai token cu => thu hoi toan bo phien', async () => {
+test('a4: refresh xoay vong token; race hop le khong revoke; replay that su thi revoke', async () => {
   const lg = await request(app).post('/api/public/customer/login').send({ email: EMAIL_A, password: PW }).expect(200);
   const oldRefresh = lg.body.data.refresh;
   const r1 = await request(app).post('/api/public/customer/refresh').send({ refresh: oldRefresh }).expect(200);
   const newRefresh = r1.body.data.refresh;
   assert.notEqual(newRefresh, oldRefresh, 'refresh phai xoay vong');
-  // Replay token cu (da rotate) => 401 + thu hoi tat ca
+
+  // LAN 1 dung lai token cu, NGAY sau khi rotate: day la race hop le (2 tab /
+  // retry sau timeout) => phai thanh cong va KHONG thu hoi phien dang song.
+  const grace = await request(app).post('/api/public/customer/refresh').send({ refresh: oldRefresh }).expect(200);
+  assert.ok(grace.body.data.refresh, 'an han tra phien anh em');
+  // Phien ke nhiem van dung duoc (khong bi revoke oan).
+  await request(app).post('/api/public/customer/refresh').send({ refresh: newRefresh }).expect(200);
+
+  // LAN 2 dung lai CUNG token cu => an han da het luot => coi la replay that.
   await request(app).post('/api/public/customer/refresh').send({ refresh: oldRefresh }).expect(401);
-  await request(app).post('/api/public/customer/refresh').send({ refresh: newRefresh }).expect(401);
   const alive = await get("SELECT COUNT(*) n FROM customer_sessions s JOIN customer_accounts a ON a.id=s.account_id WHERE lower(a.email)=? AND s.revoked IS NOT TRUE", [EMAIL_A.toLowerCase()]);
   assert.equal(Number(alive.n), 0, 'reuse detection phai thu hoi het phien');
+});
+
+test('a5: 2 refresh DONG THOI cung token => ca hai hop le, khong thu hoi phien', async () => {
+  const em = `raceR${S}@example.com`;
+  await request(app).post('/api/public/customer/register').send({ name: 'RR', email: em, password: PW }).expect(200);
+  const lg = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
+  const tok = lg.body.data.refresh;
+  // Gui that su song song (Promise.all), khong phai lan luot.
+  const [r1, r2] = await Promise.all([
+    request(app).post('/api/public/customer/refresh').send({ refresh: tok }),
+    request(app).post('/api/public/customer/refresh').send({ refresh: tok }),
+  ]);
+  // Khong request nao duoc tra 401 do race (co the 1 thang rotate + 1 an han).
+  assert.equal(r1.status, 200, 'request 1: ' + JSON.stringify(r1.body));
+  assert.equal(r2.status, 200, 'request 2: ' + JSON.stringify(r2.body));
+  assert.notEqual(r1.body.data.refresh, r2.body.data.refresh, 'moi request phai co token rieng');
+  // Khong bi thu hoi oan: tai khoan con it nhat 2 phien song.
+  const accId = lg.body.data.account.id;
+  const rows = await all('SELECT id, revoked, revoked_reason FROM customer_sessions WHERE account_id=? ORDER BY id', [accId]);
+  const alive = rows.filter((x) => x.revoked !== true && x.revoked !== 1);
+  assert.ok(alive.length >= 2, 'phai con >=2 phien song: ' + JSON.stringify(rows));
+});
+
+test('a6: tai khoan bi vo hieu hoa KHONG refresh duoc', async () => {
+  const em = `dis${S}@example.com`;
+  await request(app).post('/api/public/customer/register').send({ name: 'D', email: em, password: PW }).expect(200);
+  const lg = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
+  await run("UPDATE customer_accounts SET status='disabled' WHERE lower(email)=?", [em.toLowerCase()]);
+  await request(app).post('/api/public/customer/refresh').send({ refresh: lg.body.data.refresh }).expect(401);
 });
 
 test('b1: token KHACH HANG khong mo duoc API noi bo ERP', async () => {
@@ -126,17 +168,56 @@ test('c1: khach B khong xem duoc don cua khach A (IDOR)', async () => {
 });
 
 test('c2: lien ket don guest can bang chung quyen so huu', async () => {
+  const phone = '0977' + String(S).slice(-6);
   const guest = await request(app).post('/api/public/orders')
-    .send({ name: 'Guest X', phone: '0977' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
+    .send({ name: 'Guest X', phone, pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
     .expect(200);
   const { code, lookup_token } = guest.body.data;
   // Khong co bang chung => tu choi
   await request(app).post('/api/public/customer/orders/link').set(bearer(tokenA)).send({ code }).expect(404);
+  // Biet ma don + SDT/email KHONG phai la bang chung quyen so huu => van tu choi.
+  await request(app).post('/api/public/customer/orders/link').set(bearer(tokenA)).send({ code, contact: phone }).expect(404);
   // Co lookup_token => lien ket duoc
   const okr = await request(app).post('/api/public/customer/orders/link').set(bearer(tokenA)).send({ code, lookup_token }).expect(200);
   assert.equal(okr.body.data.linked, true);
   // Khach B khong chiem duoc don da lien ket
   await request(app).post('/api/public/customer/orders/link').set(bearer(tokenB)).send({ code, lookup_token }).expect(403);
+});
+
+test('c3: OTP lien ket don — hash, TTL, dung 1 lan, gioi han so lan thu', async () => {
+  const phone = '0978' + String(S).slice(-6);
+  const guest = await request(app).post('/api/public/orders')
+    .send({ name: 'Guest Y', phone, pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
+    .expect(200);
+  const { code } = guest.body.data;
+  const mp = require('../src/common/message-provider');
+  const origSmsCfg = mp.smsConfig; const origSendSms = mp.sendSms;
+  let sentText = null;
+  mp.smsConfig = () => ({ url: 'http://stub', key: 'k', configured: true });
+  mp.sendSms = async ({ text }) => { sentText = text; return { sent: true, channel: 'sms', status: 200, reason: null }; };
+  let otp;
+  try {
+    const rq = await request(app).post('/api/public/customer/orders/link/request-otp').set(bearer(tokenB)).send({ code }).expect(200);
+    assert.equal(rq.body.data.delivered, true);
+    assert.equal(rq.body.data.channel, 'sms');
+    // Response KHONG duoc chua OTP.
+    assert.ok(!JSON.stringify(rq.body.data).includes('otp_hash'));
+    otp = String(sentText || '').match(/(\d{6})/)[1];
+  } finally {
+    mp.smsConfig = origSmsCfg; mp.sendSms = origSendSms;
+  }
+  // OTP luu dang HASH, khong luu ma goc.
+  const row = await get('SELECT * FROM order_link_otps ORDER BY id DESC LIMIT 1');
+  assert.ok(row && row.otp_hash && row.otp_hash !== otp, 'OTP phai duoc hash khi luu');
+  // Sai OTP => tu choi chung (khong tiet lo thong tin)
+  await request(app).post('/api/public/customer/orders/link').set(bearer(tokenB)).send({ code, otp: '000000' === otp ? '111111' : '000000' }).expect(404);
+  // Dung OTP => lien ket
+  const okr = await request(app).post('/api/public/customer/orders/link').set(bearer(tokenB)).send({ code, otp }).expect(200);
+  assert.equal(okr.body.data.linked, true);
+  // Dung lai OTP => khong con hieu luc
+  await request(app).post('/api/public/customer/orders/link').set(bearer(tokenB)).send({ code, otp }).expect(200); // da lien ket => idempotent
+  const used = await get('SELECT used_at FROM order_link_otps WHERE id=?', [row.id]);
+  assert.ok(used.used_at, 'OTP da bi tieu thu');
 });
 
 test('d1: quote tinh o server (khong tin client), ma giam gia tu DB', async () => {

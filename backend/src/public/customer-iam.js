@@ -26,6 +26,14 @@ const MAX_SESSIONS = Number(process.env.CUSTOMER_MAX_SESSIONS || 5);
 const LOCK_THRESHOLD = Number(process.env.CUSTOMER_LOCK_THRESHOLD || 6);
 const LOCK_MINUTES = Number(process.env.CUSTOMER_LOCK_MINUTES || 15);
 const RESET_TTL_MINUTES = Number(process.env.CUSTOMER_RESET_TTL_MINUTES || 30);
+// Cua so an han khi refresh xoay vong: 2 request HOP LE den gan nhu dong thoi
+// (2 tab, hoac app retry sau timeout) khong duoc coi la token bi danh cap.
+const REFRESH_GRACE_MS = Number(process.env.CUSTOMER_REFRESH_GRACE_MS || 15000);
+// OTP xac minh quyen so huu don guest truoc khi lien ket.
+const LINK_OTP_TTL_MINUTES = Number(process.env.CUSTOMER_LINK_OTP_TTL_MINUTES || 10);
+const LINK_OTP_MAX_ATTEMPTS = Number(process.env.CUSTOMER_LINK_OTP_MAX_ATTEMPTS || 5);
+const LINK_OTP_MAX_PER_HOUR = Number(process.env.CUSTOMER_LINK_OTP_MAX_PER_HOUR || 5);
+const VERIFY_TTL_MINUTES = Number(process.env.CUSTOMER_VERIFY_TTL_MINUTES || 1440);
 
 function secret() {
   const cfg = require('../config');
@@ -203,45 +211,97 @@ async function login({ email, password }, req = null) {
   return { ...s, account: publicAccount(acc) };
 }
 
-/** Xoay vong refresh ATOMIC; reuse (token da rotate) => thu hoi toan bo phien. */
+/**
+ * Xoay vong refresh ATOMIC; reuse (token da rotate) => thu hoi toan bo phien.
+ *
+ * RACE CONDITION (2 request HOP LE gan nhu dong thoi: 2 tab, app retry sau timeout):
+ *   Request 1 rotate token A -> B. Request 2 van cam A. Neu coi A la "bi danh cap"
+ *   ngay lap tuc thi phien cua nguoi dung that bi thu hoi → dang xuat oan.
+ * Cach phan biet:
+ *   - Trong REFRESH_GRACE_MS sau khi rotate VA chua dung an han => day la race:
+ *     phat them 1 phien ANH EM (khong thu hoi phien ke nhiem) va danh dau
+ *     grace_used=TRUE. Ca hai token deu dung duoc → khong ai bi dang xuat oan.
+ *   - Ngoai cua so do, hoac da dung an han 1 lan => coi la REPLAY/THAT LAC:
+ *     thu hoi TAT CA phien cua tai khoan (ghi ngoai transaction, khong rollback).
+ * Chi 1 lan an han cho moi phien => ke tan cong khong the dung lai nhieu lan.
+ */
+/**
+ * Xu ly phien DA BI THU HOI khi co request refresh cam token cu.
+ * Tra ve phien anh em neu con trong cua so an han, nguoc lai thu hoi tat ca va 401.
+ */
+async function handleRotatedSession(row, req) {
+  // Cua so an han tinh bang dong ho CUA DATABASE (CURRENT_TIMESTAMP) o buoc CAS,
+  // khong so sanh bang dong ho app => khong lech gio giua app va DB.
+  // So mili-giay chen vao SQL la SO NGUYEN tu cau hinh (khong phai input nguoi dung).
+  const graceMs = Math.max(0, Math.floor(Number(REFRESH_GRACE_MS) || 0));
+  if (String(row.revoked_reason || '') === 'rotated' && graceMs > 0) {
+    // CAS: chi MOT request duoc dung an han (2 request cung luc khong the ca hai).
+    const claim = await run(
+      `UPDATE customer_sessions SET grace_used=TRUE
+        WHERE id=? AND grace_used IS NOT TRUE AND revoked_reason='rotated'
+          AND rotated_at IS NOT NULL
+          AND rotated_at > CURRENT_TIMESTAMP - INTERVAL '${graceMs} milliseconds'`,
+      [row.id]
+    );
+    if (Number(claim?.changes || 0) === 1) {
+      const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [row.account_id]);
+      if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+      await lockCheck(acc);
+      if (Time.isExpired(row.expires_at, new Date())) throw new AppError('AUTH', 'Phien da het han', 401);
+      // Phien ANH EM: khong thu hoi phien ke nhiem (co the da giao cho tab khac).
+      const sibling = await createSession(acc, req);
+      return { ...sibling, account: publicAccount(acc) };
+    }
+  }
+  // Phat hien reuse: thu hoi TAT CA phien (ghi NGOAI transaction, khong rollback).
+  await run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='reuse' WHERE account_id=? AND revoked IS NOT TRUE", [row.account_id]);
+  try {
+    await run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
+      ['customer:' + row.account_id, 'security.customer_refresh_reuse', 'customer_sessions', row.id, null, JSON.stringify({ revoked_all: true })]);
+  } catch { /* best-effort */ }
+  throw new AppError('AUTH', 'Phien da het han', 401);
+}
+
 async function refresh(refreshToken, req = null) {
   if (!refreshToken) throw new AppError('AUTH', 'Phien da het han', 401);
   const h = hashToken(refreshToken);
   const row = await get('SELECT * FROM customer_sessions WHERE token_hash=?', [h]);
   if (!row) throw new AppError('AUTH', 'Phien da het han', 401);
   const revoked = row.revoked === true || row.revoked === 1;
-  if (revoked) {
-    if (String(row.revoked_reason || '') === 'rotated') {
-      // Phat hien reuse: thu hoi TAT CA phien (ghi NGOAI transaction, khong rollback).
-      await run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='reuse' WHERE account_id=? AND revoked IS NOT TRUE", [row.account_id]);
-      try {
-        await run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
-          ['customer:' + row.account_id, 'security.customer_refresh_reuse', 'customer_sessions', row.id, null, JSON.stringify({ revoked_all: true })]);
-      } catch { /* best-effort */ }
-    }
-    throw new AppError('AUTH', 'Phien da het han', 401);
-  }
+  if (revoked) return handleRotatedSession(row, req);
   if (Time.isExpired(row.expires_at, new Date())) {
     await run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='expired' WHERE id=?", [row.id]);
     throw new AppError('AUTH', 'Phien da het han', 401);
   }
   const out = await tx(async (c) => {
-    const upd = await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='rotated' WHERE id=? AND revoked IS NOT TRUE", [row.id]);
-    if (Number(upd?.changes || 0) !== 1) throw new AppError('AUTH', 'Phien da het han', 401);
     const acc = await c.get('SELECT * FROM customer_accounts WHERE id=?', [row.account_id]);
     if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
     await lockCheck(acc);
     const next = crypto.randomBytes(32).toString('hex');
     const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : row.user_agent;
-    await c.run(
+    // CAS thu hoi phien cu TRUOC khi chen phien moi. Neu 2 request chay song song,
+    // chi 1 CAS thang; nguoi thua KHONG bi dang xuat ma quay ve nhanh an han
+    // (handleRotatedSession) o ngay ben duoi. Rollback bao dam khong co phien mo coi.
+    const upd = await c.run(
+      "UPDATE customer_sessions SET revoked=TRUE, revoked_reason='rotated', rotated_at=CURRENT_TIMESTAMP WHERE id=? AND revoked IS NOT TRUE",
+      [row.id]
+    );
+    if (Number(upd?.changes || 0) !== 1) return null; // thua race -> xu ly an han ben ngoai
+    const nr = await c.run(
       `INSERT INTO customer_sessions(account_id,token_hash,expires_at,user_agent,ip,device_label,rotated_from_id,last_used_at)
        VALUES(?,?,?,?,?,?,?,?)`,
       [acc.id, hashToken(next), toSqlDateTime(new Date(Date.now() + REFRESH_DAYS * 86400000)),
         ua, req ? String(req.ip || '').slice(0, 64) : row.ip, row.device_label, row.id, nowISO()]
     );
+    const newId = insertedId(nr, 'customer_sessions');
+    await c.run('UPDATE customer_sessions SET replaced_by_id=? WHERE id=?', [newId, row.id]);
     return { access: signAccess(acc), refresh: next, account: publicAccount(acc) };
   });
-  return out;
+  if (out) return out;
+  // Thua race: doc lai dong phien (da bi rotate boi request kia) va tra phien anh em.
+  const fresh = await get('SELECT * FROM customer_sessions WHERE id=?', [row.id]);
+  if (fresh) return handleRotatedSession(fresh, req);
+  throw new AppError('AUTH', 'Phien da het han', 401);
 }
 
 async function logout(refreshToken) {
@@ -380,16 +440,16 @@ async function requestPasswordReset(email, req = null) {
   const link = `${String(process.env.STOREFRONT_URL || 'http://localhost:5174').replace(/\/$/, '')}/tai-khoan/dat-lai-mat-khau?token=${encodeURIComponent(raw)}`
     + ` (het han sau ${RESET_TTL_MINUTES} phut)`;
   const text = `Dat lai mat khau BizOps: ${link}`;
-  let delivered = { sent: false, channel: null, reason: 'not_configured' };
+  let delivered = { sent: false, channel: null, delivery: 'not_configured', reason: 'not_configured' };
   if (mp.emailConfig().configured && acc.email) {
     delivered = await mp.sendEmail({ to: acc.email, subject: 'Dat lai mat khau tai khoan BizOps', text });
   }
-  if (!delivered.sent && mp.smsConfig().configured && acc.phone) {
+  if (!delivered.sent && delivered.delivery !== 'unknown' && mp.smsConfig().configured && acc.phone) {
     delivered = await mp.sendSms({ to: acc.phone, text });
   }
 
-  if (!delivered.sent) {
-    // Khong gui duoc: XOA token vua tao (khong de ton tai token hop le ma khong ai nhan).
+  if (!delivered.sent && delivered.delivery !== 'unknown') {
+    // Khong gui duoc (chac chan): XOA token vua tao (khong de ton tai token hop le ma khong ai nhan).
     await run('DELETE FROM customer_password_resets WHERE token_hash=? AND used_at IS NULL', [tokHash]);
     // Chuyen sang kenh ho tro nguoi that; KHONG dua token/manh token vao ticket.
     try {
@@ -422,6 +482,92 @@ async function resetPassword(token, newPassword) {
     await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='password_reset' WHERE account_id=? AND revoked IS NOT TRUE", [row.account_id]);
   });
   return { reset: true };
+}
+
+// ---------------------------------------------------------------------------
+// Xac minh email / so dien thoai
+// ---------------------------------------------------------------------------
+/**
+ * POLICY xac minh (mot noi duy nhat, ap dung o middleware):
+ *   - `status='active'` la trang thai TAI KHOAN, KHONG co nghia email/phone da xac minh.
+ *     Truoc day he thong de hieu nham dieu nay; gio tach ro 2 khai niem.
+ *   - Chua xac minh VAN duoc: dang nhap, dat hang (guest checkout khong bi chan),
+ *     dat lai mat khau qua email (chinh email do nhan duoc lien ket => tu chung minh),
+ *     va lien ket don guest NEU chung minh duoc quyen so huu don (OTP gui toi lien he
+ *     cua don / lookup_token) — bang chung nam o DON, khong phai o tai khoan.
+ *   - Doi EMAIL: khong ho tro (email la dinh danh dang nhap). Doi SDT: duoc, nhung
+ *     trang thai xac minh cua so MOI quay ve FALSE ngay (khong duoc mang
+ *     `phone_verified=TRUE` sang mot so khac).
+ */
+function isVerified(acc, targetType) {
+  if (!acc) return false;
+  return targetType === 'phone' ? acc.phone_verified === true : acc.email_verified === true;
+}
+
+/** Tao token xac minh (chi luu hash), gui qua kenh tuong ung. Khong tiet lo ket qua that. */
+async function requestVerification(accountId, { target_type = 'email' } = {}, req = null) {
+  const GENERIC = { requested: true, message: 'Neu thong tin can xac minh ton tai, huong dan da duoc gui.' };
+  const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]);
+  if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+  const type = target_type === 'phone' ? 'phone' : 'email';
+  const value = type === 'phone' ? acc.phone : acc.email;
+  if (!value) return GENERIC;
+  if (isVerified(acc, type)) return { ...GENERIC, already_verified: true };
+  // Rate limit: toi da 3 yeu cau / 30 phut / tai khoan / kenh.
+  const recent = await get(
+    "SELECT COUNT(*) AS n FROM customer_verifications WHERE account_id=? AND target_type=? AND created_at > (CURRENT_TIMESTAMP - INTERVAL '30 minutes')",
+    [acc.id, type]
+  );
+  if (Number(recent?.n || 0) >= 3) return GENERIC;
+  const mp = require('../common/message-provider');
+  const cfg = type === 'email' ? mp.emailConfig() : mp.smsConfig();
+  if (!cfg.configured) return { ...GENERIC, delivered: false, reason: 'not_configured' };
+
+  const raw = crypto.randomBytes(32).toString('hex');
+  await tx(async (c) => {
+    // Token cu cua cung kenh bi vo hieu (chi 1 lien ket con song).
+    await c.run('DELETE FROM customer_verifications WHERE account_id=? AND target_type=? AND used_at IS NULL', [acc.id, type]);
+    await c.run('INSERT INTO customer_verifications(account_id,target_type,target_value,token_hash,expires_at,ip) VALUES(?,?,?,?,?,?)',
+      [acc.id, type, String(value), hashToken(raw), toSqlDateTime(new Date(Date.now() + VERIFY_TTL_MINUTES * 60000)),
+        req ? String(req.ip || '').slice(0, 64) : null]);
+  });
+  const link = `${String(process.env.STOREFRONT_URL || 'http://localhost:5174').replace(/\/$/, '')}/tai-khoan/xac-minh?token=${encodeURIComponent(raw)}`;
+  const text = `Xac minh ${type === 'email' ? 'email' : 'so dien thoai'} tai khoan BizOps: ${link} (het han sau ${Math.round(VERIFY_TTL_MINUTES / 60)} gio)`;
+  const sent = type === 'email'
+    ? await mp.sendEmail({ to: value, subject: 'Xac minh tai khoan BizOps', text })
+    : await mp.sendSms({ to: value, text });
+  if (!sent.sent) {
+    // 'unknown' (timeout) => co the da toi: giu token de khong vo hieu lien ket da gui.
+    if (sent.delivery !== 'unknown') {
+      await run('DELETE FROM customer_verifications WHERE token_hash=? AND used_at IS NULL', [hashToken(raw)]);
+    }
+    return { ...GENERIC, delivered: false, reason: sent.reason || 'provider_failed', delivery: sent.delivery || null };
+  }
+  return { ...GENERIC, delivered: true };
+}
+
+/** Xac nhan token: dung 1 lan, co TTL, phai khop gia tri hien tai cua tai khoan. */
+async function confirmVerification(token) {
+  const BAD = new AppError('AUTH', 'Lien ket xac minh khong hop le hoac da het han', 400);
+  const h = hashToken(String(token || ''));
+  if (!token) throw BAD;
+  const row = await get('SELECT * FROM customer_verifications WHERE token_hash=?', [h]);
+  if (!row || row.used_at) throw BAD;
+  if (Time.isExpired(row.expires_at, new Date())) throw BAD;
+  await tx(async (c) => {
+    const acc = await c.get('SELECT * FROM customer_accounts WHERE id=?', [row.account_id]);
+    if (!acc) throw BAD;
+    const current = row.target_type === 'phone' ? acc.phone : acc.email;
+    // Gia tri da doi sau khi phat token => token nay khong con dung.
+    if (String(current || '') !== String(row.target_value || '')) throw BAD;
+    const upd = await c.run('UPDATE customer_verifications SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [row.id]);
+    if (Number(upd?.changes || 0) !== 1) throw BAD;
+    const col = row.target_type === 'phone' ? 'phone_verified' : 'email_verified';
+    await c.run(`UPDATE customer_accounts SET ${col}=TRUE, updated_at=? WHERE id=?`, [nowISO(), row.account_id]);
+    await c.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
+      ['customer:' + row.account_id, 'verify_' + row.target_type, 'customer_accounts', row.account_id, null, JSON.stringify({ verified: true })]);
+  });
+  return { verified: true, target_type: row.target_type };
 }
 
 // ---------------------------------------------------------------------------
@@ -506,9 +652,13 @@ async function updateProfile(accountId, body = {}) {
     patch.phone = ph;
   }
   if (body.marketing_opt_in !== undefined) patch.marketing_opt_in = body.marketing_opt_in === true;
+  // Doi so dien thoai => trang thai xac minh cua so MOI quay ve chua xac minh.
+  // Neu khong reset, co `phone_verified=TRUE` se nam tren mot so khac
+  // (trang thai noi doi) va duoc dung lam bang chung o cac luong khac.
+  const resetPhoneVerified = patch.phone !== undefined;
   const keys = Object.keys(patch);
   if (!keys.length) return publicAccount(await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]));
-  const sets = keys.map((k) => `${k}=?`).join(', ');
+  const sets = keys.map((k) => `${k}=?`).join(', ') + (resetPhoneVerified ? ', phone_verified=FALSE' : '');
   await run(`UPDATE customer_accounts SET ${sets}, updated_at=? WHERE id=?`, [...keys.map((k) => patch[k]), nowISO(), accountId]);
   return publicAccount(await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]));
 }
@@ -572,48 +722,174 @@ async function getOrder(accountId, code) {
 }
 
 /**
- * Lien ket don GUEST vao tai khoan — CHI khi bang chung quyen so huu:
- *   - co lookup_token hop le (token phat luc dat hang), HOAC
- *   - ma don + thong tin lien he khop (cung co che tra cuu cong khai).
- * Don da thuoc khach KHAC => tu choi (khong chiem duoc don).
+ * OTP lien ket don: HASH bang HMAC voi secret RIENG cua customer IAM.
+ * Ly do khong dung SHA-256 tran: OTP 6 so chi co 1e6 kha nang, ai doc duoc
+ * bang order_link_otps cung co the do nguoc ngay. HMAC can secret server.
  */
-async function linkOrder(accountId, { code, lookup_token = null, contact = null } = {}) {
-  const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]);
-  if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+function otpHash(orderId, accountId, otp) {
+  return crypto.createHmac('sha256', secret())
+    .update(`order-link:${orderId}:${accountId}:${String(otp || '').trim()}`).digest('hex');
+}
+function newOtp() { return String(crypto.randomInt(0, 1000000)).padStart(6, '0'); }
+
+/**
+ * Tim don theo ma. `revealOwnership=false` (mac dinh cho luong chua co bang chung)
+ * KHONG tiet lo don da thuoc ai: chi 404 chung. Khi da co bang chung quyen so huu
+ * moi bao 403 de nguoi dung that hieu vi sao khong lien ket duoc.
+ */
+async function loadOrderForLink(code, { revealOwnership = false, accountId = null } = {}) {
   const c = String(code || '').trim().slice(0, 32);
   if (!c) throw new AppError('VALIDATION', 'Thieu ma don', 400);
   const o = await get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [c, c]);
+  // Thong bao GIONG NHAU khi khong thay don: khong xac nhan ma don ton tai.
   const NOT_FOUND = new AppError('NOT_FOUND', 'Khong tim thay don hoac thong tin xac minh khong dung', 404);
-  if (!o) return Promise.reject(NOT_FOUND);
-  if (o.customer_account_id != null && Number(o.customer_account_id) !== Number(accountId)) {
+  if (!o) throw NOT_FOUND;
+  const other = o.customer_account_id != null && Number(o.customer_account_id) !== Number(accountId);
+  if (other) {
+    if (!revealOwnership) throw NOT_FOUND;
     throw new AppError('FORBIDDEN', 'Don da thuoc mot tai khoan khac', 403);
   }
+  return o;
+}
+
+/** Don co the lien ket boi tai khoan nay? Nem loi chung khi khong duoc phep. */
+async function loadLinkableOrder(accountId, code) {
+  return loadOrderForLink(code, { revealOwnership: true, accountId });
+}
+
+/**
+ * Buoc 1: gui OTP ve dung email/SO DIEN THOAI da gan voi don.
+ *
+ * Vi sao KHONG chi dua vao "biet ma don + email/SDT": kien thuc khong phai
+ * quyen so huu. Ma don tung hien tren man hinh, email/SDT tung bi lo o nhieu
+ * noi => biet chung khong chung minh duoc gi. OTP chung minh dang giu quyen
+ * truy cap chinh kenh lien he do.
+ *
+ * Khong tiet lo dia chi lien he (chi tra kenh), khong tra OTP trong response.
+ * Khong co provider => tra delivered=false voi reason that, KHONG gia vang.
+ */
+async function requestOrderLinkOtp(accountId, { code } = {}, req = null) {
+  const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]);
+  if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+  // revealOwnership=false: don cua tai khoan khac tra 404 giong "khong co don",
+  // va KHONG gui OTP (khong lam phien chu don that).
+  const o = await loadOrderForLink(code, { accountId });
+  if (Number(o.customer_account_id) === Number(accountId)) return { linked: true, already: true, code: o.code };
+
+  // Rate limit theo (don, tai khoan): dem OTP trong 60 phut gan day.
+  const recent = await get(
+    "SELECT COUNT(*) AS n FROM order_link_otps WHERE order_id=? AND account_id=? AND created_at > (CURRENT_TIMESTAMP - INTERVAL '60 minutes')",
+    [o.id, accountId]
+  );
+  if (Number(recent?.n || 0) >= LINK_OTP_MAX_PER_HOUR) {
+    throw new AppError('RATE_LIMITED', 'Ban da yeu cau ma xac minh qua nhieu lan. Vui long thu lai sau.', 429);
+  }
+
+  const cust = await get('SELECT phone, email FROM customers WHERE id=?', [o.customer_id]);
+  const mp = require('../common/message-provider');
+  const emailCfg = mp.emailConfig();
+  const smsCfg = mp.smsConfig();
+  const channel = (emailCfg.configured && cust && cust.email) ? 'email'
+    : (smsCfg.configured && cust && cust.phone) ? 'sms' : null;
+  if (!channel) {
+    // Khong gui duoc: KHONG tao OTP, KHONG noi "da gui".
+    return { requested: false, delivered: false, channel: null, reason: 'not_configured', code: o.code };
+  }
+
+  const otp = newOtp();
+  const r = await run(
+    'INSERT INTO order_link_otps(order_id,account_id,channel,otp_hash,max_attempts,expires_at,requested_ip) VALUES(?,?,?,?,?,?,?)',
+    [o.id, accountId, channel, otpHash(o.id, accountId, otp), LINK_OTP_MAX_ATTEMPTS,
+      toSqlDateTime(new Date(Date.now() + LINK_OTP_TTL_MINUTES * 60000)),
+      req ? String(req.ip || '').slice(0, 64) : null]
+  );
+  const otpId = insertedId(r, 'order_link_otps');
+  const text = `Ma xac minh lien ket don hang cua ban la ${otp}. Ma het han sau ${LINK_OTP_TTL_MINUTES} phut. Khong chia se ma nay voi bat ky ai.`;
+  const delivered = channel === 'email'
+    ? await mp.sendEmail({ to: cust.email, subject: 'Ma xac minh lien ket don hang', text })
+    : await mp.sendSms({ to: cust.phone, text });
+  if (!delivered.sent) {
+    // delivery='unknown' (timeout) => tin CO THE da toi: giu OTP de khong chan oan
+    // nguoi dung, nhung KHONG bao la da gui.
+    if (delivered.delivery !== 'unknown') {
+      await run('DELETE FROM order_link_otps WHERE id=? AND used_at IS NULL', [otpId]);
+    }
+    return {
+      requested: false, delivered: false, channel, reason: delivered.reason || 'provider_failed',
+      delivery: delivered.delivery || null, code: o.code,
+    };
+  }
+  return { requested: true, delivered: true, channel, expires_in_minutes: LINK_OTP_TTL_MINUTES, code: o.code };
+}
+
+/**
+ * Buoc 2: lien ket don. Bang chung duoc chap nhan:
+ *   - lookup_token hop le phat luc dat hang, HOAC
+ *   - OTP dung (hashed, TTL ngan, gioi han so lan thu, dung 1 lan).
+ * KHONG con chap nhan "ma don + email/SDT khop".
+ * Don da thuoc khach KHAC => tu choi (khong chiem duoc don).
+ */
+async function linkOrder(accountId, { code, lookup_token = null, otp = null } = {}) {
+  const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]);
+  if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+  const o = await loadLinkableOrder(accountId, code);
+  // Da thuoc chinh tai khoan nay => khong can bang chung nua (idempotent).
+  if (Number(o.customer_account_id) === Number(accountId)) return { linked: true, already: true, code: o.code };
+  const NOT_FOUND = new AppError('NOT_FOUND', 'Khong tim thay don hoac thong tin xac minh khong dung', 404);
   let verified = false;
+  let via = null;
   const tok = String(lookup_token || '').trim();
   if (tok) {
     const h = hashToken(tok);
     // expires_at la TEXT voi 2 dinh dang (ISO-UTC va gio VN) => so sanh chuoi
     // trong SQL se sai. Doc ve roi so sanh thoi diem that bang Time.isExpired.
     const row = await get('SELECT id, expires_at FROM order_lookup_tokens WHERE order_id=? AND token_hash=?', [o.id, h]);
-    if (row && !Time.isExpired(row.expires_at)) verified = true;
+    if (row && !Time.isExpired(row.expires_at)) { verified = true; via = 'lookup_token'; }
   }
-  if (!verified && contact) {
-    const cust = await get('SELECT phone, email FROM customers WHERE id=?', [o.customer_id]);
-    const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
-    const nc = norm(contact);
-    const eq = (a, b) => a && b && crypto.timingSafeEqual(
-      crypto.createHash('sha256').update(String(a)).digest(),
-      crypto.createHash('sha256').update(String(b)).digest()
+  const otpRaw = String(otp || '').replace(/\D/g, '').slice(0, 6);
+  if (!verified && otpRaw.length === 6) {
+    // Chi xet OTP MOI NHAT con hieu luc cua (don, tai khoan) nay.
+    const row = await get(
+      `SELECT * FROM order_link_otps
+        WHERE order_id=? AND account_id=? AND used_at IS NULL
+        ORDER BY id DESC LIMIT 1`, [o.id, accountId]
     );
-    if (eq(nc, norm(cust && cust.phone)) || eq(nc, norm(cust && cust.email))) verified = true;
+    if (row) {
+      if (Time.isExpired(row.expires_at, new Date())) {
+        await run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [row.id]);
+        throw new AppError('AUTH', 'Ma xac minh da het han. Vui long yeu cau ma moi.', 401);
+      }
+      if (Number(row.attempts || 0) >= Number(row.max_attempts || LINK_OTP_MAX_ATTEMPTS)) {
+        throw new AppError('RATE_LIMITED', 'Ban da nhap sai qua nhieu lan. Vui long yeu cau ma moi.', 429);
+      }
+      // So sanh hang thoi gian tren hash (cung do dai => khong lo tien to dung).
+      const calc = Buffer.from(otpHash(o.id, accountId, otpRaw));
+      const stored = Buffer.from(String(row.otp_hash || ''));
+      const eq = stored.length === calc.length && crypto.timingSafeEqual(calc, stored);
+      // Tang attempts TRUOC khi ket luan: sai hay dung deu tinh, CAS de khong
+      // 2 request song song cung vuot gioi han.
+      const bump = await run(
+        'UPDATE order_link_otps SET attempts=attempts+1 WHERE id=? AND used_at IS NULL AND attempts < max_attempts',
+        [row.id]
+      );
+      if (Number(bump?.changes || 0) !== 1) {
+        throw new AppError('RATE_LIMITED', 'Ban da nhap sai qua nhieu lan. Vui long yeu cau ma moi.', 429);
+      }
+      if (!eq) throw NOT_FOUND;
+      // Tieu thu OTP dung 1 lan (CAS: 2 request cung OTP chi 1 thang).
+      const consume = await run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [row.id]);
+      if (Number(consume?.changes || 0) !== 1) throw NOT_FOUND;
+      verified = true;
+      via = 'otp';
+    }
   }
-  if (!verified) return Promise.reject(NOT_FOUND);
+  if (!verified) throw NOT_FOUND;
   await tx(async (c2) => {
     const upd = await c2.run('UPDATE orders SET customer_account_id=? WHERE id=? AND (customer_account_id IS NULL OR customer_account_id=?)',
       [accountId, o.id, accountId]);
     if (Number(upd?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Don vua duoc lien ket boi tai khoan khac', 409);
     await c2.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
-      ['customer:' + accountId, 'link_order', 'orders', o.id, null, JSON.stringify({ code: o.code })]);
+      ['customer:' + accountId, 'link_order', 'orders', o.id, null, JSON.stringify({ code: o.code, via })]);
   });
   return { linked: true, code: o.code };
 }
@@ -625,6 +901,7 @@ module.exports = {
   authenticateCustomer, customerCsrf, optionalCustomer, changePassword,
   requestPasswordReset, resetPassword,
   listAddresses, createAddress, updateAddress, deleteAddress,
-  updateProfile, listOrders, getOrder, linkOrder,
+  updateProfile, listOrders, getOrder, linkOrder, requestOrderLinkOtp,
+  isVerified, requestVerification, confirmVerification,
   checkPasswordPolicy, normalizePhoneVN, isPhoneVN, isEmail, todayVN,
 };

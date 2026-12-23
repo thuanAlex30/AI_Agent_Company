@@ -91,6 +91,21 @@ export default function Account({ toast }) {
     toast && toast.success('Đã đăng xuất khỏi mọi thiết bị');
   }
 
+  // Gui lien ket xac minh email/SDT. Khong bao gio bao "da gui" khi backend
+  // khong xac nhan (thieu provider => delivered=false, ly do that).
+  async function requestVerify(type) {
+    setBusy('verify-' + type);
+    try {
+      const d = await customerApi.requestVerification(type);
+      if (d.already_verified) toast && toast.success('Đã xác minh trước đó');
+      else if (d.delivered) toast && toast.success('Đã gửi liên kết xác minh');
+      else toast && toast.info(d.reason === 'not_configured'
+        ? 'Cửa hàng chưa cấu hình kênh gửi. Vui lòng liên hệ hỗ trợ.'
+        : 'Chưa gửi được liên kết xác minh. Vui lòng thử lại sau.');
+    } catch (ex) { toast && toast.error((ex && ex.message) || 'Chưa gửi được liên kết xác minh'); }
+    finally { setBusy(''); }
+  }
+
   if (!account) return <Skeleton h={200} />;
 
   return (
@@ -122,6 +137,26 @@ export default function Account({ toast }) {
           </label>
           <Button type="submit" loading={busy === 'profile'}>Lưu hồ sơ</Button>
         </form>
+
+        <div className="card">
+          <h2 className="ck-h">Xác minh liên hệ</h2>
+          {/* Trang thai that tu backend: chua xac minh != loi, nhung phai hien ro. */}
+          <p style={{ color: 'var(--ink-400)' }}>
+            Xác minh giúp bảo vệ tài khoản và là điều kiện để đổi số điện thoại.
+          </p>
+          <div className="line">
+            <span>Email · {account.email}</span>
+            {account.email_verified
+              ? <span className="ui-badge bd-ok">Đã xác minh</span>
+              : <Button size="sm" variant="subtle" loading={busy === 'verify-email'} onClick={() => requestVerify('email')}>Gửi xác minh</Button>}
+          </div>
+          <div className="line">
+            <span>Điện thoại · {account.phone || 'Chưa có'}</span>
+            {account.phone_verified
+              ? <span className="ui-badge bd-ok">Đã xác minh</span>
+              : <Button size="sm" variant="subtle" disabled={!account.phone} loading={busy === 'verify-phone'} onClick={() => requestVerify('phone')}>Gửi xác minh</Button>}
+          </div>
+        </div>
 
         <div className="card">
           <h2 className="ck-h">Địa chỉ nhận hàng</h2>

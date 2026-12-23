@@ -48,6 +48,48 @@ export function ForgotPassword({ toast }) {
   );
 }
 
+export function VerifyContact({ toast }) {
+  // Trang dich cua lien ket trong email/SMS. Co the mo o thiet bi khac
+  // (khong can phien dang nhap) vi token tu chung minh quyen truy cap kenh lien he.
+  const [sp] = useSearchParams();
+  const nav = useNavigate();
+  const [token, setToken] = useState(sp.get('token') || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState('');
+
+  usePageMeta('Xác minh liên hệ', 'Xác minh email hoặc số điện thoại của tài khoản khách hàng.');
+
+  async function submit(e) {
+    e.preventDefault();
+    if (!token.trim()) { setErr('Thiếu mã xác minh trong liên kết'); return; }
+    setBusy(true); setErr('');
+    try {
+      const d = await customerApi.confirmVerification(token.trim());
+      setDone(d.target_type === 'phone' ? 'Đã xác minh số điện thoại.' : 'Đã xác minh email.');
+      toast && toast.success('Xác minh thành công');
+      setTimeout(() => nav('/tai-khoan', { replace: true }), 1200);
+    } catch (ex) {
+      setErr((ex && ex.message) || 'Liên kết không hợp lệ hoặc đã hết hạn');
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="auth-wrap">
+      <form className="card auth-card" onSubmit={submit} noValidate>
+        <h1 className="page-h1 auth-h">Xác minh liên hệ</h1>
+        {err ? <div className="alert err" role="alert">{err}</div> : null}
+        {done ? <div className="alert ok" role="status">{done}</div> : null}
+        <Field label="Mã xác minh" required hint="Lấy từ liên kết vừa gửi tới email/SĐT của bạn">
+          <Input value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" maxLength={200} />
+        </Field>
+        <Button type="submit" size="lg" full loading={busy}>Xác minh</Button>
+        <div className="auth-links"><Link to="/tai-khoan">Về trang tài khoản</Link></div>
+      </form>
+    </div>
+  );
+}
+
 export function ResetPassword({ toast }) {
   const [sp] = useSearchParams();
   const nav = useNavigate();
