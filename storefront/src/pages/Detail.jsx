@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { getProduct } from '../services/api.js';
+import { getProduct, getProducts } from '../services/api.js';
 import { fmtVND } from '../utils/format.js';
 import { addToCart } from '../store/cart.js';
 import QuantityInput from '../components/ui/QuantityInput.jsx';
 import PriceTag from '../components/ui/PriceTag.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import Button from '../components/ui/Button.jsx';
+import Icon from '../components/ui/Icon.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
 import { ErrorState } from '../components/ui/States.jsx';
+import ProductArt from '../components/ProductArt.jsx';
+import ProductCard from '../components/ProductCard.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 import useStickyCta from '../hooks/useStickyCta.js';
-
-// SPEC §7.1: emoji trang tri phai la CSS pseudo-element (khong phai text node)
-// de KHONG tro thanh ung vien LCP — xem ghi chu o components/ProductCard.jsx.
-const ART = { combo: 'combo', tra: 'tra', banh: 'banh', cafe: 'cafe' };
 
 export default function Detail({ toast }) {
   const { slug } = useParams();
@@ -22,6 +21,7 @@ export default function Detail({ toast }) {
   const [err, setErr] = useState('');
   const [qty, setQty] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
+  const [related, setRelated] = useState([]);
 
   // Trang co sticky CTA (mobile) -> danh dau <html> de CSS day noi + nang FAB len
   // tranh CHONG CHAP nut chat voi CTA (WCAG 2.2 target-size).
@@ -30,9 +30,26 @@ export default function Detail({ toast }) {
   usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '');
 
   useEffect(() => {
-    setP(null); setErr(''); setQty(1);
+    setP(null); setErr(''); setQty(1); setRelated([]);
     getProduct(slug).then(setP).catch((e) => setErr(e.message));
   }, [slug, reloadKey]);
+
+  // San pham tuong tu: lay tu catalog THAT (cung danh muc truoc), khong bia du lieu.
+  useEffect(() => {
+    if (!p) return undefined;
+    let alive = true;
+    getProducts('limit=50')
+      .then((d) => {
+        if (!alive) return;
+        const others = (d.items || []).filter((x) => x.sku !== p.sku);
+        const same = others.filter((x) => (x.is_combo ? 'combo' : x.category) === (p.is_combo ? 'combo' : p.category));
+        const sameSku = new Set(same.map((x) => x.sku));
+        const rest = others.filter((x) => !sameSku.has(x.sku));
+        setRelated([...same, ...rest].slice(0, 4));
+      })
+      .catch(() => { /* goi y la phu: loi khong duoc lam hong trang chi tiet */ });
+    return () => { alive = false; };
+  }, [p]);
 
   if (err) {
     return (
@@ -58,69 +75,119 @@ export default function Detail({ toast }) {
   }
 
   const out = p.stock === 'out_of_stock';
-  const art = ART[p.is_combo ? 'combo' : p.category] || ART.cafe;
+  const catLabel = p.is_combo ? 'Combo' : ({ cafe: 'Cà phê', tra: 'Trà', banh: 'Bánh' }[p.category] || 'Sản phẩm');
+
+  function add() {
+    const added = addToCart(p.sku, qty);
+    toast && toast.success(added === false
+      ? 'Giỏ đã đủ 20 sản phẩm khác nhau — xóa bớt trong giỏ trước khi thêm'
+      : `Đã thêm ${qty} × ${p.name}`);
+  }
 
   return (
     <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / <Link to="/san-pham">Sản phẩm</Link> / {p.name}</p>
+      <p className="crumb">
+        <Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> /{' '}
+        <Link to={`/san-pham?category=${p.is_combo ? 'combo' : (p.category || '')}`}>{catLabel}</Link> / {p.name}
+      </p>
 
-      <div className="card detail">
-        <div className={'dimg art-' + art} aria-hidden="true" />
-        <div>
-          <h1 className="page-h1" style={{ margin: '0 0 var(--s-1)', fontSize: 'var(--fs-xl)' }}>{p.name}</h1>
-          <PriceTag price={p.price} originalPrice={p.original_price} size="lg" />
-          <p><small style={{ color: 'var(--ink-400)' }}>
-            Giá web theo giờ (server quyết định lúc checkout){p.price_rule ? ` · rule #${p.price_rule}` : ''}
-          </small></p>
-          <p>{p.description || ''}</p>
+      <div className="pdp">
+        {/* --- Gallery ---
+            Chi hien thumbnail khi san pham co NHIEU anh that trong images_json.
+            Khong tu ve them "anh phu" gia de lap cho day gallery. */}
+        <div className="pdp-media">
+          <ProductArt p={p} ratio="square" className="pdp-main-art" />
+          {Array.isArray(p.images) && p.images.length > 1 ? (
+            <div className="pdp-thumbs">
+              {p.images.slice(0, 4).map((src) => (
+                <ProductArt key={src} p={{ ...p, images: [src] }} ratio="thumb" />
+              ))}
+            </div>
+          ) : null}
+        </div>
 
-          <p style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {/* --- Thong tin --- */}
+        <div className="pdp-info">
+          <div className="pdp-badges">
             <Badge tone={out ? 'neutral' : 'ok'}>{out ? 'Hết hàng' : 'Còn hàng'}</Badge>
             {p.badge ? <Badge tone="err">{p.badge}</Badge> : null}
-            {p.unit ? <Badge tone="neutral">/{p.unit}</Badge> : null}
+            {p.is_combo ? <Badge tone="sale">Combo</Badge> : null}
+          </div>
+
+          <h1 className="pdp-title">{p.name}</h1>
+
+          <div className="pdp-price">
+            <PriceTag price={p.price} originalPrice={p.original_price} size="lg" />
+            <span className="pdp-unit">{p.unit ? `/${p.unit}` : ''}</span>
+          </div>
+          <p className="pdp-price-note">
+            <Icon name="info" size={14} /> Giá web theo giờ do hệ thống quyết định khi thanh toán
+            {p.price_rule ? ` · chính sách giá #${p.price_rule}` : ''}.
           </p>
 
-          {p.combo_items && p.combo_items.length > 0 ? (
-            <div className="alert">
-              Combo gồm: {p.combo_items.map((c) => `${c.child_sku} x${c.qty}`).join(' + ')}
-              {' '}(trừ kho theo thành phần — hết 1 thành phần là hết combo)
+          {p.description ? <p className="pdp-desc">{p.description}</p> : null}
+
+          {Array.isArray(p.combo_items) && p.combo_items.length > 0 ? (
+            <div className="pdp-combo">
+              <strong>Combo gồm</strong>
+              <ul>
+                {p.combo_items.map((c) => (
+                  <li key={c.child_sku}>
+                    <span className="mono">{c.child_sku}</span>
+                    <span>× {c.qty}</span>
+                  </li>
+                ))}
+              </ul>
+              <small>Tồn kho combo tính theo thành phần — hết một thành phần là hết combo.</small>
             </div>
           ) : null}
 
-          <div className="row">
+          {/* Thuoc tinh that tu API */}
+          <dl className="pdp-specs">
+            <div><dt>Mã sản phẩm</dt><dd className="mono">{p.sku}</dd></div>
+            <div><dt>Danh mục</dt><dd>{catLabel}</dd></div>
+            {p.unit ? <div><dt>Đơn vị</dt><dd>{p.unit}</dd></div> : null}
+            <div><dt>Tình trạng</dt><dd>{out ? 'Tạm hết hàng' : 'Sẵn sàng giao'}</dd></div>
+          </dl>
+
+          <div className="pdp-buy">
             <QuantityInput value={qty} onChange={setQty} min={1} max={100} disabled={out} />
-            <Button
-              disabled={out}
-              icon="cart"
-              onClick={() => {
-                const added = addToCart(p.sku, qty);
-                toast && toast.success(added === false ? 'Giỏ đã đủ 20 sản phẩm khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
-              }}
-            >
-              {out ? 'Hết hàng' : 'Thêm giỏ'}
-            </Button>
+            <Button disabled={out} icon="cart" onClick={add}>{out ? 'Hết hàng' : 'Thêm vào giỏ'}</Button>
             <Link className="ui-btn btn-ghost" to="/gio">Xem giỏ</Link>
           </div>
 
-          <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-xs)', marginTop: 'var(--s-3)' }}>
-            Giao nội thành 1–2 ngày · đổi trả 7 ngày khi lỗi NSX · giữ mã DHW để tra cứu.
-          </p>
+          {!out ? (
+            <Link className="ui-btn btn-primary pdp-buynow" to="/thanh-toan" onClick={() => addToCart(p.sku, qty)}>
+              Mua ngay
+            </Link>
+          ) : null}
+
+          <ul className="pdp-perks">
+            <li><Icon name="truck" size={16} /> Giao nội thành 1–2 ngày, liên tỉnh 2–4 ngày</li>
+            <li><Icon name="refresh" size={16} /> Đổi trả 7 ngày khi lỗi nhà sản xuất</li>
+            <li><Icon name="shield" size={16} /> Thanh toán bảo mật · giữ mã đơn để tra cứu</li>
+          </ul>
         </div>
       </div>
+
+      {/* --- San pham tuong tu (du lieu that) --- */}
+      {related.length > 0 ? (
+        <section aria-labelledby="pdp-related">
+          <div className="sechd">
+            <h2 id="pdp-related">Có thể bạn cũng thích</h2>
+            <Link className="ui-btn btn-ghost ui-btn-sm" to="/san-pham">Xem tất cả →</Link>
+          </div>
+          <div className="commerce-grid">
+            {related.map((x) => <ProductCard key={x.sku} p={x} toast={toast} />)}
+          </div>
+        </section>
+      ) : null}
 
       {/* Nut "Them vao gio" dinh day man hinh tren mobile */}
       <div className="sticky-cta">
         <div className="sticky-cta-inner">
           <div className="sticky-cta-price"><strong>{fmtVND(p.price)}</strong></div>
-          <Button
-            full
-            disabled={out}
-            icon="cart"
-            onClick={() => {
-              const added = addToCart(p.sku, qty);
-              toast && toast.success(added === false ? 'Giỏ đã đủ 20 sản phẩm khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
-            }}
-          >
+          <Button full disabled={out} icon="cart" onClick={add}>
             {out ? 'Hết hàng' : 'Thêm vào giỏ'}
           </Button>
         </div>

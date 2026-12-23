@@ -1,27 +1,24 @@
-// pages/DemoFb.jsx — Khu demo F&B: giu nguyen shop de demo
-// luong dat mon -> ton kho -> cong no -> tra cuu, nhung gan nhan demo ro rang
-// de khong lan at dinh vi BizOps AI.
+// pages/DemoFb.jsx — Khu demo F&B: cua hang BizOps Café + nhan ro day la du lieu minh hoa.
+//
+// Noi dung thuong mai nam o Home.jsx (dung chung cho ca cua hang that), con trang
+// nay chi them lop nhan "demo" de khong lan at dinh vi BizOps AI. Khong nhan ban
+// mot ban giao dien thu hai.
 import { Link } from 'react-router-dom';
 import Home from './Home.jsx';
-import usePageMeta from '../hooks/usePageMeta.js';
 
 export default function DemoFb({ toast }) {
-  usePageMeta(
-    'Demo ngành F&B (dữ liệu minh họa)',
-    'Khu demo ERP cho mô hình F&B: thực đơn mẫu, giỏ, thanh toán, tra cứu. Dữ liệu minh họa, không phải cửa hàng thật.'
-  );
   return (
     <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / Demo F&B</p>
-      <div className="alert" role="note" style={{ marginBottom: 'var(--s-4)' }}>
-        <strong>Dữ liệu minh họa — demo ERP cho mô hình F&B.</strong>
-        <span> Khu này giữ lại để thử luồng đặt món → tồn kho → công nợ → tra cứu. Không phải cửa hàng thật.</span>
+      <p className="crumb"><Link to="/">BizOps AI</Link> / BizOps Café</p>
+      <div className="alert" role="note" style={{ marginBottom: 'var(--s-4)', display: 'flex', gap: 'var(--s-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+        <strong>Khu demo F&amp;B — dữ liệu minh hoạ.</strong>
+        <span>Luồng đặt món → tồn kho → công nợ → tra cứu chạy thật trên hệ thống BizOps AI, nhưng mặt hàng và đơn là dữ liệu demo, không phải cửa hàng thương mại đang hoạt động.</span>
         <Link className="ui-btn btn-ghost ui-btn-sm" to="/">Về trang BizOps AI →</Link>
       </div>
       <Home
         toast={toast}
-        pageTitle="Demo F&B (dữ liệu minh họa)"
-        pageDesc="Khu demo ERP cho mô hình F&B: thực đơn mẫu, giỏ, thanh toán, tra cứu. Dữ liệu minh họa."
+        pageTitle="BizOps Café (demo F&B)"
+        pageDesc="Cà phê, trà, bánh và combo trong khu demo F&B của BizOps AI. Dữ liệu minh hoạ, luồng đặt hàng thật."
       />
     </>
   );

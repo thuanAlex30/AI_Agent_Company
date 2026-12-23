@@ -10,6 +10,8 @@ import Field, { Input, Select, Textarea } from '../components/ui/Field.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
+import Badge from '../components/ui/Badge.jsx';
+import ProductArt from '../components/ProductArt.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -434,9 +436,13 @@ export default function Checkout({ toast }) {
         <aside className="checkout-summary" aria-label="Tóm tắt đơn hàng">
           <h2 className="ck-h" style={{ marginTop: 0 }}>Tóm tắt đơn</h2>
           {rows.map((r) => (
-            <div className="line" key={r.sku}>
-              <span>{r.name} × {r.qty}</span>
-              <span>{fmtVND(r.price * r.qty)}{r.missing ? ' (ngừng bán)' : ''}</span>
+            <div className="ck-line" key={r.sku}>
+              <ProductArt p={r} ratio="thumb" className="ck-line-art" />
+              <span className="ck-line-name">
+                {r.name} <span style={{ color: 'var(--ink-400)' }}>× {r.qty}</span>
+                {r.missing ? <Badge tone="err">ngừng bán</Badge> : null}
+              </span>
+              <span className="ck-line-amt">{fmtVND(r.price * r.qty)}</span>
             </div>
           ))}
           {quote ? (

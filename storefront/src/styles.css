@@ -157,10 +157,28 @@
 .site-footer-legal-links { display: inline-flex; gap: var(--s-2); align-items: center; }
 .site-footer-legal a:hover { color: #fff; }
 
-/* ================= Main ================= */
-main { min-height: 60vh; }
+/* ================= Main =================
+   Khung noi dung chung. Cac trang marketing (Landing, NenTang, AiAgent) tu boc
+   `.container` ben trong <section> de nen full-bleed khong bi thut vao. Nhung
+   trang thuong mai (gio hang, tai khoan, checkout…) render thang vao `main` ma
+   khong co `.container` -> truoc day noi dung keo dai het be ngang man hinh.
+   QUY UOC: trang nao da dung `.container` thi tu lo padding ngang; `main` chi
+   them padding khi noi dung khong co `.container` nao. */
+main { flex: 1; min-height: 60vh; }
+/* #root la cot doc cao toi thieu bang man hinh: footer luon nam o day trang,
+   khong bi "lo lung" giua trang khi noi dung ngan (vd trang 404, gio trong). */
+#root { min-height: 100vh; display: flex; flex-direction: column; }
+main:not(:has(.container)) {
+  width: 100%;
+  max-width: var(--container);
+  margin-inline: auto;
+  padding-inline: var(--s-4);
+}
 main > .container, .page-shell { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--s-4); }
-@media (min-width: 768px) { main > .container, .page-shell { padding-inline: var(--s-5); } }
+@media (min-width: 768px) {
+  main:not(:has(.container)) { padding-inline: var(--s-5); }
+  main > .container, .page-shell { padding-inline: var(--s-5); }
+}
 
 .wrap { max-width: var(--container); margin-inline: auto; padding-inline: var(--s-4); }
 
@@ -272,17 +290,11 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
 .row { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
 .ferr { color: var(--err); font-weight: 500; font-size: var(--fs-xs); }
 
-/* ================= Timeline ================= */
-.timeline { display: flex; gap: 0; margin: var(--s-4) 0; }
-.timeline .step { flex: 1; text-align: center; font-size: var(--fs-xs); color: var(--ink-400); position: relative; }
-.timeline .dot {
-  width: 28px; height: 28px; border-radius: var(--r-pill);
-  background: var(--surface-2); margin: 0 auto var(--s-1);
-  display: flex; align-items: center; justify-content: center; font-weight: 700;
-  border: 1px solid var(--line);
-}
-.timeline .step.done { color: var(--accent-700); font-weight: 600; }
-.timeline .step.done .dot { background: var(--accent-600); color: #fff; border-color: var(--accent-600); }
+/* ================= Timeline =================
+   Order timeline 2.0 nam trong styles/commerce.css (.order-timeline): doc lap
+   cho ca truc giao hang va thanh toan, du lieu tu backend lookup. */
+
+/* ================= Checkout ================= */
 
 /* ================= FAB / Chat ================= */
 .fab {
@@ -395,66 +407,10 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
   .has-sticky-cta .fab { bottom: calc(var(--nav-h) + var(--safe-b) + 76px); }
 }
 
-/* ================= Cart ================= */
-.cart-list { display: flex; flex-direction: column; gap: var(--s-2); }
-.cart-row {
-  display: grid;
-  grid-template-columns: 72px 1fr auto auto auto;
-  gap: var(--s-3);
-  align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: var(--s-3);
-  box-shadow: var(--shadow-1);
-}
-.cart-thumb {
-  width: 72px; height: 72px;
-  border-radius: var(--r-sm);
-  background: linear-gradient(150deg, var(--surface-2), var(--accent-100));
-  display: flex; align-items: center; justify-content: center;
-  overflow: hidden;
-}
-.cart-info { min-width: 0; }
-.cart-name { font-weight: 600; display: block; }
-.cart-name:hover { color: var(--accent-600); }
-.cart-price { font-size: var(--fs-sm); color: var(--ink-400); }
-.cart-sum { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cart-total {
-  display: flex; justify-content: space-between; align-items: center;
-  gap: var(--s-3); flex-wrap: wrap;
-  margin-top: var(--s-4);
-  padding: var(--s-4);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-1);
-}
-.cart-total strong { display: block; font-size: var(--fs-xl); color: var(--ink-900); font-variant-numeric: tabular-nums; }
-.cart-bar { display: none; }
-
-@media (max-width: 767px) {
-  .cart-row { grid-template-columns: 56px 1fr auto; grid-template-areas: 'thumb info del' 'qty qty sum'; row-gap: var(--s-2); }
-  .cart-thumb { grid-area: thumb; width: 56px; height: 56px; }
-  .cart-info { grid-area: info; }
-  .cart-qty { grid-area: qty; }
-  .cart-sum { grid-area: sum; text-align: right; }
-  .cart-row > .icon-btn { grid-area: del; }
-  .cart-total { display: none; }
-  .cart-bar {
-    display: block;
-    position: fixed; left: 0; right: 0;
-    bottom: calc(var(--nav-h) + var(--safe-b));
-    z-index: 35;
-    background: var(--surface);
-    border-top: 1px solid var(--line);
-    padding: var(--s-2) var(--s-3);
-    box-shadow: 0 -2px 12px rgba(15, 23, 42, .08);
-  }
-  .cart-bar-inner { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
-  .cart-bar-inner small { display: block; color: var(--ink-400); font-size: var(--fs-xs); }
-  .cart-bar-inner strong { font-size: var(--fs-lg); color: var(--ink-900); font-variant-numeric: tabular-nums; }
-}
+/* ================= Cart =================
+   Giao dien gio hang 2.0 nam trong styles/commerce.css (.cart-layout,
+   .cart-line, .cart-summary). Cac rule .cart-row/.cart-thumb/.cart-bar cu da
+   duoc go bo cung trang Cart cu de khong con hai he thong song song. */
 
 /* ================= Checkout ================= */
 .checkout-layout { display: grid; grid-template-columns: 1fr 360px; gap: var(--s-5); align-items: start; }
@@ -519,8 +475,15 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
 
 @media (max-width: 1023px) {
   .catalog-layout { grid-template-columns: 1fr; }
+  /* Bo loc thu gon tren mobile: chi hien khi nguoi dung mo (khong an vinh vien,
+     neu an thi khong loc duoc gi tren dien thoai). */
   .catalog-filters { position: static; display: none; }
+  .catalog-filters.is-open { display: block; }
 }
+
+/* Nut mo bo loc: chi co y nghia khi bo loc bi an (mobile/tablet). */
+.catalog-filter-toggle { display: inline-flex; align-items: center; gap: 6px; }
+@media (min-width: 1024px) { .catalog-filter-toggle { display: none; } }
 
 /* ================= FAQ / Accordion ================= */
 .faq-list { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -580,6 +543,7 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
 @media (max-width: 767px) {
   .hide-sm { display: none; }
   main > .container, .page-shell, .wrap { padding-inline: var(--s-3); }
+  main:not(:has(.container)) { padding-inline: var(--s-3); }
   main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + var(--s-4)); }
 
   .mobile-nav {
@@ -630,9 +594,8 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
 .auth-links { display: flex; gap: var(--s-3); justify-content: space-between; flex-wrap: wrap; font-size: var(--fs-sm); }
 .auth-check { display: flex; gap: var(--s-2); align-items: flex-start; font-size: var(--fs-sm); color: var(--ink-500); }
 .auth-check input { width: auto; margin-top: 3px; accent-color: var(--accent-600); }
-.account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--s-4); align-items: start; }
+/* Bo cuc tai khoan 2.0 nam trong styles/commerce.css (.account-shell/.account-side/.acc-card) */
 .addr-list { display: flex; flex-direction: column; gap: var(--s-2); }
-.addr-item { display: flex; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); }
 .addr-form { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
 .addr-form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
 .order-list { display: flex; flex-direction: column; gap: var(--s-2); }

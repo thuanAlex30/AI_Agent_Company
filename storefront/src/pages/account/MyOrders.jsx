@@ -132,8 +132,8 @@ export default function MyOrders() {
       <div className="order-list">
         {data.items.map((o) => (
           <Link className="order-row" key={o.id} to={`/tai-khoan/don-hang/${encodeURIComponent(o.code)}`}>
-            <div>
-              <strong>{o.code}</strong>
+            <div style={{ minWidth: 0 }}>
+              <strong className="mono">{o.code}</strong>
               <small style={{ display: 'block', color: 'var(--ink-400)' }}>
                 {o.order_date || ''} · {o.items_count != null ? o.items_count + ' sản phẩm · ' : ''}{payMethodVN(o.pay_method)}
               </small>
@@ -200,8 +200,23 @@ export function MyOrderDetail() {
         ) : null}
         {o.note ? <p><strong>Ghi chú:</strong> {o.note}</p> : null}
 
+        {/* Tien do don: API don cua khach tra ve status/fulfillment_status/
+            payment_status (su that backend). Khong dung timeline tu ve o day;
+            timeline day du theo tung buoc nam o trang tra cuu cong khai. */}
+        <h2 className="ck-h" style={{ marginTop: 'var(--s-4)' }}>Trạng thái xử lý</h2>
+        <div className="acc-row"><span>Đơn hàng</span><span><Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge></span></div>
+        {o.fulfillment_status ? (
+          <div className="acc-row"><span>Giao hàng</span><span>{statusVN(o.fulfillment_status)}</span></div>
+        ) : null}
+        {o.payment_status ? (
+          <div className="acc-row"><span>Thanh toán</span><span>{statusVN(o.payment_status)}</span></div>
+        ) : null}
+        <div className="acc-row">
+          <span>Tra cứu chi tiết</span>
+          <Link className="ui-btn btn-ghost ui-btn-sm" to={`/tra-cuu?code=${encodeURIComponent(o.code)}`}>Xem tiến trình đầy đủ →</Link>
+        </div>
+
         <div className="row" style={{ marginTop: 'var(--s-3)' }}>
-          <Link className="ui-btn btn-ghost" to={`/tra-cuu?code=${encodeURIComponent(o.code)}`}>Tra cứu công khai</Link>
           <Link className="ui-btn btn-ghost" to="/ho-tro">Cần hỗ trợ?</Link>
         </div>
       </div>

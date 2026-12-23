@@ -1,18 +1,39 @@
-// pages/account/Account.jsx — trang tai khoan khach: ho so + so dia chi + dang xuat
+// pages/account/Account.jsx — tai khoan khach: sidebar dieu huong + noi dung theo tab.
+//
+// Truoc day: 4 card trai ngang het man hinh (ho so / xac minh / dia chi / mat khau).
+// Nay: sidebar co dinh ben trai, noi dung ben phai, tab duoc giu trong URL (?tab=)
+// de reload / back / chia se deu dung trang thai. Mobile: sidebar tro thanh
+// thanh cuon ngang (khong dung drawer vi chi 5 muc).
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
 import { logoutCustomer, logoutAllDevices, updateAccount, useAuth, invalidateAuth } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Field, { Input } from '../../components/ui/Field.jsx';
 import Button from '../../components/ui/Button.jsx';
+import Badge from '../../components/ui/Badge.jsx';
+import Icon from '../../components/ui/Icon.jsx';
 import { Skeleton } from '../../components/ui/Skeleton.jsx';
 import { ErrorState } from '../../components/ui/States.jsx';
 
 const EMPTY_ADDR = { label: '', recipient_name: '', phone: '', address: '', ward: '', district: '', city: '', is_default: false };
 
+const TABS = [
+  { id: 'profile', label: 'Hồ sơ', icon: 'user' },
+  { id: 'addresses', label: 'Địa chỉ nhận hàng', icon: 'pin' },
+  { id: 'security', label: 'Mật khẩu & bảo mật', icon: 'shield' },
+];
+
 export default function Account({ toast }) {
   const { account } = useAuth();
+  const [sp, setSp] = useSearchParams();
+  const tab = TABS.some((t) => t.id === sp.get('tab')) ? sp.get('tab') : 'profile';
+  const setTab = (id) => {
+    const n = new URLSearchParams(sp);
+    if (id === 'profile') n.delete('tab'); else n.set('tab', id);
+    setSp(n, { replace: true });
+  };
+
   const [profile, setProfile] = useState({ name: '', phone: '', marketing_opt_in: false });
   const [addr, setAddr] = useState([]);
   const [addrErr, setAddrErr] = useState('');
@@ -36,6 +57,7 @@ export default function Account({ toast }) {
 
   async function saveProfile(e) {
     e.preventDefault();
+    if (!profile.name.trim()) { toast && toast.error('Vui lòng nhập họ tên'); return; }
     setBusy('profile');
     try {
       const d = await customerApi.updateProfile({ name: profile.name.trim(), phone: profile.phone.trim() || null, marketing_opt_in: profile.marketing_opt_in });
@@ -47,6 +69,10 @@ export default function Account({ toast }) {
 
   async function saveAddress(e) {
     e.preventDefault();
+    if (!editing.recipient_name.trim() || !editing.phone.trim() || !editing.address.trim()) {
+      toast && toast.error('Nhập tên người nhận, SĐT và địa chỉ');
+      return;
+    }
     setBusy('addr');
     try {
       const body = { ...editing };
@@ -69,6 +95,7 @@ export default function Account({ toast }) {
 
   async function changePassword(e) {
     e.preventDefault();
+    if (pw.new_password.length < 8) { toast && toast.error('Mật khẩu mới cần ít nhất 8 ký tự'); return; }
     if (pw.new_password !== pw.confirm) { toast && toast.error('Mật khẩu nhập lại không khớp'); return; }
     setBusy('pw');
     try {
@@ -108,120 +135,194 @@ export default function Account({ toast }) {
 
   if (!account) return <Skeleton h={200} />;
 
+  const initial = String(account.name || account.email || '?').trim().charAt(0).toUpperCase();
+
   return (
     <>
       <div className="sechd">
         <h1 className="page-h1">Tài khoản của tôi</h1>
-        <div className="row">
-          <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
-          <Button size="sm" variant="subtle" icon="logout" onClick={doLogout}>Đăng xuất</Button>
-          <Button size="sm" variant="ghost" onClick={doLogoutAll}>Đăng xuất mọi thiết bị</Button>
-        </div>
       </div>
 
-      <div className="account-grid">
-        <form className="card" onSubmit={saveProfile}>
-          <h2 className="ck-h">Hồ sơ</h2>
-          <Field label="Họ tên" required>
-            <Input value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} maxLength={120} autoComplete="name" />
-          </Field>
-          <Field label="Số điện thoại" hint="Dùng để liên hệ giao hàng">
-            <Input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} inputMode="tel" autoComplete="tel" maxLength={20} />
-          </Field>
-          <Field label="Email" hint="Email đăng nhập không đổi được tại đây">
-            <Input value={account.email} readOnly disabled />
-          </Field>
-          <label className="auth-check">
-            <input type="checkbox" checked={profile.marketing_opt_in} onChange={(e) => setProfile({ ...profile, marketing_opt_in: e.target.checked })} />
-            <span>Nhận thông tin khuyến mãi</span>
-          </label>
-          <Button type="submit" loading={busy === 'profile'}>Lưu hồ sơ</Button>
-        </form>
-
-        <div className="card">
-          <h2 className="ck-h">Xác minh liên hệ</h2>
-          {/* Trang thai that tu backend: chua xac minh != loi, nhung phai hien ro. */}
-          <p style={{ color: 'var(--ink-400)' }}>
-            Xác minh giúp bảo vệ tài khoản và là điều kiện để đổi số điện thoại.
-          </p>
-          <div className="line">
-            <span>Email · {account.email}</span>
-            {account.email_verified
-              ? <span className="ui-badge bd-ok">Đã xác minh</span>
-              : <Button size="sm" variant="subtle" loading={busy === 'verify-email'} onClick={() => requestVerify('email')}>Gửi xác minh</Button>}
+      <div className="account-shell">
+        {/* ---------------- Sidebar ---------------- */}
+        <aside className="account-side" aria-label="Điều hướng tài khoản">
+          <div className="account-id">
+            <span className="account-avatar" aria-hidden="true">{initial}</span>
+            <span style={{ minWidth: 0 }}>
+              <strong>{account.name || 'Khách hàng'}</strong>
+              <small>{account.email}</small>
+            </span>
           </div>
-          <div className="line">
-            <span>Điện thoại · {account.phone || 'Chưa có'}</span>
-            {account.phone_verified
-              ? <span className="ui-badge bd-ok">Đã xác minh</span>
-              : <Button size="sm" variant="subtle" disabled={!account.phone} loading={busy === 'verify-phone'} onClick={() => requestVerify('phone')}>Gửi xác minh</Button>}
-          </div>
-        </div>
 
-        <div className="card">
-          <h2 className="ck-h">Địa chỉ nhận hàng</h2>
-          {addrErr ? <ErrorState title="Không tải được địa chỉ" description={addrErr} onRetry={loadAddresses} /> : null}
-          {!addrErr && !addr.length ? <p style={{ color: 'var(--ink-400)' }}>Chưa có địa chỉ nào.</p> : null}
-          <div className="addr-list">
-            {addr.map((a) => (
-              <div className="addr-item" key={a.id}>
-                <div>
-                  <strong>{a.recipient_name}</strong> · {a.phone}
-                  {a.is_default ? <span className="ui-badge bd-ok" style={{ marginLeft: 6 }}>Mặc định</span> : null}
-                  <small style={{ display: 'block', color: 'var(--ink-400)' }}>
-                    {[a.address, a.ward, a.district, a.city].filter(Boolean).join(', ')}
-                  </small>
-                </div>
-                <div className="row">
-                  <Button size="sm" variant="ghost" icon="settings" onClick={() => setEditing({ ...a })}>Sửa</Button>
-                  <Button size="sm" variant="ghost" icon="trash" loading={busy === 'addr-' + a.id} onClick={() => removeAddress(a.id)}>Xoá</Button>
-                </div>
-              </div>
+          <nav className="account-nav">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-current={tab === t.id ? 'page' : undefined}
+                className={tab === t.id ? 'is-active' : ''}
+                onClick={() => setTab(t.id)}
+              >
+                <Icon name={t.icon} size={16} /> {t.label}
+              </button>
             ))}
-          </div>
-          {editing ? (
-            <form className="addr-form" onSubmit={saveAddress}>
-              <Field label="Tên người nhận" required>
-                <Input value={editing.recipient_name} onChange={(e) => setEditing({ ...editing, recipient_name: e.target.value })} maxLength={120} />
-              </Field>
-              <Field label="SĐT" required>
-                <Input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} inputMode="tel" maxLength={20} />
-              </Field>
-              <Field label="Địa chỉ" required>
-                <Input value={editing.address} onChange={(e) => setEditing({ ...editing, address: e.target.value })} maxLength={300} />
-              </Field>
-              <div className="addr-form-2">
-                <Field label="Phường/Xã"><Input value={editing.ward || ''} onChange={(e) => setEditing({ ...editing, ward: e.target.value })} maxLength={80} /></Field>
-                <Field label="Quận/Huyện"><Input value={editing.district || ''} onChange={(e) => setEditing({ ...editing, district: e.target.value })} maxLength={80} /></Field>
-              </div>
-              <Field label="Tỉnh/Thành"><Input value={editing.city || ''} onChange={(e) => setEditing({ ...editing, city: e.target.value })} maxLength={80} /></Field>
-              <label className="auth-check">
-                <input type="checkbox" checked={editing.is_default === true} onChange={(e) => setEditing({ ...editing, is_default: e.target.checked })} />
-                <span>Đặt làm địa chỉ mặc định</span>
-              </label>
-              <div className="row">
-                <Button type="submit" loading={busy === 'addr'}>Lưu</Button>
-                <Button type="button" variant="ghost" onClick={() => setEditing(null)}>Huỷ</Button>
-              </div>
-            </form>
-          ) : (
-            <Button variant="subtle" icon="plus" onClick={() => setEditing({ ...EMPTY_ADDR })}>Thêm địa chỉ</Button>
-          )}
-        </div>
+            <div className="account-nav-sep" />
+            <Link to="/tai-khoan/don-hang"><Icon name="receipt" size={16} /> Đơn hàng của tôi</Link>
+            <div className="account-nav-sep" />
+            <button type="button" onClick={doLogout}><Icon name="logout" size={16} /> Đăng xuất</button>
+          </nav>
+        </aside>
 
-        <form className="card" onSubmit={changePassword}>
-          <h2 className="ck-h">Đổi mật khẩu</h2>
-          <Field label="Mật khẩu hiện tại" required>
-            <Input type="password" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} autoComplete="current-password" />
-          </Field>
-          <Field label="Mật khẩu mới" required hint="Ít nhất 8 ký tự, có chữ và số">
-            <Input type="password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} autoComplete="new-password" />
-          </Field>
-          <Field label="Nhập lại mật khẩu mới" required>
-            <Input type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} autoComplete="new-password" />
-          </Field>
-          <Button type="submit" loading={busy === 'pw'}>Đổi mật khẩu</Button>
-        </form>
+        {/* ---------------- Noi dung ---------------- */}
+        <div className="account-main">
+          {tab === 'profile' ? (
+            <>
+              <form className="acc-card" onSubmit={saveProfile}>
+                <div className="acc-card-h">
+                  <div>
+                    <h2>Thông tin cá nhân</h2>
+                    <p>Tên và số điện thoại dùng khi giao hàng.</p>
+                  </div>
+                </div>
+                <Field label="Họ tên" required>
+                  <Input value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} maxLength={120} autoComplete="name" />
+                </Field>
+                <Field label="Số điện thoại" hint="Dùng để liên hệ giao hàng">
+                  <Input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} inputMode="tel" autoComplete="tel" maxLength={20} />
+                </Field>
+                <Field label="Email" hint="Email đăng nhập không đổi được tại đây">
+                  <Input value={account.email} readOnly disabled />
+                </Field>
+                <label className="auth-check">
+                  <input type="checkbox" checked={profile.marketing_opt_in} onChange={(e) => setProfile({ ...profile, marketing_opt_in: e.target.checked })} />
+                  <span>Nhận thông tin khuyến mãi</span>
+                </label>
+                <Button type="submit" loading={busy === 'profile'}>Lưu hồ sơ</Button>
+              </form>
+
+              <div className="acc-card">
+                <div className="acc-card-h">
+                  <div>
+                    <h2>Xác minh liên hệ</h2>
+                    <p>Xác minh giúp bảo vệ tài khoản và là điều kiện để đổi số điện thoại.</p>
+                  </div>
+                </div>
+                <div className="acc-row">
+                  <span><Icon name="mail" size={15} /> Email · {account.email}</span>
+                  {account.email_verified
+                    ? <Badge tone="ok">Đã xác minh</Badge>
+                    : <Button size="sm" variant="subtle" loading={busy === 'verify-email'} onClick={() => requestVerify('email')}>Gửi xác minh</Button>}
+                </div>
+                <div className="acc-row">
+                  <span><Icon name="phone" size={15} /> Điện thoại · {account.phone || 'Chưa có'}</span>
+                  {account.phone_verified
+                    ? <Badge tone="ok">Đã xác minh</Badge>
+                    : <Button size="sm" variant="subtle" disabled={!account.phone} loading={busy === 'verify-phone'} onClick={() => requestVerify('phone')}>Gửi xác minh</Button>}
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {tab === 'addresses' ? (
+            <div className="acc-card">
+              <div className="acc-card-h">
+                <div>
+                  <h2>Địa chỉ nhận hàng</h2>
+                  <p>Địa chỉ mặc định được điền sẵn khi thanh toán.</p>
+                </div>
+                {!editing ? <Button size="sm" variant="subtle" icon="plus" onClick={() => setEditing({ ...EMPTY_ADDR })}>Thêm địa chỉ</Button> : null}
+              </div>
+
+              {addrErr ? <ErrorState title="Không tải được địa chỉ" description={addrErr} onRetry={loadAddresses} /> : null}
+              {!addrErr && !addr.length ? <p style={{ color: 'var(--ink-400)' }}>Chưa có địa chỉ nào.</p> : null}
+
+              <div className="addr-list">
+                {addr.map((a) => (
+                  <div className={'acc-addr' + (a.is_default ? ' is-default' : '')} key={a.id}>
+                    <div style={{ minWidth: 0 }}>
+                      <strong>{a.recipient_name}</strong> · {a.phone}
+                      {a.is_default ? <Badge tone="ok" style={{ marginLeft: 6 }}>Mặc định</Badge> : null}
+                      <small style={{ display: 'block', color: 'var(--ink-400)' }}>
+                        {[a.address, a.ward, a.district, a.city].filter(Boolean).join(', ')}
+                      </small>
+                    </div>
+                    <div className="row">
+                      <Button size="sm" variant="ghost" icon="settings" onClick={() => setEditing({ ...a })}>Sửa</Button>
+                      <Button size="sm" variant="ghost" icon="trash" loading={busy === 'addr-' + a.id} onClick={() => removeAddress(a.id)}>Xoá</Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {editing ? (
+                <form className="addr-form" onSubmit={saveAddress} style={{ marginTop: 'var(--s-4)' }}>
+                  <Field label="Tên người nhận" required>
+                    <Input value={editing.recipient_name} onChange={(e) => setEditing({ ...editing, recipient_name: e.target.value })} maxLength={120} />
+                  </Field>
+                  <Field label="SĐT" required>
+                    <Input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} inputMode="tel" maxLength={20} />
+                  </Field>
+                  <Field label="Địa chỉ" required>
+                    <Input value={editing.address} onChange={(e) => setEditing({ ...editing, address: e.target.value })} maxLength={300} />
+                  </Field>
+                  <div className="addr-form-2">
+                    <Field label="Phường/Xã"><Input value={editing.ward || ''} onChange={(e) => setEditing({ ...editing, ward: e.target.value })} maxLength={80} /></Field>
+                    <Field label="Quận/Huyện"><Input value={editing.district || ''} onChange={(e) => setEditing({ ...editing, district: e.target.value })} maxLength={80} /></Field>
+                  </div>
+                  <Field label="Tỉnh/Thành"><Input value={editing.city || ''} onChange={(e) => setEditing({ ...editing, city: e.target.value })} maxLength={80} /></Field>
+                  <label className="auth-check">
+                    <input type="checkbox" checked={editing.is_default === true} onChange={(e) => setEditing({ ...editing, is_default: e.target.checked })} />
+                    <span>Đặt làm địa chỉ mặc định</span>
+                  </label>
+                  <div className="row">
+                    <Button type="submit" loading={busy === 'addr'}>Lưu địa chỉ</Button>
+                    <Button type="button" variant="ghost" onClick={() => setEditing(null)}>Huỷ</Button>
+                  </div>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
+
+          {tab === 'security' ? (
+            <>
+              <form className="acc-card" onSubmit={changePassword}>
+                <div className="acc-card-h">
+                  <div>
+                    <h2>Đổi mật khẩu</h2>
+                    <p>Đổi mật khẩu sẽ đăng xuất mọi phiên đang mở.</p>
+                  </div>
+                </div>
+                <Field label="Mật khẩu hiện tại" required>
+                  <Input type="password" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} autoComplete="current-password" />
+                </Field>
+                <Field label="Mật khẩu mới" required hint="Ít nhất 8 ký tự, có chữ và số">
+                  <Input type="password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} autoComplete="new-password" />
+                </Field>
+                <Field label="Nhập lại mật khẩu mới" required>
+                  <Input type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} autoComplete="new-password" />
+                </Field>
+                <Button type="submit" loading={busy === 'pw'}>Đổi mật khẩu</Button>
+              </form>
+
+              <div className="acc-card">
+                <div className="acc-card-h">
+                  <div>
+                    <h2>Phiên đăng nhập</h2>
+                    <p>Đăng xuất khỏi thiết bị này hoặc tất cả thiết bị.</p>
+                  </div>
+                </div>
+                <div className="acc-row">
+                  <span>Thiết bị hiện tại</span>
+                  <Button size="sm" variant="subtle" icon="logout" onClick={doLogout}>Đăng xuất</Button>
+                </div>
+                <div className="acc-row">
+                  <span>Mọi thiết bị khác</span>
+                  <Button size="sm" variant="ghost" onClick={doLogoutAll}>Đăng xuất tất cả</Button>
+                </div>
+              </div>
+            </>
+          ) : null}
+        </div>
       </div>
     </>
   );

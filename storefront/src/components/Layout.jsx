@@ -1,7 +1,9 @@
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
+import Modal from './ui/Modal.jsx';
 import { useAuth } from '../store/auth.js';
+import { cartCount, getCart } from '../store/cart.js';
 
 // Dung `localhost` (khong phai 127.0.0.1): Vite co the chi lang nghe IPv6 (::1),
 // khi do 127.0.0.1 bi tu choi ket noi con localhost van phan giai dung.
@@ -236,9 +238,109 @@ function AccountLink() {
   return <Link className="ui-btn btn-ghost ui-btn-sm hide-sm" to="/tai-khoan/dang-nhap">Đăng nhập</Link>;
 }
 
+// Nut gio hang: so luong lay tu store (localStorage) va cap nhat qua su kien
+// 'bizops-cart' (them/xoa, ke ca tab khac qua storage event).
+// Bam vao mo drawer tom tat gio ngay tai cho (khong phai roi trang), van co
+// link sang trang gio day du.
+function CartLink({ onOpen }) {
+  const [n, setN] = useState(cartCount());
+  useEffect(() => {
+    const fn = () => setN(cartCount());
+    window.addEventListener('bizops-cart', fn);
+    return () => window.removeEventListener('bizops-cart', fn);
+  }, []);
+  return (
+    <button type="button" className="icon-btn cart-link" aria-label={n ? `Giỏ hàng, ${n} sản phẩm` : 'Giỏ hàng'} onClick={onOpen}>
+      <Icon name="cart" size={20} />
+      {n > 0 ? <span className="cart-badge" aria-hidden="true">{n > 99 ? '99+' : n}</span> : null}
+    </button>
+  );
+}
+
+// Tim kiem nhanh tren header: dieu huong sang /tim-kiem?q=...
+function HeaderSearch() {
+  const [q, setQ] = useState('');
+  const nav = useNavigate();
+  return (
+    <form
+      className="header-search"
+      role="search"
+      onSubmit={(e) => { e.preventDefault(); const v = q.trim(); if (v) { nav('/tim-kiem?q=' + encodeURIComponent(v)); setQ(''); } }}
+    >
+      <Icon name="search" size={16} aria-hidden="true" />
+      <input
+        type="search"
+        aria-label="Tìm sản phẩm"
+        placeholder="Tìm món, sản phẩm…"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        maxLength={60}
+      />
+    </form>
+  );
+}
+
+/**
+ * Drawer tom tat gio: hien thi dung nhung gi store co (SKU + so luong) va
+ * KHONG tu tinh tien. Tong tien chi hien thi khi trang Gio/Checkout lay bao gia
+ * tu server; o day chi nhac dieu do de khong bao gio hien con so sai.
+ */
+function CartDrawer({ open, onClose }) {
+  const [lines, setLines] = useState([]);
+  useEffect(() => {
+    const sync = () => setLines(getCart());
+    sync();
+    if (!open) return undefined;
+    window.addEventListener('bizops-cart', sync);
+    return () => window.removeEventListener('bizops-cart', sync);
+  }, [open]);
+
+  const count = lines.reduce((s, i) => s + Number(i.qty), 0);
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Giỏ hàng"
+      variant="drawer"
+      labelledBy="cart-drawer-title"
+      footer={(
+        <div className="row" style={{ width: '100%' }}>
+          <Link className="ui-btn btn-ghost" to="/gio" onClick={onClose}>Xem giỏ đầy đủ</Link>
+          <Link className="ui-btn btn-primary" to="/thanh-toan" onClick={onClose} style={{ marginLeft: 'auto' }}>
+            Thanh toán →
+          </Link>
+        </div>
+      )}
+    >
+      {!lines.length ? (
+        <p style={{ color: 'var(--ink-400)' }}>Giỏ đang trống. Chọn món trong thực đơn để bắt đầu.</p>
+      ) : (
+        <>
+          <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-sm)', marginTop: 0 }}>
+            {count} sản phẩm · {lines.length} dòng
+          </p>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 'var(--s-2)' }}>
+            {lines.map((l) => (
+              <li key={l.sku} style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--s-3)', borderBottom: '1px dashed var(--line)', paddingBottom: 'var(--s-2)' }}>
+                <span className="mono" style={{ fontSize: 'var(--fs-sm)' }}>{l.sku}</span>
+                <span style={{ color: 'var(--ink-600)' }}>× {l.qty}</span>
+              </li>
+            ))}
+          </ul>
+          <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-xs)' }}>
+            Giá và tổng tiền do hệ thống tính ở bước thanh toán.
+          </p>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export default function Layout({ children }) {
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
   const loc = useLocation();
   const menuBtnRef = useRef(null);
   const drawerRef = useRef(null);
@@ -347,8 +449,10 @@ export default function Layout({ children }) {
           </nav>
 
           <div className="site-actions">
+            <HeaderSearch />
             <AccountLink />
-            <Link className="ui-btn btn-primary ui-btn-sm" to="/#demo">Đăng ký tư vấn</Link>
+            <CartLink onOpen={() => setCartOpen(true)} />
+            <Link className="ui-btn btn-primary ui-btn-sm hide-sm" to="/#demo">Đăng ký tư vấn</Link>
             <button
               ref={menuBtnRef}
               type="button"
@@ -381,6 +485,9 @@ export default function Layout({ children }) {
                 </NavLink>
               ))}
               <div className="drawer-sep" />
+              <Link className="drawer-link" to="/gio">
+                <Icon name="cart" size={18} /> Giỏ hàng
+              </Link>
               <Link className="drawer-link" to="/tai-khoan/dang-nhap">
                 <Icon name="user" size={18} /> Tài khoản khách hàng
               </Link>
@@ -396,6 +503,8 @@ export default function Layout({ children }) {
       ) : null}
 
       <main id="main" tabIndex={-1}>{children}</main>
+
+      <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
 
       <footer className="site-footer">
         <div className="container site-footer-inner">

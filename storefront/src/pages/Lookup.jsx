@@ -76,6 +76,10 @@ export default function Lookup({ toast }) {
   }
 
   const cur = data?.timeline?.current;
+  // Backend tra ve `timeline.steps[{key, done}]` la su that nghiep vu (giao hang
+  // va thanh toan la hai truc doc lap). Dung dung co `done` do, khong tu suy ra
+  // tu mot chi so `current` o frontend.
+  const doneMap = new Map((data?.timeline?.steps || []).map((s) => [s.key, !!s.done]));
   const curIdx = STEPS.findIndex((s) => s.key === cur);
 
   return (
@@ -142,15 +146,26 @@ export default function Lookup({ toast }) {
           {data.timeline?.cancelled ? (
             <div className="alert">Đơn {STATUS_VN[data.timeline.current] || statusVN(data.timeline.current)}.</div>
           ) : (
-            <div className="timeline" role="list">
-              {STEPS.map((s, i) => (
-                <div key={s.key} role="listitem" className={i <= curIdx ? 'step done' : 'step'}>
-                  <div className="dot">{i <= curIdx ? <Icon name="check" size={14} /> : i + 1}</div>
-                  {s.label}
-                </div>
-              ))}
-            </div>
+            <ol className="order-timeline">
+              {STEPS.map((s, i) => {
+                const done = doneMap.size ? doneMap.get(s.key) : i <= curIdx;
+                const isCurrent = s.key === cur && !done;
+                return (
+                  <li key={s.key} className={done ? 'is-done' : isCurrent ? 'is-current' : ''}>
+                    <span className="dot" aria-hidden="true">{done ? <Icon name="check" size={12} /> : null}</span>
+                    <span>
+                      <strong>{s.label}</strong>
+                      <small>{done ? 'Đã hoàn tất' : isCurrent ? 'Đang thực hiện' : 'Chưa tới bước này'}</small>
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
           )}
+
+          {data.timeline?.awaiting_payment ? (
+            <div className="alert" role="status">Đơn đã giao nhưng chưa thanh toán đủ.</div>
+          ) : null}
 
           {data.shipment ? (
             <p>Vận chuyển: {data.shipment.carrier || 'shop tự giao'} · {statusVN(data.shipment.status)} · phí {fmtVND(data.shipment.ship_fee)}</p>

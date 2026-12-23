@@ -8,7 +8,7 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-import { fmtNumber, normalizePhoneVN, isPhoneVN, friendlyOrderError } from '../utils/format.js';
+import { fmtNumber, normalizePhoneVN, isPhoneVN, friendlyOrderError, todayISO } from '../utils/format.js';
 const MST_RE = /^\d{10}(-\d{3})?$/;
 
 // Khung gio (chip) — chi kiem tra o client, server van la nguon quyet dinh
@@ -159,7 +159,7 @@ export default function Services({ toast }) {
           <Input
             type="date"
             value={f.slot_date}
-            min={new Date().toISOString().slice(0, 10)}
+            min={todayISO()}
             onChange={(e) => setF({ ...f, slot_date: e.target.value })}
           />
         </Field>

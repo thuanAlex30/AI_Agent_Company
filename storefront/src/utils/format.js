@@ -62,6 +62,14 @@ export const DELIVERY_TYPE_VN = { delivery: 'Giao hàng', pickup: 'Nhận tại 
 export function payMethodVN(v) { return PAY_METHOD_VN[v] || 'Thanh toán'; }
 export function deliveryTypeVN(v) { return DELIVERY_TYPE_VN[v] || 'Nhận tại quán'; }
 
+// Ngay hom nay theo GIO DIA PHUONG dang YYYY-MM-DD.
+// Khong dung toISOString(): no la UTC, nen tu 00:00 den 07:00 gio VN se tra ve
+// NGAY HOM QUA -> min cua o chon ngay cho phep dat lich da qua.
+export function todayISO(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 // dem nguoc den 9h sang hom nay (flash-sale combo)
 export function flashLeft() {
   const now = new Date();

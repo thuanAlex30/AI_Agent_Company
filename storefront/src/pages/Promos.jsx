@@ -7,11 +7,16 @@ import Icon from '../components/ui/Icon.jsx';
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
+import { todayISO } from '../utils/format.js';
 
 function isActive(m) {
-  const t = new Date().toISOString().slice(0, 10);
-  if (m.start_date && m.start_date > t) return false;
-  if (m.end_date && m.end_date < t) return false;
+  const t = todayISO();
+  // Chi so sanh ngay khi server tra dung dang YYYY-MM-DD; dang khac thi coi nhu
+  // khong co gioi han ngay (khong tu y an chuong trinh con hieu luc).
+  const start = String(m.start_date || '').slice(0, 10);
+  const end = String(m.end_date || '').slice(0, 10);
+  if (start && start > t) return false;
+  if (end && end < t) return false;
   return true;
 }
 
@@ -100,8 +105,11 @@ export default function Promos() {
       ) : null}
 
       <div className="card trust" style={{ marginTop: 'var(--s-5)' }}>
-        <strong>Lưu ý giá theo giờ</strong>
-        <p>Web 7h–9h cà phê sữa còn 32k, combo sáng tiết kiệm — giá server quyết định lúc checkout, không cần nhập mã.</p>
+        <strong>Giá hiển thị có thể thay đổi theo giờ</strong>
+        <p>
+          BizOps AI áp bảng giá theo kênh và khung giờ ở phía hệ thống. Giá cuối cùng, khuyến mãi và phí
+          giao được xác thực lại khi bạn thanh toán — giá trên trang sản phẩm chỉ là giá tham chiếu.
+        </p>
       </div>
     </>
   );

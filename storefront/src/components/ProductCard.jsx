@@ -5,29 +5,16 @@ import highlight from '../utils/highlight.js';
 import PriceTag from './ui/PriceTag.jsx';
 import Badge from './ui/Badge.jsx';
 import Button from './ui/Button.jsx';
-
-// Emoji chi con lam HINH ANH trang tri (khong phai icon chuc nang)
-// components/ProductCard.jsx
-//
-// SPEC §7.1: anh trang tri (emoji) KHONG duoc la ung vien LCP.
-// Chrome tinh LCP tren TEXT NODE trong DOM; emoji trong `<div>{art}</div>` la
-// text node -> 332x332 px -> tro thanh LCP va ghi LCP lai o thoi diem muộn.
-// Giai phap: chuyen sang CSS `::after` + `content` (pseudo-element KHONG phai
-// text node -> khong duoc tinh vao LCP), giu nguyen hien thi.
-const ART = {
-  combo: 'combo',
-  tra: 'tra',
-  banh: 'banh',
-  cafe: 'cafe',
-};
+import ProductArt from './ProductArt.jsx';
 
 function ProductCard({ p, toast, highlight: query }) {
   const out = p.stock === 'out_of_stock';
-  const art = ART[p.is_combo ? 'combo' : p.category] || ART.cafe;
 
   return (
     <article className="card pcard">
-      <div className={'pimg art-' + art} aria-hidden="true" />
+      <Link to={`/san-pham/${p.slug}`} className="pcard-media" tabIndex={-1} aria-hidden="true">
+        <ProductArt p={p} ratio="card" />
+      </Link>
       <div className="pbody">
         {/* heading-order (WCAG): trang co <h1> thi tieu de the san pham phai la <h2>,
             khong phai <h3> (nhay cap khong theo thu tu). dung <h2> + CSS de giong hien thi. */}

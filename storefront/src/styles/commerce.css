@@ -1,0 +1,495 @@
+/* styles/commerce.css — Commerce surfaces 2.0
+ *
+ * Pham vi: hinh san pham (ProductArt), gio hang, tai khoan, checkout summary.
+ * Chi dung token trong tokens.css (khong hard-code mau/khoang cach moi).
+ */
+
+/* ============================================================
+   1. PRODUCT ART (components/ProductArt.jsx)
+   ============================================================ */
+.part {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(var(--art-angle, 145deg), var(--art-bg1, var(--surface-2)), var(--art-bg2, var(--accent-100)));
+}
+.part > svg { width: 100%; height: 100%; display: block; }
+.part > img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Ty le theo ngu canh su dung */
+.part-card { aspect-ratio: 4 / 3; width: 100%; }
+.pcard-media { display: block; }
+.pcard-media:hover .part > svg { transform: scale(1.04); }
+.part > svg { transition: transform var(--t-slow) var(--ease-out); }
+.part-square { aspect-ratio: 1; width: 100%; border-radius: var(--r-md); }
+.part-thumb { width: 56px; height: 56px; border-radius: var(--r-sm); flex: none; }
+.part-hero { aspect-ratio: 1; width: 100%; border-radius: var(--r-lg); }
+
+@media (min-width: 768px) {
+  .part-thumb { width: 68px; height: 68px; }
+}
+
+/* ============================================================
+   1b. PRODUCT DETAIL 2.0 (PDP)
+   ============================================================ */
+.pdp {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-4);
+  align-items: start;
+  margin-top: var(--s-2);
+}
+@media (min-width: 900px) {
+  .pdp { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-6); }
+}
+
+.pdp-media { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
+@media (min-width: 900px) {
+  .pdp-media { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
+}
+.pdp-thumbs { display: flex; gap: var(--s-2); }
+.pdp-thumbs .part-thumb { width: 64px; height: 64px; }
+
+.pdp-info { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.pdp-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+.pdp-title {
+  margin: 0;
+  font-size: var(--fs-h1);
+  line-height: var(--lh-snug);
+  letter-spacing: -.03em;
+  font-weight: 700;
+}
+.pdp-price { display: flex; align-items: baseline; gap: var(--s-2); }
+.pdp-unit { color: var(--ink-400); font-size: var(--fs-sm); }
+.pdp-price-note {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0; color: var(--ink-400); font-size: var(--fs-xs);
+}
+.pdp-price-note svg { flex: none; }
+.pdp-desc { margin: 0; color: var(--ink-600); line-height: var(--lh-body); }
+
+.pdp-combo {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s-3);
+  font-size: var(--fs-sm);
+}
+.pdp-combo ul { margin: var(--s-2) 0; padding-left: var(--s-4); }
+.pdp-combo li { display: flex; gap: var(--s-2); }
+.pdp-combo small { color: var(--ink-400); }
+
+.pdp-specs {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: var(--s-3) 0;
+}
+.pdp-specs > div { display: flex; flex-direction: column; gap: 2px; }
+.pdp-specs dt { color: var(--ink-400); font-size: var(--fs-xs); }
+.pdp-specs dd { margin: 0; font-weight: 600; font-size: var(--fs-sm); }
+
+.pdp-buy { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.pdp-buy > .ui-btn:first-of-type { flex: 1; min-width: 160px; }
+.pdp-buynow { width: 100%; justify-content: center; }
+
+.pdp-perks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.pdp-perks li { display: flex; gap: var(--s-2); align-items: center; color: var(--ink-600); font-size: var(--fs-sm); }
+.pdp-perks svg { color: var(--accent-600); flex: none; }
+
+/* ============================================================
+   2. CART 2.0 — layout 2 cot (danh sach + summary), khong keo dai het man hinh
+   ============================================================ */
+.cart-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-4);
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .cart-layout { grid-template-columns: minmax(0, 1fr) 340px; gap: var(--s-5); }
+}
+
+.cart-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+}
+.cart-panel-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.cart-panel-h h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+
+.cart-line {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'thumb info del'
+    'thumb qty  sum';
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--line);
+  align-items: center;
+}
+.cart-line:last-child { border-bottom: 0; }
+.cart-line-thumb { grid-area: thumb; align-self: start; }
+.cart-line-info { grid-area: info; min-width: 0; }
+.cart-line-name {
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cart-line-name:hover { color: var(--accent-600); }
+.cart-line-meta { color: var(--ink-400); font-size: var(--fs-xs); }
+.cart-line-qty { grid-area: qty; }
+.cart-line-sum {
+  grid-area: sum;
+  justify-self: end;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cart-line-del { grid-area: del; }
+
+@media (min-width: 640px) {
+  .cart-line {
+    grid-template-columns: 68px minmax(0, 1fr) auto auto auto;
+    grid-template-areas: 'thumb info qty sum del';
+    gap: var(--s-4);
+  }
+  .cart-line-thumb { align-self: center; }
+  .cart-line-name { font-size: var(--fs-md); }
+}
+
+/* Summary: dinh kem khi cuon tren desktop */
+.cart-summary {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+@media (min-width: 900px) {
+  .cart-summary { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
+}
+.cart-summary h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+.cart-sum-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  font-size: var(--fs-sm);
+  color: var(--ink-600);
+}
+.cart-sum-row > span:last-child { font-variant-numeric: tabular-nums; color: var(--ink-900); }
+.cart-sum-row.is-total {
+  border-top: 1px solid var(--line);
+  padding-top: var(--s-3);
+  font-size: var(--fs-md);
+  color: var(--ink-900);
+  font-weight: 700;
+}
+.cart-sum-row.is-total > span:last-child { font-size: var(--fs-xl); }
+.cart-sum-note { font-size: var(--fs-xs); color: var(--ink-400); margin: 0; }
+
+/* O nhap ma giam gia */
+.cart-coupon { display: flex; gap: var(--s-2); }
+.cart-coupon input { flex: 1; min-width: 0; margin: 0; }
+
+/* Thanh tong tien co dinh tren mobile (chi hien khi co san pham) */
+.cart-sticky {
+  position: fixed;
+  left: 0; right: 0;
+  bottom: calc(var(--nav-h) + var(--safe-b));
+  z-index: 40;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: var(--s-2) var(--s-3);
+  box-shadow: 0 -2px 12px rgba(15, 23, 42, .08);
+}
+.cart-sticky-inner { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.cart-sticky-inner small { display: block; color: var(--ink-400); font-size: var(--fs-xs); }
+.cart-sticky-inner strong { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+@media (min-width: 900px) { .cart-sticky { display: none; } }
+
+/* ============================================================
+   3. ACCOUNT 2.0 — sidebar + noi dung (thay 4 card trai ngang)
+   ============================================================ */
+.account-shell {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-4);
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .account-shell { grid-template-columns: 240px minmax(0, 1fr); gap: var(--s-5); }
+}
+
+.account-side {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s-3);
+}
+@media (min-width: 900px) {
+  .account-side { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
+}
+.account-id {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--s-2);
+}
+.account-avatar {
+  width: 40px; height: 40px;
+  border-radius: var(--r-pill);
+  display: grid; place-items: center;
+  background: var(--accent-100);
+  color: var(--accent-700);
+  font-weight: 700;
+  flex: none;
+}
+.account-id strong { display: block; font-size: var(--fs-sm); line-height: 1.3; }
+.account-id small { color: var(--ink-400); font-size: var(--fs-xs); word-break: break-all; }
+
+.account-nav { display: flex; flex-direction: column; gap: 2px; }
+.account-nav a, .account-nav button {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink-600);
+  background: none;
+  border: 0;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  min-height: 40px;
+}
+.account-nav a:hover, .account-nav button:hover { background: var(--surface-2); color: var(--ink-900); }
+.account-nav a.is-active { background: var(--accent-100); color: var(--accent-700); font-weight: 600; }
+.account-nav .account-nav-sep { height: 1px; background: var(--line); margin: var(--s-2) 0; }
+
+.account-main { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
+
+/* Section card trong tai khoan */
+.acc-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s-4);
+}
+.acc-card-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s-3);
+}
+.acc-card-h h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+.acc-card-h p { margin: 2px 0 0; color: var(--ink-400); font-size: var(--fs-xs); }
+
+/* Dong thong tin (label : value) */
+.acc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-3) 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: var(--fs-sm);
+}
+.acc-row:last-child { border-bottom: 0; }
+.acc-row > span:first-child { color: var(--ink-600); }
+.acc-row > span:last-child { font-weight: 600; text-align: right; word-break: break-word; }
+
+/* So dia chi */
+.acc-addr {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s-3);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.acc-addr + .acc-addr { margin-top: var(--s-2); }
+.acc-addr.is-default { border-color: var(--accent-500); background: color-mix(in srgb, var(--accent-100) 45%, #fff); }
+
+/* ============================================================
+   4. CHECKOUT SUMMARY
+   ============================================================ */
+.ck-lines { display: flex; flex-direction: column; gap: var(--s-2); }
+.ck-line { display: flex; gap: var(--s-3); align-items: center; font-size: var(--fs-sm); }
+.ck-line-art { width: 44px; height: 44px; border-radius: var(--r-sm); flex: none; }
+.ck-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-line-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Hang doi trang thai don (timeline that tu backend) */
+.order-timeline { display: flex; flex-direction: column; gap: 0; margin: var(--s-3) 0 0; padding: 0; list-style: none; }
+.order-timeline li {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: var(--s-3);
+  padding-bottom: var(--s-3);
+  position: relative;
+}
+.order-timeline li::before {
+  content: '';
+  position: absolute;
+  left: 9px; top: 18px; bottom: 0;
+  width: 2px;
+  background: var(--line);
+}
+.order-timeline li:last-child { padding-bottom: 0; }
+.order-timeline li:last-child::before { display: none; }
+.order-timeline .dot {
+  width: 20px; height: 20px;
+  border-radius: var(--r-pill);
+  border: 2px solid var(--line-strong);
+  background: var(--surface);
+  display: grid; place-items: center;
+  position: relative; z-index: 1;
+}
+.order-timeline li.is-done .dot { border-color: var(--ok); background: var(--ok); color: #fff; }
+.order-timeline li.is-current .dot { border-color: var(--accent-600); background: var(--accent-600); color: #fff; }
+.order-timeline strong { display: block; font-size: var(--fs-sm); }
+.order-timeline small { color: var(--ink-400); font-size: var(--fs-xs); }
+
+/* Danh sach don hang */
+.order-item {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: var(--s-3);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.order-item + .order-item { margin-top: var(--s-2); }
+.order-item-code { font-family: var(--font-mono); font-weight: 700; font-size: var(--fs-sm); }
+.order-item-meta { color: var(--ink-400); font-size: var(--fs-xs); }
+.order-item-total { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ============================================================
+   5. TRANG TRI CHO SECTION THUONG MAI
+   ============================================================ */
+.commerce-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--s-4);
+}
+@media (max-width: 480px) {
+  .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+}
+
+.home-hero {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--s-4);
+  align-items: center;
+  padding: var(--s-6) 0 var(--s-5);
+}
+@media (min-width: 900px) {
+  .home-hero { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: var(--s-7); padding: var(--s-8) 0 var(--s-7); }
+}
+.home-hero h1 {
+  font-size: var(--fs-display);
+  line-height: var(--lh-tight);
+  letter-spacing: -.035em;
+  margin: var(--s-3) 0;
+}
+.home-hero p { color: var(--ink-600); max-width: 46ch; margin: 0 0 var(--s-5); }
+.home-hero-cta { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.home-hero-visual {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-2);
+}
+.home-hero-visual > *:first-child { grid-row: span 2; }
+
+.cat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: transform var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease), border-color var(--t-base) var(--ease);
+}
+.cat-tile:hover { transform: translateY(-3px); box-shadow: var(--shadow-2); border-color: var(--line-strong); }
+.cat-tile strong { font-size: var(--fs-md); }
+.cat-tile span { color: var(--ink-400); font-size: var(--fs-xs); }
+
+/* ============================================================
+   6. HEADER CART
+   ============================================================ */
+.cart-link { position: relative; text-decoration: none; color: var(--ink-900); }
+.cart-badge {
+  position: absolute;
+  top: -2px; right: -2px;
+  min-width: 18px; height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--accent-600);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tim kiem tren header: gon tren desktop, an tren mobile (mobile co trang
+   /tim-kiem rieng qua menu). */
+.header-search {
+  display: none;
+  align-items: center;
+  gap: var(--s-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  padding: 0 var(--s-3);
+  height: 38px;
+  min-width: 200px;
+  color: var(--ink-400);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.header-search:focus-within { border-color: var(--accent-500); background: var(--surface); }
+.header-search input {
+  border: 0;
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-900);
+}
+.header-search input:focus { outline: none; }
+.header-search input::-webkit-search-cancel-button { display: none; }
+@media (min-width: 1080px) { .header-search { display: flex; } }
