@@ -18,7 +18,7 @@ export default function Cart({ toast }) {
   // Loi tai catalog KHONG duoc hien thanh "het hang / ngung ban" (gia 0).
   const [loadErr, setLoadErr] = useState('');
 
-  usePageMeta('Giỏ hàng (demo F&B)', 'Giỏ hàng mẫu trong khu demo F&B — dữ liệu minh họa.');
+  usePageMeta('Giỏ hàng', 'Xem lại sản phẩm đã chọn trước khi thanh toán.');
 
   useEffect(() => {
     const fn = () => setTick((t) => t + 1);
@@ -95,9 +95,9 @@ export default function Cart({ toast }) {
       <EmptyState
         icon="cart"
         heading="Giỏ hàng"
-        title="Giỏ trống"
-        description="Chưa có món nào. Combo sáng đang flash-sale — xem ngay nhé."
-        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem thực đơn</Link>}
+        title="Giỏ hàng trống"
+        description="Chưa có sản phẩm nào. Chọn sản phẩm để bắt đầu đơn hàng."
+        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
       />
     );
   }
@@ -107,15 +107,15 @@ export default function Cart({ toast }) {
 
   return (
     <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Demo F&B</Link> / Giỏ hàng</p>
+      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / Giỏ hàng</p>
       <div className="sechd">
         <h1 className="page-h1">Giỏ hàng</h1>
-        <span style={{ color: 'var(--ink-400)' }}>{count} món</span>
+        <span style={{ color: 'var(--ink-400)' }}>{count} sản phẩm</span>
       </div>
 
       {hasOut ? (
         <div className="alert" role="alert">
-          <Icon name="alert" size={18} /> Có món vừa hết hàng — xóa khỏi giỏ trước khi thanh toán nhé.
+          <Icon name="alert" size={18} /> Có sản phẩm vừa hết hàng — xóa khỏi giỏ trước khi thanh toán nhé.
         </div>
       ) : null}
 
@@ -133,7 +133,7 @@ export default function Cart({ toast }) {
               <Link className="cart-name" to={r.slug ? `/san-pham/${r.slug}` : '#'}>
                 {r.missing ? `${r.sku} (ngừng bán)` : r.name}
               </Link>
-              <div className="cart-price">{fmtVND(r.price)} / món</div>
+              <div className="cart-price">{fmtVND(r.price)} / sản phẩm</div>
               {r.stock === 'out_of_stock' ? <Badge tone="err">Hết hàng</Badge> : null}
             </div>
             <div className="cart-qty">

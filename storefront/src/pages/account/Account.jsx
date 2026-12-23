@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
-import { logoutCustomer, updateAccount, useAuth, invalidateAuth } from '../../store/auth.js';
+import { logoutCustomer, logoutAllDevices, updateAccount, useAuth, invalidateAuth } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Field, { Input } from '../../components/ui/Field.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -86,6 +86,11 @@ export default function Account({ toast }) {
     toast && toast.success('Đã đăng xuất');
   }
 
+  async function doLogoutAll() {
+    await logoutAllDevices();
+    toast && toast.success('Đã đăng xuất khỏi mọi thiết bị');
+  }
+
   if (!account) return <Skeleton h={200} />;
 
   return (
@@ -95,6 +100,7 @@ export default function Account({ toast }) {
         <div className="row">
           <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
           <Button size="sm" variant="subtle" icon="logout" onClick={doLogout}>Đăng xuất</Button>
+          <Button size="sm" variant="ghost" onClick={doLogoutAll}>Đăng xuất mọi thiết bị</Button>
         </div>
       </div>
 

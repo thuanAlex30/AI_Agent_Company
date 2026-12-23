@@ -21,9 +21,9 @@ const STEPS = [
 ];
 
 const PAY_METHODS = [
-  { value: 'bank', label: 'VietQR', desc: 'Quét mã chuyển khoản, shop tự ghi nhận' },
-  { value: 'cash', label: 'COD', desc: 'Shipper thu tiền mặt khi giao' },
-  { value: 'ewallet', label: 'Ví điện tử', desc: 'CSKH hướng dẫn qua chat' },
+  { value: 'bank', label: 'Chuyển khoản / VietQR', desc: 'Quét mã chuyển khoản, cửa hàng ghi nhận khi nhận được tiền' },
+  { value: 'cash', label: 'Thanh toán khi nhận hàng (COD)', desc: 'Đơn vị giao hàng thu tiền mặt' },
+  { value: 'ewallet', label: 'Ví điện tử', desc: 'Nhân viên hỗ trợ hướng dẫn qua chat' },
 ];
 
 export default function Checkout({ toast }) {
@@ -47,13 +47,15 @@ export default function Checkout({ toast }) {
   const [quote, setQuote] = useState(null);
   const [quoteErr, setQuoteErr] = useState('');
   const quoteSeq = useRef(0);
+  // Khoa cua bao gia dang hien thi: phai KHOP voi tham so hien tai moi cho dat don.
+  const [quoteKey, setQuoteKey] = useState('');
   const [addresses, setAddresses] = useState([]);
 
   // Idempotency-Key: sinh 1 key/lan dat, GIU LAI khi that bai de gui lai cung key (tranh don trung)
   const idemKey = useRef(uuid());
   const submitLock = useRef(false);
 
-  usePageMeta('Thanh toán (demo F&B)', 'Luồng checkout mẫu trong khu demo F&B — dữ liệu minh họa.');
+  usePageMeta('Thanh toán', 'Xác nhận thông tin nhận hàng, phương thức thanh toán và đặt đơn.');
 
   // Phuong thuc giao hang lay tu DB (quan tri cau hinh), khong hardcode o FE.
   useEffect(() => {
@@ -120,21 +122,37 @@ export default function Checkout({ toast }) {
   // Bao gia tu server: chay lai khi gio / ma giam gia / phuong thuc giao doi.
   // Chi hien thi ket qua MOI NHAT (seq) — tranh response cu ghi de.
   const cartKey = rows && rows.length ? rows.map((r) => r.sku + 'x' + r.qty).join(',') : '';
+  // Nhan tai cua hang => khong gui phuong thuc giao (server luon tinh phi 0).
+  const effShip = f.delivery_type === 'pickup' ? '' : (shippingMethod || '');
+  // Khoa cua bao gia tuong ung tham so hien tai (gio + ma + giao + phuong thuc).
+  const wantQuoteKey = cartKey ? [cartKey, promoInput.trim(), effShip, f.delivery_type].join('|') : '';
   useEffect(() => {
-    if (!cartKey) { setQuote(null); return; }
+    if (!cartKey) { setQuote(null); setQuoteKey(''); return; }
     const cart = getCart();
-    if (!cart.length) { setQuote(null); return; }
+    if (!cart.length) { setQuote(null); setQuoteKey(''); return; }
     const seq = ++quoteSeq.current;
     setQuoteErr('');
     quoteCart({
       items: cart.map((i) => ({ sku: i.sku, qty: Number(i.qty) })),
       promo_code: promoInput.trim() || undefined,
-      shipping_method: shippingMethod || undefined,
+      shipping_method: effShip || undefined,
       delivery_type: f.delivery_type,
     })
-      .then((q) => { if (seq === quoteSeq.current) setQuote(q); })
-      .catch((e) => { if (seq === quoteSeq.current) { setQuote(null); setQuoteErr((e && e.message) || 'Không tính được tạm tính'); } });
+      .then((q) => {
+        // Chi nhan response MOI NHAT (tranh response cu ghi de).
+        if (seq !== quoteSeq.current) return;
+        setQuote(q);
+        setQuoteKey([cartKey, promoInput.trim(), effShip, f.delivery_type].join('|'));
+      })
+      .catch((e) => {
+        if (seq !== quoteSeq.current) return;
+        setQuote(null); setQuoteKey('');
+        setQuoteErr((e && e.message) || 'Không tính được tạm tính');
+      });
   }, [cartKey, promoInput, shippingMethod, f.delivery_type]);
+
+  // Bao gia da dong bo voi tham so hien tai chua (khong dat don khi lech).
+  const quoteFresh = Boolean(quote) && quoteKey === wantQuoteKey;
 
   const displayTotal = quote ? quote.total : total;
   const discount = quote ? quote.discount : 0;
@@ -152,7 +170,7 @@ export default function Checkout({ toast }) {
     }
     if (s === 1) {
       if (!['cash', 'bank', 'ewallet'].includes(f.pay_method)) e.pay_method = 'Chọn phương thức thanh toán';
-      if (!['delivery', 'pickup'].includes(f.delivery_type)) e.delivery_type = 'Chọn giao hàng hoặc nhận tại quán';
+      if (!['delivery', 'pickup'].includes(f.delivery_type)) e.delivery_type = 'Chọn giao hàng hoặc nhận tại cửa hàng';
       if (f.delivery_type === 'delivery' && f.address.trim().length < 10) e.address = 'Nhập địa chỉ giao hàng đầy đủ';
     }
     setErrs(e);
@@ -172,9 +190,15 @@ export default function Checkout({ toast }) {
       toast && toast.success('Chưa tải được thông tin sản phẩm — thử lại trước khi đặt');
       return;
     }
-    if (!rows || !rows.length) { toast && toast.info('Giỏ trống'); return; }
+    if (!rows || !rows.length) { toast && toast.info('Giỏ hàng trống'); return; }
     if (rows.some((r) => r.missing || r.stock === 'out_of_stock')) {
-      toast && toast.error('Có món hết/ngừng bán — quay lại giỏ');
+      toast && toast.error('Có sản phẩm hết hàng hoặc ngừng bán — quay lại giỏ');
+      return;
+    }
+    // Bao gia chua dong bo (dang tinh / loi / doi tham so) => KHONG dat don:
+    // tong tien hien thi co the khac tong server se tinh.
+    if (!quoteFresh) {
+      toast && toast.error(quoteErr || 'Đang cập nhật giá — thử lại sau vài giây');
       return;
     }
     if (!validateStep(0) || !validateStep(1)) { setStep(0); return; }
@@ -192,7 +216,8 @@ export default function Checkout({ toast }) {
         items: rows.map((r) => ({ sku: r.sku, qty: Number(r.qty) })),
         // Ma giam gia + phuong thuc giao: server tinh lai, khach gui chi la goi y.
         promo_code: promoInput.trim() || undefined,
-        shipping_method: shippingMethod || undefined,
+        // Nhan tai cua hang: khong gui phuong thuc giao (server luon tinh phi = 0).
+        shipping_method: f.delivery_type === 'pickup' ? undefined : (shippingMethod || undefined),
       }, idemKey.current);
       clearCart();
       // Lookup token CHI giu trong sessionStorage — KHONG dua vao URL (spec §8)
@@ -242,8 +267,8 @@ export default function Checkout({ toast }) {
         icon="cart"
         heading="Thanh toán"
         title="Giỏ trống"
-        description="Chọn món trước khi thanh toán nhé."
-        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem thực đơn</Link>}
+        description="Thêm sản phẩm vào giỏ trước khi thanh toán."
+        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
       />
     );
   }
@@ -252,7 +277,7 @@ export default function Checkout({ toast }) {
 
   return (
     <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Demo F&B</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</p>
+      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</p>
       <h1 className="page-h1" style={{ marginBottom: 'var(--s-4)' }}>Thanh toán</h1>
 
       <Stepper steps={STEPS} current={step} />
@@ -274,7 +299,7 @@ export default function Checkout({ toast }) {
               </Field>
               <Field label="Hình thức nhận hàng" required error={errs.delivery_type}>
                 <div className="pay-methods" role="radiogroup" aria-label="Hình thức nhận hàng">
-                  {[{value:'delivery',label:'Giao hàng',desc:'Shop giao tận nơi theo địa chỉ bên dưới'},{value:'pickup',label:'Nhận tại quán',desc:'Không cần địa chỉ giao'}].map(m=>(
+                  {[{value:'delivery',label:'Giao hàng',desc:'Giao tận nơi theo địa chỉ bên dưới'},{value:'pickup',label:'Nhận tại cửa hàng',desc:'Không cần địa chỉ giao, không phí vận chuyển'}].map(m=>(
                     <label key={m.value} className={'pay-method'+(f.delivery_type===m.value?' is-active':'')}>
                       <input type="radio" name="delivery_type" value={m.value} checked={f.delivery_type===m.value} onChange={e=>setF({...f,delivery_type:e.target.value})} />
                       <span><strong>{m.label}</strong><small style={{display:'block',color:'var(--ink-400)'}}>{m.desc}</small></span>
@@ -310,7 +335,7 @@ export default function Checkout({ toast }) {
               <Field label="Địa chỉ giao" required error={errs.address} hint="Số nhà, đường, quận/huyện">
                 <Input value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="số nhà, đường, quận/huyện" autoComplete="street-address" />
               </Field>
-              <Field label="Phương thức giao" hint="Phí do shop cấu hình, tính tự động">
+              <Field label="Phương thức giao" hint="Phí vận chuyển do cửa hàng cấu hình, tính tự động">
                 <Select value={shippingMethod} onChange={(e) => setShippingMethod(e.target.value)}>
                   {shipMethods.map((m) => (
                     <option key={m.code} value={m.code}>
@@ -351,7 +376,7 @@ export default function Checkout({ toast }) {
               </Field>
 
               {f.pay_method === 'bank' ? <div className="alert">Sau khi đặt hàng, bạn sẽ thấy mã VietQR kèm ngân hàng, số tài khoản, số tiền và nội dung chuyển khoản là mã đơn.</div> : null}
-              {f.pay_method === 'cash' ? <div className="alert">Shipper thu tiền mặt khi giao. Chuẩn bị tiền lẻ giúp shop nhé.</div> : null}
+              {f.pay_method === 'cash' ? <div className="alert">Đơn vị giao hàng thu tiền mặt khi giao. Chuẩn bị tiền lẻ giúp cửa hàng nhé.</div> : null}
 
               <div className="row" style={{ marginTop: 'var(--s-3)' }}>
                 <Button type="button" variant="ghost" icon="chevronLeft" onClick={() => setStep(0)}>Quay lại</Button>
@@ -374,7 +399,7 @@ export default function Checkout({ toast }) {
               </div>
 
               {hasOut ? (
-                <ErrorState title="Có món không còn hàng" description="Quay lại giỏ hàng để cập nhật trước khi đặt." />
+                <ErrorState title="Có sản phẩm không còn hàng" description="Quay lại giỏ hàng để cập nhật trước khi đặt." />
               ) : null}
 
               {submitErr ? (

@@ -180,18 +180,10 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
     const shippingMethod = body.shipping_method ? String(body.shipping_method).trim().slice(0, 32) : null;
     // Khach da dang nhap (tuy chon): don duoc gan vao tai khoan de hien lich su.
     // Token sai/het han => coi nhu khach vang lai (khong chan viec dat hang),
-    // nhung KHONG bao gio tin du lieu tai khoan tu body.
-    let customerAccountId = null;
-    {
-      const bearer = require('../common/security').parseBearer(req.headers.authorization || '');
-      const ctok = bearer || (req.cookies && req.cookies.cust_access);
-      if (ctok) {
-        try {
-          const p = require('./customer-iam').verifyAccess(ctok);
-          if (p && p.typ === 'customer' && p.sub) customerAccountId = Number(p.sub);
-        } catch { customerAccountId = null; }
-      }
-    }
+    // nhung KHONG bao gio tin du lieu tai khoan tu body. optionalCustomer kiem
+    // tra ca aud/iss/auth_version/trang thai tai khoan trong DB.
+    const custOpt = await require('./customer-iam').optionalCustomer(req);
+    const customerAccountId = custOpt ? custOpt.id : null;
     const idemKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').slice(0, 64) || null;
     // [L17] Key phai gan voi PAYLOAD: cung key nhung doi mon/doi so tien khong
     // duoc tra ve don cu. Hash duoc luu cung don va so sanh khi dedupe.

@@ -106,30 +106,40 @@ async function register({ email, password, name, phone = null, marketing_opt_in 
     return { created: false, message: 'Neu email hop le, huong dan kich hoat da duoc gui.' };
   }
   const hash = await bcrypt.hash(String(password), 10);
-  const out = await tx(async (c) => {
-    // Lien ket / tao ban ghi khach (customers) de don hang dung chung du lieu KH.
-    let cust = ph ? await c.get('SELECT * FROM customers WHERE phone=?', [ph]) : null;
-    if (!cust) cust = await c.get('SELECT * FROM customers WHERE lower(email)=?', [em]);
-    if (!cust) {
-      const code = require('../common/codes').newBusinessCode('KHW', 6);
-      const r = await c.run(
-        'INSERT INTO customers(code,name,phone,email,type) VALUES(?,?,?,?,?)',
-        [code, nm, ph || null, em, 'retail']
+  const SAME_AS_EXISTS = { created: false, message: 'Neu email hop le, huong dan kich hoat da duoc gui.' };
+  let out;
+  try {
+    out = await tx(async (c) => {
+      // Lien ket / tao ban ghi khach (customers) de don hang dung chung du lieu KH.
+      let cust = ph ? await c.get('SELECT * FROM customers WHERE phone=?', [ph]) : null;
+      if (!cust) cust = await c.get('SELECT * FROM customers WHERE lower(email)=?', [em]);
+      if (!cust) {
+        const code = require('../common/codes').newBusinessCode('KHW', 6);
+        const r = await c.run(
+          'INSERT INTO customers(code,name,phone,email,type) VALUES(?,?,?,?,?)',
+          [code, nm, ph || null, em, 'retail']
+        );
+        const cid = insertedId(r, 'customers');
+        const { setBusinessScope, resolveResourceDept } = require('../common/scope');
+        const dept = await resolveResourceDept(c, 'customers', {});
+        await setBusinessScope(c, 'customers', cid, dept);
+        cust = await c.get('SELECT * FROM customers WHERE id=?', [cid]);
+      }
+      const ra = await c.run(
+        `INSERT INTO customer_accounts(customer_id,email,phone,name,password_hash,status,marketing_opt_in)
+         VALUES(?,?,?,?,?, 'active', ?)`,
+        [cust.id, em, ph || null, nm, hash, marketing_opt_in === true]
       );
-      const cid = insertedId(r, 'customers');
-      const { setBusinessScope, resolveResourceDept } = require('../common/scope');
-      const dept = await resolveResourceDept(c, 'customers', {});
-      await setBusinessScope(c, 'customers', cid, dept);
-      cust = await c.get('SELECT * FROM customers WHERE id=?', [cid]);
-    }
-    const ra = await c.run(
-      `INSERT INTO customer_accounts(customer_id,email,phone,name,password_hash,status,marketing_opt_in)
-       VALUES(?,?,?,?,?, 'active', ?)`,
-      [cust.id, em, ph || null, nm, hash, marketing_opt_in === true]
-    );
-    const id = insertedId(ra, 'customer_accounts');
-    return { id, customer_id: cust.id };
-  });
+      return { id: insertedId(ra, 'customer_accounts'), customer_id: cust.id };
+    });
+  } catch (e) {
+    // Dang ky DONG THOI cung email: unique index uq_customer_accounts_email
+    // nem 23505. Tra loi GIONG HET truong hop email da ton tai (khong 500,
+    // khong tiet lo). KHONG tao tai khoan trung va KHONG lien ket sai customer.
+    if (!require('../common/db').isUniqueViolation(e)) throw e;
+    await bcrypt.hash(String(password), 10); // can bang thoi gian
+    return SAME_AS_EXISTS;
+  }
   void req;
   return { created: true, id: out.id, message: 'Dang ky thanh cong' };
 }
@@ -294,6 +304,31 @@ function customerCsrf(req, res, next) {
   return next();
 }
 
+/**
+ * Xac thuc TUY CHON (guest checkout van chay): tra ve tai khoan khach neu token
+ * hop le DAY DU, nguoc lai tra null.
+ *
+ * Vi sao phai kiem tra lai DB chu khong chi verify chu ky:
+ *   - aud/iss do verifyAccess kiem tra (jwt.verify voi audience+issuer).
+ *   - auth_version phai khop: doi mat khau => access token cu chet ngay.
+ *   - status/locked_until phai con hoat dong.
+ * Khong bao gio tin customer_account_id tu body.
+ */
+async function optionalCustomer(req) {
+  try {
+    const bearer = require('../common/security').parseBearer(req.headers.authorization || '');
+    const tok = bearer || (req.cookies && req.cookies.cust_access) || '';
+    if (!tok) return null;
+    const p = verifyAccess(tok);
+    if (!p || p.typ !== 'customer' || !p.sub) return null;
+    const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [p.sub]);
+    if (!acc) return null;
+    try { await lockCheck(acc); } catch { return null; }
+    if (Number(p.av) !== Number(acc.auth_version || 1)) return null;
+    return { id: Number(acc.id), customer_id: Number(acc.customer_id) };
+  } catch { return null; }
+}
+
 async function changePassword(accountId, oldPassword, newPassword) {
   const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]);
   if (!acc) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
@@ -311,9 +346,14 @@ async function changePassword(accountId, oldPassword, newPassword) {
 
 /**
  * Quen mat khau: LUON tra cung 1 thong bao (khong tiet lo email co ton tai).
- * He thong chua co kenh gui email/SMS that => token duoc ghi nhan noi bo
- * (ticket CSKH de nhan vien ho tro) va CHI tra ve khi NODE_ENV != production
- * VA bat CUSTOMER_RESET_REVEAL=1 (dung cho dev/test).
+ *
+ * Gui lien ket THAT qua adapter `common/message-provider.js` (email, du phong SMS):
+ *   - Chi luu HASH cua token, co TTL, dung 1 lan.
+ *   - Khong log token (chi log ma ticket / ket qua kenh gui).
+ *   - Chua cau hinh provider => KHONG tuyen bo da gui; mo ticket CSKH de nhan vien
+ *     ho tro, va noi dung ticket KHONG chua manh token nao.
+ *   - Gui that bai => vo hieu token vua tao (khong de token "mo coi" con song).
+ * Token CHI tra ve khi NODE_ENV != production VA bat CUSTOMER_RESET_REVEAL=1.
  */
 async function requestPasswordReset(email, req = null) {
   const GENERIC = { requested: true, message: 'Neu email da dang ky, huong dan dat lai mat khau se duoc gui.' };
@@ -327,23 +367,45 @@ async function requestPasswordReset(email, req = null) {
     [acc.id]
   );
   if (Number(recent?.n || 0) >= 3) return GENERIC;
-  const raw = crypto.randomBytes(24).toString('hex');
+  const mp = require('../common/message-provider');
+  const raw = crypto.randomBytes(32).toString('hex');
+  const tokHash = hashToken(raw);
   const ip = req ? String(req.ip || '').slice(0, 64) : null;
   await tx(async (c) => {
     await c.run('INSERT INTO customer_password_resets(account_id,token_hash,expires_at,ip) VALUES(?,?,?,?)',
-      [acc.id, hashToken(raw), toSqlDateTime(new Date(Date.now() + RESET_TTL_MINUTES * 60000)), ip]);
-    // Kenh gui that: tao ticket CSKH de nhan vien lien he xac minh va gui link.
-    const hd = require('../modules/helpdesk/service');
-    const tck = await hd.createTicket(c, {
-      customer_id: acc.customer_id, category: 'policy_inquiry',
-      subject: 'Yeu cau dat lai mat khau tai khoan khach hang',
-      content: `Khach ${acc.email} yeu cau dat lai mat khau. Ma dat lai (chi noi bo, het han sau ${RESET_TTL_MINUTES} phut): ${raw.slice(0, 6)}... Xac minh quyen so huu truoc khi gui link.`,
-      priority: 'normal', actor: 'storefront',
-    });
-    await c.run('UPDATE customer_password_resets SET ip=? WHERE token_hash=?', [ip ? ip + ' | ticket ' + tck.code : 'ticket ' + tck.code, hashToken(raw)]);
+      [acc.id, tokHash, toSqlDateTime(new Date(Date.now() + RESET_TTL_MINUTES * 60000)), ip]);
   });
-  const reveal = process.env.NODE_ENV !== 'production' && process.env.CUSTOMER_RESET_REVEAL === '1';
-  return reveal ? { ...GENERIC, dev_reset_token: raw } : GENERIC;
+
+  // Kenh gui: email neu co, khong thi SMS. Khong co kenh => khong gui duoc.
+  const link = `${String(process.env.STOREFRONT_URL || 'http://localhost:5174').replace(/\/$/, '')}/tai-khoan/dat-lai-mat-khau?token=${encodeURIComponent(raw)}`
+    + ` (het han sau ${RESET_TTL_MINUTES} phut)`;
+  const text = `Dat lai mat khau BizOps: ${link}`;
+  let delivered = { sent: false, channel: null, reason: 'not_configured' };
+  if (mp.emailConfig().configured && acc.email) {
+    delivered = await mp.sendEmail({ to: acc.email, subject: 'Dat lai mat khau tai khoan BizOps', text });
+  }
+  if (!delivered.sent && mp.smsConfig().configured && acc.phone) {
+    delivered = await mp.sendSms({ to: acc.phone, text });
+  }
+
+  if (!delivered.sent) {
+    // Khong gui duoc: XOA token vua tao (khong de ton tai token hop le ma khong ai nhan).
+    await run('DELETE FROM customer_password_resets WHERE token_hash=? AND used_at IS NULL', [tokHash]);
+    // Chuyen sang kenh ho tro nguoi that; KHONG dua token/manh token vao ticket.
+    try {
+      const hd = require('../modules/helpdesk/service');
+      await tx(async (c) => hd.createTicket(c, {
+        customer_id: acc.customer_id, category: 'policy_inquiry',
+        subject: 'Yeu cau dat lai mat khau tai khoan khach hang',
+        content: `Khach ${acc.email} yeu cau dat lai mat khau nhung kenh gui tu dong chua san sang (${String(delivered.reason || 'unknown')}). `
+          + 'Xac minh quyen so huu qua dien thoai/email da dang ky roi gui lien ket dat lai thu cong. Khong ghi ma dat lai vao ticket.',
+        priority: 'normal', actor: 'storefront',
+      }));
+    } catch { /* ticket loi khong duoc lam lo thong tin cho caller */ }
+  }
+  // Chi tra token cho dev khi tin THUC SU da gui duoc (khong dua token da vo hieu).
+  const reveal = process.env.NODE_ENV !== 'production' && process.env.CUSTOMER_RESET_REVEAL === '1' && delivered.sent;
+  return reveal ? { ...GENERIC, dev_reset_token: raw, delivery: delivered.channel || null } : GENERIC;
 }
 
 async function resetPassword(token, newPassword) {
@@ -560,7 +622,7 @@ module.exports = {
   AUDIENCE, ACCESS_TTL, REFRESH_DAYS, MAX_SESSIONS,
   secret, verifyAccess, signAccess, hashToken,
   publicAccount, register, login, refresh, logout, logoutAll,
-  authenticateCustomer, customerCsrf, changePassword,
+  authenticateCustomer, customerCsrf, optionalCustomer, changePassword,
   requestPasswordReset, resetPassword,
   listAddresses, createAddress, updateAddress, deleteAddress,
   updateProfile, listOrders, getOrder, linkOrder,

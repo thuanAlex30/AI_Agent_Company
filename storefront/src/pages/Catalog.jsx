@@ -79,11 +79,11 @@ export default function Catalog({ toast }) {
 
   return (
     <>
-      <p className="crumb"><a href="/demo-fb">Demo F&B</a> / Thực đơn (minh họa)</p>
+      <p className="crumb"><a href="/demo-fb">Cửa hàng</a> / Sản phẩm</p>
 
       <div className="sechd">
-        <h1 className="page-h1">Thực đơn</h1>
-        <span style={{ color: 'var(--ink-400)' }}>{meta.total || 0} món</span>
+        <h1 className="page-h1">Sản phẩm</h1>
+        <span style={{ color: 'var(--ink-400)' }}>{meta.total || 0} sản phẩm</span>
       </div>
 
       {/* Chip loc cuon ngang tren mobile */}

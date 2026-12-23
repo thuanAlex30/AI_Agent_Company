@@ -36,12 +36,26 @@ function secureFlag() {
 }
 function baseCookie(maxAge) {
   const ss = String(process.env.COOKIE_SAMESITE || 'lax').toLowerCase();
-  return {
-    httpOnly: true, secure: secureFlag(), path: '/', maxAge,
-    sameSite: ss === 'strict' ? 'strict' : ss === 'none' ? 'none' : 'lax',
-  };
+  const sameSite = ss === 'strict' ? 'strict' : ss === 'none' ? 'none' : 'lax';
+  const secure = secureFlag();
+  // SameSite=None CHI hop le khi Secure (trinh duyet se tu choi cookie khac).
+  // Cau hinh sai => fail-fast thay vi am tham mat phien.
+  if (sameSite === 'none' && !secure) {
+    throw new AppError('VALIDATION', 'COOKIE_SAMESITE=none yeu cau COOKIE_SECURE=1', 500);
+  }
+  return { httpOnly: true, secure, path: '/', maxAge, sameSite };
 }
-const ACCESS_MS = 30 * 60 * 1000;
+// Cookie PHAI het han cung luc voi token do backend cap (1 nguon: customer-iam).
+// Truoc day access cookie hardcode 30 phut trong khi ACCESS_TTL cau hinh duoc
+// => doi CUSTOMER_ACCESS_TTL thi cookie va JWT lech nhau.
+function ttlMs(ttl) {
+  const m = String(ttl || '').trim().match(/^(\d+)\s*([smhd])$/i);
+  if (!m) return 30 * 60 * 1000;
+  const n = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  return n * (unit === 's' ? 1000 : unit === 'm' ? 60000 : unit === 'h' ? 3600000 : 86400000);
+}
+const ACCESS_MS = ttlMs(iam.ACCESS_TTL);
 const REFRESH_MS = iam.REFRESH_DAYS * 86400000;
 const CSRF_MS = REFRESH_MS;
 

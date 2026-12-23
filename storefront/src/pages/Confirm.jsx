@@ -112,12 +112,12 @@ export default function Confirm({ toast }) {
 
       {liveAwaiting ? (
         <div className="alert" role="status">
-          <strong>Đơn hàng đang chờ duyệt, chưa cần thanh toán.</strong> Shop sẽ liên hệ khi đơn được duyệt; lúc đó bạn mới cần chuyển khoản/COD theo phương thức đã chọn.
+          <strong>Đơn hàng đang chờ duyệt, chưa cần thanh toán.</strong> Cửa hàng sẽ liên hệ khi đơn được duyệt; lúc đó bạn mới cần chuyển khoản/COD theo phương thức đã chọn.
         </div>
       ) : pay === 'bank' ? (
         <VietQrBox vietqr={vietqr} code={code} amount={amount} copied={copied === 'qr'} onCopy={(t) => copy(t, 'qr')} />
       ) : pay === 'cash' ? (
-        <div className="paybox"><p><strong>COD:</strong> shipper thu tiền mặt khi giao — chuẩn bị giúp shop tổng đơn {amount ? fmtVND(amount) : ''} nhé.</p></div>
+        <div className="paybox"><p><strong>COD:</strong> đơn vị giao hàng thu tiền mặt khi giao — chuẩn bị giúp cửa hàng tổng đơn {amount ? fmtVND(amount) : ''} nhé.</p></div>
       ) : pay === 'ewallet' ? (
         <div className="paybox"><p><strong>Ví điện tử:</strong> bộ phận CSKH sẽ hướng dẫn cụ thể cho đơn {code}.</p></div>
       ) : null}
@@ -146,7 +146,7 @@ export default function Confirm({ toast }) {
       </div>
 
       <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-sm)' }}>
-        Đơn demo — giữ mã DHW để tra cứu thử ở mục Demo F&B.
+        Đơn đã tạo trong khu bán hàng mẫu (dữ liệu minh họa) — giữ mã đơn để tra cứu lại.
       </p>
     </div>
   );

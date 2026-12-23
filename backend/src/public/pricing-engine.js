@@ -37,8 +37,9 @@ async function listShippingMethods(conn = null) {
  */
 async function resolveShipping(conn, { method = null, subtotal = 0, deliveryType = 'delivery' } = {}) {
   const db = dbOf(conn);
-  // Nhan tai cua hang: khong co phi giao.
-  if (deliveryType === 'pickup' && !method) {
+  // Nhan tai cua hang: LUON 0 phi, ke ca khi client gui kem shipping_method
+  // 'standard'/'express' (chon nhan tai cua hang thi khong co van chuyen).
+  if (deliveryType === 'pickup') {
     const pickup = await db.get("SELECT * FROM shipping_methods WHERE code='pickup' AND is_active IS TRUE");
     return {
       code: pickup ? pickup.code : 'pickup',

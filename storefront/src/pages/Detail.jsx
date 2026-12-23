@@ -27,7 +27,7 @@ export default function Detail({ toast }) {
   // tranh CHONG CHAP nut chat voi CTA (WCAG 2.2 target-size).
   useStickyCta(true);
 
-  usePageMeta(p ? p.name : 'Chi tiết món', p ? (p.description || '').slice(0, 160) : '');
+  usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '');
 
   useEffect(() => {
     setP(null); setErr(''); setQty(1);
@@ -38,7 +38,7 @@ export default function Detail({ toast }) {
     return (
       <ErrorState
         heading="Chi tiết sản phẩm"
-        title="Không thấy món này"
+        title="Không thấy sản phẩm này"
         description="Món có thể đã hết hoặc đường dẫn không đúng."
         onRetry={() => setReloadKey((k) => k + 1)}
       />
@@ -62,7 +62,7 @@ export default function Detail({ toast }) {
 
   return (
     <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Demo F&B</Link> / <Link to="/san-pham">Thực đơn</Link> / {p.name}</p>
+      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / <Link to="/san-pham">Sản phẩm</Link> / {p.name}</p>
 
       <div className="card detail">
         <div className={'dimg art-' + art} aria-hidden="true" />
@@ -83,7 +83,7 @@ export default function Detail({ toast }) {
           {p.combo_items && p.combo_items.length > 0 ? (
             <div className="alert">
               Combo gồm: {p.combo_items.map((c) => `${c.child_sku} x${c.qty}`).join(' + ')}
-              {' '}(trừ kho theo thành phần — hết 1 món là hết combo)
+              {' '}(trừ kho theo thành phần — hết 1 thành phần là hết combo)
             </div>
           ) : null}
 
@@ -94,7 +94,7 @@ export default function Detail({ toast }) {
               icon="cart"
               onClick={() => {
                 const added = addToCart(p.sku, qty);
-                toast && toast.success(added === false ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
+                toast && toast.success(added === false ? 'Giỏ đã đủ 20 sản phẩm khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
               }}
             >
               {out ? 'Hết hàng' : 'Thêm giỏ'}
@@ -118,7 +118,7 @@ export default function Detail({ toast }) {
             icon="cart"
             onClick={() => {
               const added = addToCart(p.sku, qty);
-              toast && toast.success(added === false ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
+              toast && toast.success(added === false ? 'Giỏ đã đủ 20 sản phẩm khác nhau — xóa bớt trong giỏ trước khi thêm' : `Đã thêm ${qty} x ${p.name}`);
             }}
           >
             {out ? 'Hết hàng' : 'Thêm vào giỏ'}

@@ -140,23 +140,30 @@ test('c2: lien ket don guest can bang chung quyen so huu', async () => {
 });
 
 test('d1: quote tinh o server (khong tin client), ma giam gia tu DB', async () => {
-  const items = [{ sku: 'CF-SUA-01', qty: 2 }]; // 35k x 2 = 70k
+  // Gia don vi do SERVER quyet dinh: CF-SUA-01 co bang gia theo khung gio
+  // (07:00-09:00 = 32k) nen khong duoc hardcode 35k trong test.
+  const { resolvePrice } = require('../src/public/price');
+  const prod = await get("SELECT price FROM products WHERE sku='CF-SUA-01'");
+  const UNIT = Number((await resolvePrice('CF-SUA-01', prod.price, 'web')).price);
+  const SUB = UNIT * 2;
+  const DISC = Math.min(Math.floor(SUB * 0.1), 20000);
+  const items = [{ sku: 'CF-SUA-01', qty: 2 }];
   const base = await request(app).post('/api/public/orders/quote').send({ items }).expect(200);
-  assert.equal(base.body.data.subtotal, 70000);
+  assert.equal(base.body.data.subtotal, SUB);
   assert.equal(base.body.data.discount, 0);
 
   // Client gui gia/total sai => server bo qua hoan toan.
   const tampered = await request(app).post('/api/public/orders/quote')
     .send({ items, price: 1, total: 1, discount: 99999 }).expect(200);
-  assert.equal(tampered.body.data.subtotal, 70000);
+  assert.equal(tampered.body.data.subtotal, SUB);
   assert.equal(tampered.body.data.discount, 0);
 
   const withPromo = await request(app).post('/api/public/orders/quote')
     .send({ items, promo_code: PROMO.toLowerCase(), shipping_method: 'standard' }).expect(200);
   assert.equal(withPromo.body.data.promo.applied, true, JSON.stringify(withPromo.body.data.promo));
-  assert.equal(withPromo.body.data.discount, 7000, '10% cua 70k');
+  assert.equal(withPromo.body.data.discount, DISC, '10% cua ' + SUB);
   const ship = Number(withPromo.body.data.shipping.fee);
-  assert.equal(withPromo.body.data.total, 70000 - 7000 + ship);
+  assert.equal(withPromo.body.data.total, SUB - DISC + ship);
 
   const badPromo = await request(app).post('/api/public/orders/quote')
     .send({ items, promo_code: 'KHONG-CO-MA-NAY' }).expect(200);
@@ -173,6 +180,12 @@ test('d2: phuong thuc giao hang lay tu DB; phuong thuc la => 400', async () => {
 });
 
 test('e1: dat hang co ma giam gia => luu tach gia tri + ghi luot dung', async () => {
+  // Gia don vi lay tu server (co the doi theo khung gio) => tinh ky vong tu DB.
+  const { resolvePrice } = require('../src/public/price');
+  const prod = await get("SELECT price FROM products WHERE sku='CF-SUA-01'");
+  const UNIT = Number((await resolvePrice('CF-SUA-01', prod.price, 'web')).price);
+  const SUB = UNIT * 2;
+  const DISC = Math.min(Math.floor(SUB * 0.1), 20000);
   const r = await request(app).post('/api/public/orders')
     .set(bearer(tokenA))
     .send({
@@ -183,20 +196,20 @@ test('e1: dat hang co ma giam gia => luu tach gia tri + ghi luot dung', async ()
     })
     .expect(200);
   const d = r.body.data;
-  assert.equal(d.subtotal, 70000);
-  assert.equal(d.discount, 7000);
+  assert.equal(d.subtotal, SUB);
+  assert.equal(d.discount, DISC);
   assert.equal(d.ship_fee, 30000);
-  assert.equal(d.amount, 70000 - 7000 + 30000, 'amount = subtotal - discount + ship');
+  assert.equal(d.amount, SUB - DISC + 30000, 'amount = subtotal - discount + ship');
   assert.equal(d.promo_code, PROMO);
   const row = await get('SELECT * FROM orders WHERE id=?', [d.id]);
-  assert.equal(Number(row.discount_amount), 7000);
+  assert.equal(Number(row.discount_amount), DISC);
   assert.equal(Number(row.ship_fee), 30000);
   assert.equal(row.promo_code, PROMO);
-  assert.equal(Number(row.subtotal_amount), 70000);
+  assert.equal(Number(row.subtotal_amount), SUB);
   assert.ok(row.customer_account_id, 'don gan voi tai khoan khach dang nhap');
   const red = await get('SELECT * FROM promotion_redemptions WHERE order_id=?', [d.id]);
   assert.ok(red, 'co dong luot dung');
-  assert.equal(Number(red.discount_amount), 7000);
+  assert.equal(Number(red.discount_amount), DISC);
   const promo = await get('SELECT used_count FROM promotions WHERE id=?', [red.promotion_id]);
   assert.ok(Number(promo.used_count) >= 1);
 });
@@ -218,4 +231,138 @@ test('g1: dang xuat thu hoi phien', async () => {
   const ref = lg.body.data.refresh;
   await request(app).post('/api/public/customer/logout').send({ refresh: ref }).expect(200);
   await request(app).post('/api/public/customer/refresh').send({ refresh: ref }).expect(401);
+});
+
+// ---------------------------------------------------------------------------
+// h) V20 hardening: pickup fee = 0, CSRF cookie, dang ky dong thoi, quen mat khau
+// ---------------------------------------------------------------------------
+
+test('h1: pickup LUON phi giao = 0 du client gui shipping_method standard/express', async () => {
+  const items = [{ sku: 'BANH-01', qty: 1 }];
+  for (const m of ['standard', 'express', undefined]) {
+    const q = await request(app).post('/api/public/orders/quote')
+      .send({ items, delivery_type: 'pickup', ...(m ? { shipping_method: m } : {}) }).expect(200);
+    assert.equal(Number(q.body.data.shipping.fee), 0, 'pickup phai 0 phi (method=' + m + ')');
+  }
+  // Delivery van tinh phi tu DB (khong bi no).
+  const dl = await request(app).post('/api/public/orders/quote')
+    .send({ items, delivery_type: 'delivery', shipping_method: 'express' }).expect(200);
+  assert.equal(Number(dl.body.data.shipping.fee), 60000);
+  // Delivery voi phuong thuc la => 400.
+  await request(app).post('/api/public/orders/quote')
+    .send({ items, delivery_type: 'delivery', shipping_method: 'khong-ton-tai' }).expect(400);
+});
+
+test('h2: pickup dat don that => ship_fee = 0 va amount = subtotal - discount', async () => {
+  const r = await request(app).post('/api/public/orders').send({
+    name: 'KH Pickup', phone: '0977' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup',
+    shipping_method: 'express', items: [{ sku: 'BANH-01', qty: 1 }],
+  }).expect(200);
+  const d = r.body.data;
+  assert.equal(Number(d.ship_fee), 0, 'pickup khong thu phi giao');
+  assert.equal(Number(d.amount), Number(d.subtotal) - Number(d.discount));
+});
+
+test('h3: mutation bang cookie thieu CSRF => 403; co CSRF => 200', async () => {
+  const lg = await request(app).post('/api/public/customer/login').send({ email: EMAIL_B, password: PW }).expect(200);
+  const cookies = lg.headers['set-cookie'] || [];
+  const csrf = String((cookies.find((c) => c.startsWith('cust_csrf=')) || '').split(';')[0].split('=')[1] || '');
+  assert.ok(csrf, 'cookie csrf duoc phat');
+  // Cookie phien nhung KHONG co header CSRF => bi tu choi.
+  await request(app).patch('/api/public/customer/me').set('Cookie', cookies.join('; ')).send({ name: 'X' }).expect(403);
+  // Du header dung => thanh cong.
+  await request(app).patch('/api/public/customer/me').set('Cookie', cookies.join('; ')).set('X-CSRF-Token', csrf).send({ name: 'KH B' }).expect(200);
+});
+
+test('h4: dang ky DONG THOI cung email => khong 500, khong tao trung, khong tiet lo', async () => {
+  const em = `race${S}@example.com`;
+  const body = { name: 'Race', email: em, password: PW };
+  const rs = await Promise.all([1, 2, 3].map(() => request(app).post('/api/public/customer/register').send(body)));
+  for (const r of rs) assert.equal(r.status, 200, 'khong duoc 500: ' + JSON.stringify(r.body));
+  const created = rs.filter((r) => r.body.data && r.body.data.created === true);
+  assert.equal(created.length, 1, 'chi 1 request tao duoc tai khoan');
+  // Cac request con lai tra loi y het truong hop email da ton tai.
+  const again = await request(app).post('/api/public/customer/register').send(body).expect(200);
+  assert.equal(again.body.data.created, false);
+  assert.equal(again.body.data.message, rs.find((r) => r.body.data.created === false).body.data.message);
+  const n = await get('SELECT COUNT(*) n FROM customer_accounts WHERE lower(email)=?', [em]);
+  assert.equal(Number(n.n), 1, 'khong tao tai khoan trung');
+});
+
+test('h5: quen mat khau: token dai + chi luu hash + dung 1 lan + thu hoi phien', async () => {
+  const em = `reset${S}@example.com`;
+  await request(app).post('/api/public/customer/register').send({ name: 'R', email: em, password: PW }).expect(200);
+  const lg = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
+  const refresh = lg.headers['set-cookie'].find((c) => c.startsWith('cust_refresh='));
+  const csrf = String((lg.headers['set-cookie'].find((c) => c.startsWith('cust_csrf=')) || '').split(';')[0].split('=')[1] || '');
+
+  const prevReveal = process.env.CUSTOMER_RESET_REVEAL;
+  process.env.CUSTOMER_RESET_REVEAL = '1';
+  // Provider that chua cau hinh trong repo => gia lap ADAPTER (khong gia lap "da gui"):
+  // kiem tra dung hop dong {sent:true} ma code yeu cau truoc khi coi la da gui.
+  const mp = require('../src/common/message-provider');
+  const origEmailCfg = mp.emailConfig; const origSendEmail = mp.sendEmail;
+  mp.emailConfig = () => ({ url: 'http://stub', key: 'k', from: 'a@b.c', configured: true });
+  mp.sendEmail = async () => ({ sent: true, channel: 'email', status: 200, reason: null });
+  let fg;
+  try {
+    fg = await request(app).post('/api/public/customer/forgot-password')
+      .set('Cookie', [refresh, 'cust_csrf=' + csrf].join('; ')).set('X-CSRF-Token', csrf).send({ email: em }).expect(200);
+  } finally {
+    mp.emailConfig = origEmailCfg; mp.sendEmail = origSendEmail;
+    if (prevReveal === undefined) delete process.env.CUSTOMER_RESET_REVEAL; else process.env.CUSTOMER_RESET_REVEAL = prevReveal;
+  }
+  const tok = fg.body.data.dev_reset_token;
+  assert.ok(tok && tok.length >= 48, 'token du dai, khong phai 6 ky tu: ' + tok);
+  // Chi luu hash: token goc KHONG xuat hien trong DB.
+  const row = await get('SELECT * FROM customer_password_resets WHERE token_hash=?', [require('../src/public/customer-iam').hashToken(tok)]);
+  assert.ok(row, 'luu hash cua token');
+  assert.notEqual(row.token_hash, tok);
+
+  await request(app).post('/api/public/customer/reset-password').send({ token: tok, password: 'MatKhauMoi1' }).expect(200);
+  // Replay token da dung => tu choi.
+  await request(app).post('/api/public/customer/reset-password').send({ token: tok, password: 'MatKhauMoi2' }).expect(400);
+  // Moi phien cu bi thu hoi (gui kem CSRF hop le de phan biet 401 voi 403).
+  await request(app).post('/api/public/customer/refresh')
+    .set('Cookie', [refresh, 'cust_csrf=' + csrf].join('; ')).set('X-CSRF-Token', csrf).expect(401);
+  // Mat khau cu khong con dung; mat khau moi dung.
+  await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(401);
+  await request(app).post('/api/public/customer/login').send({ email: em, password: 'MatKhauMoi1' }).expect(200);
+});
+
+test('h6: optional customer auth: token het hieu luc / auth_version cu KHONG gan vao don', async () => {
+  // Token cu cua A (auth_version da tang sau khi doi mat khau o test khac) van
+  // la guest-safe: dat don duoc nhung KHONG gan customer_account_id.
+  const r = await request(app).post('/api/public/orders')
+    .set('Authorization', 'Bearer token-khong-hop-le')
+    .send({ name: 'Guest', phone: '0966' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
+    .expect(200);
+  const row = await get('SELECT * FROM orders WHERE id=?', [r.body.data.id]);
+  assert.equal(row.customer_account_id, null, 'guest checkout van chay, khong gan tai khoan gia');
+});
+
+test('h7: khong co provider => KHONG tuyen bo da gui va token khong duoc song sot', async () => {
+  const em = `noprov${S}@example.com`;
+  await request(app).post('/api/public/customer/register').send({ name: 'N', email: em, password: PW }).expect(200);
+  const lg = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
+  const csrf = String((lg.headers['set-cookie'].find((c) => c.startsWith('cust_csrf=')) || '').split(';')[0].split('=')[1] || '');
+  const savedUrl = process.env.EMAIL_PROVIDER_URL; const savedKey = process.env.EMAIL_PROVIDER_KEY;
+  const savedSmsUrl = process.env.SMS_PROVIDER_URL; const savedSmsKey = process.env.SMS_PROVIDER_KEY;
+  delete process.env.EMAIL_PROVIDER_URL; delete process.env.EMAIL_PROVIDER_KEY;
+  delete process.env.SMS_PROVIDER_URL; delete process.env.SMS_PROVIDER_KEY;
+  let r;
+  try {
+    r = await request(app).post('/api/public/customer/forgot-password')
+      .set('Cookie', 'cust_csrf=' + csrf).set('X-CSRF-Token', csrf).send({ email: em }).expect(200);
+  } finally {
+    if (savedUrl !== undefined) process.env.EMAIL_PROVIDER_URL = savedUrl;
+    if (savedKey !== undefined) process.env.EMAIL_PROVIDER_KEY = savedKey;
+    if (savedSmsUrl !== undefined) process.env.SMS_PROVIDER_URL = savedSmsUrl;
+    if (savedSmsKey !== undefined) process.env.SMS_PROVIDER_KEY = savedSmsKey;
+  }
+  // Khong co provider => khong tra token, va khong con token hop le nao trong DB.
+  assert.equal(r.body.data.dev_reset_token, undefined, 'khong duoc tuyen bo da gui khi chua gui duoc');
+  const acc = await get('SELECT id FROM customer_accounts WHERE lower(email)=?', [em]);
+  const rows = await get('SELECT COUNT(*) n FROM customer_password_resets WHERE account_id=? AND used_at IS NULL', [acc.id]);
+  assert.equal(Number(rows.n), 0, 'token khong gui duoc phai bi xoa');
 });

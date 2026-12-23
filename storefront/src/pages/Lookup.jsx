@@ -33,7 +33,7 @@ export default function Lookup({ toast }) {
   const [notFound, setNotFound] = useState(false);
   const reqRef = useRef(0); // chong stale response ghi de ket qua moi
 
-  usePageMeta('Tra cứu đơn (demo F&B)', 'Tra cứu đơn demo bằng mã đơn và SĐT/email — bảo mật 2 yếu tố.');
+  usePageMeta('Tra cứu đơn hàng', 'Tra cứu đơn bằng mã đơn và SĐT/email đã dùng khi đặt — bảo mật 2 yếu tố.');
 
   // Token tra cuu chi doc tu sessionStorage (khong nam trong URL)
   useEffect(() => {

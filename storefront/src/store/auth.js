@@ -4,7 +4,7 @@
 // boc toan bo cay (giu bundle nho). Token nam trong cookie httpOnly; o day chi
 // giu `account` (du lieu hien thi) va `status`.
 import { useSyncExternalStore } from 'react';
-import { customerApi } from '../services/customer.js';
+import { customerApi, setSessionExpiredHandler } from '../services/customer.js';
 
 // status: 'unknown' (chua biet) | 'guest' | 'authed'
 let state = { status: 'unknown', account: null };
@@ -22,6 +22,17 @@ function subscribe(fn) {
 }
 
 function snapshot() { return state; }
+
+/**
+ * Khi refresh cookie that bai (het han / bi thu hoi / reuse detection):
+ * bo trang thai da dang nhap NGAY, de UI khong hien "dang nhap" trong khi
+ * moi API deu 401. `booted` duoc reset de lan kiem tra sau hoi lai server.
+ */
+function sessionExpired() {
+  booted = null;
+  if (state.status !== 'guest' || state.account) set({ status: 'guest', account: null });
+}
+setSessionExpiredHandler(sessionExpired);
 
 /** Kiem tra phien hien tai 1 lan (goi tu App boot hoac trang can biet). */
 export function bootAuth() {
@@ -44,6 +55,7 @@ export function useAuth() {
 
 export async function loginCustomer(email, password) {
   const d = await customerApi.login(email, password);
+  booted = null;
   set({ status: 'authed', account: d.account });
   return d.account;
 }
@@ -54,6 +66,14 @@ export function registerCustomer(body) {
 
 export async function logoutCustomer() {
   try { await customerApi.logout(); } catch { /* du phien da het han, van xoa trang thai */ }
+  booted = null;
+  set({ status: 'guest', account: null });
+}
+
+/** Dang xuat khoi MOI thiet bi: backend thu hoi het phien cua tai khoan. */
+export async function logoutAllDevices() {
+  try { await customerApi.logoutAll(); } catch { /* idem */ }
+  booted = null;
   set({ status: 'guest', account: null });
 }
 

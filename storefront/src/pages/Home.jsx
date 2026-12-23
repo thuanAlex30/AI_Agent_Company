@@ -39,7 +39,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
   });
 
   usePageMeta(
-    pageTitle || 'Đặt món & Teabreak văn phòng',
+    pageTitle || 'Cửa hàng trực tuyến BizOps',
     pageDesc || 'BizOps Café — cà phê, trà, bánh & teabreak văn phòng. Giao nội thành 1–2 ngày, đổi trả 7 ngày, tra cứu đơn 2 yếu tố.'
   );
 
@@ -75,7 +75,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
           <h1>BizOps Café — sáng năng lượng</h1>
           <p>{banners[0]?.title || 'Combo sáng siêu tiết kiệm'} · HĐ VAT 2 ngày · đổi trả 7 ngày khi lỗi NSX</p>
           <div className="cta">
-            <Link className="ui-btn btn-primary ui-btn-lg" to="/san-pham">Đặt món</Link>
+            <Link className="ui-btn btn-primary ui-btn-lg" to="/san-pham">Mua sắm</Link>
             <Link className="ui-btn btn-ghost ui-btn-lg" to="/dich-vu" style={{ background: '#fff' }}>Đặt teabreak</Link>
             <Link className="ui-btn btn-ghost ui-btn-lg" to="/tra-cuu" style={{ background: '#fff' }}>Tra cứu đơn</Link>
           </div>
@@ -97,7 +97,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
       ) : null}
 
       <nav className="quick" aria-label="Danh mục nhanh">
-        <Link to="/san-pham"><Icon name="grid" size={22} /><span>Đặt món</span></Link>
+        <Link to="/san-pham"><Icon name="grid" size={22} /><span>Mua sắm</span></Link>
         <Link to="/dich-vu"><Icon name="gift" size={22} /><span>Đặt teabreak</span></Link>
         <Link to="/tra-cuu"><Icon name="search" size={22} /><span>Tra cứu đơn</span></Link>
         <Link to="/khuyen-mai"><Icon name="tag" size={22} /><span>Khuyến mãi</span></Link>
@@ -122,7 +122,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
 
       {err ? (
         <ErrorState
-          title="Không tải được danh sách món"
+          title="Không tải được danh sách sản phẩm"
           description={err}
           onRetry={() => setReloadKey((k) => k + 1)}
         />
@@ -133,7 +133,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
       ) : null}
 
       {products && products.length === 0 ? (
-        <div className="alert">Chưa có món. Quay lại sau nhé.</div>
+        <div className="alert">Chưa có sản phẩm. Quay lại sau nhé.</div>
       ) : null}
 
       {products && products.length > 0 ? (
