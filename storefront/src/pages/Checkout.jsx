@@ -52,7 +52,9 @@ export default function Checkout({ toast }) {
   const [addresses, setAddresses] = useState([]);
 
   // Idempotency-Key: sinh 1 key/lan dat, GIU LAI khi that bai de gui lai cung key (tranh don trung)
+  // idemSig: chu ky payload cua lan thu hien tai (doi payload => doi key).
   const idemKey = useRef(uuid());
+  const idemSig = useRef('');
   const submitLock = useRef(false);
 
   usePageMeta('Thanh toán', 'Xác nhận thông tin nhận hàng, phương thức thanh toán và đặt đơn.');
@@ -206,19 +208,29 @@ export default function Checkout({ toast }) {
     submitLock.current = true;
     setBusy(true);
     setSubmitErr('');
+    // Key gan voi MOT LAN THU voi dung payload nay: retry y nguyen (mang/timeout,
+    // bam lai) dung lai key => server dedupe. Nhung neu nguoi dung da sua gio
+    // hang/dia chi/ma giam gia thi payload doi => key MOI, neu khong server se
+    // tra 409 (dung key khac payload) va khach khong dat duoc don.
+    const payload = {
+      ...f,
+      name: f.name.trim(),
+      phone: normalizePhoneVN(f.phone),
+      email: f.email.trim().toLowerCase(),
+      items: rows.map((r) => ({ sku: r.sku, qty: Number(r.qty) })),
+      // Ma giam gia + phuong thuc giao: server tinh lai, khach gui chi la goi y.
+      promo_code: promoInput.trim() || undefined,
+      // Nhan tai cua hang: khong gui phuong thuc giao (server luon tinh phi = 0).
+      shipping_method: f.delivery_type === 'pickup' ? undefined : (shippingMethod || undefined),
+    };
+    const payloadSig = JSON.stringify(payload);
+    if (idemSig.current !== payloadSig) {
+      idemKey.current = uuid();
+      idemSig.current = payloadSig;
+    }
     try {
       // Dung LAI cung key neu gui lai -> server dedupe, khong tao don trung
-      const d = await postOrder({
-        ...f,
-        name: f.name.trim(),
-        phone: normalizePhoneVN(f.phone),
-        email: f.email.trim().toLowerCase(),
-        items: rows.map((r) => ({ sku: r.sku, qty: Number(r.qty) })),
-        // Ma giam gia + phuong thuc giao: server tinh lai, khach gui chi la goi y.
-        promo_code: promoInput.trim() || undefined,
-        // Nhan tai cua hang: khong gui phuong thuc giao (server luon tinh phi = 0).
-        shipping_method: f.delivery_type === 'pickup' ? undefined : (shippingMethod || undefined),
-      }, idemKey.current);
+      const d = await postOrder(payload, idemKey.current);
       clearCart();
       // Lookup token CHI giu trong sessionStorage — KHONG dua vao URL (spec §8)
       // va KHONG log ra console.

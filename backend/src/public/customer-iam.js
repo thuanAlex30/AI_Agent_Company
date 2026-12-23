@@ -167,26 +167,33 @@ async function lockCheck(acc) {
   }
 }
 
-async function createSession(acc, req) {
+/**
+ * Tao phien moi. opts.conn: chay TRONG transaction hien co (bat buoc khi caller da
+ * giu row lock tren customer_accounts => khong duoc mo ket noi thu hai).
+ * opts.rotatedFrom: phien truoc do (noi vao chuoi replaced_by_id).
+ */
+async function createSession(acc, req, opts = {}) {
+  const conn = opts.conn || null;
+  // conn cua tx() chi co query/get/run/lock (khong co `all`) => map tuong minh.
+  const q = conn ? { run: conn.run, all: conn.query } : { run, all };
   const refresh = crypto.randomBytes(32).toString('hex');
-  const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : null;
-  const ip = req ? String(req.ip || '').slice(0, 64) : null;
-  const r = await run(
-    `INSERT INTO customer_sessions(account_id,token_hash,expires_at,user_agent,ip,device_label,last_used_at)
-     VALUES(?,?,?,?,?,?,?)`,
+  const ua = opts.ua !== undefined ? opts.ua : (req ? String(req.headers['user-agent'] || '').slice(0, 200) : null);
+  const ip = opts.ip !== undefined ? opts.ip : (req ? String(req.ip || '').slice(0, 64) : null);
+  await q.run(
+    `INSERT INTO customer_sessions(account_id,token_hash,expires_at,user_agent,ip,device_label,rotated_from_id,last_used_at)
+     VALUES(?,?,?,?,?,?,?,?)`,
     [acc.id, hashToken(refresh), toSqlDateTime(new Date(Date.now() + REFRESH_DAYS * 86400000)), ua, ip,
-      ua ? require('../common/auth').deviceLabel(ua) : null, nowISO()]
+      ua ? require('../common/auth').deviceLabel(ua) : null, opts.rotatedFrom || null, nowISO()]
   );
-  void r;
   // Gioi han so phien dong thoi: thu hoi phien CU NHAT.
-  const rows = await all(
+  const rows = await q.all(
     'SELECT id FROM customer_sessions WHERE account_id=? AND revoked IS NOT TRUE ORDER BY created_at ASC, id ASC',
     [acc.id]
   );
   if (rows.length > MAX_SESSIONS) {
     const excess = rows.slice(0, rows.length - MAX_SESSIONS).map((x) => x.id);
     const ph = excess.map(() => '?').join(',');
-    await run(`UPDATE customer_sessions SET revoked=TRUE, revoked_reason='session_limit' WHERE id IN (${ph})`, excess);
+    await q.run(`UPDATE customer_sessions SET revoked=TRUE, revoked_reason='session_limit' WHERE id IN (${ph})`, excess);
   }
   return { access: signAccess(acc), refresh };
 }
@@ -218,103 +225,89 @@ async function login({ email, password }, req = null) {
 }
 
 /**
- * Xoay vong refresh ATOMIC; reuse (token da rotate) => thu hoi toan bo phien.
+ * Xoay vong refresh ATOMIC trong MOT transaction (khoa dong that, khong phai
+ * "CAS roi xu ly an han ben ngoai").
  *
- * RACE CONDITION (2 request HOP LE gan nhu dong thoi: 2 tab, app retry sau timeout):
- *   Request 1 rotate token A -> B. Request 2 van cam A. Neu coi A la "bi danh cap"
- *   ngay lap tuc thi phien cua nguoi dung that bi thu hoi → dang xuat oan.
- * Cach phan biet:
- *   - Trong REFRESH_GRACE_MS sau khi rotate VA chua dung an han => day la race:
- *     phat them 1 phien ANH EM (khong thu hoi phien ke nhiem) va danh dau
- *     grace_used=TRUE. Ca hai token deu dung duoc → khong ai bi dang xuat oan.
- *   - Ngoai cua so do, hoac da dung an han 1 lan => coi la REPLAY/THAT LAC:
- *     thu hoi TAT CA phien cua tai khoan (ghi ngoai transaction, khong rollback).
- * Chi 1 lan an han cho moi phien => ke tan cong khong the dung lai nhieu lan.
+ * THU TU KHOA CO DINH: customer_accounts -> customer_sessions. Moi duong
+ * (refresh, logout, reuse-revoke) deu khoa theo thu tu nay nen khong the
+ * deadlock, va khong con khe ho giua "thu hoi tat ca" voi "chen phien moi":
+ * truoc day revoke-all chay NGOAI transaction nen mot refresh song song co the
+ * chen phien moi NGAY SAU khi da thu hoi => ke trộm token van giu duoc phien.
+ *
+ * Phan biet race hop le vs replay:
+ *   - Token da rotate VA con trong REFRESH_GRACE_MS VA chua dung an han
+ *     => 2 request hop le (2 tab, retry sau timeout): phat phien ANH EM.
+ *   - Ngoai cua so, hoac da dung an han => REPLAY: thu hoi ca ho trong CUNG tx.
+ *   - Bi thu hoi vi ly do khac (logout, doi mat khau, het han) => chi 401,
+ *     KHONG thu hoi phien khac (mot tab cu khong duoc dang xuat oan moi thiet bi).
  */
-/**
- * Xu ly phien DA BI THU HOI khi co request refresh cam token cu.
- * Tra ve phien anh em neu con trong cua so an han, nguoc lai thu hoi tat ca va 401.
- */
-async function handleRotatedSession(row, req) {
-  // Phien bi thu hoi vi ly do KHAC (logout, doi/dat lai mat khau, het han, da bi
-  // danh dau reuse...) khong phai bang chung token bi danh cap. Truoc day moi
-  // truong hop deu roi xuong nhanh "reuse" => mot tab cu con cam token sau khi
-  // logout lam THU HOI TOAN BO phien cua tai khoan (dang xuat oan moi thiet bi).
-  if (String(row.revoked_reason || '') !== 'rotated') {
-    throw new AppError('AUTH', 'Phien da het han', 401);
-  }
-  // Cua so an han tinh bang dong ho CUA DATABASE (CURRENT_TIMESTAMP) o buoc CAS,
-  // khong so sanh bang dong ho app => khong lech gio giua app va DB.
-  // So mili-giay chen vao SQL la SO NGUYEN tu cau hinh (khong phai input nguoi dung).
-  const graceMs = Math.max(0, Math.floor(Number(REFRESH_GRACE_MS) || 0));
-  if (graceMs > 0) {
-    // CAS: chi MOT request duoc dung an han (2 request cung luc khong the ca hai).
-    const claim = await run(
-      `UPDATE customer_sessions SET grace_used=TRUE
-        WHERE id=? AND grace_used IS NOT TRUE AND revoked_reason='rotated'
-          AND rotated_at IS NOT NULL
-          AND rotated_at > CURRENT_TIMESTAMP - INTERVAL '${graceMs} milliseconds'`,
-      [row.id]
-    );
-    if (Number(claim?.changes || 0) === 1) {
-      const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [row.account_id]);
-      if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
-      await lockCheck(acc);
-      if (Time.isExpired(row.expires_at, new Date())) throw new AppError('AUTH', 'Phien da het han', 401);
-      // Phien ANH EM: khong thu hoi phien ke nhiem (co the da giao cho tab khac).
-      const sibling = await createSession(acc, req);
-      return { ...sibling, account: publicAccount(acc) };
-    }
-  }
-  // Phat hien reuse: thu hoi TAT CA phien (ghi NGOAI transaction, khong rollback).
-  await run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='reuse' WHERE account_id=? AND revoked IS NOT TRUE", [row.account_id]);
-  try {
-    await run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
-      ['customer:' + row.account_id, 'security.customer_refresh_reuse', 'customer_sessions', row.id, null, JSON.stringify({ revoked_all: true })]);
-  } catch { /* best-effort */ }
-  throw new AppError('AUTH', 'Phien da het han', 401);
-}
-
 async function refresh(refreshToken, req = null) {
   if (!refreshToken) throw new AppError('AUTH', 'Phien da het han', 401);
   const h = hashToken(refreshToken);
-  const row = await get('SELECT * FROM customer_sessions WHERE token_hash=?', [h]);
-  if (!row) throw new AppError('AUTH', 'Phien da het han', 401);
-  const revoked = row.revoked === true || row.revoked === 1;
-  if (revoked) return handleRotatedSession(row, req);
-  if (Time.isExpired(row.expires_at, new Date())) {
-    await run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='expired' WHERE id=?", [row.id]);
-    throw new AppError('AUTH', 'Phien da het han', 401);
-  }
+  const pre = await get('SELECT id, account_id FROM customer_sessions WHERE token_hash=?', [h]);
+  if (!pre) throw new AppError('AUTH', 'Phien da het han', 401);
+  const graceMs = Math.max(0, Math.floor(Number(REFRESH_GRACE_MS) || 0));
+  const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : null;
+  const ip = req ? String(req.ip || '').slice(0, 64) : null;
+
   const out = await tx(async (c) => {
-    const acc = await c.get('SELECT * FROM customer_accounts WHERE id=?', [row.account_id]);
+    // 1) Khoa TAI KHOAN truoc (thu tu co dinh) ...
+    const acc = await c.lock('SELECT * FROM customer_accounts WHERE id=?', [pre.account_id]);
     if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
+    // 2) ... roi khoa DONG PHIEN: moi request tren cung token phai xep hang.
+    const row = await c.lock('SELECT * FROM customer_sessions WHERE id=?', [pre.id]);
+    if (!row) throw new AppError('AUTH', 'Phien da het han', 401);
     await lockCheck(acc);
+
+    if (row.revoked === true || row.revoked === 1) {
+      if (String(row.revoked_reason || '') !== 'rotated') {
+        throw new AppError('AUTH', 'Phien da het han', 401);
+      }
+      if (graceMs > 0) {
+        // CAS trong chinh tx nay: chi MOT request dung duoc an han.
+        // Cua so tinh bang dong ho DB (CURRENT_TIMESTAMP), khong bang dong ho app.
+        const claim = await c.run(
+          `UPDATE customer_sessions SET grace_used=TRUE
+            WHERE id=? AND grace_used IS NOT TRUE AND rotated_at IS NOT NULL
+              AND rotated_at > CURRENT_TIMESTAMP - INTERVAL '${graceMs} milliseconds'`,
+          [row.id]
+        );
+        if (Number(claim?.changes || 0) === 1) {
+          if (Time.isExpired(row.expires_at, new Date())) throw new AppError('AUTH', 'Phien da het han', 401);
+          // conn: c => dung CHUNG client dang giu row lock (khong mo ket noi thu hai).
+          const sib = await createSession(acc, req, { conn: c, rotatedFrom: row.id, ua, ip });
+          return { ...sib, account: publicAccount(acc) };
+        }
+      }
+      // REPLAY that su: thu hoi CA HO ngay trong transaction nay.
+      await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='reuse' WHERE account_id=? AND revoked IS NOT TRUE", [acc.id]);
+      await c.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
+        ['customer:' + acc.id, 'security.customer_refresh_reuse', 'customer_sessions', row.id, null, JSON.stringify({ revoked_all: true })]);
+      return { reuse: true };
+    }
+
+    if (Time.isExpired(row.expires_at, new Date())) {
+      await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='expired' WHERE id=? AND revoked IS NOT TRUE", [row.id]);
+      throw new AppError('AUTH', 'Phien da het han', 401);
+    }
+
     const next = crypto.randomBytes(32).toString('hex');
-    const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : row.user_agent;
-    // CAS thu hoi phien cu TRUOC khi chen phien moi. Neu 2 request chay song song,
-    // chi 1 CAS thang; nguoi thua KHONG bi dang xuat ma quay ve nhanh an han
-    // (handleRotatedSession) o ngay ben duoi. Rollback bao dam khong co phien mo coi.
     const upd = await c.run(
-      "UPDATE customer_sessions SET revoked=TRUE, revoked_reason='rotated', rotated_at=CURRENT_TIMESTAMP WHERE id=? AND revoked IS NOT TRUE",
-      [row.id]
+      "UPDATE customer_sessions SET revoked=TRUE, revoked_reason='rotated', rotated_at=CURRENT_TIMESTAMP, last_used_at=? WHERE id=? AND revoked IS NOT TRUE",
+      [nowISO(), row.id]
     );
-    if (Number(upd?.changes || 0) !== 1) return null; // thua race -> xu ly an han ben ngoai
+    if (Number(upd?.changes || 0) !== 1) throw new AppError('AUTH', 'Phien da het han', 401);
     const nr = await c.run(
       `INSERT INTO customer_sessions(account_id,token_hash,expires_at,user_agent,ip,device_label,rotated_from_id,last_used_at)
        VALUES(?,?,?,?,?,?,?,?)`,
       [acc.id, hashToken(next), toSqlDateTime(new Date(Date.now() + REFRESH_DAYS * 86400000)),
-        ua, req ? String(req.ip || '').slice(0, 64) : row.ip, row.device_label, row.id, nowISO()]
+        ua || row.user_agent, ip || row.ip, row.device_label, row.id, nowISO()]
     );
-    const newId = insertedId(nr, 'customer_sessions');
-    await c.run('UPDATE customer_sessions SET replaced_by_id=? WHERE id=?', [newId, row.id]);
+    await c.run('UPDATE customer_sessions SET replaced_by_id=? WHERE id=?', [insertedId(nr, 'customer_sessions'), row.id]);
     return { access: signAccess(acc), refresh: next, account: publicAccount(acc) };
   });
-  if (out) return out;
-  // Thua race: doc lai dong phien (da bi rotate boi request kia) va tra phien anh em.
-  const fresh = await get('SELECT * FROM customer_sessions WHERE id=?', [row.id]);
-  if (fresh) return handleRotatedSession(fresh, req);
-  throw new AppError('AUTH', 'Phien da het han', 401);
+  if (out && out.reuse) throw new AppError('AUTH', 'Phien da het han', 401);
+  return out;
 }
 
 async function logout(refreshToken) {
@@ -445,6 +438,12 @@ async function requestPasswordReset(email, req = null) {
   const tokHash = hashToken(raw);
   const ip = req ? String(req.ip || '').slice(0, 64) : null;
   await tx(async (c) => {
+    // Chi 1 lien ket dat lai con song: yeu cau moi vo hieu cac token cu chua dung.
+    // Neu khong, moi lan yeu cau lai (toi 3 lan/30 phut) de lai them mot manh token
+    // song song — cang nhieu manh token con hieu luc thi cang de bi do/lo.
+    // Danh dau used_at thay vi DELETE: so dong van la bo dem cho rate limit
+    // (xoa di se lam gioi han 3 lan/30 phut bi vo hieu).
+    await c.run('UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE account_id=? AND used_at IS NULL', [acc.id]);
     await c.run('INSERT INTO customer_password_resets(account_id,token_hash,expires_at,ip) VALUES(?,?,?,?)',
       [acc.id, tokHash, toSqlDateTime(new Date(Date.now() + RESET_TTL_MINUTES * 60000)), ip]);
   });
@@ -859,6 +858,7 @@ async function linkOrder(accountId, { code, lookup_token = null, otp = null } = 
   const NOT_FOUND = new AppError('NOT_FOUND', 'Khong tim thay don hoac thong tin xac minh khong dung', 404);
   let verified = false;
   let via = null;
+  let otpRowId = null;
   const tok = String(lookup_token || '').trim();
   if (tok) {
     const h = hashToken(tok);
@@ -897,15 +897,20 @@ async function linkOrder(accountId, { code, lookup_token = null, otp = null } = 
         throw new AppError('RATE_LIMITED', 'Ban da nhap sai qua nhieu lan. Vui long yeu cau ma moi.', 429);
       }
       if (!eq) throw NOT_FOUND;
-      // Tieu thu OTP dung 1 lan (CAS: 2 request cung OTP chi 1 thang).
-      const consume = await run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [row.id]);
-      if (Number(consume?.changes || 0) !== 1) throw NOT_FOUND;
       verified = true;
       via = 'otp';
+      otpRowId = row.id;
     }
   }
   if (!verified) throw NOT_FOUND;
   await tx(async (c2) => {
+    // Tieu thu OTP CUNG transaction voi viec gan quyen so huu: neu buoc sau that bai
+    // (don da thuoc nguoi khac, hoac loi DB) thi OTP duoc hoan lai, nguoi dung that
+    // khong bi dot mat ma chi vi mot lan lien ket that bai.
+    if (otpRowId != null) {
+      const consumed = await c2.run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [otpRowId]);
+      if (Number(consumed?.changes || 0) !== 1) throw NOT_FOUND;
+    }
     const upd = await c2.run('UPDATE orders SET customer_account_id=? WHERE id=? AND (customer_account_id IS NULL OR customer_account_id=?)',
       [accountId, o.id, accountId]);
     // Chi bao "don thuoc nguoi khac" SAU KHI da chung minh lookup_token/OTP dung

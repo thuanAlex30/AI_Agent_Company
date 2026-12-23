@@ -90,8 +90,20 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     }
     const payloadHash = crypto.createHash('sha256').update(rawBuf).digest('hex');
     const out = await tx(async (c) => {
-      const existed = await c.get('SELECT * FROM pay_webhook_logs WHERE bank_ref=?', [String(bank_ref)]);
-      if (existed && existed.processed_at) return { deduped: true };
+      // CHONG TRUNG + CHONG RACE: chen/lay khoa dong pay_webhook_logs theo bank_ref
+      // NGAY trong transaction. ON CONFLICT DO UPDATE giu row lock toi khi commit,
+      // nen 2 webhook cung bank_ref den dong thoi se XEP HANG (truoc day ca hai deu
+      // doc thay processed_at=NULL roi cung xu ly => tien bi phan bo 2 lan / sinh
+      // unallocated "ma"). Dong da xu ly xong => dedupe.
+      // Dong bi TU CHOI (signature_ok=FALSE, processed_at NULL) khong chan webhook
+      // that: no chi giu cho va duoc ghi de khi xac thuc thanh cong.
+      const gate = await c.get(
+        `INSERT INTO pay_webhook_logs(provider,bank_ref,payload_hash,signature_ok,processed_at,note)
+         VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO UPDATE SET payload_hash=EXCLUDED.payload_hash
+         RETURNING id, processed_at`,
+        [String(provider || 'vietqr').slice(0, 20), String(bank_ref), payloadHash, false, null, 'in-flight']
+      );
+      if (gate && gate.processed_at) return { deduped: true };
       const order = await c.get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [String(order_code), String(order_code)]);
       if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don cho webhook', 404);
       const method0 = ['cash', 'bank', 'ewallet'].includes(payload.method) ? payload.method : 'bank';
