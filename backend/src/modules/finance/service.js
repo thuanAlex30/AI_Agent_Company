@@ -120,6 +120,14 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
       if (ex) return { id: ex.id, deduped: true };
     }
     if (debt_id) {
+      // THU TU KHOA CO DINH: orders -> debts -> payments.
+      // recordPayment duoc goi tu nhieu luong (webhook, release don, doi soat) ma
+      // cac luong kia da giu khoa ORDER truoc. Neu o day khoa DEBT truoc roi
+      // setOrderPaid khoa ORDER, hai luong nguoc nhau => deadlock that (ABBA).
+      // Vi vay: doc nhe de biet order_id, khoa ORDER, roi moi khoa DEBT.
+      const peek = await c.get('SELECT id, order_id FROM debts WHERE id=?', [debt_id]);
+      const relatedOrderId = order_id || (peek && peek.order_id) || null;
+      if (relatedOrderId != null) await c.lock('SELECT id FROM orders WHERE id=?', [Number(relatedOrderId)]);
       // TX-03: khoa dong cong no (FOR UPDATE tren PG). Hai payment song song
       // cung 1 debt se phai cho nhau -> khong con "doc paid=0 roi ghi 140".
       const d = await lockDebt(c, debt_id);

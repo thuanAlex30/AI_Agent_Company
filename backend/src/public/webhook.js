@@ -104,7 +104,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         [String(provider || 'vietqr').slice(0, 20), String(bank_ref), payloadHash, false, null, 'in-flight']
       );
       if (gate && gate.processed_at) return { deduped: true };
-      const order = await c.get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [String(order_code), String(order_code)]);
+      const order = await c.lock('SELECT * FROM orders WHERE code=? OR lookup_code=?', [String(order_code), String(order_code)]);
       if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don cho webhook', 404);
       const method0 = ['cash', 'bank', 'ewallet'].includes(payload.method) ? payload.method : 'bank';
       // PHASE 4 (A1): don CHUA duyet => tien vao "chua phan bo", KHONG ghi cong no
