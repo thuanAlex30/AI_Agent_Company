@@ -62,3 +62,62 @@ test('pay3: expense chua duyet -> APPROVAL_REQUIRED; duyet roi ghi payment', asy
   const e2 = await get('SELECT * FROM expenses WHERE id=?', [e.id]);
   assert.equal(Number(e2.paid), 200000);
 });
+
+test('pay4: debt A + order B bi tu choi (order_id khong khop cong no)', async () => {
+  const cust = await get("SELECT * FROM customers WHERE code='KH001'");
+  const oA = await salesService.createOrder(null, { code: `DHA-${S}`, customer_id: cust.id, items: [{ sku: 'BANH-01', qty: 1 }], created_by: 'test' });
+  const oB = await salesService.createOrder(null, { code: `DHB-${S}`, customer_id: cust.id, items: [{ sku: 'BANH-01', qty: 1 }], created_by: 'test' });
+  const debtA = await get('SELECT * FROM debts WHERE order_id=?', [oA.id]);
+  const before = await get('SELECT paid FROM debts WHERE id=?', [debtA.id]);
+  await assert.rejects(
+    () => financeService.recordPayment(null, { debt_id: debtA.id, order_id: oB.id, amount: 5000, method: 'cash', actor: 'test' }),
+    (err) => err.code === 'VALIDATION'
+  );
+  const after = await get('SELECT paid FROM debts WHERE id=?', [debtA.id]);
+  assert.equal(Number(after.paid), Number(before.paid), 'khong duoc thay doi cong no khi bi tu choi');
+  const n = await get('SELECT COUNT(*) c FROM payments WHERE debt_id=?', [debtA.id]);
+  assert.equal(Number(n.c), 0);
+});
+
+test('pay5: debt khong thuoc don nao + order_id => bi tu choi', async () => {
+  const cust = await get("SELECT * FROM customers WHERE code='KH001'");
+  const o = await salesService.createOrder(null, { code: `DHC-${S}`, customer_id: cust.id, items: [{ sku: 'BANH-01', qty: 1 }], created_by: 'test' });
+  // Cong no PHAI TRA khong gan don (nha cung cap).
+  await run("INSERT INTO debts(type,amount,paid,status) VALUES('payable',100000,0,'open')");
+  const d = await get("SELECT * FROM debts WHERE type='payable' AND paid=0 AND amount=100000 ORDER BY id DESC LIMIT 1");
+  await assert.rejects(
+    () => financeService.recordPayment(null, { debt_id: d.id, order_id: o.id, amount: 1000, method: 'cash', actor: 'test' }),
+    (err) => err.code === 'VALIDATION'
+  );
+});
+
+test('pay6: thanh toan payable KHONG lam don ban hang chuyen paid', async () => {
+  const cust = await get("SELECT * FROM customers WHERE code='KH001'");
+  const o = await salesService.createOrder(null, { code: `DHD-${S}`, customer_id: cust.id, items: [{ sku: 'BANH-01', qty: 1 }], created_by: 'test' });
+  const payOrder = await get('SELECT * FROM orders WHERE id=?', [o.id]);
+  const payBefore = String(payOrder.payment_status || 'unpaid');
+  // payable gan nham vao order cua khach: khong duoc day payment_status.
+  await run("INSERT INTO debts(customer_id,order_id,type,amount,paid,status) VALUES(?,?,'payable',50000,0,'open')", [cust.id, o.id]);
+  const d = await get("SELECT * FROM debts WHERE order_id=? AND type='payable' ORDER BY id DESC LIMIT 1", [o.id]);
+  const r = await financeService.recordPayment(null, { debt_id: d.id, amount: 20000, method: 'cash', actor: 'test' });
+  assert.ok(r.id);
+  const after = await get('SELECT * FROM orders WHERE id=?', [o.id]);
+  assert.equal(String(after.payment_status || 'unpaid'), payBefore, 'payable khong duoc doi payment_status cua don');
+});
+
+test('pay7: cung Idempotency-Key nhung khac payload => CONFLICT', async () => {
+  const cust = await get("SELECT * FROM customers WHERE code='KH001'");
+  const o = await salesService.createOrder(null, { code: `DHE-${S}`, customer_id: cust.id, items: [{ sku: 'BANH-01', qty: 1 }], created_by: 'test' });
+  const d = await get('SELECT * FROM debts WHERE order_id=?', [o.id]);
+  const k = `idem-conflict-${S}`;
+  const r1 = await financeService.recordPayment(null, { debt_id: d.id, amount: 1000, method: 'cash', actor: 'test', idempotency_key: k });
+  assert.ok(r1.id);
+  await assert.rejects(
+    () => financeService.recordPayment(null, { debt_id: d.id, amount: 2000, method: 'cash', actor: 'test', idempotency_key: k }),
+    (err) => err.code === 'CONFLICT'
+  );
+  const n = await get('SELECT COUNT(*) c FROM payments WHERE idempotency_key=?', [k]);
+  assert.equal(Number(n.c), 1);
+  const dd = await get('SELECT paid FROM debts WHERE id=?', [d.id]);
+  assert.equal(Number(dd.paid), 1000, 'khong duoc thay doi cong no khi CONFLICT');
+});
