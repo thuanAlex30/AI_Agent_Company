@@ -66,7 +66,11 @@ function sanitize(s, max = 500) {
 //  - dedupe => van cap lookup_token MOI (token cu chi luu hash, khong doc lai duoc)
 async function dedupeOrderResponse(c, dup, idemHash) {
   const oldHash = dup.idempotency_hash;
-  if (oldHash && idemHash && String(oldHash) !== String(idemHash)) {
+  // FAIL-CLOSED: don cu khong co hash (tao truoc khi co cot) thi KHONG the chung
+  // minh day la cung payload. Truoc day dieu kien `oldHash && idemHash` bo qua
+  // kiem tra => ai dung trung Idempotency-Key cung nhan duoc lookup_token MOI
+  // cua don nguoi khac (key do client tu dat, khong phai bi mat).
+  if (!oldHash || !idemHash || String(oldHash) !== String(idemHash)) {
     throw new AppError('CONFLICT', 'Idempotency-Key da dung cho mot don khac (payload khac)', 409);
   }
   const { toSqlDateTime } = require('../common/db');

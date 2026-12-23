@@ -128,6 +128,36 @@ test('a6: tai khoan bi vo hieu hoa KHONG refresh duoc', async () => {
   await request(app).post('/api/public/customer/refresh').send({ refresh: lg.body.data.refresh }).expect(401);
 });
 
+test('a7: dung lai token cua phien DA LOGOUT => 401 nhung KHONG thu hoi phien khac', async () => {
+  const em = `lo${S}@example.com`;
+  await request(app).post('/api/public/customer/register').send({ name: 'LO', email: em, password: PW }).expect(200);
+  // 2 thiet bi dang nhap cung luc.
+  const d1 = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
+  const d2 = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
+  // Thiet bi 1 dang xuat.
+  await request(app).post('/api/public/customer/logout').send({ refresh: d1.body.data.refresh }).expect(200);
+  // Tab cu con cam token da logout => 401, nhung KHONG duoc coi la "bi danh cap".
+  await request(app).post('/api/public/customer/refresh').send({ refresh: d1.body.data.refresh }).expect(401);
+  // Thiet bi 2 van dung duoc (truoc day bi revoke oan toan bo).
+  await request(app).post('/api/public/customer/refresh').send({ refresh: d2.body.data.refresh }).expect(200);
+});
+
+test('a8: khong lo email da dang ky qua thoi gian phan hoi', async () => {
+  // Hash gia viet tay tung chi dai 58 ky tu => bcrypt tu choi ngay (~0ms) trong khi
+  // email CO that ton ~70ms. Do thoi gian la biet email nao da dang ky.
+  const time = async (email) => {
+    const t = process.hrtime.bigint();
+    await request(app).post('/api/public/customer/login').send({ email, password: 'SaiMatKhau1' }).expect(401);
+    return Number(process.hrtime.bigint() - t) / 1e6;
+  };
+  // Lam nong (JIT, pool) truoc khi do.
+  await time(`warm-${S}@example.com`);
+  const miss = Math.min(...await Promise.all([time(`khong-co-${S}@example.com`), time(`khong-co2-${S}@example.com`), time(`khong-co3-${S}@example.com`)]));
+  const hit = Math.min(...await Promise.all([time(EMAIL_A), time(EMAIL_A), time(EMAIL_A)]));
+  // Nguong rong (chi bat chenh lech bac do lon: ~0ms vs ~70ms), tranh test giat.
+  assert.ok(miss > hit * 0.4, `email khong ton tai phai ton thoi gian tuong duong: miss=${miss.toFixed(1)}ms hit=${hit.toFixed(1)}ms`);
+});
+
 test('b1: token KHACH HANG khong mo duoc API noi bo ERP', async () => {
   const lg = await request(app).post('/api/public/customer/login').send({ email: EMAIL_A, password: PW }).expect(200);
   const tok = lg.body.data.access;
@@ -296,14 +326,17 @@ test('e1: dat hang co ma giam gia => luu tach gia tri + ghi luot dung', async ()
 });
 
 test('f1: ma giam gia sai khi dat hang => 400, khong tao don', async () => {
-  const before = await get('SELECT COUNT(*) n FROM orders');
+  // Dem theo DUNG SDT nay: COUNT(*) toan bang se lech khi file test khac chay
+  // song song tren cung DB (test isolation, khong phai loi nghiep vu).
+  const phone = '0988' + String(S).slice(-6);
+  const before = await get('SELECT COUNT(*) n FROM orders o JOIN customers cu ON cu.id=o.customer_id WHERE cu.phone=?', [phone]);
   const r = await request(app).post('/api/public/orders')
     .send({
-      name: 'KH F', phone: '0988' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup',
+      name: 'KH F', phone, pay_method: 'cash', delivery_type: 'pickup',
       items: [{ sku: 'BANH-01', qty: 1 }], promo_code: 'MA-KHONG-TON-TAI',
     });
   assert.equal(r.status, 400);
-  const after = await get('SELECT COUNT(*) n FROM orders');
+  const after = await get('SELECT COUNT(*) n FROM orders o JOIN customers cu ON cu.id=o.customer_id WHERE cu.phone=?', [phone]);
   assert.equal(Number(after.n), Number(before.n), 'khong tao don khi ma sai');
 });
 

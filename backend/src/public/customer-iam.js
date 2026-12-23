@@ -34,6 +34,10 @@ const LINK_OTP_TTL_MINUTES = Number(process.env.CUSTOMER_LINK_OTP_TTL_MINUTES ||
 const LINK_OTP_MAX_ATTEMPTS = Number(process.env.CUSTOMER_LINK_OTP_MAX_ATTEMPTS || 5);
 const LINK_OTP_MAX_PER_HOUR = Number(process.env.CUSTOMER_LINK_OTP_MAX_PER_HOUR || 5);
 const VERIFY_TTL_MINUTES = Number(process.env.CUSTOMER_VERIFY_TTL_MINUTES || 1440);
+// Hash bcrypt THAT (sinh 1 lan luc nap module, cost 10) dung khi email khong ton
+// tai: phai ton dung thoi gian nhu khi co tai khoan, neu khong do timing la biet
+// email nao da dang ky (account enumeration).
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 
 function secret() {
   const cfg = require('../config');
@@ -189,10 +193,12 @@ async function createSession(acc, req) {
 
 async function login({ email, password }, req = null) {
   const em = String(email || '').trim().toLowerCase();
-  const DUMMY = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8aQ8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8';
   const acc = em ? await get('SELECT * FROM customer_accounts WHERE lower(email)=?', [em]) : null;
   let okPwd = false;
-  try { okPwd = await bcrypt.compare(String(password || ''), acc ? acc.password_hash : DUMMY); } catch { okPwd = false; }
+  // Thoi gian tuong duong khi email khong ton tai: so sanh voi hash THAT.
+  // (Hash gia viet tay truoc day chi dai 58 ky tu -> bcrypt tu choi ngay ~0ms,
+  // trong khi email co that ton ~70ms => do thoi gian la biet email da dang ky.)
+  try { okPwd = await bcrypt.compare(String(password || ''), acc ? acc.password_hash : DUMMY_HASH); } catch { okPwd = false; }
   if (!acc || !okPwd) {
     if (acc) {
       const failed = Number(acc.failed_attempts || 0) + 1;
@@ -230,11 +236,18 @@ async function login({ email, password }, req = null) {
  * Tra ve phien anh em neu con trong cua so an han, nguoc lai thu hoi tat ca va 401.
  */
 async function handleRotatedSession(row, req) {
+  // Phien bi thu hoi vi ly do KHAC (logout, doi/dat lai mat khau, het han, da bi
+  // danh dau reuse...) khong phai bang chung token bi danh cap. Truoc day moi
+  // truong hop deu roi xuong nhanh "reuse" => mot tab cu con cam token sau khi
+  // logout lam THU HOI TOAN BO phien cua tai khoan (dang xuat oan moi thiet bi).
+  if (String(row.revoked_reason || '') !== 'rotated') {
+    throw new AppError('AUTH', 'Phien da het han', 401);
+  }
   // Cua so an han tinh bang dong ho CUA DATABASE (CURRENT_TIMESTAMP) o buoc CAS,
   // khong so sanh bang dong ho app => khong lech gio giua app va DB.
   // So mili-giay chen vao SQL la SO NGUYEN tu cau hinh (khong phai input nguoi dung).
   const graceMs = Math.max(0, Math.floor(Number(REFRESH_GRACE_MS) || 0));
-  if (String(row.revoked_reason || '') === 'rotated' && graceMs > 0) {
+  if (graceMs > 0) {
     // CAS: chi MOT request duoc dung an han (2 request cung luc khong the ca hai).
     const claim = await run(
       `UPDATE customer_sessions SET grace_used=TRUE
@@ -752,9 +765,17 @@ async function loadOrderForLink(code, { revealOwnership = false, accountId = nul
   return o;
 }
 
-/** Don co the lien ket boi tai khoan nay? Nem loi chung khi khong duoc phep. */
-async function loadLinkableOrder(accountId, code) {
-  return loadOrderForLink(code, { revealOwnership: true, accountId });
+/**
+ * Don cho buoc XAC MINH (chua co bang chung): KHONG tiet lo don thuoc ai.
+ * Tra ve ca don da thuoc nguoi khac de con xac minh bang chung truoc; viec bao
+ * 403 chi xay ra SAU khi da chung minh (xem linkOrder).
+ */
+async function loadOrderForProof(code) {
+  const c = String(code || '').trim().slice(0, 32);
+  if (!c) throw new AppError('VALIDATION', 'Thieu ma don', 400);
+  const o = await get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [c, c]);
+  if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don hoac thong tin xac minh khong dung', 404);
+  return o;
 }
 
 /**
@@ -832,7 +853,7 @@ async function requestOrderLinkOtp(accountId, { code } = {}, req = null) {
 async function linkOrder(accountId, { code, lookup_token = null, otp = null } = {}) {
   const acc = await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]);
   if (!acc) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
-  const o = await loadLinkableOrder(accountId, code);
+  const o = await loadOrderForProof(code);
   // Da thuoc chinh tai khoan nay => khong can bang chung nua (idempotent).
   if (Number(o.customer_account_id) === Number(accountId)) return { linked: true, already: true, code: o.code };
   const NOT_FOUND = new AppError('NOT_FOUND', 'Khong tim thay don hoac thong tin xac minh khong dung', 404);
@@ -887,7 +908,9 @@ async function linkOrder(accountId, { code, lookup_token = null, otp = null } = 
   await tx(async (c2) => {
     const upd = await c2.run('UPDATE orders SET customer_account_id=? WHERE id=? AND (customer_account_id IS NULL OR customer_account_id=?)',
       [accountId, o.id, accountId]);
-    if (Number(upd?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Don vua duoc lien ket boi tai khoan khac', 409);
+    // Chi bao "don thuoc nguoi khac" SAU KHI da chung minh lookup_token/OTP dung
+    // (truoc do se la oracle do ma don).
+    if (Number(upd?.changes || 0) !== 1) throw new AppError('FORBIDDEN', 'Don da thuoc mot tai khoan khac', 403);
     await c2.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
       ['customer:' + accountId, 'link_order', 'orders', o.id, null, JSON.stringify({ code: o.code, via })]);
   });
