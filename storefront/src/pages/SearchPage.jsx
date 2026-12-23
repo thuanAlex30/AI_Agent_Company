@@ -51,12 +51,14 @@ export default function SearchPage({ toast }) {
     <>
       <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / Tìm kiếm</p>
 
-      <div className="sechd">
-        <h1 className="page-h1">Kết quả “{q || '…'}”</h1>
-        {items && items.length > 0 ? (
-          <span style={{ color: 'var(--ink-400)' }}>{items.length} sản phẩm</span>
-        ) : null}
-      </div>
+      <header className="cat-head">
+        <div className="cat-head-copy">
+          <h1 className="page-h1">Kết quả “{q || '…'}”</h1>
+          <p className="cat-head-meta">
+            {items && items.length > 0 ? `${items.length} sản phẩm` : 'Tìm theo tên món, không dấu vẫn ra'}
+          </p>
+        </div>
+      </header>
 
       {!q ? (
         <EmptyState
@@ -82,7 +84,7 @@ export default function SearchPage({ toast }) {
       ) : null}
 
       {!items && !!q && !err ? (
-        <div className="grid">{[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}</div>
+        <div className="commerce-grid">{[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}</div>
       ) : null}
 
       {items && items.length === 0 && !!q ? (
@@ -102,7 +104,7 @@ export default function SearchPage({ toast }) {
       ) : null}
 
       {items && items.length > 0 ? (
-        <div className="grid">
+        <div className="commerce-grid">
           {items.map((p) => <ProductCard key={p.sku} p={p} toast={toast} highlight={q} />)}
         </div>
       ) : null}

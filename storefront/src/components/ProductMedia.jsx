@@ -1,0 +1,51 @@
+// components/ProductMedia.jsx — Khung hinh san pham.
+//
+// Chi hien ANH THAT tu API (products.images_json, da chuan hoa qua utils/media.js).
+// Khi san pham chua co anh: hien mot placeholder TOI GIAN co chu dich (o nen trung
+// tinh + monogram ten san pham), KHONG ve minh hoa ly/tach/banh gia lam anh.
+// Ly do: hinh ve tay trong khi DB khong co anh tao cam giac "da co anh san pham",
+// trong khi do la hinh tuong trung cho moi SKU cung danh muc.
+//
+// Tai sao la <img> that (khong phai background-image): anh san pham la noi dung,
+// can alt + kich thuoc co dinh de khong day layout (CLS). Khung ngoai giu ty le
+// co dinh truoc khi anh tai xong.
+import { useEffect, useState } from 'react';
+import { imageUrls, monogram } from '../utils/media.js';
+
+/**
+ * @param {{p:object, ratio?:'card'|'square'|'thumb'|'hero'|'wide', className?:string,
+ *          priority?:boolean, index?:number}} props
+ *   priority: anh dau tien tren trang -> eager + fetchpriority high; con lai lazy.
+ *   index: chon anh thu n trong danh sach (gallery).
+ */
+export default function ProductMedia({ p, ratio = 'card', className = '', priority = false, index = 0 }) {
+  const urls = imageUrls(p);
+  const src = urls[index] || urls[0] || '';
+  const [failed, setFailed] = useState(false);
+
+  // Doi san pham/URL => cho phep thu lai anh moi.
+  useEffect(() => { setFailed(false); }, [src]);
+
+  const show = src && !failed;
+  const alt = p && p.name ? p.name : '';
+
+  return (
+    <div className={`pmedia pmedia-${ratio} ${className}`.trim()}>
+      {show ? (
+        <img
+          src={src}
+          alt={alt}
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        // Placeholder: khong co anh. Nhan chu trung tinh, khong gia lam san pham.
+        <span className="pmedia-fallback" aria-hidden="true">
+          <span className="pmedia-mono">{monogram(alt, p && p.sku)}</span>
+        </span>
+      )}
+    </div>
+  );
+}

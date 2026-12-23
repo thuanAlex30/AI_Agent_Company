@@ -89,20 +89,34 @@ export default function Lookup({ toast }) {
         <span style={{ color: 'var(--ink-400)' }}>Bảo mật 2 yếu tố</span>
       </div>
 
-      <form className="card form" onSubmit={submit}>
-        <Field label="Mã đơn" required hint="Ví dụ: DHW-2026-000123">
-          <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="DHW-…" autoComplete="off" />
-        </Field>
-        <Field label="SĐT hoặc email đã đặt" required hint="Phải khớp với thông tin trong đơn">
-          <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="09xxxxxxxx hoặc email" autoComplete="off" />
-        </Field>
-        <Button type="submit" loading={busy} disabled={busy} icon="search">
-          {busy ? 'Đang tra cứu…' : 'Tra cứu'}
-        </Button>
-        <small style={{ color: 'var(--ink-400)' }}>
-          Sai 1 trong 2 yếu tố đều trả “không tìm thấy” — không tiết lộ đơn có tồn tại hay không.
-        </small>
-      </form>
+      <div className="lookup-plane">
+        <div className="lookup-intro">
+          <p className="lookup-lead">
+            Nhập mã đơn kèm SĐT hoặc email đã dùng khi đặt. Chúng tôi đối chiếu cả hai yếu tố
+            trước khi hiển thị bất kỳ thông tin nào.
+          </p>
+          <ul className="lookup-facts">
+            <li><Icon name="shield" size={15} /> Không tiết lộ đơn có tồn tại hay không</li>
+            <li><Icon name="clock" size={15} /> Trạng thái cập nhật theo thời gian thực</li>
+            <li><Icon name="wallet" size={15} /> Thanh toán còn thiếu hiện ngay tại đây</li>
+          </ul>
+        </div>
+
+        <form className="lookup-form" onSubmit={submit}>
+          <Field label="Mã đơn" required hint="Ví dụ: DHW-2026-000123">
+            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="DHW-…" autoComplete="off" />
+          </Field>
+          <Field label="SĐT hoặc email đã đặt" required hint="Phải khớp với thông tin trong đơn">
+            <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="09xxxxxxxx hoặc email" autoComplete="off" />
+          </Field>
+          <Button type="submit" loading={busy} disabled={busy} icon="search">
+            {busy ? 'Đang tra cứu…' : 'Tra cứu'}
+          </Button>
+          <small style={{ color: 'var(--ink-400)' }}>
+            Sai 1 trong 2 yếu tố đều trả “không tìm thấy” — không tiết lộ đơn có tồn tại hay không.
+          </small>
+        </form>
+      </div>
 
       {notFound && !data ? (
         <ErrorState
@@ -114,22 +128,28 @@ export default function Lookup({ toast }) {
       ) : null}
 
       {data ? (
-        <div className="card" style={{ marginTop: 'var(--s-4)' }}>
+        <div className="lookup-result">
           {/* heading-order (WCAG): trang co <h1> nen tieu de don phai la <h2> */}
-          <h2 className="ck-h" style={{ display: 'flex', gap: 'var(--s-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-            {data.code}
+          <div className="lookup-result-head">
+            <h2 className="lookup-code">{data.code}</h2>
             <Badge tone={data.status === 'done' ? 'ok' : data.status === 'cancelled' ? 'err' : 'info'}>
               {STATUS_VN[data.status] || data.status}
             </Badge>
-          </h2>
-          <p>
-            Tổng <strong>{fmtVND(data.amount)}</strong> · đã trả <strong>{fmtVND(data.paid)}</strong>
-            {' '}· còn <strong>{fmtVND(data.remain)}</strong>
-            {data.order_date ? <> · đặt ngày {data.order_date}</> : null}
-          </p>
+          </div>
+
+          <dl className="lookup-figures">
+            <div><dt>Tổng đơn</dt><dd>{fmtVND(data.amount)}</dd></div>
+            <div><dt>Đã thanh toán</dt><dd>{fmtVND(data.paid)}</dd></div>
+            <div><dt>Còn lại</dt><dd className={data.remain > 0 ? 'is-due' : ''}>{fmtVND(data.remain)}</dd></div>
+            {data.order_date ? <div><dt>Ngày đặt</dt><dd>{data.order_date}</dd></div> : null}
+          </dl>
 
           {(data.pay_method || data.delivery_type) ? (
-            <p>{data.pay_method ? <>Thanh toán: <strong>{payMethodVN(data.pay_method)}</strong></> : null}{data.pay_method && data.delivery_type ? ' · ' : ''}{data.delivery_type ? <>Nhận hàng: <strong>{deliveryTypeVN(data.delivery_type)}</strong></> : null}</p>
+            <p className="lookup-meta">
+              {data.pay_method ? <>Thanh toán: <strong>{payMethodVN(data.pay_method)}</strong></> : null}
+              {data.pay_method && data.delivery_type ? ' · ' : ''}
+              {data.delivery_type ? <>Nhận hàng: <strong>{deliveryTypeVN(data.delivery_type)}</strong></> : null}
+            </p>
           ) : null}
           {data.awaiting_approval ? (
             <div className="alert" role="status">Đơn hàng đang chờ duyệt, chưa cần thanh toán. Shop sẽ thông báo khi đơn được duyệt.</div>

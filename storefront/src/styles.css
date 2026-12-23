@@ -1,11 +1,20 @@
-/* styles.css — lop bo cuc + trang (chi dung token).
-   Ten class nghiep vu giu nguyen de khong phai viet lai 11 trang;
-   phan shell (header/nav/footer) da doi sang nhan dien Enterprise SaaS moi. */
+/* styles.css — Lop bo cuc chung (v22)
+ *
+ * Pham vi: app shell (header, footer, main), cac thanh phan dung chung tren
+ * nhieu trang (breadcrumb, section head, form, alert, chat, sticky CTA) va
+ * phan con lai cua mat phang thuong mai ma commerce.css chua lo.
+ *
+ * Nguyen tac: moi selector xuat hien DUNG MOT LAN trong toan bo he thong CSS.
+ * Khong viet rule moi de de len rule cu cung ten.
+ */
 
-/* ================= App shell: header ================= */
+/* ================= App shell ================= */
+#root { min-height: 100vh; display: flex; flex-direction: column; }
+
+/* ================= Header ================= */
 .site-header {
   position: sticky; top: 0; z-index: 40;
-  background: rgba(255, 255, 255, .82);
+  background: rgba(255, 255, 255, .84);
   backdrop-filter: saturate(180%) blur(14px);
   -webkit-backdrop-filter: saturate(180%) blur(14px);
   border-bottom: 1px solid transparent;
@@ -13,8 +22,8 @@
 }
 .site-header.is-scrolled {
   border-bottom-color: var(--line);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 8px 24px -18px rgba(15, 23, 42, .35);
-  background: rgba(255, 255, 255, .94);
+  box-shadow: 0 1px 2px rgba(14, 22, 38, .04), 0 8px 24px -18px rgba(14, 22, 38, .35);
+  background: rgba(255, 255, 255, .95);
 }
 .site-header-inner {
   display: flex; align-items: center; gap: var(--s-5);
@@ -23,7 +32,7 @@
 
 .brand {
   display: inline-flex; align-items: center; gap: var(--s-2);
-  font-weight: 700; font-size: 1.18rem; letter-spacing: -.025em;
+  font-weight: 700; font-size: 1.15rem; letter-spacing: -.03em;
   color: var(--ink-900); white-space: nowrap;
 }
 .brand-ai { color: var(--accent-600); margin-left: 2px; }
@@ -33,7 +42,7 @@
   border-radius: 9px;
   background: var(--grad-brand);
   color: #fff;
-  box-shadow: 0 4px 12px -4px rgba(10, 22, 40, .55);
+  box-shadow: 0 4px 12px -4px rgba(8, 13, 24, .55);
 }
 .brand-dark { color: #fff; }
 
@@ -87,7 +96,7 @@
 /* Mobile drawer */
 .site-scrim {
   position: fixed; inset: 0; z-index: 45;
-  background: rgba(6, 14, 28, .48);
+  background: rgba(8, 13, 24, .48);
   backdrop-filter: blur(2px);
   animation: fade-in var(--t-base) var(--ease);
 }
@@ -131,7 +140,7 @@
   padding-block: var(--s-8) var(--s-6);
 }
 .site-footer-brand p {
-  margin: var(--s-3) 0 var(--s-3);
+  margin: var(--s-3) 0;
   font-size: var(--fs-sm); line-height: 1.6; max-width: 34ch;
   color: #93A4BE;
 }
@@ -158,143 +167,322 @@
 .site-footer-legal a:hover { color: #fff; }
 
 /* ================= Main =================
-   Khung noi dung chung. Cac trang marketing (Landing, NenTang, AiAgent) tu boc
-   `.container` ben trong <section> de nen full-bleed khong bi thut vao. Nhung
-   trang thuong mai (gio hang, tai khoan, checkout…) render thang vao `main` ma
-   khong co `.container` -> truoc day noi dung keo dai het be ngang man hinh.
-   QUY UOC: trang nao da dung `.container` thi tu lo padding ngang; `main` chi
-   them padding khi noi dung khong co `.container` nao. */
+   Khung noi dung chung. Cac trang marketing tu boc `.container` ben trong
+   <section> de nen full-bleed khong bi thut vao; cac trang thuong mai render
+   thang vao `main`. QUY UOC: trang nao da dung `.container` thi tu lo padding
+   ngang; `main` chi them padding khi noi dung khong co `.container` nao. */
 main { flex: 1; min-height: 60vh; }
-/* #root la cot doc cao toi thieu bang man hinh: footer luon nam o day trang,
-   khong bi "lo lung" giua trang khi noi dung ngan (vd trang 404, gio trong). */
-#root { min-height: 100vh; display: flex; flex-direction: column; }
-main:not(:has(.container)) {
+/* `main` chi tu them khung khi noi dung khong mang khung san:
+   - khong co `.container` (trang marketing tu boc)
+   - khong co `.page-shell` (Layout da boc theo loai mat phang)
+   Neu ca hai deu khong co, noi dung se tran het be ngang -> day la lop chan cuoi. */
+main:not(:has(.container)):not(:has(.page-shell)) {
   width: 100%;
   max-width: var(--container);
   margin-inline: auto;
   padding-inline: var(--s-4);
 }
-main > .container, .page-shell { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: var(--s-4); }
+main > .container, .page-shell {
+  width: 100%; max-width: var(--container);
+  margin-inline: auto; padding-inline: var(--s-4);
+}
 @media (min-width: 768px) {
-  main:not(:has(.container)) { padding-inline: var(--s-5); }
+  main:not(:has(.container)):not(:has(.page-shell)) { padding-inline: var(--s-5); }
   main > .container, .page-shell { padding-inline: var(--s-5); }
 }
 
+/* Bien the be ngang cho mat phang doc (bieu mau, tai khoan) va rong (luoi) */
+.page-shell-narrow { max-width: var(--container-reading); }
+.page-shell-wide { max-width: var(--container-wide); }
+/* Checkout: rong hon trang doc de form + summary nam canh nhau, nhung van
+   khong keo het man hinh. */
+.page-shell-checkout { max-width: 1180px; }
+
 .wrap { max-width: var(--container); margin-inline: auto; padding-inline: var(--s-4); }
-
-/* ================= Hero (shop cu trong demo F&B) ================= */
-.hero {
-  background: var(--grad-brand);
-  color: #fff; border-radius: var(--r-lg);
-  padding: var(--s-6) var(--s-5);
-  display: grid; grid-template-columns: 1.2fr 1fr; gap: var(--s-5);
-  margin-bottom: var(--s-5);
-  box-shadow: var(--shadow-2);
-}
-.hero h1 { margin: var(--s-2) 0; font-size: var(--fs-2xl); line-height: var(--lh-tight); letter-spacing: -.025em; }
-.hero p { opacity: .92; margin: 0; max-width: 46ch; }
-.hero .cta { display: flex; gap: var(--s-2); margin-top: var(--s-4); flex-wrap: wrap; }
-.hero .imgbox {
-  background: rgba(255, 255, 255, .1);
-  border: 1px solid rgba(255, 255, 255, .14);
-  border-radius: var(--r-md);
-  display: flex; align-items: center; justify-content: center;
-  min-height: 160px;
-}
-
-/* ================= Quick links ================= */
-.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-3); margin-bottom: var(--s-5); }
-.quick a {
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-md); padding: var(--s-4);
-  display: flex; flex-direction: column; align-items: center; gap: var(--s-1);
-  text-align: center; font-weight: 600; font-size: var(--fs-sm); color: var(--ink-600);
-  transition: transform var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease), border-color var(--t-base) var(--ease);
-}
-.quick a svg { color: var(--accent-600); }
-.quick a:hover { transform: translateY(-3px); box-shadow: var(--shadow-2); border-color: var(--line-strong); color: var(--ink-900); }
 
 /* ================= Grid / Card ================= */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s-3); }
 .grid.g3 { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .card {
   background: var(--surface);
-  border: 1px solid var(--line);
   border-radius: var(--r-md);
   padding: var(--s-4);
   box-shadow: var(--shadow-1);
 }
 .card h3 { margin: 0 0 var(--s-2); font-size: var(--fs-md); }
-.ck-h { margin: 0 0 var(--s-3); font-size: var(--fs-md); font-weight: 700; }
+.ck-h { margin: 0 0 var(--s-3); font-size: var(--fs-sm); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-400); }
 .price { font-weight: 700; color: var(--ink-900); font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
 .price.lg { font-size: var(--fs-2xl); }
 
-.sechd { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); margin: var(--s-6) 0 var(--s-3); flex-wrap: wrap; }
-.sechd h2 { margin: 0; font-size: var(--fs-xl); letter-spacing: -.02em; }
-.page-h1 { margin: 0; font-size: var(--fs-h1); letter-spacing: -.03em; line-height: 1.15; font-weight: 700; }
-.section-h2 { margin: var(--s-6) 0 var(--s-3); font-size: var(--fs-xl); letter-spacing: -.02em; }
+/* ================= Section head ================= */
+.sechd {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: var(--s-3); margin: var(--s-6) 0 var(--s-3); flex-wrap: wrap;
+}
+.sechd h2 { margin: 0; font-size: var(--fs-xl); letter-spacing: var(--tr-heading); }
+.page-h1 {
+  margin: 0;
+  font-size: var(--fs-h1);
+  letter-spacing: var(--tr-heading);
+  line-height: 1.12;
+  font-weight: 700;
+  text-wrap: balance;
+}
+.section-h2 { margin: var(--s-6) 0 var(--s-3); font-size: var(--fs-xl); letter-spacing: var(--tr-heading); }
 .shell-page-desc { margin: var(--s-2) 0 var(--s-5); color: var(--ink-600); max-width: 52ch; }
 
-.banners { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-3); margin-bottom: var(--s-5); }
-.banner {
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-md); padding: var(--s-4);
-  font-weight: 600; color: var(--ink-900);
-  transition: transform var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease);
+/* ================= Breadcrumb ================= */
+.crumb {
+  color: var(--ink-400); font-size: var(--fs-xs);
+  margin: var(--s-2) 0 var(--s-2);
+  display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
 }
-.banner:hover { transform: translateY(-3px); box-shadow: var(--shadow-2); }
+.crumb a { color: var(--ink-600); font-weight: 500; }
+.crumb a:hover { color: var(--accent-600); }
+.crumb > span { color: var(--ink-400); }
 
-/* ================= Product card ================= */
-.pcard { padding: 0; overflow: hidden; display: flex; flex-direction: column; transition: transform var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease); }
-.pcard:hover { transform: translateY(-3px); box-shadow: var(--shadow-2); }
-.pcard .pimg {
-  aspect-ratio: 4 / 3; width: 100%;
-  display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(150deg, var(--surface-2), var(--accent-100));
-  overflow: hidden;
-}
-.pcard .pbody { padding: var(--s-3) var(--s-4) var(--s-4); display: flex; flex-direction: column; flex: 1; }
-.pcard .pcard-h { margin: 0 0 var(--s-2); font-size: var(--fs-md); font-weight: 600; min-height: 2.6em; }
-.pcard .pcard-h a:hover { color: var(--accent-600); }
-
-/* ================= Flash sale ================= */
-.flash {
-  background: var(--surface); border: 1px solid var(--accent-100);
-  border-left: 3px solid var(--accent-600);
-  border-radius: var(--r-md); padding: var(--s-4);
-  margin: var(--s-5) 0;
-  display: flex; justify-content: space-between; align-items: center;
-  gap: var(--s-3); flex-wrap: wrap;
-  box-shadow: var(--shadow-1);
-}
-.timer { font-size: var(--fs-2xl); font-weight: 700; color: var(--accent-600); font-variant-numeric: tabular-nums; }
-
-/* ================= Form / table ================= */
-.toolbar { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-bottom: var(--s-3); align-items: center; }
-.toolbar input, .toolbar select {
-  border: 1px solid var(--line); border-radius: var(--r-sm);
-  padding: var(--s-2) var(--s-3); min-height: 44px; font-size: 16px;
-  background: var(--surface);
-}
-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); background: var(--surface); }
-th, td { border-bottom: 1px solid var(--line); padding: var(--s-3); text-align: left; }
-th { background: var(--surface-2); font-weight: 600; color: var(--ink-600); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; }
+/* ================= Form ================= */
+.form { max-width: 640px; display: flex; flex-direction: column; gap: var(--s-3); }
+.row { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
+.ferr, .form-err { color: var(--err); font-weight: 500; font-size: var(--fs-xs); }
+label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom: var(--s-1); }
 input, select, textarea {
   border: 1px solid var(--line); border-radius: var(--r-sm);
   padding: var(--s-2) var(--s-3); margin: var(--s-1) 0;
   font-size: 16px; width: 100%;
   background: var(--surface); color: var(--ink-900);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
-label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom: var(--s-1); }
-.form { max-width: 640px; }
-.row { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
-.ferr { color: var(--err); font-weight: 500; font-size: var(--fs-xs); }
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent-500);
+  box-shadow: 0 0 0 3px var(--accent-100);
+}
 
-/* ================= Timeline =================
-   Order timeline 2.0 nam trong styles/commerce.css (.order-timeline): doc lap
-   cho ca truc giao hang va thanh toan, du lieu tu backend lookup. */
+/* ================= Alert ================= */
+.alert {
+  background: var(--warn-bg);
+  color: var(--warn); border-radius: var(--r-sm);
+  padding: var(--s-3); margin: var(--s-3) 0;
+  display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+.alert.ok { background: var(--ok-bg); color: var(--ok); }
+.alert.err { background: var(--err-bg); color: var(--err); }
 
-/* ================= Checkout ================= */
+/* ================= Nhan trang thai nho ================= */
+.pill { display: inline-block; border-radius: var(--r-pill); padding: 2px var(--s-2); font-size: var(--fs-xs); background: var(--surface-2); font-weight: 600; }
+.pill.hot { background: var(--err-bg); color: var(--err); }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.out { background: var(--surface-2); color: var(--ink-400); }
+.pill.sale { background: var(--accent-100); color: var(--accent-700); }
+
+/* ================= Chip / Filter ================= */
+.chip-row {
+  display: flex; gap: var(--s-2);
+  overflow-x: auto; scrollbar-width: none;
+  padding-bottom: var(--s-2);
+  margin-bottom: var(--s-3);
+}
+.chip-row::-webkit-scrollbar { display: none; }
+.chip {
+  flex: none;
+  border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink-600);
+  border-radius: var(--r-pill);
+  padding: var(--s-2) var(--s-4);
+  min-height: 40px;
+  font-size: var(--fs-sm); font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.chip:hover { border-color: var(--line-strong); color: var(--ink-900); }
+.chip.is-active { background: var(--ink-900); border-color: var(--ink-900); color: #fff; font-weight: 600; }
+
+/* ================= Catalog: bo loc + luoi ================= */
+.cat-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: var(--s-4); flex-wrap: wrap;
+  padding-bottom: var(--s-4);
+  margin-bottom: var(--s-5);
+  border-bottom: 1px solid var(--ink-900);
+}
+.cat-head-meta { margin: var(--s-1) 0 0; color: var(--ink-400); font-size: var(--fs-sm); }
+.cat-head-sort { display: flex; gap: var(--s-3); flex-wrap: wrap; }
+.cat-sort {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 0 0 2px;
+  font-size: var(--fs-sm); font-weight: 500;
+  color: var(--ink-400);
+  border-bottom: 1px solid transparent;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.cat-sort:hover { color: var(--ink-900); }
+.cat-sort.is-active { color: var(--ink-900); font-weight: 700; border-bottom-color: var(--ink-900); }
+
+.catalog-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-7); align-items: start; }
+.catalog-filters { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
+
+/* Bo loc: nhom lua chon dang chuoi, khong phai the */
+.catfilters { display: flex; flex-direction: column; gap: var(--s-5); }
+.catfilter-group { display: flex; flex-direction: column; gap: var(--s-2); }
+.catfilter-h {
+  margin: 0;
+  font-size: var(--fs-xs); font-weight: 700;
+  letter-spacing: .1em; text-transform: uppercase;
+  color: var(--ink-400);
+}
+.catfilter-search { position: relative; display: flex; align-items: center; }
+.catfilter-search input { margin: 0; padding-left: 36px; }
+.catfilter-search svg { position: absolute; left: 12px; color: var(--ink-400); pointer-events: none; }
+.catfilter-opts { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.catfilter-opt {
+  border: 0; background: transparent; cursor: pointer;
+  padding: var(--s-1) 0; min-height: 32px;
+  font-size: var(--fs-sm); color: var(--ink-600);
+  text-align: left; width: 100%;
+  transition: color var(--t-fast) var(--ease), padding-left var(--t-fast) var(--ease);
+}
+.catfilter-opt:hover { color: var(--ink-900); padding-left: 4px; }
+.catfilter-opt.is-active { color: var(--ink-900); font-weight: 700; }
+.catfilter-toggle {
+  display: none;
+  align-items: center; gap: 6px;
+  border: 1px solid var(--line); background: var(--surface);
+  border-radius: var(--r-pill);
+  padding: var(--s-2) var(--s-4); min-height: 40px;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--ink-900);
+  cursor: pointer; margin-bottom: var(--s-3);
+}
+
+@media (max-width: 1023px) {
+  .catalog-layout { grid-template-columns: 1fr; gap: var(--s-5); }
+  .catalog-filters { position: static; }
+  .catfilter-toggle { display: inline-flex; }
+  /* Bo loc thu gon tren mobile: chi hien khi nguoi dung mo (khong an vinh vien,
+     neu an thi khong loc duoc gi tren dien thoai). */
+  .catalog-filters-body { display: none; }
+  .catalog-filters.is-open .catalog-filters-body { display: block; }
+}
+
+/* ================= Pager ================= */
+.pager {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: var(--s-2); margin-top: var(--s-5); color: var(--ink-400);
+  font-size: var(--fs-xs); flex-wrap: wrap;
+}
+
+/* ================= FAQ / Accordion ================= */
+.faq-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.faq-item { border-bottom: 1px solid var(--line); }
+.faq-item .faq-h { margin: 0; font-size: inherit; font-weight: inherit; }
+.faq-q {
+  width: 100%;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  background: transparent; border: none;
+  padding: var(--s-4) 0;
+  font-size: var(--fs-md); font-weight: 600; text-align: left;
+  cursor: pointer; min-height: 56px;
+  color: var(--ink-900);
+  transition: color var(--t-fast) var(--ease);
+}
+.faq-q:hover { color: var(--accent-600); }
+.faq-a {
+  padding: 0 0 var(--s-4);
+  color: var(--ink-600); font-size: var(--fs-sm); line-height: var(--lh-body);
+  max-width: 72ch;
+  animation: faq-in var(--t-base) var(--ease);
+}
+@keyframes faq-in { from { opacity: 0; transform: translateY(-4px); } }
+
+/* ================= Promo ================= */
+.promo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 var(--s-6); border-top: 1px solid var(--line); }
+.promo-item {
+  display: flex; flex-direction: column; gap: var(--s-2);
+  padding: var(--s-5) 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.promo-item-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); flex-wrap: wrap; }
+.promo-item-code { font-family: var(--font-mono); font-weight: 700; font-size: var(--fs-sm); letter-spacing: .08em; color: var(--ink-900); }
+.promo-item-state { font-size: var(--fs-xs); color: var(--ink-400); }
+.promo-item-state.is-live { color: var(--ok); font-weight: 600; }
+.promo-item-h { margin: 0; font-size: var(--fs-lg); font-weight: 700; letter-spacing: var(--tr-heading); line-height: 1.25; }
+.promo-item-desc { margin: 0; color: var(--ink-600); font-size: var(--fs-sm); line-height: var(--lh-body); }
+.promo-item-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-top: auto; padding-top: var(--s-2); }
+.promo-dates { display: flex; align-items: center; gap: var(--s-1); color: var(--ink-400); font-size: var(--fs-xs); margin: 0; }
+.promo-note { margin-top: var(--s-7); padding-top: var(--s-4); border-top: 1px solid var(--ink-900); max-width: 68ch; }
+.promo-note strong { display: block; margin-bottom: var(--s-1); font-size: var(--fs-sm); }
+.promo-note p { margin: 0; color: var(--ink-600); font-size: var(--fs-sm); line-height: var(--lh-body); }
+
+/* ================= Confirm ================= */
+.confirm-plane {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--s-6) 0;
+  border-block: 1px solid var(--line);
+  display: flex; flex-direction: column; align-items: stretch; gap: var(--s-3);
+}
+.confirm-plane > .row { justify-content: center; }
+.confirm-plane > p { text-align: center; margin: 0; }
+.confirm-h { margin: 0; font-size: var(--fs-h2); letter-spacing: var(--tr-heading); text-align: center; }
+.success-tick { margin: 0 auto; display: block; }
+.confirm-code {
+  display: flex; align-items: center; justify-content: center; gap: var(--s-2);
+  flex-wrap: wrap; margin: var(--s-2) 0;
+}
+.confirm-code-label { font-size: var(--fs-sm); color: var(--ink-400); }
+.code {
+  background: var(--surface-2);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-lg); font-weight: 700; letter-spacing: .04em;
+  font-family: var(--font-mono);
+}
+.paybox { background: var(--accent-100); border-radius: var(--r-sm); padding: var(--s-3); margin: var(--s-3) 0; }
+
+/* ================= Auth (dang nhap / dang ky) =================
+   Khong phai the noi: mot mat phang doc, tieu de lon, duong ke mong. */
+.auth-wrap { display: flex; justify-content: flex-start; padding-block: var(--s-6) var(--s-7); }
+.auth-card {
+  width: 100%; max-width: 420px;
+  display: flex; flex-direction: column; gap: var(--s-3);
+  background: transparent;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.auth-card > .ui-btn { min-height: 48px; margin-top: var(--s-2); }
+.auth-h {
+  margin: 0;
+  font-size: var(--fs-h2);
+  letter-spacing: var(--tr-heading);
+  line-height: 1.14;
+}
+.auth-sub { margin: 0 0 var(--s-3); color: var(--ink-400); font-size: var(--fs-sm); line-height: var(--lh-body); }
+.auth-links { display: flex; gap: var(--s-3); justify-content: space-between; flex-wrap: wrap; font-size: var(--fs-sm); }
+.auth-check { display: flex; gap: var(--s-2); align-items: flex-start; font-size: var(--fs-sm); color: var(--ink-600); }
+.auth-check input { width: auto; margin-top: 3px; accent-color: var(--accent-600); }
+
+/* ================= Tai khoan: bo sung ================= */
+.account-chip { gap: 6px; }
+.addr-list { display: flex; flex-direction: column; gap: var(--s-2); }
+.addr-form { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.addr-form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
+.order-list { display: flex; flex-direction: column; gap: var(--s-2); }
+.order-row {
+  display: flex; justify-content: space-between; gap: var(--s-3); align-items: center;
+  padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); color: inherit;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.order-row:hover { border-color: var(--line-strong); }
+.order-row-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.promo-box { margin-top: var(--s-3); }
+@media (max-width: 720px) {
+  .addr-form-2 { grid-template-columns: 1fr; }
+  .order-row { align-items: flex-start; }
+}
 
 /* ================= FAB / Chat ================= */
 .fab {
@@ -347,47 +535,15 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
 
 /* ================= Misc ================= */
 .skel { background: var(--surface-2); border-radius: var(--r-sm); min-height: 18px; }
-.alert {
-  background: var(--warn-bg); border: 1px solid #F0D9A8;
-  color: var(--warn); border-radius: var(--r-sm);
-  padding: var(--s-3); margin: var(--s-3) 0;
-  display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
-  font-size: var(--fs-sm);
-}
-.alert.ok { background: var(--ok-bg); border-color: #A7E5B8; color: var(--ok); }
-.alert.err { background: var(--err-bg); border-color: #F3B4B4; color: var(--err); }
-.crumb { color: var(--ink-400); font-size: var(--fs-xs); margin: var(--s-1) 0 var(--s-2); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.crumb a { color: var(--ink-600); font-weight: 500; }
-.crumb a:hover { color: var(--accent-600); }
+.line { padding: var(--s-1) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); display: flex; justify-content: space-between; gap: var(--s-2); }
+.qtybox { display: flex; gap: var(--s-1); align-items: center; }
+.qtybox input { margin: 0; width: 84px; text-align: center; }
 .trustgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--s-2); margin-top: var(--s-2); font-size: var(--fs-sm); }
 .trustgrid > div { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-600); }
 .trustgrid svg { color: var(--accent-600); flex: none; }
-.card.detail { display: grid; grid-template-columns: 220px 1fr; gap: var(--s-5); }
-.card.detail .dimg {
-  background: linear-gradient(150deg, var(--surface-2), var(--accent-100));
-  border-radius: var(--r-md);
-  display: flex; align-items: center; justify-content: center;
-  aspect-ratio: 1; min-height: 180px;
-}
-
-.pimg::after, .dimg::after, .cart-thumb::after, .imgbox::after { line-height: 1; }
-.qtybox { display: flex; gap: var(--s-1); align-items: center; }
-.qtybox input { margin: 0; width: 84px; text-align: center; }
-.line { padding: var(--s-1) 0; border-bottom: 1px dashed var(--line); font-size: var(--fs-sm); display: flex; justify-content: space-between; gap: var(--s-2); }
-.pager { display: flex; justify-content: space-between; align-items: center; gap: var(--s-2); margin-top: var(--s-3); color: var(--ink-400); font-size: var(--fs-xs); flex-wrap: wrap; }
-.card.done { text-align: left; max-width: 680px; margin: 0 auto; }
-.code { background: var(--surface-2); padding: var(--s-1) var(--s-2); border-radius: var(--r-sm); font-size: var(--fs-lg); font-weight: 700; letter-spacing: .04em; font-family: var(--font-mono); }
-.paybox { background: var(--accent-100); border: 1px solid #C7D8FB; border-radius: var(--r-sm); padding: var(--s-3); margin: var(--s-3) 0; }
-.btn.disabled { opacity: .5; pointer-events: none; }
-.pill { display: inline-block; border-radius: var(--r-pill); padding: 2px var(--s-2); font-size: var(--fs-xs); background: var(--surface-2); font-weight: 600; }
-.pill.hot { background: var(--err-bg); color: var(--err); }
-.pill.ok { background: var(--ok-bg); color: var(--ok); }
-.pill.out { background: var(--surface-2); color: var(--ink-400); }
-.pill.sale { background: var(--accent-100); color: var(--accent-700); border: 1px solid #C7D8FB; }
 
 /* ================= Sticky CTA (mobile) ================= */
 .sticky-cta { display: none; }
-
 @media (max-width: 767px) {
   .sticky-cta {
     display: block;
@@ -398,7 +554,7 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
     background: var(--surface);
     border-top: 1px solid var(--line);
     padding: var(--s-2) var(--s-3);
-    box-shadow: 0 -2px 12px rgba(15, 23, 42, .08);
+    box-shadow: 0 -2px 12px rgba(14, 22, 38, .08);
   }
   .sticky-cta-inner { display: flex; align-items: center; gap: var(--s-3); }
   .sticky-cta-price { font-size: var(--fs-md); white-space: nowrap; }
@@ -407,143 +563,20 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
   .has-sticky-cta .fab { bottom: calc(var(--nav-h) + var(--safe-b) + 76px); }
 }
 
-/* ================= Cart =================
-   Giao dien gio hang 2.0 nam trong styles/commerce.css (.cart-layout,
-   .cart-line, .cart-summary). Cac rule .cart-row/.cart-thumb/.cart-bar cu da
-   duoc go bo cung trang Cart cu de khong con hai he thong song song. */
-
-/* ================= Checkout ================= */
-.checkout-layout { display: grid; grid-template-columns: 1fr 360px; gap: var(--s-5); align-items: start; }
-.checkout-summary {
-  position: sticky; top: calc(var(--header-h) + var(--s-4));
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: var(--s-4);
-  box-shadow: var(--shadow-1);
-}
-.checkout-summary .sum-total {
-  display: flex; justify-content: space-between; align-items: baseline;
-  margin-top: var(--s-3); padding-top: var(--s-3);
-  border-top: 1px solid var(--line);
-  font-size: var(--fs-lg); font-weight: 700; color: var(--ink-900);
-  font-variant-numeric: tabular-nums;
-}
-.pay-methods { display: flex; flex-direction: column; gap: var(--s-2); margin-bottom: var(--s-4); }
-.pay-method {
-  display: flex; align-items: center; gap: var(--s-3);
-  padding: var(--s-3);
-  border: 1px solid var(--line); border-radius: var(--r-sm);
-  background: var(--surface); cursor: pointer;
-  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
-}
-.pay-method:hover { border-color: var(--line-strong); }
-.pay-method.is-active { border-color: var(--accent-600); background: var(--accent-100); }
-.pay-method input { width: auto; margin: 0; accent-color: var(--accent-600); }
-
-@media (max-width: 1023px) {
-  .checkout-layout { grid-template-columns: 1fr; }
-  .checkout-summary { position: static; }
-}
-
-/* ================= Chip / Filter ================= */
-.chip-row {
-  display: flex; gap: var(--s-2);
-  overflow-x: auto; scrollbar-width: none;
-  padding-bottom: var(--s-2);
-  margin-bottom: var(--s-3);
-}
-.chip-row::-webkit-scrollbar { display: none; }
-.chip {
-  flex: none;
-  border: 1px solid var(--line); background: var(--surface);
-  color: var(--ink-600);
-  border-radius: var(--r-pill);
-  padding: var(--s-2) var(--s-4);
-  min-height: 40px;
-  font-size: var(--fs-sm); font-weight: 500;
-  cursor: pointer;
-  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-}
-.chip:hover { border-color: var(--line-strong); color: var(--ink-900); }
-.chip.is-active { background: var(--ink-900); border-color: var(--ink-900); color: #fff; font-weight: 600; }
-
-.catalog-layout { display: grid; grid-template-columns: 264px 1fr; gap: var(--s-5); align-items: start; }
-.catalog-filters { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
-.catalog-filters h3 { font-size: var(--fs-sm); margin: var(--s-4) 0 var(--s-2); }
-.catalog-filters h3:first-child { margin-top: 0; }
-
-@media (max-width: 1023px) {
-  .catalog-layout { grid-template-columns: 1fr; }
-  /* Bo loc thu gon tren mobile: chi hien khi nguoi dung mo (khong an vinh vien,
-     neu an thi khong loc duoc gi tren dien thoai). */
-  .catalog-filters { position: static; display: none; }
-  .catalog-filters.is-open { display: block; }
-}
-
-/* Nut mo bo loc: chi co y nghia khi bo loc bi an (mobile/tablet). */
-.catalog-filter-toggle { display: inline-flex; align-items: center; gap: 6px; }
-@media (min-width: 1024px) { .catalog-filter-toggle { display: none; } }
-
-/* ================= FAQ / Accordion ================= */
-.faq-list { display: flex; flex-direction: column; gap: var(--s-2); }
-.faq-item {
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-md); overflow: hidden;
-  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
-}
-.faq-item:hover { border-color: var(--line-strong); }
-.faq-item .faq-h { margin: 0; font-size: inherit; font-weight: inherit; }
-.faq-q {
-  width: 100%;
-  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
-  background: transparent; border: none;
-  padding: var(--s-4);
-  font-size: var(--fs-md); font-weight: 600; text-align: left;
-  cursor: pointer; min-height: 56px;
-  color: var(--ink-900);
-}
-.faq-q:hover { background: var(--surface-2); }
-.faq-a {
-  padding: 0 var(--s-4) var(--s-4);
-  color: var(--ink-600); font-size: var(--fs-sm); line-height: var(--lh-body);
-  animation: faq-in var(--t-base) var(--ease);
-}
-@keyframes faq-in { from { opacity: 0; transform: translateY(-4px); } }
-
-/* ================= Promo ================= */
-.promo-card { display: flex; flex-direction: column; gap: var(--s-2); }
-.promo-head { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-.promo-dates { display: flex; align-items: center; gap: var(--s-1); color: var(--ink-400); font-size: var(--fs-xs); }
-
-/* ================= Confirm ================= */
-.confirm-card { text-align: center; }
-.confirm-h { margin: 0 0 var(--s-3); font-size: var(--fs-h2); letter-spacing: -.02em; }
-.success-tick { margin: 0 auto var(--s-3); }
-.confirm-code {
-  display: flex; align-items: center; justify-content: center; gap: var(--s-2);
-  flex-wrap: wrap; margin: var(--s-4) 0;
-}
-.confirm-code-label { font-size: var(--fs-sm); color: var(--ink-400); }
-
-/* ================= Responsive ================= */
+/* ================= Responsive shell ================= */
 @media (max-width: 1024px) {
   .site-nav { display: none; }
   .menu-toggle { display: inline-flex; }
 }
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .hero { grid-template-columns: 1fr; padding: var(--s-5) var(--s-4); }
-  .quick { grid-template-columns: repeat(2, 1fr); }
   .site-footer-inner { grid-template-columns: 1fr 1fr; }
-  .card.detail { grid-template-columns: 1fr; }
-  .banners { grid-template-columns: 1fr; }
   .trustgrid { grid-template-columns: 1fr; }
 }
 @media (max-width: 767px) {
   .hide-sm { display: none; }
   main > .container, .page-shell, .wrap { padding-inline: var(--s-3); }
-  main:not(:has(.container)) { padding-inline: var(--s-3); }
+  main:not(:has(.container)):not(:has(.page-shell)) { padding-inline: var(--s-3); }
   main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + var(--s-4)); }
 
   .mobile-nav {
@@ -554,7 +587,7 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
     backdrop-filter: blur(12px);
     border-top: 1px solid var(--line);
     padding-bottom: var(--safe-b);
-    box-shadow: 0 -2px 12px rgba(15, 23, 42, .06);
+    box-shadow: 0 -2px 12px rgba(14, 22, 38, .06);
   }
   .mobile-nav a {
     flex: 1; min-width: 0;
@@ -577,33 +610,6 @@ label { font-weight: 600; font-size: var(--fs-sm); display: block; margin-bottom
   .brand { font-size: 1.05rem; }
 }
 @media (max-width: 430px) {
-  .hero h1 { font-size: var(--fs-xl); }
   .grid { grid-template-columns: repeat(2, 1fr); gap: var(--s-2); }
-  .quick { gap: var(--s-2); }
   .site-footer-inner { grid-template-columns: 1fr; }
-}
-
-/* ---------------------------------------------------------------------------
-   Tai khoan khach hang (IAM B2C) + checkout bo sung
-   --------------------------------------------------------------------------- */
-.account-chip { gap: 6px; }
-.auth-wrap { display: flex; justify-content: center; padding-block: var(--s-5); }
-.auth-card { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: var(--s-3); }
-.auth-h { margin: 0; }
-.auth-sub { margin: 0; color: var(--ink-400); font-size: var(--fs-sm); }
-.auth-links { display: flex; gap: var(--s-3); justify-content: space-between; flex-wrap: wrap; font-size: var(--fs-sm); }
-.auth-check { display: flex; gap: var(--s-2); align-items: flex-start; font-size: var(--fs-sm); color: var(--ink-500); }
-.auth-check input { width: auto; margin-top: 3px; accent-color: var(--accent-600); }
-/* Bo cuc tai khoan 2.0 nam trong styles/commerce.css (.account-shell/.account-side/.acc-card) */
-.addr-list { display: flex; flex-direction: column; gap: var(--s-2); }
-.addr-form { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
-.addr-form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
-.order-list { display: flex; flex-direction: column; gap: var(--s-2); }
-.order-row { display: flex; justify-content: space-between; gap: var(--s-3); align-items: center; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: inherit; }
-.order-row:hover { border-color: var(--line-strong); }
-.order-row-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.promo-box { margin-top: var(--s-3); }
-@media (max-width: 720px) {
-  .addr-form-2 { grid-template-columns: 1fr; }
-  .order-row { align-items: flex-start; }
 }

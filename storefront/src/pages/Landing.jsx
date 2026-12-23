@@ -95,6 +95,23 @@ export default function Landing() {
               </Link>
               <a className="ui-btn btn-ghost ui-btn-lg" href="#demo">Đăng ký trải nghiệm</a>
             </div>
+
+            {/* Chi muc chuong: dieu huong kieu bien tap (so thu tu + nhan ngan)
+                thay cho mot dai nut nua. Moi muc tro toi section that trong trang. */}
+            <nav className="lz-hero-index" aria-label="Mục lục nội dung trang">
+              {[
+                { n: '01', label: 'Vì sao', href: '#van-de' },
+                { n: '02', label: 'Module nghiệp vụ', href: '#module' },
+                { n: '03', label: 'Quy trình', href: '#quy-trinh' },
+                { n: '04', label: 'AI Agent', href: '#ai-agent' },
+                { n: '05', label: 'Bảo mật', href: '#bao-mat' },
+                { n: '06', label: 'Demo', href: '#demo' },
+              ].map((s) => (
+                <a key={s.n} href={s.href}>
+                  <span>{s.n}</span>{s.label}
+                </a>
+              ))}
+            </nav>
             <div className="lz-hero-proof">
               <span><Icon name="check" size={14} /> Một database cho mọi phòng ban</span>
               <span><Icon name="check" size={14} /> Phân quyền theo vai, chặn ở server</span>
@@ -219,24 +236,28 @@ export default function Landing() {
         </div>
       </Reveal>
 
-      {/* ================= MODULE ================= */}
+      {/* ================= MODULE / PHÒNG BAN =================
+          MOT section duy nhất cho 12 khối nghiệp vụ. Bố cục biên tập: danh sách
+          có số thứ tự + mô tả, KHÔNG phải lưới thẻ (giữ đúng tinh thần V22:
+          mỗi section một cá tính, không nhân bản cùng một template thẻ).
+          id="module" giữ nguyên vì menu header/footer trỏ tới /#module. */}
       <Reveal className="lz-sec" id="module">
         <div className="container">
           <SectionHead
             eyebrow="Module nghiệp vụ"
-            title="Mười hai khối nghiệp vụ, một hệ thống"
-            desc="Mỗi phòng ban là một khối nghiệp vụ có phạm vi dữ liệu riêng, cùng chạy trên một database PostgreSQL."
+            title="Mười hai khối nghiệp vụ, một nguồn dữ liệu"
+            desc="Mỗi phòng ban có phạm vi dữ liệu riêng và cùng chạy trên một database PostgreSQL. Đây là danh mục, không phải tính năng: mở nền tảng để xem chi tiết từng khối."
             actions={<Link className="ui-btn btn-ghost ui-btn-sm" to="/nen-tang">Xem nền tảng <Icon name="arrowRight" size={14} /></Link>}
           />
-          <div className="m-grid m-grid-3">
-            {DEPARTMENTS.map((d) => (
-              <div className="m-fcard" key={d.key}>
-                <span className="m-fcard-ico m-tone-accent" aria-hidden="true"><Icon name={d.icon} size={20} /></span>
-                <h3>{d.name}</h3>
-                <p>{d.desc}</p>
-              </div>
+          <ol className="dept-list">
+            {DEPARTMENTS.map((d, i) => (
+              <li key={d.key}>
+                <span className="dept-n">{String(i + 1).padStart(2, '0')}</span>
+                <span className="dept-name">{d.name}</span>
+                <span className="dept-desc">{d.desc}</span>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </Reveal>
 

@@ -93,7 +93,7 @@ export default function Confirm({ toast }) {
   }
 
   return (
-    <div className="card done confirm-card">
+    <div className="confirm-plane">
       <SuccessTick />
       {/* SPEC §8/§10: moi route phai co DUNG MOT <h1> (ke ca trang xac nhan).
           h2 cu giong hien thi, nhung dung <h1> de bao dam "page-has-heading-one". */}

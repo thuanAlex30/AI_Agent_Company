@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getProduct, getProducts } from '../services/api.js';
 import { fmtVND } from '../utils/format.js';
+import { imageUrls } from '../utils/media.js';
 import { addToCart } from '../store/cart.js';
 import QuantityInput from '../components/ui/QuantityInput.jsx';
 import PriceTag from '../components/ui/PriceTag.jsx';
@@ -10,10 +11,12 @@ import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
 import { ErrorState } from '../components/ui/States.jsx';
-import ProductArt from '../components/ProductArt.jsx';
+import ProductMedia from '../components/ProductMedia.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 import useStickyCta from '../hooks/useStickyCta.js';
+
+const CAT_LABEL = { cafe: 'Cà phê', tra: 'Trà', banh: 'Bánh' };
 
 export default function Detail({ toast }) {
   const { slug } = useParams();
@@ -22,6 +25,8 @@ export default function Detail({ toast }) {
   const [qty, setQty] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
   const [related, setRelated] = useState([]);
+  // Anh dang chon trong gallery (index trong danh sach anh that cua san pham).
+  const [imgIdx, setImgIdx] = useState(0);
 
   // Trang co sticky CTA (mobile) -> danh dau <html> de CSS day noi + nang FAB len
   // tranh CHONG CHAP nut chat voi CTA (WCAG 2.2 target-size).
@@ -30,7 +35,7 @@ export default function Detail({ toast }) {
   usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '');
 
   useEffect(() => {
-    setP(null); setErr(''); setQty(1); setRelated([]);
+    setP(null); setErr(''); setQty(1); setRelated([]); setImgIdx(0);
     getProduct(slug).then(setP).catch((e) => setErr(e.message));
   }, [slug, reloadKey]);
 
@@ -63,19 +68,20 @@ export default function Detail({ toast }) {
   }
   if (!p) {
     return (
-      <div className="card detail">
-        <Skeleton h={200} r={16} />
+      <div className="pdp">
+        <Skeleton h={320} r={14} />
         <div>
-          <Skeleton h={28} w="60%" />
+          <Skeleton h={32} w="70%" />
           <Skeleton h={20} w="35%" style={{ marginTop: 12 }} />
-          <Skeleton h={80} style={{ marginTop: 12 }} />
+          <Skeleton h={90} style={{ marginTop: 12 }} />
         </div>
       </div>
     );
   }
 
   const out = p.stock === 'out_of_stock';
-  const catLabel = p.is_combo ? 'Combo' : ({ cafe: 'Cà phê', tra: 'Trà', banh: 'Bánh' }[p.category] || 'Sản phẩm');
+  const catLabel = p.is_combo ? 'Combo' : (CAT_LABEL[p.category] || 'Sản phẩm');
+  const gallery = imageUrls(p, 5);
 
   function add() {
     const added = addToCart(p.sku, qty);
@@ -86,21 +92,29 @@ export default function Detail({ toast }) {
 
   return (
     <>
-      <p className="crumb">
+      <nav className="crumb" aria-label="Đường dẫn">
         <Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> /{' '}
-        <Link to={`/san-pham?category=${p.is_combo ? 'combo' : (p.category || '')}`}>{catLabel}</Link> / {p.name}
-      </p>
+        <Link to={`/san-pham?category=${p.is_combo ? 'combo' : (p.category || '')}`}>{catLabel}</Link> / <span>{p.name}</span>
+      </nav>
 
       <div className="pdp">
-        {/* --- Gallery ---
-            Chi hien thumbnail khi san pham co NHIEU anh that trong images_json.
-            Khong tu ve them "anh phu" gia de lap cho day gallery. */}
+        {/* --- Gallery: chi hien anh THAT co trong du lieu (images_json).
+            Khong tu ve them "anh phu" gia de lap cho day gallery. --- */}
         <div className="pdp-media">
-          <ProductArt p={p} ratio="square" className="pdp-main-art" />
-          {Array.isArray(p.images) && p.images.length > 1 ? (
-            <div className="pdp-thumbs">
-              {p.images.slice(0, 4).map((src) => (
-                <ProductArt key={src} p={{ ...p, images: [src] }} ratio="thumb" />
+          <ProductMedia p={p} ratio="hero" priority index={imgIdx} />
+          {gallery.length > 1 ? (
+            <div className="pdp-thumbs" role="group" aria-label="Ảnh sản phẩm">
+              {gallery.map((src, i) => (
+                <button
+                  key={src}
+                  type="button"
+                  className={'pdp-thumb' + (i === imgIdx ? ' is-active' : '')}
+                  aria-pressed={i === imgIdx}
+                  aria-label={`Xem ảnh ${i + 1}`}
+                  onClick={() => setImgIdx(i)}
+                >
+                  <ProductMedia p={{ ...p, images: [src] }} ratio="thumb" />
+                </button>
               ))}
             </div>
           ) : null}
@@ -172,7 +186,7 @@ export default function Detail({ toast }) {
 
       {/* --- San pham tuong tu (du lieu that) --- */}
       {related.length > 0 ? (
-        <section aria-labelledby="pdp-related">
+        <section aria-labelledby="pdp-related" className="pdp-related">
           <div className="sechd">
             <h2 id="pdp-related">Có thể bạn cũng thích</h2>
             <Link className="ui-btn btn-ghost ui-btn-sm" to="/san-pham">Xem tất cả →</Link>

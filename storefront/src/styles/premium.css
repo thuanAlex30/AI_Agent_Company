@@ -434,51 +434,55 @@ body {
 }
 .m-lead { color: var(--ink-600); }
 
-/* Section xen kẽ: nền sáng nhẹ để phân nhịp đọc. */
-.lz-sec { padding: clamp(48px, 6.5vw, 88px) 0; }
+/* ---- Danh muc phong ban: danh sach kieu bien tap ---- */
+.dept-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  counter-reset: dept;
+}
+.dept-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-1) var(--s-4);
+  align-items: baseline;
+  padding: var(--s-3) 0;
+  border-bottom: 1px solid var(--line);
+  transition: background-color var(--t-fast) var(--ease);
+}
+.dept-list li:hover { background: color-mix(in srgb, var(--accent-100) 30%, transparent); }
+/* Mobile: so thu tu + ten nam tren mot dong, mo ta xuong duoi toan chieu rong.
+   Neu de mo ta tu roi vao cot 1, cot `auto` bi keo rong het dong va ten bi ep ve 0. */
+.dept-desc { grid-column: 1 / -1; }
+@media (min-width: 720px) {
+  .dept-list li { grid-template-columns: 56px minmax(0, 220px) minmax(0, 1fr); gap: var(--s-4); }
+  .dept-desc { grid-column: auto; }
+}
+.dept-n {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--accent-600);
+  font-variant-numeric: tabular-nums;
+}
+.dept-name { font-weight: 600; font-size: var(--fs-md); color: var(--ink-900); }
+.dept-desc { color: var(--ink-400); font-size: var(--fs-sm); line-height: 1.55; }
+
+/* Section xen ke: nen sang nhe de phan nhip doc. */
 .lz-sec.alt {
-  background: linear-gradient(180deg, #FFFFFF, #F7F9FC);
+  background: var(--surface);
   border-block: 1px solid var(--line);
 }
 .lz-sec.tint {
-  background:
-    radial-gradient(720px 340px at 82% 0%, rgba(59, 130, 246, .07), transparent 66%),
-    linear-gradient(180deg, #F5F8FE, #FFFFFF);
+  background: var(--bg);
   border-block: 1px solid var(--line);
 }
 
 /* -------------------------------------------------------------------------
-   6. THẺ TÍNH NĂNG — "bảng dữ liệu có cấu trúc", không phải card phẳng
+   6. THẺ TÍNH NĂNG
+   Dinh nghia duy nhat nam o landing.css (khong lap lai o day de tranh
+   hai lop CSS chong nhau).
    ------------------------------------------------------------------------- */
-.m-fcard {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: var(--s-5);
-  /* Dải sáng mảnh ở đỉnh thẻ khi hover (không tô nền). */
-  position: relative;
-  overflow: hidden;
-}
-.m-fcard::after {
-  content: "";
-  position: absolute;
-  top: 0; left: 12%; right: 12%;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(59, 130, 246, .7), transparent);
-  opacity: 0;
-  transition: opacity 380ms var(--ease);
-}
-.m-fcard:hover::after { opacity: 1; }
-.m-fcard:hover {
-  border-color: rgba(59, 130, 246, .3);
-  box-shadow: 0 18px 44px -26px rgba(6, 11, 20, .38);
-}
-.m-fcard h3 { letter-spacing: -.02em; }
-.m-fcard-ico {
-  border-radius: 11px;
-  /* Icon: nền gradient rất nhạt theo tone. */
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .04);
-}
 
 /* -------------------------------------------------------------------------
    7. CTABAND CUỐI — "cửa vào" tối, đối xứng với hero

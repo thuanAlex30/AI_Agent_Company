@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getPromos } from '../services/api.js';
-import Badge from '../components/ui/Badge.jsx';
 import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
@@ -30,18 +29,18 @@ function PromoCard({ m, active }) {
     } catch {}
   }
   return (
-    <article className="card promo-card">
-      <div className="promo-head">
-        <Badge tone={active ? 'sale' : 'neutral'}>{m.code}</Badge>
-        {active ? <Badge tone="ok">Đang chạy</Badge> : null}
+    <article className="promo-item">
+      <div className="promo-item-head">
+        <span className="promo-item-code">{m.code}</span>
+        <span className={'promo-item-state' + (active ? ' is-live' : '')}>{active ? 'Đang chạy' : 'Sắp tới / đã hết'}</span>
       </div>
       {/* heading-order (WCAG): trang co <h1> nen tieu de the goi phai la <h2> */}
-      <h2 className="ck-h">{m.title}</h2>
-      <p>{m.description}</p>
+      <h2 className="promo-item-h">{m.title}</h2>
+      <p className="promo-item-desc">{m.description}</p>
       <p className="promo-dates">
         <Icon name="clock" size={14} /> {m.start_date || ''} → {m.end_date || 'khi có TB mới'}
       </p>
-      <div className="row">
+      <div className="promo-item-actions">
         <Button size="sm" variant="ghost" icon="copy" onClick={copy}>
           {copied ? 'Đã sao chép' : 'Sao chép mã'}
         </Button>
@@ -71,12 +70,14 @@ export default function Promos() {
   return (
     <>
       <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Demo F&B</Link> / Khuyến mãi</p>
-      <div className="sechd">
-        <h1 className="page-h1">Khuyến mãi</h1>
-        <span style={{ color: 'var(--ink-400)' }}>{act.length} đang chạy</span>
-      </div>
+      <header className="cat-head">
+        <div className="cat-head-copy">
+          <h1 className="page-h1">Khuyến mãi</h1>
+          <p className="cat-head-meta">{act.length} chương trình đang chạy</p>
+        </div>
+      </header>
 
-      {!items ? <div className="grid">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div> : null}
+      {!items ? <div className="promo-list">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div> : null}
 
       {err ? (
         <ErrorState
@@ -95,16 +96,16 @@ export default function Promos() {
         />
       ) : null}
 
-      {act.length > 0 ? <div className="grid">{act.map((m) => <PromoCard key={m.code} m={m} active />)}</div> : null}
+      {act.length > 0 ? <div className="promo-list">{act.map((m) => <PromoCard key={m.code} m={m} active />)}</div> : null}
 
       {soon.length > 0 ? (
         <>
           <h2 className="section-h2">Sắp tới / vừa hết</h2>
-          <div className="grid">{soon.map((m) => <PromoCard key={m.code} m={m} active={false} />)}</div>
+          <div className="promo-list">{soon.map((m) => <PromoCard key={m.code} m={m} active={false} />)}</div>
         </>
       ) : null}
 
-      <div className="card trust" style={{ marginTop: 'var(--s-5)' }}>
+      <div className="promo-note">
         <strong>Giá hiển thị có thể thay đổi theo giờ</strong>
         <p>
           BizOps AI áp bảng giá theo kênh và khung giờ ở phía hệ thống. Giá cuối cùng, khuyến mãi và phí

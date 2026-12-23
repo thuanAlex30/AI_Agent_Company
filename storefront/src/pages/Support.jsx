@@ -60,22 +60,20 @@ export default function Support() {
         })}
       </div>
 
-      <div className="card">
-        <h2 className="ck-h">Liên hệ nhanh</h2>
-        <div className="row">
+      <div className="support-contact">
+        <h2 className="support-contact-h">Liên hệ nhanh</h2>
+        <div className="support-contact-row">
           <Link className="ui-btn btn-primary ui-btn-sm" to="/demo-fb">Mở demo F&B</Link>
           <a className="ui-btn btn-ghost ui-btn-sm" href="/#demo">Đăng ký demo</a>
-          <span style={{ color: 'var(--ink-400)' }}>
-            <Icon name="mail" size={16} />{' '}
-            {mailto ? <a href={mailto} style={{ fontWeight: 700 }}>{CONTACT_EMAIL}</a> : 'Chưa cấu hình email liên hệ (VITE_CONTACT_EMAIL)'}
-            {' '}· nút chat góc phải (trợ lý demo)
-          </span>
-        </div>
-        <div className="row" style={{ marginTop: 'var(--s-3)' }}>
           <Button variant="ghost" icon="chat" onClick={() => window.dispatchEvent(new Event('bizops-open-chat'))}>
             Mở chat trợ lý
           </Button>
         </div>
+        <p className="support-contact-note">
+          <Icon name="mail" size={16} />{' '}
+          {mailto ? <a href={mailto}>{CONTACT_EMAIL}</a> : 'Chưa cấu hình email liên hệ (VITE_CONTACT_EMAIL)'}
+          {' '}· hoặc chat với trợ lý demo ở góc phải
+        </p>
       </div>
     </>
   );

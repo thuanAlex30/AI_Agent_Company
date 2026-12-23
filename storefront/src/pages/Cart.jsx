@@ -9,7 +9,7 @@ import Icon from '../components/ui/Icon.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
-import ProductArt from '../components/ProductArt.jsx';
+import ProductMedia from '../components/ProductMedia.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 const COUPON_KEY = 'bizops-cart-coupon';
@@ -137,7 +137,7 @@ export default function Cart({ toast }) {
 
   if (rows === null) {
     return (
-      <div className="card">
+      <div className="skel-stack" aria-busy="true">
         <Skeleton h={24} w="40%" />
         <Skeleton h={56} style={{ marginTop: 12 }} />
         <Skeleton h={56} style={{ marginTop: 8 }} />
@@ -193,7 +193,7 @@ export default function Cart({ toast }) {
           {rows.map((r) => (
             <div className="cart-line" key={r.sku}>
               <div className="cart-line-thumb">
-                <ProductArt p={r} ratio="thumb" />
+                <ProductMedia p={r} ratio="thumb" />
               </div>
               <div className="cart-line-info">
                 <Link className="cart-line-name" to={r.slug ? `/san-pham/${r.slug}` : '#'}>

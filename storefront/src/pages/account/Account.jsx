@@ -139,9 +139,13 @@ export default function Account({ toast }) {
 
   return (
     <>
-      <div className="sechd">
-        <h1 className="page-h1">Tài khoản của tôi</h1>
-      </div>
+      <header className="cat-head">
+        <div className="cat-head-copy">
+          <h1 className="page-h1">Tài khoản của tôi</h1>
+          <p className="cat-head-meta">{account.email}</p>
+        </div>
+        <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
+      </header>
 
       <div className="account-shell">
         {/* ---------------- Sidebar ---------------- */}

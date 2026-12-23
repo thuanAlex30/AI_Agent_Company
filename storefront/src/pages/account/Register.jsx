@@ -55,7 +55,7 @@ export default function Register({ toast }) {
 
   return (
     <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Tạo tài khoản</h1>
         <p className="auth-sub">Chỉ dùng cho khách mua hàng. Nhân viên đăng nhập ở hệ thống ERP.</p>
         {err ? <div className="alert err" role="alert">{err}</div> : null}

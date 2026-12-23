@@ -11,7 +11,7 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import Badge from '../components/ui/Badge.jsx';
-import ProductArt from '../components/ProductArt.jsx';
+import ProductMedia from '../components/ProductMedia.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -255,7 +255,7 @@ export default function Checkout({ toast }) {
 
   if (loadState === 'loading') {
     return (
-      <div className="card">
+      <div className="skel-stack" aria-busy="true">
         <Skeleton h={28} w="35%" />
         <Skeleton h={220} style={{ marginTop: 16 }} />
       </div>
@@ -297,10 +297,11 @@ export default function Checkout({ toast }) {
       <Stepper steps={STEPS} current={step} />
 
       <div className="checkout-layout">
-        <form className="card" onSubmit={submit} noValidate>
+        <form className="ck-form" onSubmit={submit} noValidate>
           {step === 0 ? (
             <>
               {/* heading-order (WCAG): h1 -> h2 (khong nhay cap). CSS giong h3 cu. */}
+              <div className="ck-block">
               <h2 className="ck-h">Thông tin liên hệ</h2>
               <Field label="Họ tên" required error={errs.name}>
                 <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} autoComplete="name" />
@@ -311,6 +312,10 @@ export default function Checkout({ toast }) {
               <Field label="Email" error={errs.email} hint="Không bắt buộc nếu đã có SĐT">
                 <Input value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} inputMode="email" autoComplete="email" />
               </Field>
+              </div>
+
+              <div className="ck-block">
+              <h2 className="ck-h">Nhận hàng</h2>
               <Field label="Hình thức nhận hàng" required error={errs.delivery_type}>
                 <div className="pay-methods" role="radiogroup" aria-label="Hình thức nhận hàng">
                   {[{value:'delivery',label:'Giao hàng',desc:'Giao tận nơi theo địa chỉ bên dưới'},{value:'pickup',label:'Nhận tại cửa hàng',desc:'Không cần địa chỉ giao, không phí vận chuyển'}].map(m=>(
@@ -362,13 +367,18 @@ export default function Checkout({ toast }) {
               <Field label="Ghi chú">
                 <Textarea value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="ít đá, giao giờ hành chính…" maxLength={500} rows={3} />
               </Field>
-              <Button type="button" size="lg" iconRight="chevronRight" onClick={next}>Tiếp tục</Button>
+              </div>
+
+              <div className="ck-actions">
+                <Button type="button" size="lg" iconRight="chevronRight" onClick={next}>Tiếp tục</Button>
+              </div>
             </>
           ) : null}
 
           {step === 1 ? (
             <>
-              <h2 className="ck-h">Giao nhận &amp; thanh toán</h2>
+              <div className="ck-block">
+              <h2 className="ck-h">Phương thức thanh toán</h2>
               <Field label="Phương thức thanh toán" required error={errs.pay_method}>
                 <div className="pay-methods" role="radiogroup" aria-label="Phương thức thanh toán">
                   {PAY_METHODS.map((m) => (
@@ -391,8 +401,9 @@ export default function Checkout({ toast }) {
 
               {f.pay_method === 'bank' ? <div className="alert">Sau khi đặt hàng, bạn sẽ thấy mã VietQR kèm ngân hàng, số tài khoản, số tiền và nội dung chuyển khoản là mã đơn.</div> : null}
               {f.pay_method === 'cash' ? <div className="alert">Đơn vị giao hàng thu tiền mặt khi giao. Chuẩn bị tiền lẻ giúp cửa hàng nhé.</div> : null}
+              </div>
 
-              <div className="row" style={{ marginTop: 'var(--s-3)' }}>
+              <div className="ck-actions">
                 <Button type="button" variant="ghost" icon="chevronLeft" onClick={() => setStep(0)}>Quay lại</Button>
                 <Button type="button" size="lg" iconRight="chevronRight" onClick={next}>Xem lại đơn</Button>
               </div>
@@ -401,6 +412,7 @@ export default function Checkout({ toast }) {
 
           {step === 2 ? (
             <>
+              <div className="ck-block">
               <h2 className="ck-h">Xác nhận đặt hàng</h2>
               <div className="line"><span>Họ tên</span><strong>{f.name}</strong></div>
               <div className="line"><span>Liên hệ</span><strong>{normalizePhoneVN(f.phone) || f.email}</strong></div>
@@ -422,13 +434,14 @@ export default function Checkout({ toast }) {
                 </div>
               ) : null}
 
-              <div className="row" style={{ marginTop: 'var(--s-4)' }}>
+              <div className="ck-actions">
                 <Button type="button" variant="ghost" icon="chevronLeft" onClick={() => setStep(1)} disabled={busy}>Quay lại</Button>
                 <Button type="submit" size="lg" loading={busy} disabled={busy || hasOut} icon="check">
                   {busy ? 'Đang đặt…' : `Đặt hàng · ${fmtVND(displayTotal)}`}
                 </Button>
               </div>
               {busy ? <small style={{ color: 'var(--ink-400)' }}>Đừng bấm lần hai — hệ thống đang xử lý.</small> : null}
+              </div>
             </>
           ) : null}
         </form>
@@ -437,7 +450,7 @@ export default function Checkout({ toast }) {
           <h2 className="ck-h" style={{ marginTop: 0 }}>Tóm tắt đơn</h2>
           {rows.map((r) => (
             <div className="ck-line" key={r.sku}>
-              <ProductArt p={r} ratio="thumb" className="ck-line-art" />
+              <ProductMedia p={r} ratio="thumb" className="ck-line-art" />
               <span className="ck-line-name">
                 {r.name} <span style={{ color: 'var(--ink-400)' }}>× {r.qty}</span>
                 {r.missing ? <Badge tone="err">ngừng bán</Badge> : null}

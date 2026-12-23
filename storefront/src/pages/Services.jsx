@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { getServices, postServiceReq } from '../services/api.js';
 import Button from '../components/ui/Button.jsx';
 import Field, { Input, Select, Textarea } from '../components/ui/Field.jsx';
-import Badge from '../components/ui/Badge.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
@@ -98,34 +97,38 @@ export default function Services({ toast }) {
         <ErrorState title="Không tải được danh sách dịch vụ" description={err} onRetry={() => setReloadKey((k) => k + 1)} />
       ) : null}
 
-      <div className="grid g3">
+      <div className="svc-list">
         {!items && !err ? [1, 2, 3].map((i) => (
-          <div className="card" key={i}>
+          <div className="svc-item" key={i}>
             <Skeleton h={20} w="60%" />
             <Skeleton h={14} style={{ marginTop: 10 }} />
             <Skeleton h={40} style={{ marginTop: 10 }} />
           </div>
         )) : null}
 
-        {(items || []).map((s) => (
-          <article className="card" key={s.code || s.id}>
-            {/* heading-order (WCAG): trang co <h1> nen tieu de the goi phai la <h2> */}
-            <h2 className="ck-h">{s.name}</h2>
-            <p style={{ color: 'var(--ink-400)' }}>{s.description || ''}</p>
-            <div className="row">
-              <Badge tone="brand">{s.code}</Badge>
-              {s.price ? <span className="price">{fmtNumber(s.price)}đ/{s.unit || 'gói'}</span> : null}
+        {(items || []).map((s, i) => (
+          <article className="svc-item" key={s.code || s.id}>
+            <span className="svc-idx" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+            <div className="svc-body">
+              {/* heading-order (WCAG): trang co <h1> nen tieu de the goi phai la <h2> */}
+              <h2 className="svc-h">{s.name}</h2>
+              <p className="svc-desc">{s.description || ''}</p>
+              <div className="svc-meta">
+                <span className="svc-code">{s.code}</span>
+                {s.price ? <span className="svc-price">{fmtNumber(s.price)}đ<span>/{s.unit || 'gói'}</span></span> : null}
+              </div>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
+            <button
+              type="button"
+              className="svc-pick"
               onClick={() => {
                 setF((v) => ({ ...v, service_id: s.code }));
                 document.getElementById('bookform')?.scrollIntoView({ behavior: 'smooth' });
               }}
             >
               Chọn gói này
-            </Button>
+              <Icon name="chevronRight" size={16} />
+            </button>
           </article>
         ))}
 
@@ -134,9 +137,18 @@ export default function Services({ toast }) {
         ) : null}
       </div>
 
-      <h2 id="bookform" className="section-h2" style={{ marginTop: 'var(--s-6)' }}>Đặt lịch / báo giá teabreak</h2>
+      <div className="svc-book" id="bookform">
+        <div className="svc-book-intro">
+          <h2 className="section-h2" style={{ marginTop: 0 }}>Đặt lịch / báo giá teabreak</h2>
+          <p>Cho chúng tôi biết quy mô và thời điểm. CSKH xác nhận thực đơn và báo giá trong 24 giờ.</p>
+          <ul className="svc-facts">
+            <li><Icon name="check" size={15} /> Không cần đặt cọc online</li>
+            <li><Icon name="check" size={15} /> Setup tận nơi, xuất VAT</li>
+            <li><Icon name="check" size={15} /> Từ 30 đến 1000 người</li>
+          </ul>
+        </div>
 
-      <form className="card form" onSubmit={submit} noValidate>
+        <form className="svc-form" onSubmit={submit} noValidate>
         <Field label="Tên người đặt" required error={ferr.name}>
           <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} autoComplete="name" />
         </Field>
@@ -208,7 +220,8 @@ export default function Services({ toast }) {
         <small style={{ color: 'var(--ink-400)' }}>
           <Icon name="info" size={14} /> Gửi là có mã SRV + phiếu CSKH — không cần đặt cọc online.
         </small>
-      </form>
+        </form>
+      </div>
 
       {done ? (
         <div className="alert ok" role="status">

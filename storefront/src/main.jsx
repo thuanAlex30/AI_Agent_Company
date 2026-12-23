@@ -22,7 +22,6 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/fonts.css';
-import './styles/art.css';
 import './styles/ui.css';
 import './styles.css';
 import './styles/landing.css';
@@ -91,10 +90,15 @@ function mountApp() {
   );
 }
 
-if (typeof window.requestAnimationFrame === 'function') {
+// Mount sau khi shell da paint:
+//  - Tab dang hien: cho 1 frame (rAF) roi mount o macrotask ke tiep -> shell paint truoc.
+//  - Tab an (mo o background / prerender): rAF KHONG BAO GIO chay, va Chrome boc
+//    timer xuong ~1 lan/phut -> app se ket o shell tinh rat lau. Khong co paint
+//    nao de giu nen mount ngay.
+if (document.visibilityState === 'visible' && typeof window.requestAnimationFrame === 'function') {
   window.requestAnimationFrame(() => {
     window.setTimeout(mountApp, 0);
   });
 } else {
-  window.setTimeout(mountApp, 0);
+  mountApp();
 }

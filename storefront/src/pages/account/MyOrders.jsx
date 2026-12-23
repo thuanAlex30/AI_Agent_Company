@@ -59,13 +59,13 @@ function LinkOrderCard({ onLinked }) {
   }
 
   if (stage === 'linked') {
-    return <div className="card"><p style={{ margin: 0 }}>{info}</p></div>;
+    return <p className="acc-note">{info}</p>;
   }
 
   return (
-    <form className="card" onSubmit={stage === 'sent' ? confirm : sendOtp}>
-      <h2 className="page-h1" style={{ fontSize: 'var(--fs-xl)' }}>Liên kết đơn đã mua</h2>
-      <p style={{ color: 'var(--ink-400)' }}>
+    <form className="acc-link-form" onSubmit={stage === 'sent' ? confirm : sendOtp}>
+      <h2 className="acc-section-h">Liên kết đơn đã mua</h2>
+      <p className="acc-note">
         Nhập mã đơn đã đặt trước đây. Chúng tôi gửi mã xác minh tới email/SĐT dùng khi đặt đơn đó.
       </p>
       <Field label="Mã đơn" required>
@@ -107,7 +107,7 @@ export default function MyOrders() {
   useEffect(load, [load, tick]);
 
   if (err) return <ErrorState heading="Đơn hàng của tôi" title="Không tải được đơn hàng" description={err} onRetry={() => setTick((t) => t + 1)} />;
-  if (!data) return <div className="card"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div>;
+  if (!data) return <div className="skel-stack"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div>;
   if (!data.items.length) {
     return (
       <>
@@ -125,10 +125,16 @@ export default function MyOrders() {
 
   return (
     <>
-      <div className="sechd">
-        <h1 className="page-h1">Đơn hàng của tôi</h1>
+      <header className="cat-head">
+        <div className="cat-head-copy">
+          <h1 className="page-h1">Đơn hàng của tôi</h1>
+          <p className="cat-head-meta">
+            {data.meta && data.meta.total ? `${data.meta.total} đơn` : 'Lịch sử đơn đã đặt bằng tài khoản của bạn'}
+            {data.meta && data.meta.total > data.items.length ? ` · hiển thị ${data.items.length} gần nhất` : ''}
+          </p>
+        </div>
         <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan">Tài khoản</Link>
-      </div>
+      </header>
       <div className="order-list">
         {data.items.map((o) => (
           <Link className="order-row" key={o.id} to={`/tai-khoan/don-hang/${encodeURIComponent(o.code)}`}>
@@ -145,9 +151,6 @@ export default function MyOrders() {
           </Link>
         ))}
       </div>
-      {data.meta && data.meta.total > data.items.length ? (
-        <p style={{ color: 'var(--ink-400)' }}>Hiển thị {data.items.length}/{data.meta.total} đơn gần nhất.</p>
-      ) : null}
     </>
   );
 }
@@ -167,43 +170,50 @@ export function MyOrderDetail() {
   }, [code, tick]);
 
   if (err) return <ErrorState heading="Chi tiết đơn" title="Không tải được đơn" description={err} onRetry={() => setTick((t) => t + 1)} />;
-  if (!o) return <div className="card"><Skeleton h={28} w="40%" /><Skeleton h={140} style={{ marginTop: 12 }} /></div>;
+  if (!o) return <div className="skel-stack"><Skeleton h={28} w="40%" /><Skeleton h={140} style={{ marginTop: 12 }} /></div>;
 
   return (
     <>
       <p className="crumb"><Link to="/tai-khoan">Tài khoản</Link> / <Link to="/tai-khoan/don-hang">Đơn hàng</Link> / {o.code}</p>
-      <div className="card">
-        <h1 className="page-h1" style={{ fontSize: 'var(--fs-2xl)' }}>{o.code} <Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge></h1>
-        <p style={{ color: 'var(--ink-400)' }}>{o.order_date || ''} · {payMethodVN(o.pay_method)} · {deliveryTypeVN(o.delivery_type)}</p>
+      <article className="order-sheet">
+        <header className="order-sheet-head">
+          <h1 className="order-sheet-code">{o.code}</h1>
+          <Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge>
+        </header>
+        <p className="order-sheet-meta">{o.order_date || ''} · {payMethodVN(o.pay_method)} · {deliveryTypeVN(o.delivery_type)}</p>
 
-        <div className="line"><span>Tạm tính</span><strong>{fmtVND(o.subtotal == null ? o.amount : o.subtotal)}</strong></div>
-        {o.discount ? <div className="line"><span>Giảm giá {o.promo_code ? '(' + o.promo_code + ')' : ''}</span><strong>-{fmtVND(o.discount)}</strong></div> : null}
-        {o.ship_fee ? <div className="line"><span>Phí vận chuyển{o.shipping_method ? ' (' + o.shipping_method + ')' : ''}</span><strong>{fmtVND(o.ship_fee)}</strong></div> : null}
-        <div className="line"><span>Tổng đơn</span><strong>{fmtVND(o.amount)}</strong></div>
-        <div className="line"><span>Đã thanh toán</span><strong>{fmtVND(o.paid)}</strong></div>
-        <div className="line"><span>Còn lại</span><strong>{fmtVND(o.remain)}</strong></div>
+        <dl className="order-sheet-figures">
+          <div><dt>Tạm tính</dt><dd>{fmtVND(o.subtotal == null ? o.amount : o.subtotal)}</dd></div>
+          {o.discount ? <div><dt>Giảm giá{o.promo_code ? ' (' + o.promo_code + ')' : ''}</dt><dd>−{fmtVND(o.discount)}</dd></div> : null}
+          {o.ship_fee ? <div><dt>Phí vận chuyển{o.shipping_method ? ' (' + o.shipping_method + ')' : ''}</dt><dd>{fmtVND(o.ship_fee)}</dd></div> : null}
+          <div className="is-strong"><dt>Tổng đơn</dt><dd>{fmtVND(o.amount)}</dd></div>
+          <div><dt>Đã thanh toán</dt><dd>{fmtVND(o.paid)}</dd></div>
+          <div><dt>Còn lại</dt><dd className={o.remain > 0 ? 'is-due' : ''}>{fmtVND(o.remain)}</dd></div>
+        </dl>
 
-        <h2 className="ck-h" style={{ marginTop: 'var(--s-4)' }}>Sản phẩm</h2>
-        {o.items.map((i) => (
-          <div className="line" key={i.sku + i.price}>
-            <span>{i.name} × {i.qty}</span>
-            <span>{fmtVND(i.price * i.qty)}</span>
-          </div>
-        ))}
+        <h2 className="acc-section-h">Sản phẩm</h2>
+        <ul className="order-sheet-items">
+          {o.items.map((i) => (
+            <li key={i.sku + i.price}>
+              <span>{i.name} <span className="order-sheet-qty">× {i.qty}</span></span>
+              <span className="order-sheet-amt">{fmtVND(i.price * i.qty)}</span>
+            </li>
+          ))}
+        </ul>
 
         {o.shipment ? (
           <>
-            <h2 className="ck-h" style={{ marginTop: 'var(--s-4)' }}>Vận chuyển</h2>
-            <p>{o.shipment.carrier || 'Shop tự giao'} · {statusVN(o.shipment.status)}
+            <h2 className="acc-section-h">Vận chuyển</h2>
+            <p className="acc-note">{o.shipment.carrier || 'Shop tự giao'} · {statusVN(o.shipment.status)}
               {o.shipment.tracking_code ? <> · mã vận đơn <strong>{o.shipment.tracking_code}</strong></> : null}</p>
           </>
         ) : null}
-        {o.note ? <p><strong>Ghi chú:</strong> {o.note}</p> : null}
+        {o.note ? <p className="acc-note"><strong>Ghi chú:</strong> {o.note}</p> : null}
 
         {/* Tien do don: API don cua khach tra ve status/fulfillment_status/
             payment_status (su that backend). Khong dung timeline tu ve o day;
             timeline day du theo tung buoc nam o trang tra cuu cong khai. */}
-        <h2 className="ck-h" style={{ marginTop: 'var(--s-4)' }}>Trạng thái xử lý</h2>
+        <h2 className="acc-section-h">Trạng thái xử lý</h2>
         <div className="acc-row"><span>Đơn hàng</span><span><Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge></span></div>
         {o.fulfillment_status ? (
           <div className="acc-row"><span>Giao hàng</span><span>{statusVN(o.fulfillment_status)}</span></div>
@@ -219,7 +229,7 @@ export function MyOrderDetail() {
         <div className="row" style={{ marginTop: 'var(--s-3)' }}>
           <Link className="ui-btn btn-ghost" to="/ho-tro">Cần hỗ trợ?</Link>
         </div>
-      </div>
+      </article>
     </>
   );
 }

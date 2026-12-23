@@ -107,62 +107,69 @@ export default function Catalog({ toast }) {
 
   const filters = (
     <>
-      <div className="card">
-        <h2 className="ck-h" style={{ marginTop: 0 }}>Tìm món</h2>
-        <div style={{ position: 'relative' }}>
-          <input
-            aria-label="Tìm món"
-            placeholder="Tìm không dấu: ca phe…"
-            value={q}
-            onChange={(e) => onQ(e.target.value)}
-            style={{ paddingLeft: 36 }}
-          />
-          <Icon name="search" size={16} style={{ position: 'absolute', left: 12, top: 14, color: 'var(--ink-400)' }} />
+      <div className="catfilters">
+        <div className="catfilter-group">
+          <h2 className="catfilter-h">Tìm món</h2>
+          <div className="catfilter-search">
+            <input
+              aria-label="Tìm món"
+              placeholder="Tìm không dấu: ca phe…"
+              value={q}
+              onChange={(e) => onQ(e.target.value)}
+            />
+            <Icon name="search" size={16} aria-hidden="true" />
+          </div>
         </div>
 
-        <h2 className="ck-h">Danh mục</h2>
-        <div className="chip-row" style={{ flexWrap: 'wrap' }}>
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.value || 'all'}
-              type="button"
-              className={'chip' + (category === c.value ? ' is-active' : '')}
-              aria-pressed={category === c.value}
-              onClick={() => set('category', c.value)}
-            >
-              {c.label}
-            </button>
-          ))}
+        <div className="catfilter-group">
+          <h2 className="catfilter-h">Danh mục</h2>
+          <div className="catfilter-opts">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.value || 'all'}
+                type="button"
+                className={'catfilter-opt' + (category === c.value ? ' is-active' : '')}
+                aria-pressed={category === c.value}
+                onClick={() => set('category', c.value)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <h2 className="ck-h">Khoảng giá</h2>
-        <div className="chip-row" style={{ flexWrap: 'wrap' }}>
-          {PRICE_BANDS.map((b) => (
-            <button
-              key={b.value || 'any'}
-              type="button"
-              className={'chip' + (band === b.value ? ' is-active' : '')}
-              aria-pressed={band === b.value}
-              onClick={() => { setBand(b.value); set('price', b.value); }}
-            >
-              {b.label}
-            </button>
-          ))}
+        <div className="catfilter-group">
+          <h2 className="catfilter-h">Khoảng giá</h2>
+          <div className="catfilter-opts">
+            {PRICE_BANDS.map((b) => (
+              <button
+                key={b.value || 'any'}
+                type="button"
+                className={'catfilter-opt' + (band === b.value ? ' is-active' : '')}
+                aria-pressed={band === b.value}
+                onClick={() => { setBand(b.value); set('price', b.value); }}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <h2 className="ck-h">Sắp xếp</h2>
-        <div className="chip-row" style={{ flexWrap: 'wrap' }}>
-          {SORTS.map((s) => (
-            <button
-              key={s.value}
-              type="button"
-              className={'chip' + (sort === s.value ? ' is-active' : '')}
-              aria-pressed={sort === s.value}
-              onClick={() => set('sort', s.value)}
-            >
-              {s.label}
-            </button>
-          ))}
+        <div className="catfilter-group">
+          <h2 className="catfilter-h">Sắp xếp</h2>
+          <div className="catfilter-opts">
+            {SORTS.map((s) => (
+              <button
+                key={s.value}
+                type="button"
+                className={'catfilter-opt' + (sort === s.value ? ' is-active' : '')}
+                aria-pressed={sort === s.value}
+                onClick={() => set('sort', s.value)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {hasFilter ? (
@@ -176,28 +183,21 @@ export default function Catalog({ toast }) {
     <>
       <p className="crumb"><a href="/demo-fb">Cửa hàng</a> / Sản phẩm</p>
 
-      <div className="sechd">
-        <div>
+      <header className="cat-head">
+        <div className="cat-head-copy">
           <h1 className="page-h1">Sản phẩm</h1>
-          <p style={{ margin: 0, color: 'var(--ink-400)', fontSize: 'var(--fs-sm)' }}>
-            {meta.total || 0} sản phẩm{band ? ` · đang lọc ${PRICE_BANDS.find((b) => b.value === band)?.label}` : ''}
+          <p className="cat-head-meta">
+            {meta.total || 0} sản phẩm
+            {band ? ` · đang lọc ${PRICE_BANDS.find((b) => b.value === band)?.label}` : ''}
+            {search ? ` · “${search}”` : ''}
           </p>
         </div>
-        <div className="chip-row" style={{ margin: 0 }}>
-          <button
-            type="button"
-            className={'chip catalog-filter-toggle' + (filtersOpen ? ' is-active' : '')}
-            aria-expanded={filtersOpen}
-            aria-controls="catalog-filters"
-            onClick={() => setFiltersOpen((v) => !v)}
-          >
-            <Icon name="filter" size={14} /> Lọc
-          </button>
-          {SORTS.slice(0, 2).map((s) => (
+        <div className="cat-head-sort" role="group" aria-label="Sắp xếp nhanh">
+          {SORTS.slice(0, 3).map((s) => (
             <button
               key={s.value}
               type="button"
-              className={'chip' + (sort === s.value ? ' is-active' : '')}
+              className={'cat-sort' + (sort === s.value ? ' is-active' : '')}
               aria-pressed={sort === s.value}
               onClick={() => set('sort', s.value)}
             >
@@ -205,12 +205,21 @@ export default function Catalog({ toast }) {
             </button>
           ))}
         </div>
-      </div>
+      </header>
 
       <div className="catalog-layout">
         {/* Bo loc ben trai tren desktop */}
         <aside id="catalog-filters" className={'catalog-filters' + (filtersOpen ? ' is-open' : '')} aria-label="Bộ lọc">
-          {filters}
+          <button
+            type="button"
+            className={'catfilter-toggle' + (filtersOpen ? ' is-active' : '')}
+            aria-expanded={filtersOpen}
+            aria-controls="catalog-filters-body"
+            onClick={() => setFiltersOpen((v) => !v)}
+          >
+            <Icon name="filter" size={14} /> {filtersOpen ? 'Ẩn bộ lọc' : 'Bộ lọc'}
+          </button>
+          <div id="catalog-filters-body" className="catalog-filters-body">{filters}</div>
         </aside>
 
         <div>

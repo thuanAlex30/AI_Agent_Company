@@ -33,7 +33,7 @@ export function ForgotPassword({ toast }) {
 
   return (
     <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Quên mật khẩu</h1>
         <p className="auth-sub">Nhập email đã đăng ký. Bộ phận hỗ trợ sẽ xác minh và gửi liên kết đặt lại.</p>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
@@ -76,7 +76,7 @@ export function VerifyContact({ toast }) {
 
   return (
     <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Xác minh liên hệ</h1>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
         {done ? <div className="alert ok" role="status">{done}</div> : null}
@@ -116,7 +116,7 @@ export function ResetPassword({ toast }) {
 
   return (
     <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Đặt lại mật khẩu</h1>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
         <Field label="Mã đặt lại" required hint="Lấy từ liên kết hỗ trợ gửi cho bạn">

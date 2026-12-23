@@ -38,7 +38,7 @@ export default function Login({ toast }) {
 
   return (
     <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Đăng nhập</h1>
         <p className="auth-sub">Không cần tài khoản vẫn mua được hàng. Đăng nhập để lưu địa chỉ và xem lại đơn.</p>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
