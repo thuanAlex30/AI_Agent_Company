@@ -6,20 +6,13 @@ import Icon from '../components/ui/Icon.jsx';
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-import { todayISO } from '../utils/format.js';
 
-function isActive(m) {
-  const t = todayISO();
-  // Chi so sanh ngay khi server tra dung dang YYYY-MM-DD; dang khac thi coi nhu
-  // khong co gioi han ngay (khong tu y an chuong trinh con hieu luc).
-  const start = String(m.start_date || '').slice(0, 10);
-  const end = String(m.end_date || '').slice(0, 10);
-  if (start && start > t) return false;
-  if (end && end < t) return false;
-  return true;
-}
+// Backend /api/public/promotions da loc is_active + khoang ngay theo
+// businessDayVN() (start_date/end_date dang YYYY-MM-DD) truoc khi tra ve.
+// Moi chuong trinh nhan duoc o day deu dang chay: khong tu phan loai lai
+// theo gio/ngay cua trinh duyet, tranh lệch với trang chu.
 
-function PromoCard({ m, active }) {
+function PromoCard({ m }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -32,7 +25,7 @@ function PromoCard({ m, active }) {
     <article className="promo-item">
       <div className="promo-item-head">
         <span className="promo-item-code">{m.code}</span>
-        <span className={'promo-item-state' + (active ? ' is-live' : '')}>{active ? 'Đang chạy' : 'Sắp tới / đã hết'}</span>
+        <span className="promo-item-state is-live">Đang chạy</span>
       </div>
       {/* heading-order (WCAG): trang co <h1> nen tieu de the goi phai la <h2> */}
       <h2 className="promo-item-h">{m.title}</h2>
@@ -44,7 +37,7 @@ function PromoCard({ m, active }) {
         <Button size="sm" variant="ghost" icon="copy" onClick={copy}>
           {copied ? 'Đã sao chép' : 'Sao chép mã'}
         </Button>
-        {active ? <Link className="ui-btn btn-primary ui-btn-sm" to="/san-pham">Dùng ngay →</Link> : null}
+        <Link className="ui-btn btn-primary ui-btn-sm" to="/san-pham">Dùng ngay →</Link>
       </div>
     </article>
   );
@@ -64,8 +57,7 @@ export default function Promos() {
     getPromos().then(setItems).catch((e) => setErr((e && e.message) || 'Không tải được khuyến mãi.'));
   }, [reloadKey]);
 
-  const act = (items || []).filter(isActive);
-  const soon = (items || []).filter((m) => !isActive(m));
+  const act = Array.isArray(items) ? items : [];
 
   return (
     <div className="cf-page cafe-scope">
@@ -97,14 +89,7 @@ export default function Promos() {
         />
       ) : null}
 
-      {act.length > 0 ? <div className="promo-list">{act.map((m) => <PromoCard key={m.code} m={m} active />)}</div> : null}
-
-      {soon.length > 0 ? (
-        <div className="promo-soon">
-          <h2 className="section-h2">Sắp tới / vừa hết</h2>
-          <div className="promo-list">{soon.map((m) => <PromoCard key={m.code} m={m} active={false} />)}</div>
-        </div>
-      ) : null}
+      {act.length > 0 ? <div className="promo-list">{act.map((m) => <PromoCard key={m.code} m={m} />)}</div> : null}
 
       <div className="promo-note">
         <strong>Giá hiển thị có thể thay đổi theo giờ</strong>

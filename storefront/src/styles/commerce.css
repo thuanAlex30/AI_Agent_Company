@@ -135,16 +135,24 @@
 }
 .pcard-actions .pcard-add:disabled { opacity: .55; cursor: not-allowed; }
 
-/* Luoi san pham: min card 205px -> ~6 cot o 1440, 7-8 cot o 1920+;
-   van giu 2 cot de doc tren dien thoai. */
+/* Luoi san pham: so cot tang theo breakpoint co gioi han tren man lon
+   (khong auto-fill vo han -> tranh 7-8 cot qua nho o 1920px+).
+   Catalog co sidebar nen dung auto-fill theo chieu rong con lai cua no. */
 .commerce-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
-  gap: clamp(20px, 2.4vw, 36px) var(--s-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-5) var(--s-3);
 }
-@media (max-width: 560px) {
-  .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5) var(--s-3); }
-}
+@media (min-width: 640px) { .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 768px) { .commerce-grid { gap: clamp(20px, 2.4vw, 36px) var(--s-4); } }
+@media (min-width: 1024px) { .commerce-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1440px) { .commerce-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1920px) { .commerce-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.catalog-layout .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 640px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1600px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 1920px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 
 /* ============================================================
    3. PRODUCT DETAIL (PDP)
@@ -399,6 +407,16 @@
 .account-nav a:hover, .account-nav button:hover { color: var(--ink-900); border-left-color: var(--line-strong); }
 .account-nav .is-active { color: var(--ink-900); font-weight: 700; border-left-color: var(--accent-600); background: none; }
 .account-nav .account-nav-sep { height: 1px; background: var(--line); margin: var(--s-2) 0; }
+/* Mobile/tablet: sidebar xếp trên, nav cuộn ngang một hàng thay cột dọc
+   chiếm diện tích; nội dung chính hưởng toàn bộ chiều rộng. */
+@media (max-width: 899px) {
+  .account-nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+  .account-nav::-webkit-scrollbar { display: none; }
+  .account-nav a, .account-nav button { width: auto; flex: none; border-left: 0; border-bottom: 2px solid transparent; white-space: nowrap; }
+  .account-nav a:hover, .account-nav button:hover { border-left-color: transparent; border-bottom-color: var(--line-strong); }
+  .account-nav .is-active { border-left-color: transparent; border-bottom-color: var(--accent-600); }
+  .account-nav .account-nav-sep { width: 1px; height: auto; margin: var(--s-2) var(--s-1); flex: none; }
+}
 
 .account-main { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 

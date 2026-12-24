@@ -93,7 +93,10 @@ export default function Home({ toast, pageTitle, pageDesc }) {
       })
       .slice(0, 8);
   }, [unique]);
-  const livePromos = promos.filter((m) => m.is_active && m.is_current);
+  // Backend /api/public/promotions đã lọc is_active + ngày nghiệp vụ VN;
+  // response chỉ gồm code/title/description/start_date/end_date — dùng thẳng,
+  // không đọc trường trạng thái không tồn tại, không phán đoán lại ở frontend.
+  const livePromos = Array.isArray(promos) ? promos : [];
 
   return (
     // DemoFb da boc `.cf-page` duy nhat; Home khong boc them de tranh gutter kep.
@@ -189,6 +192,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
               alt={combo.name}
               loading="lazy"
               decoding="async"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
             />
           </div>
           <div className="cafe-feature-copy">

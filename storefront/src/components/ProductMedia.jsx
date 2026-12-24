@@ -19,10 +19,12 @@ import { imageUrls, monogram } from '../utils/media.js';
  *   index: chon anh thu n trong danh sach (gallery).
  */
 export default function ProductMedia({ p, ratio = 'card', className = '', priority = false, index = 0 }) {
-  // Chi mot anh duy nhat cho PDP neu backend khong co nhieu anh that: khong
-  // fabricate gallery bang cach lap lai cung mot URL.
-  const urls = imageUrls(p, 1);
-  const src = urls[index] || urls[0] || '';
+  // Lấy đủ danh sách ảnh thật để `index` (gallery ở Detail) chọn đúng ảnh;
+  // index vượt phạm vi thì rơi về ảnh đầu, không lỗi. imageUrls() chỉ trả
+  // 1 ảnh duy nhất khi sản phẩm không có dữ liệu ảnh thật (xem media.js).
+  const urls = imageUrls(p, 5);
+  const safeIndex = Math.min(Math.max(Number(index) || 0, 0), Math.max(urls.length - 1, 0));
+  const src = urls[safeIndex] || urls[0] || '';
   const [failed, setFailed] = useState(false);
 
   // Doi san pham/URL => cho phep thu lai anh moi.

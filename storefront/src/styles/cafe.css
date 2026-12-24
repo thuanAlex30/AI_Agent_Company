@@ -170,6 +170,12 @@
 }
 .cafe-search input::-webkit-search-cancel-button { display: none; }
 @media (min-width: 760px) { .cafe-search { display: flex; } }
+/* Dải 960-1199: nav desktop + search cùng hiện — thu gap/input để không ép
+   hoặc đè lên nhau; từ 1200 dùng kích thước đầy đủ. */
+@media (min-width: 960px) and (max-width: 1199px) {
+  .cafe-nav { gap: 12px; }
+  .cafe-search input { width: 72px; }
+}
 
 .cafe-icon {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
@@ -579,12 +585,12 @@
 .cafe-scope .promo-dates { color: #8A7364; }
 .cafe-scope .promo-note { border-top-color: var(--cafe-900); }
 .cafe-scope .promo-note p { color: #6B5140; }
-.cafe-scope .promo-soon { margin-top: var(--s-6); }
 .cafe-scope .section-h2 { font-family: var(--font-serif); font-weight: 400; }
 
-/* Account: full-width shell, sidebar co ty le on dinh, khong bi page-shell-narrow */
-.cafe-scope .account-layout { grid-template-columns: 232px minmax(0, 1fr); }
-@media (max-width: 900px) { .cafe-scope .account-layout { grid-template-columns: 1fr; } }
+/* Account: selector khop dung DOM cua Account.jsx
+   (.account-shell > .account-side + .account-main, nav la .account-nav).
+   Layout 2 cot/sidebar sticky/mobile 1 cot khai bao mot lan o commerce.css;
+   o day chi them duong phan cach theo mau cafe. */
 .cafe-scope .account-nav { border-right: 1px solid var(--cafe-line); }
-@media (max-width: 900px) { .cafe-scope .account-nav { border-right: 0; border-bottom: 1px solid var(--cafe-line); } }
+@media (max-width: 899px) { .cafe-scope .account-nav { border-right: 0; border-bottom: 1px solid var(--cafe-line); } }
 .cafe-scope .auth-shell { max-width: 480px; margin-inline: auto; }

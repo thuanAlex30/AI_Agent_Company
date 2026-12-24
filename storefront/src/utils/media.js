@@ -16,10 +16,6 @@
 
 // Goc CDN/backend neu trien khai tach domain. Rong = dung cung origin (dev proxy
 // /api + /media ve backend). Cau hinh qua VITE_MEDIA_BASE, khong suy dien.
-import { resolveProductImages } from './cafePhotoMap.js';
-
-// Goc CDN/backend neu trien khai tach domain. Rong = dung cung origin (dev proxy
-// /api + /media ve backend). Cau hinh qua VITE_MEDIA_BASE, khong suy dien.
 const MEDIA_BASE = String(import.meta.env.VITE_MEDIA_BASE || '').replace(/\/+$/, '');
 
 const OK_SCHEME = /^(https?:\/\/|data:image\/|blob:)/i;
@@ -38,40 +34,48 @@ export function cleanImageUrl(v) {
 }
 
 // Mot muc co the la string | {url|src|path|image} | JSON long | null.
-function entryUrl(e) {
-  if (!e) return '';
+// Gom DE QUY: chuoi JSON long chua nhieu muc van phai lay het, khong chi muc dau.
+function collectUrls(e, out) {
+  if (!e) return;
   if (typeof e === 'string') {
     const s = e.trim();
-    // Chuoi long JSON: '["/media/a.jpg"]'
     if (s.startsWith('[') || s.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(s);
-        const list = Array.isArray(parsed) ? parsed : [parsed];
-        for (const x of list) {
-          const u = entryUrl(x);
-          if (u) return u;
-        }
-        return '';
-      } catch { return ''; }
+      try { collectUrls(JSON.parse(s), out); } catch { /* JSON hong -> bo qua muc */ }
+      return;
     }
-    return cleanImageUrl(s);
+    const u = cleanImageUrl(s);
+    if (u) out.push(u);
+    return;
   }
+  if (Array.isArray(e)) { e.forEach((x) => collectUrls(x, out)); return; }
   if (typeof e === 'object') {
-    return cleanImageUrl(e.url || e.src || e.path || e.image || e.href || '');
+    const u = cleanImageUrl(e.url || e.src || e.path || e.image || e.href || '');
+    if (u) out.push(u);
   }
-  return '';
 }
 
 /**
- * Danh sach URL anh hop le (da khu trung lap, toi da `max`).
- * @param {{images?:any}} p
+ * Danh sach URL anh THAT tu du lieu san pham (da khu trung lap, toi da `max`,
+ * giu dung thu tu uu tien cua API). Khong tu sinh URL, khong doan duong dan:
+ * san pham khong co anh trong DB thi tra [] de UI hien placeholder trung thuc.
+ * @param {{images?:any, images_json?:any}} p
  * @param {number} max
  * @returns {string[]}
  */
 export function imageUrls(p, max = 6) {
-  const curated = resolveProductImages(p, max);
-  // Nếu ảnh curated tải lỗi (file thiếu), vẫn thử ảnh backend (nếu có) làm dự phòng cuối.
-  return curated;
+  if (!p) return [];
+  const raw = p.images !== undefined && p.images !== null ? p.images : p.images_json;
+  const found = [];
+  collectUrls(raw, found);
+  const seen = new Set();
+  const out = [];
+  for (const u of found) {
+    if (seen.has(u)) continue;
+    seen.add(u);
+    out.push(u);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 /** Anh dai dien dau tien (hoac '' neu khong co). */

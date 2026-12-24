@@ -124,23 +124,29 @@ export default function Cart({ toast }) {
     try { localStorage.removeItem(COUPON_KEY); } catch { /* ignore */ }
   }
 
+  // Mọi trạng thái (lỗi tải, đang tải, trống, có hàng) dùng chung một
+  // hệ thống gutter — không trả về trần để mất padding ngang.
   if (loadErr) {
     return (
-      <ErrorState
-        heading="Giỏ hàng"
-        title="Không tải được thông tin sản phẩm"
-        description={`${loadErr} Giỏ hàng của bạn vẫn được giữ nguyên.`}
-        onRetry={() => setTick((t) => t + 1)}
-      />
+      <div className="cf-page cafe-scope">
+        <ErrorState
+          heading="Giỏ hàng"
+          title="Không tải được thông tin sản phẩm"
+          description={`${loadErr} Giỏ hàng của bạn vẫn được giữ nguyên.`}
+          onRetry={() => setTick((t) => t + 1)}
+        />
+      </div>
     );
   }
 
   if (rows === null) {
     return (
-      <div className="skel-stack" aria-busy="true">
-        <Skeleton h={24} w="40%" />
-        <Skeleton h={56} style={{ marginTop: 12 }} />
-        <Skeleton h={56} style={{ marginTop: 8 }} />
+      <div className="cf-page cafe-scope">
+        <div className="skel-stack" aria-busy="true">
+          <Skeleton h={24} w="40%" />
+          <Skeleton h={56} style={{ marginTop: 12 }} />
+          <Skeleton h={56} style={{ marginTop: 8 }} />
+        </div>
       </div>
     );
   }
