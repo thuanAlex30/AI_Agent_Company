@@ -1,9 +1,10 @@
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
-import Modal from './ui/Modal.jsx';
+import CartDrawer from './CartDrawer.jsx';
+import CafeHeader, { CafeFooter } from './CafeHeader.jsx';
 import { useAuth } from '../store/auth.js';
-import { cartCount, getCart } from '../store/cart.js';
+import { cartCount } from '../store/cart.js';
 
 // Dung `localhost` (khong phai 127.0.0.1): Vite co the chi lang nghe IPv6 (::1),
 // khi do 127.0.0.1 bi tu choi ket noi con localhost van phan giai dung.
@@ -280,63 +281,6 @@ function HeaderSearch() {
   );
 }
 
-/**
- * Drawer tom tat gio: hien thi dung nhung gi store co (SKU + so luong) va
- * KHONG tu tinh tien. Tong tien chi hien thi khi trang Gio/Checkout lay bao gia
- * tu server; o day chi nhac dieu do de khong bao gio hien con so sai.
- */
-function CartDrawer({ open, onClose }) {
-  const [lines, setLines] = useState([]);
-  useEffect(() => {
-    const sync = () => setLines(getCart());
-    sync();
-    if (!open) return undefined;
-    window.addEventListener('bizops-cart', sync);
-    return () => window.removeEventListener('bizops-cart', sync);
-  }, [open]);
-
-  const count = lines.reduce((s, i) => s + Number(i.qty), 0);
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Giỏ hàng"
-      variant="drawer"
-      labelledBy="cart-drawer-title"
-      footer={(
-        <div className="row" style={{ width: '100%' }}>
-          <Link className="ui-btn btn-ghost" to="/gio" onClick={onClose}>Xem giỏ đầy đủ</Link>
-          <Link className="ui-btn btn-primary" to="/thanh-toan" onClick={onClose} style={{ marginLeft: 'auto' }}>
-            Thanh toán →
-          </Link>
-        </div>
-      )}
-    >
-      {!lines.length ? (
-        <p style={{ color: 'var(--ink-400)' }}>Giỏ đang trống. Chọn món trong thực đơn để bắt đầu.</p>
-      ) : (
-        <>
-          <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-sm)', marginTop: 0 }}>
-            {count} sản phẩm · {lines.length} dòng
-          </p>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 'var(--s-2)' }}>
-            {lines.map((l) => (
-              <li key={l.sku} style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--s-3)', borderBottom: '1px dashed var(--line)', paddingBottom: 'var(--s-2)' }}>
-                <span className="mono" style={{ fontSize: 'var(--fs-sm)' }}>{l.sku}</span>
-                <span style={{ color: 'var(--ink-600)' }}>× {l.qty}</span>
-              </li>
-            ))}
-          </ul>
-          <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-xs)' }}>
-            Giá và tổng tiền do hệ thống tính ở bước thanh toán.
-          </p>
-        </>
-      )}
-    </Modal>
-  );
-}
-
 // Shell theo loai mat phang. Moi loai co be ngang rieng:
 // - marketing: khong boc (trang tu dung .container de full-bleed dung)
 // - commerce: luoi san pham rong
@@ -345,6 +289,8 @@ function CartDrawer({ open, onClose }) {
 const MARKETING = ['/', '/nen-tang', '/ai-agent', '/ho-tro'];
 // Mat phang thuong mai: can rong de luoi san pham / 2 cot gio hang thở được.
 const COMMERCE = ['/gio', '/thanh-toan', '/xac-nhan', '/san-pham', '/tim-kiem', '/khuyen-mai', '/dich-vu', '/tra-cuu'];
+// Route dung header/footer cua BizOps Cafe (khong phai menu marketing ERP).
+const COMMERCE_ROUTES = ['/demo-fb', '/san-pham', '/gio', '/thanh-toan', '/xac-nhan', '/khuyen-mai', '/tra-cuu', '/tim-kiem', '/dich-vu'];
 const READING = ['/tai-khoan/dang-nhap', '/tai-khoan/dang-ky', '/tai-khoan/quen-mat-khau', '/tai-khoan/dat-lai-mat-khau', '/tai-khoan/xac-minh'];
 function shellFor(path) {
   if (MARKETING.includes(path)) return '';
@@ -371,6 +317,9 @@ export default function Layout({ children }) {
   // trang dung chung mot container. Trang marketing tu boc `.container` nen
   // khong can shell (de full-bleed hoat dong).
   const shell = shellFor(loc.pathname);
+  // Khu thuong mai (BizOps Cafe) dung header/footer rieng: khach mua ca phe
+  // khong can menu "Module nghiep vu" cua ERP. Cung cart, cung auth, cung API.
+  const isCommerce = COMMERCE_ROUTES.some((p) => loc.pathname === p || loc.pathname.startsWith(p + '/'));
   const menuBtnRef = useRef(null);
   const drawerRef = useRef(null);
   // true khi drawer dong VI DOI ROUTE: luc do khong duoc tra focus ve nut menu
@@ -457,6 +406,10 @@ export default function Layout({ children }) {
 
   return (
     <>
+    {isCommerce ? (
+      <CafeHeader onOpenCart={() => setCartOpen(true)} />
+    ) : (
+    <>
       <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
 
       <header className={'site-header' + (scrolled ? ' is-scrolled' : '')}>
@@ -530,6 +483,8 @@ export default function Layout({ children }) {
           </div>
         </>
       ) : null}
+    </>
+    )}
 
       <main id="main" tabIndex={-1}>
         {shell ? <div className={shell}>{children}</div> : children}
@@ -537,6 +492,10 @@ export default function Layout({ children }) {
 
       <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
 
+      {isCommerce ? (
+        <CafeFooter />
+      ) : (
+      <>
       <footer className="site-footer">
         <div className="container site-footer-inner">
           <div className="site-footer-brand">
@@ -577,6 +536,8 @@ export default function Layout({ children }) {
           </NavLink>
         ))}
       </nav>
+      </>
+      )}
     </>
   );
 }

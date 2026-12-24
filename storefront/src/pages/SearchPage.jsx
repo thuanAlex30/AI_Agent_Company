@@ -48,12 +48,12 @@ export default function SearchPage({ toast }) {
   }, [q, reloadKey]);
 
   return (
-    <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / Tìm kiếm</p>
+    <div className="cafe cafe-scope">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Tìm kiếm</nav>
 
       <header className="cat-head">
         <div className="cat-head-copy">
-          <h1 className="page-h1">Kết quả “{q || '…'}”</h1>
+          <h1 className="cat-head-h">Kết quả “{q || '…'}”</h1>
           <p className="cat-head-meta">
             {items && items.length > 0 ? `${items.length} sản phẩm` : 'Tìm theo tên món, không dấu vẫn ra'}
           </p>
@@ -108,6 +108,6 @@ export default function SearchPage({ toast }) {
           {items.map((p) => <ProductCard key={p.sku} p={p} toast={toast} highlight={q} />)}
         </div>
       ) : null}
-    </>
+    </div>
   );
 }

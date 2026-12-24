@@ -5,16 +5,37 @@ import highlight from '../utils/highlight.js';
 import PriceTag from './ui/PriceTag.jsx';
 import Badge from './ui/Badge.jsx';
 import Button from './ui/Button.jsx';
+import Icon from './ui/Icon.jsx';
 import ProductMedia from './ProductMedia.jsx';
 
 function ProductCard({ p, toast, highlight: query, priority = false }) {
   const out = p.stock === 'out_of_stock';
 
+  function quickAdd(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    const added = addToCart(p.sku, 1);
+    toast && toast.success(added === false
+      ? 'Giỏ đã đủ 20 món khác nhau — xóa bớt trong giỏ trước khi thêm'
+      : `Đã thêm ${p.name}`);
+  }
+
   return (
     <article className="pcard">
-      <Link to={`/san-pham/${p.slug}`} className="pcard-media" tabIndex={-1} aria-hidden="true">
-        <ProductMedia p={p} ratio="card" priority={priority} />
-      </Link>
+      <div className="pcard-figure">
+        <Link to={`/san-pham/${p.slug}`} className="pcard-media" tabIndex={-1} aria-hidden="true">
+          <ProductMedia p={p} ratio="card" priority={priority} />
+        </Link>
+        {/* Quick add: chi hien khi hover/focus tren thiet bi co chuot; tren mobile
+            nut trong phan than the van la duong mua chinh. */}
+        {!out ? (
+          <button type="button" className="pcard-quick" onClick={quickAdd} aria-label={`Thêm ${p.name} vào giỏ`}>
+            <Icon name="plus" size={15} /> Thêm nhanh
+          </button>
+        ) : (
+          <span className="pcard-soldout">Hết hàng</span>
+        )}
+      </div>
       <div className="pbody">
         {/* heading-order (WCAG): trang co <h1> thi tieu de the san pham phai la <h2>,
             khong phai <h3> (nhay cap khong theo thu tu). dung <h2> + CSS de giong hien thi. */}

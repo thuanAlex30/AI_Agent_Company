@@ -8,7 +8,7 @@ import Button from '../components/ui/Button.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import Skeleton from '../components/ui/Skeleton.jsx';
-import { EmptyState, ErrorState } from '../components/ui/States.jsx';
+import { ErrorState } from '../components/ui/States.jsx';
 import ProductMedia from '../components/ProductMedia.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 
@@ -147,13 +147,18 @@ export default function Cart({ toast }) {
 
   if (!rows.length) {
     return (
-      <EmptyState
-        icon="cart"
-        heading="Giỏ hàng"
-        title="Giỏ hàng đang trống"
-        description="Chưa có sản phẩm nào. Ghé thực đơn để chọn món bạn thích."
-        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
-      />
+      <div className="cafe cafe-scope">
+        <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Giỏ hàng</nav>
+        <div className="cart-empty">
+          <span className="cart-empty-ico" aria-hidden="true"><Icon name="cart" size={30} /></span>
+          <h1 className="cart-empty-h">Giỏ hàng đang trống</h1>
+          <p className="cart-empty-p">Chưa có món nào. Ghé thực đơn để chọn cà phê, trà hoặc bánh cho ngày làm việc.</p>
+          <div className="cart-empty-cta">
+            <Link className="ui-btn btn-primary" to="/san-pham">Xem thực đơn</Link>
+            <Link className="ui-btn btn-ghost" to="/khuyen-mai">Ưu đãi đang chạy</Link>
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -169,11 +174,11 @@ export default function Cart({ toast }) {
   const total = quote ? quote.total : subtotal;
 
   return (
-    <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / Giỏ hàng</p>
-      <div className="sechd">
-        <h1 className="page-h1">Giỏ hàng</h1>
-        <span style={{ color: 'var(--ink-400)' }}>{count} sản phẩm · {rows.length} dòng</span>
+    <div className="cafe cafe-scope">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Giỏ hàng</nav>
+      <div className="cart-head">
+        <h1 className="cart-head-h">Giỏ hàng</h1>
+        <span className="cart-head-meta">{count} sản phẩm · {rows.length} món</span>
       </div>
 
       {hasOut ? (
@@ -301,6 +306,6 @@ export default function Cart({ toast }) {
           </Link>
         </div>
       </div>
-    </>
+    </div>
   );
 }

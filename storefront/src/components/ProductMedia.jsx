@@ -41,9 +41,12 @@ export default function ProductMedia({ p, ratio = 'card', className = '', priori
           onError={() => setFailed(true)}
         />
       ) : (
-        // Placeholder: khong co anh. Nhan chu trung tinh, khong gia lam san pham.
-        <span className="pmedia-fallback" aria-hidden="true">
+        // Placeholder: khong co anh. Day la mot TAM GIAY duoc thiet ke co chu
+        // dich (nen am theo danh muc + nhan chu ngan), KHONG phai minh hoa mon
+        // va KHONG gia lam anh san pham.
+        <span className={'pmedia-fallback pmedia-plate' + (p && p.category ? ` is-${String(p.category).slice(0, 12)}` : '')} aria-hidden="true">
           <span className="pmedia-mono">{monogram(alt, p && p.sku)}</span>
+          <span className="pmedia-plate-l">Chưa có ảnh</span>
         </span>
       )}
     </div>

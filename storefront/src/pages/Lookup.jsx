@@ -83,10 +83,10 @@ export default function Lookup({ toast }) {
   const curIdx = STEPS.findIndex((s) => s.key === cur);
 
   return (
-    <>
+    <div className="cafe cafe-scope">
       <div className="sechd">
-        <h1 className="page-h1">Tra cứu đơn</h1>
-        <span style={{ color: 'var(--ink-400)' }}>Bảo mật 2 yếu tố</span>
+        <h1 className="cart-head-h">Tra cứu đơn</h1>
+        <span className="cart-head-meta">Bảo mật 2 yếu tố</span>
       </div>
 
       <div className="lookup-plane">
@@ -194,6 +194,6 @@ export default function Lookup({ toast }) {
           <Link className="ui-btn btn-ghost" to="/ho-tro">Cần hỗ trợ đơn này?</Link>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }

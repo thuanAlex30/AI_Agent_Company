@@ -55,6 +55,29 @@
 .cafe .pmedia-fallback { background: var(--cafe-50); }
 .cafe .pmedia-mono { color: var(--cafe-500); }
 
+/* Tam giay thay anh: co chu dich, khong gia lam san pham.
+   Nen am nhe theo danh muc + nhan "Chua co anh" ro rang. */
+.pmedia-plate {
+  grid-auto-rows: min-content;
+  align-content: center;
+  gap: 6px;
+  background:
+    radial-gradient(120% 100% at 30% 20%, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0) 55%),
+    var(--surface-2);
+}
+.pmedia-plate .pmedia-mono { opacity: .55; letter-spacing: .1em; }
+.pmedia-plate-l {
+  font-size: 10px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--ink-400);
+  opacity: .7;
+}
+.cafe .pmedia-plate.is-cafe { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EFE0D1; }
+.cafe .pmedia-plate.is-tra { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #E8E9DA; }
+.cafe .pmedia-plate.is-banh { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #F3E7D3; }
+.cafe .pmedia-plate.is-combo { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EADFD4; }
+
 /* ============================================================
    2. THE SAN PHAM
    ============================================================ */
@@ -72,6 +95,43 @@
   overflow: hidden;
   border-radius: var(--r-sm);
   background: var(--surface-2);
+}
+/* Khung anh + lop dieu khien nhanh. */
+.pcard-figure { position: relative; }
+.pcard-quick {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(42, 27, 18, .88);
+  color: #fff;
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.pcard:hover .pcard-quick,
+.pcard-quick:focus-visible { opacity: 1; transform: none; }
+@media (hover: none) { .pcard-quick { display: none; } }
+.pcard-soldout {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .92);
+  color: var(--ink-600);
+  font-size: var(--fs-xs);
+  font-weight: 600;
 }
 .pcard-media .pmedia-card { transition: transform var(--t-slow) var(--ease-out); }
 .pcard:hover .pcard-media .pmedia { transform: scale(1.03); }
@@ -804,227 +864,3 @@
 .header-search input:focus { outline: none; }
 .header-search input::-webkit-search-cancel-button { display: none; }
 @media (min-width: 1080px) { .header-search { display: flex; } }
-
-/* ============================================================
-   9. BIZOPS CAFE — homepage editorial
-   ============================================================ */
-.cafe {
-  --ink-900: var(--cafe-900);
-  --ink-600: #6B5140;
-  --ink-400: #8A7364;
-  --line: var(--cafe-line);
-  --accent-600: var(--cafe-700);
-  --accent-700: var(--cafe-900);
-  --accent-100: var(--cafe-100);
-  --surface-2: var(--cafe-50);
-  color: var(--cafe-900);
-  font-family: var(--font);
-}
-
-/* --- Hero --- */
-.cafe-hero {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--s-5);
-  align-items: center;
-  padding: var(--s-6) 0 var(--s-5);
-}
-@media (min-width: 900px) {
-  .cafe-hero { grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: var(--s-8); padding: var(--s-8) 0 var(--s-7); }
-}
-.cafe-eyebrow {
-  display: inline-block;
-  font-size: var(--fs-label);
-  font-weight: 700;
-  letter-spacing: var(--tr-label);
-  text-transform: uppercase;
-  color: var(--cafe-500);
-}
-.cafe-hero-h {
-  font-family: var(--font-serif);
-  font-size: var(--fs-display);
-  line-height: var(--lh-tight);
-  letter-spacing: -.035em;
-  margin: var(--s-3) 0;
-  font-weight: 400;
-  text-wrap: balance;
-}
-.cafe-hero-h em { font-style: italic; color: var(--cafe-700); }
-.cafe-hero-lead { color: var(--ink-600); max-width: 46ch; margin: 0 0 var(--s-5); font-size: var(--fs-lg); }
-.cafe-hero-cta { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-
-.cafe-hero-visual { position: relative; }
-.cafe-hero-visual .pmedia-hero {
-  border-radius: 180px 180px var(--r-lg) var(--r-lg);
-  aspect-ratio: 4 / 5;
-}
-.cafe-hero-tag {
-  position: absolute;
-  left: var(--s-3); right: var(--s-3); bottom: var(--s-3);
-  background: rgba(255, 255, 255, .94);
-  backdrop-filter: blur(8px);
-  border-radius: var(--r-md);
-  padding: var(--s-3);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--s-3);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-.cafe-hero-tag strong { color: var(--cafe-700); font-variant-numeric: tabular-nums; }
-
-/* --- Dai danh muc --- */
-.cafe-strip {
-  display: flex;
-  align-items: center;
-  gap: var(--s-4);
-  padding: var(--s-3) 0;
-  border-block: 1px solid var(--cafe-line);
-  margin-bottom: var(--s-6);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.cafe-strip::-webkit-scrollbar { display: none; }
-.cafe-strip-label {
-  font-size: var(--fs-label);
-  text-transform: uppercase;
-  letter-spacing: var(--tr-label);
-  color: var(--ink-400);
-  font-weight: 700;
-  flex: none;
-}
-.cafe-strip-list { display: flex; gap: var(--s-4); flex: 1; min-width: 0; }
-.cafe-strip-item {
-  border: 0;
-  background: none;
-  padding: var(--s-1) 0;
-  min-height: 40px;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--ink-400);
-  cursor: pointer;
-  white-space: nowrap;
-  border-bottom: 2px solid transparent;
-  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
-}
-.cafe-strip-item:hover { color: var(--cafe-700); }
-.cafe-strip-item.is-active { color: var(--cafe-900); font-weight: 700; border-bottom-color: var(--cafe-700); }
-.cafe-strip-meta { font-size: var(--fs-xs); color: var(--ink-400); flex: none; }
-
-/* --- Feature (combo) --- */
-.cafe-feature {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0;
-  background: var(--cafe-900);
-  color: var(--cafe-50);
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  margin-bottom: var(--s-7);
-}
-@media (min-width: 780px) { .cafe-feature { grid-template-columns: 1.1fr 1fr; } }
-.cafe-feature-media { min-height: 220px; }
-.cafe-feature-media .pmedia { height: 100%; background: var(--cafe-700); }
-.cafe-feature-media .pmedia-wide { aspect-ratio: auto; height: 100%; min-height: 220px; }
-.cafe-feature-copy { padding: var(--s-5); display: flex; flex-direction: column; gap: var(--s-3); align-items: flex-start; }
-.cafe-feature-copy h2 { margin: 0; font-family: var(--font-serif); font-weight: 400; font-size: var(--fs-h2); letter-spacing: -.02em; }
-.cafe-feature-copy p { margin: 0; color: rgba(250, 244, 236, .72); font-size: var(--fs-sm); line-height: 1.65; }
-.cafe-feature-price { font-size: var(--fs-xl); font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
-
-/* --- Section head --- */
-.cafe-sec-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s-3);
-  margin-bottom: var(--s-4);
-  flex-wrap: wrap;
-}
-.cafe-sec-h {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: var(--fs-h2);
-  letter-spacing: -.02em;
-}
-.cafe-menu { margin-bottom: var(--s-7); }
-
-/* --- Uu dai: danh sach chuoi, khong phai card --- */
-.cafe-promos { margin-bottom: var(--s-7); }
-.cafe-promo-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--cafe-line); }
-.cafe-promo-list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--s-1) var(--s-4);
-  align-items: baseline;
-  padding: var(--s-3) 0;
-  border-bottom: 1px solid var(--cafe-line);
-}
-@media (min-width: 720px) {
-  .cafe-promo-list li { grid-template-columns: 110px minmax(0, 1.1fr) minmax(0, 1.6fr) auto; }
-}
-.cafe-promo-code {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: .04em;
-  color: var(--cafe-700);
-  background: var(--cafe-100);
-  border-radius: var(--r-sm);
-  padding: 2px 8px;
-  justify-self: start;
-}
-.cafe-promo-list strong { font-size: var(--fs-sm); }
-.cafe-promo-desc { color: var(--ink-400); font-size: var(--fs-sm); }
-.cafe-promo-date { color: var(--ink-400); font-size: var(--fs-xs); white-space: nowrap; }
-
-/* --- Quy trinh: danh so --- */
-.cafe-flow { margin-bottom: var(--s-7); }
-.cafe-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--s-4);
-}
-.cafe-steps li { border-top: 2px solid var(--cafe-900); padding-top: var(--s-3); }
-.cafe-steps a { display: flex; flex-direction: column; gap: 4px; }
-.cafe-steps a:hover strong { color: var(--cafe-700); }
-.cafe-step-n {
-  font-family: var(--font-serif);
-  font-size: var(--fs-lg);
-  color: var(--cafe-500);
-  line-height: 1;
-}
-.cafe-steps strong { font-size: var(--fs-md); transition: color var(--t-fast) var(--ease); }
-.cafe-steps span:last-child { color: var(--ink-400); font-size: var(--fs-sm); }
-
-/* --- Cam ket --- */
-.cafe-perks { margin-bottom: var(--s-7); }
-.cafe-perks ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--s-3) var(--s-5);
-}
-.cafe-perks li { display: flex; align-items: center; gap: var(--s-3); color: var(--ink-600); font-size: var(--fs-sm); }
-.cafe-perks svg { color: var(--cafe-500); flex: none; }
-.cafe-perks strong { color: var(--cafe-900); }
-
-/* --- Teabreak --- */
-.cafe-teabreak {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-5);
-  flex-wrap: wrap;
-  background: var(--cafe-100);
-  border-radius: var(--r-lg);
-  padding: var(--s-6);
-}
-.cafe-teabreak h2 { margin: 0 0 var(--s-2); font-family: var(--font-serif); font-weight: 400; font-size: var(--fs-h2); letter-spacing: -.02em; }
-.cafe-teabreak p { margin: 0; color: var(--ink-600); max-width: 52ch; }

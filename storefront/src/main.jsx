@@ -32,6 +32,8 @@ import './styles/premium.css';
 import './styles/three.css';
 // Commerce surfaces 2.0 (art san pham, gio hang, tai khoan, checkout summary)
 import './styles/commerce.css';
+// BizOps Café: nhan dien thuong mai F&B (header/footer/trang mua hang rieng).
+import './styles/cafe.css';
 // Button Experience 2.0: nap CUOI de thang cac rule min-height cu.
 import './styles/buttons.css';
 import App from './App.jsx';

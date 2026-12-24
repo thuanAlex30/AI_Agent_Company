@@ -93,7 +93,7 @@ export default function Detail({ toast }) {
   return (
     <>
       <nav className="crumb" aria-label="Đường dẫn">
-        <Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> /{' '}
+        <Link to="/demo-fb">BizOps Café</Link> / <Link to="/san-pham">Thực đơn</Link> /{' '}
         <Link to={`/san-pham?category=${p.is_combo ? 'combo' : (p.category || '')}`}>{catLabel}</Link> / <span>{p.name}</span>
       </nav>
 
@@ -139,6 +139,20 @@ export default function Detail({ toast }) {
             {p.price_rule ? ` · chính sách giá #${p.price_rule}` : ''}.
           </p>
 
+          {/* Khu mua hang dat NGAY duoi gia: khach khong phai cuon qua mo ta
+              dai moi them duoc mon vao gio. */}
+          <div className="pdp-buy">
+            <QuantityInput value={qty} onChange={setQty} min={1} max={100} disabled={out} />
+            <Button disabled={out} icon="cart" onClick={add}>{out ? 'Hết hàng' : 'Thêm vào giỏ'}</Button>
+            <Link className="ui-btn btn-ghost" to="/gio">Xem giỏ</Link>
+          </div>
+
+          {!out ? (
+            <Link className="ui-btn btn-primary pdp-buynow" to="/thanh-toan" onClick={() => addToCart(p.sku, qty)}>
+              Mua ngay
+            </Link>
+          ) : null}
+
           {p.description ? <p className="pdp-desc">{p.description}</p> : null}
 
           {Array.isArray(p.combo_items) && p.combo_items.length > 0 ? (
@@ -163,18 +177,6 @@ export default function Detail({ toast }) {
             {p.unit ? <div><dt>Đơn vị</dt><dd>{p.unit}</dd></div> : null}
             <div><dt>Tình trạng</dt><dd>{out ? 'Tạm hết hàng' : 'Sẵn sàng giao'}</dd></div>
           </dl>
-
-          <div className="pdp-buy">
-            <QuantityInput value={qty} onChange={setQty} min={1} max={100} disabled={out} />
-            <Button disabled={out} icon="cart" onClick={add}>{out ? 'Hết hàng' : 'Thêm vào giỏ'}</Button>
-            <Link className="ui-btn btn-ghost" to="/gio">Xem giỏ</Link>
-          </div>
-
-          {!out ? (
-            <Link className="ui-btn btn-primary pdp-buynow" to="/thanh-toan" onClick={() => addToCart(p.sku, qty)}>
-              Mua ngay
-            </Link>
-          ) : null}
 
           <ul className="pdp-perks">
             <li><Icon name="truck" size={16} /> Giao nội thành 1–2 ngày, liên tỉnh 2–4 ngày</li>

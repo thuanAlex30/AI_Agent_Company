@@ -308,6 +308,15 @@ input:focus, select:focus, textarea:focus {
   border-bottom: 1px solid var(--ink-900);
 }
 .cat-head-meta { margin: var(--s-1) 0 0; color: var(--ink-400); font-size: var(--fs-sm); }
+.cat-head-h {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: clamp(1.9rem, 4.4vw, 3rem);
+  letter-spacing: -.035em;
+  line-height: 1.04;
+}
+.cat-head-desc { margin: var(--s-2) 0 0; color: var(--ink-600); font-size: var(--fs-sm); max-width: 52ch; }
 .cat-head-sort { display: flex; gap: var(--s-3); flex-wrap: wrap; }
 .cat-sort {
   border: 0; background: transparent; cursor: pointer;

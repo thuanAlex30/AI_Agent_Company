@@ -16,11 +16,15 @@
 
 // Goc CDN/backend neu trien khai tach domain. Rong = dung cung origin (dev proxy
 // /api + /media ve backend). Cau hinh qua VITE_MEDIA_BASE, khong suy dien.
+import { resolveProductImages } from './cafePhotoMap.js';
+
+// Goc CDN/backend neu trien khai tach domain. Rong = dung cung origin (dev proxy
+// /api + /media ve backend). Cau hinh qua VITE_MEDIA_BASE, khong suy dien.
 const MEDIA_BASE = String(import.meta.env.VITE_MEDIA_BASE || '').replace(/\/+$/, '');
 
 const OK_SCHEME = /^(https?:\/\/|data:image\/|blob:)/i;
 
-function cleanUrl(v) {
+export function cleanImageUrl(v) {
   if (typeof v !== 'string') return '';
   const s = v.trim();
   if (!s) return '';
@@ -50,10 +54,10 @@ function entryUrl(e) {
         return '';
       } catch { return ''; }
     }
-    return cleanUrl(s);
+    return cleanImageUrl(s);
   }
   if (typeof e === 'object') {
-    return cleanUrl(e.url || e.src || e.path || e.image || e.href || '');
+    return cleanImageUrl(e.url || e.src || e.path || e.image || e.href || '');
   }
   return '';
 }
@@ -65,19 +69,9 @@ function entryUrl(e) {
  * @returns {string[]}
  */
 export function imageUrls(p, max = 6) {
-  let raw = p && p.images;
-  if (typeof raw === 'string') raw = [raw];
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const e of raw) {
-    const u = entryUrl(e);
-    if (!u || seen.has(u)) continue;
-    seen.add(u);
-    out.push(u);
-    if (out.length >= max) break;
-  }
-  return out;
+  const curated = resolveProductImages(p, max);
+  // Nếu ảnh curated tải lỗi (file thiếu), vẫn thử ảnh backend (nếu có) làm dự phòng cuối.
+  return curated;
 }
 
 /** Anh dai dien dau tien (hoac '' neu khong co). */

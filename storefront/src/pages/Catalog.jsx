@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { getProducts } from '../services/api.js';
 import { norm } from '../utils/format.js';
 import ProductCard from '../components/ProductCard.jsx';
@@ -99,6 +99,16 @@ export default function Catalog({ toast }) {
   const hasFilter = search || category || band || sort !== 'sort';
   const visible = (items || []).filter((p) => inBand(p.price, band));
 
+  // Tieu de / mo ta danh muc: theo dung danh muc dang loc (khong bia).
+  const CAT_META = {
+    cafe: ['Cà phê', 'Cà phê nóng và đá, pha theo từng ly trong ngày.'],
+    tra: ['Trà', 'Trà trái cây và trà sữa, ít ngọt, dễ uống cả ngày.'],
+    banh: ['Bánh', 'Bánh ngọt và bánh mì ăn kèm cà phê.'],
+    combo: ['Combo', 'Combo tiết kiệm: món uống kèm bánh, giá tốt hơn mua lẻ.'],
+  };
+  const [catTitle, catDesc] = CAT_META[category]
+    || (search ? [`Kết quả: “${search}”`, 'Các món khớp với từ bạn tìm.'] : ['Thực đơn', 'Cà phê, trà, bánh và combo cho ngày làm việc. Giao tận văn phòng.']);
+
   function clearAll() {
     setQ('');
     setBand('');
@@ -180,17 +190,18 @@ export default function Catalog({ toast }) {
   );
 
   return (
-    <>
-      <p className="crumb"><a href="/demo-fb">Cửa hàng</a> / Sản phẩm</p>
+    <div className="cafe cafe-scope">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Thực đơn</nav>
 
       <header className="cat-head">
         <div className="cat-head-copy">
-          <h1 className="page-h1">Sản phẩm</h1>
+          <h1 className="cat-head-h">{catTitle}</h1>
           <p className="cat-head-meta">
             {meta.total || 0} sản phẩm
             {band ? ` · đang lọc ${PRICE_BANDS.find((b) => b.value === band)?.label}` : ''}
             {search ? ` · “${search}”` : ''}
           </p>
+          <p className="cat-head-desc">{catDesc}</p>
         </div>
         <div className="cat-head-sort" role="group" aria-label="Sắp xếp nhanh">
           {SORTS.slice(0, 3).map((s) => (
@@ -264,6 +275,6 @@ export default function Catalog({ toast }) {
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }

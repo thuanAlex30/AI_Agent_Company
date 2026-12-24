@@ -68,12 +68,13 @@ export default function Promos() {
   const soon = (items || []).filter((m) => !isActive(m));
 
   return (
-    <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Demo F&B</Link> / Khuyến mãi</p>
+    <div className="cafe cafe-scope">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Khuyến mãi</nav>
       <header className="cat-head">
         <div className="cat-head-copy">
-          <h1 className="page-h1">Khuyến mãi</h1>
+          <h1 className="cat-head-h">Khuyến mãi</h1>
           <p className="cat-head-meta">{act.length} chương trình đang chạy</p>
+          <p className="cat-head-desc">Mã áp dụng ở bước thanh toán. Hệ thống kiểm tra lại điều kiện và thời gian hiệu lực trước khi trừ tiền.</p>
         </div>
       </header>
 
@@ -99,10 +100,10 @@ export default function Promos() {
       {act.length > 0 ? <div className="promo-list">{act.map((m) => <PromoCard key={m.code} m={m} active />)}</div> : null}
 
       {soon.length > 0 ? (
-        <>
+        <div className="promo-soon">
           <h2 className="section-h2">Sắp tới / vừa hết</h2>
           <div className="promo-list">{soon.map((m) => <PromoCard key={m.code} m={m} active={false} />)}</div>
-        </>
+        </div>
       ) : null}
 
       <div className="promo-note">
@@ -112,6 +113,6 @@ export default function Promos() {
           giao được xác thực lại khi bạn thanh toán — giá trên trang sản phẩm chỉ là giá tham chiếu.
         </p>
       </div>
-    </>
+    </div>
   );
 }

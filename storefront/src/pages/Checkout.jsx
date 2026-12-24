@@ -290,9 +290,9 @@ export default function Checkout({ toast }) {
   const hasOut = rows.some((r) => r.missing || r.stock === 'out_of_stock');
 
   return (
-    <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Cửa hàng</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</p>
-      <h1 className="page-h1" style={{ marginBottom: 'var(--s-4)' }}>Thanh toán</h1>
+    <div className="cafe cafe-scope">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</nav>
+      <h1 className="cart-head-h" style={{ marginBottom: 'var(--s-4)' }}>Thanh toán</h1>
 
       <Stepper steps={STEPS} current={step} />
 
@@ -482,6 +482,6 @@ export default function Checkout({ toast }) {
           </small>
         </aside>
       </div>
-    </>
+    </div>
   );
 }

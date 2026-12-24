@@ -85,12 +85,12 @@ export default function Services({ toast }) {
   }
 
   return (
-    <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / <Link to="/demo-fb">Demo F&B</Link> / Dịch vụ (minh họa)</p>
+    <div className="cafe cafe-scope">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Dịch vụ teabreak</nav>
 
       <div className="sechd">
-        <h1 className="page-h1">Dịch vụ teabreak văn phòng</h1>
-        <span style={{ color: 'var(--ink-400)' }}>Báo giá trong 24h · VAT 2 ngày</span>
+        <h1 className="cart-head-h">Dịch vụ teabreak văn phòng</h1>
+        <span className="cart-head-meta">Báo giá trong 24h · VAT 2 ngày</span>
       </div>
 
       {err ? (
@@ -228,6 +228,6 @@ export default function Services({ toast }) {
           Đã nhận mã <strong>{done.code}</strong> + phiếu {done.ticket}. CSKH báo giá trong 24h qua SĐT/email.
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
