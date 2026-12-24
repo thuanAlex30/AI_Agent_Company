@@ -147,7 +147,7 @@ export default function Cart({ toast }) {
 
   if (!rows.length) {
     return (
-      <div className="cafe cafe-scope">
+      <div className="cf-page cafe-scope">
         <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Giỏ hàng</nav>
         <div className="cart-empty">
           <span className="cart-empty-ico" aria-hidden="true"><Icon name="cart" size={30} /></span>
@@ -174,7 +174,7 @@ export default function Cart({ toast }) {
   const total = quote ? quote.total : subtotal;
 
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Giỏ hàng</nav>
       <div className="cart-head">
         <h1 className="cart-head-h">Giỏ hàng</h1>

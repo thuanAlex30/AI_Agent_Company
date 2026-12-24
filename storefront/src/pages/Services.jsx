@@ -85,12 +85,12 @@ export default function Services({ toast }) {
   }
 
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Dịch vụ teabreak</nav>
 
       <div className="sechd">
         <h1 className="cart-head-h">Dịch vụ teabreak văn phòng</h1>
-        <span className="cart-head-meta">Báo giá trong 24h · VAT 2 ngày</span>
+        <span className="cart-head-meta">Gói dịch vụ cho văn phòng</span>
       </div>
 
       {err ? (

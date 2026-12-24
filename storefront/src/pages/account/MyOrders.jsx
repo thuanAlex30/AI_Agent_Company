@@ -106,11 +106,11 @@ export default function MyOrders() {
   }, []);
   useEffect(load, [load, tick]);
 
-  if (err) return <ErrorState heading="Đơn hàng của tôi" title="Không tải được đơn hàng" description={err} onRetry={() => setTick((t) => t + 1)} />;
-  if (!data) return <div className="skel-stack"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div>;
+  if (err) return <div className="cf-page cafe-scope"><ErrorState heading="Đơn hàng của tôi" title="Không tải được đơn hàng" description={err} onRetry={() => setTick((t) => t + 1)} /></div>;
+  if (!data) return <div className="cf-page cafe-scope"><div className="skel-stack"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div></div>;
   if (!data.items.length) {
     return (
-      <>
+      <div className="cf-page cafe-scope">
         <EmptyState
           heading="Đơn hàng của tôi"
           icon="receipt"
@@ -119,12 +119,12 @@ export default function MyOrders() {
           action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
         />
         <LinkOrderCard onLinked={() => setTick((t) => t + 1)} />
-      </>
+      </div>
     );
   }
 
   return (
-    <>
+    <div className="cf-page cafe-scope">
       <header className="cat-head">
         <div className="cat-head-copy">
           <h1 className="page-h1">Đơn hàng của tôi</h1>
@@ -151,7 +151,7 @@ export default function MyOrders() {
           </Link>
         ))}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -169,11 +169,11 @@ export function MyOrderDetail() {
       .catch((e) => setErr((e && e.message) || 'Không tải được đơn'));
   }, [code, tick]);
 
-  if (err) return <ErrorState heading="Chi tiết đơn" title="Không tải được đơn" description={err} onRetry={() => setTick((t) => t + 1)} />;
-  if (!o) return <div className="skel-stack"><Skeleton h={28} w="40%" /><Skeleton h={140} style={{ marginTop: 12 }} /></div>;
+  if (err) return <div className="cf-page cafe-scope"><ErrorState heading="Chi tiết đơn" title="Không tải được đơn" description={err} onRetry={() => setTick((t) => t + 1)} /></div>;
+  if (!o) return <div className="cf-page cafe-scope"><div className="skel-stack"><Skeleton h={28} w="40%" /><Skeleton h={140} style={{ marginTop: 12 }} /></div></div>;
 
   return (
-    <>
+    <div className="cf-page cafe-scope">
       <p className="crumb"><Link to="/tai-khoan">Tài khoản</Link> / <Link to="/tai-khoan/don-hang">Đơn hàng</Link> / {o.code}</p>
       <article className="order-sheet">
         <header className="order-sheet-head">
@@ -230,6 +230,6 @@ export function MyOrderDetail() {
           <Link className="ui-btn btn-ghost" to="/ho-tro">Cần hỗ trợ?</Link>
         </div>
       </article>
-    </>
+    </div>
   );
 }

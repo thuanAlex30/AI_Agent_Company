@@ -1,13 +1,9 @@
-// pages/Home.jsx — BizOps Café: trang chủ cửa hàng (thương mại).
+// pages/Home.jsx — BizOps Café: trang chủ thương mại (full-bleed).
 //
-// Cấu trúc theo hành trình mua hàng thật, mỗi section một hình thức riêng:
-//   hero chiến dịch (full-bleed, chữ lớn + món đầu) -> dải danh mục
-//   -> tuyến món nổi bật (rail ngang) -> combo (khối tối, ảnh trái)
-//   -> ưu đãi (danh sách chữ, không phải card) -> thực đơn (lưới sản phẩm)
-//   -> quy trình đặt món (số thứ tự) -> cam kết -> teabreak.
-//
-// MOI du lieu deu tu API that (/api/public/*) hoac store that:
-// khong bia mon, bia gia, bia khuyen mai.
+// Moi du lieu hien thi deu tu API that (/api/public/*) hoac cau hinh duoc xac
+// nhan: khong bia mon, bia gia, bia khuyen mai, khong cam ket dich vu chua co
+// nguon du lieu chinh thuc. Hero la banner chien dich, KHONG gan ten/gia cua
+// mot SKU bat ky len anh nen khong tuong ung.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getProducts, getPromos } from '../services/api.js';
@@ -15,13 +11,11 @@ import { fmtVND } from '../utils/format.js';
 import { getCart } from '../store/cart.js';
 import ProductCard from '../components/ProductCard.jsx';
 import ProductMedia from '../components/ProductMedia.jsx';
-import Badge from '../components/ui/Badge.jsx';
-import Button from '../components/ui/Button.jsx';
-import Icon from '../components/ui/Icon.jsx';
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-import { CAFE_HERO, CAFE_COMBO_FEATURE } from '../utils/cafePhotos.js';
+import { CAFE_HERO } from '../utils/cafePhotos.js';
+import { imageUrls } from '../utils/media.js';
 
 const MENU = [
   { value: '', label: 'Tất cả' },
@@ -29,14 +23,6 @@ const MENU = [
   { value: 'tra', label: 'Trà' },
   { value: 'banh', label: 'Bánh' },
   { value: 'combo', label: 'Combo' },
-];
-
-// Loi ich cua quan: noi dung that, khong phai badge trang tri.
-const PERKS = [
-  { icon: 'clock', t: '8h–22h mỗi ngày', d: 'Nhận đơn giao trong khung giờ này' },
-  { icon: 'truck', t: 'Nội thành 1–2 ngày', d: 'Liên tỉnh 2–4 ngày' },
-  { icon: 'refresh', t: 'Đổi trả 7 ngày', d: 'Khi lỗi nhà sản xuất' },
-  { icon: 'receipt', t: 'Hoá đơn VAT', d: 'Xuất trong 2 ngày làm việc' },
 ];
 
 const STEPS = [
@@ -56,7 +42,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
 
   usePageMeta(
     pageTitle || 'BizOps Café — thực đơn & đặt món',
-    pageDesc || 'Cà phê, trà, bánh và combo cho văn phòng. Đặt món, giao nội thành 1–2 ngày, tra cứu đơn trực tuyến.'
+    pageDesc || 'Cà phê, trà, bánh và combo cho văn phòng. Đặt món và tra cứu đơn trực tuyến.'
   );
 
   useEffect(() => {
@@ -75,7 +61,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
   }, [reloadKey]);
 
   const all = items || [];
-  // Khong hien cung mot SKU hai lan: API co the tra trung khi phan trang/seed.
+  // API co the tra trung SKU khi phan trang/seed -> loai trung de khong lap the.
   const unique = useMemo(() => {
     const seen = new Set();
     return all.filter((p) => (seen.has(p.sku) ? false : (seen.add(p.sku), true)));
@@ -84,9 +70,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
     () => (cat ? unique.filter((p) => (p.is_combo ? 'combo' : p.category) === cat) : unique),
     [unique, cat]
   );
-  // Luoi thuc don: mot the cho moi TEN mon. Du lieu demo seed nhieu SKU cung ten
-  // (chi khac ma) -> neu khong gop, khach thay 49 the giong het nhau.
-  // Khong gop thi cung khong the chon dung: the nao cung tro ve cung mot slug.
+  // Mot the cho moi TEN mon (du lieu demo co nhieu SKU cung ten).
   const menu = useMemo(() => {
     const byName = new Map();
     for (const p of shown) {
@@ -95,10 +79,8 @@ export default function Home({ toast, pageTitle, pageDesc }) {
     }
     return [...byName.values()];
   }, [shown]);
-  const combo = unique.find((p) => p.is_combo);
-  const heroProduct = unique[0];
-  // Mon noi bat: con hang, va KHONG lap lai cung mot ten (du lieu demo co nhieu
-  // SKU trung ten). Day la khu trung bay, khong phai danh muc day du.
+  const combo = useMemo(() => unique.find((p) => p.is_combo), [unique]);
+  const comboPhoto = useMemo(() => (combo ? imageUrls(combo, 1)[0] : null), [combo]);
   const featured = useMemo(() => {
     const seenNames = new Set();
     return unique
@@ -111,59 +93,49 @@ export default function Home({ toast, pageTitle, pageDesc }) {
       })
       .slice(0, 8);
   }, [unique]);
+  const livePromos = promos.filter((m) => m.is_active && m.is_current);
 
   return (
-    <div className="cafe cafe-scope">
+    // DemoFb da boc `.cf-page` duy nhat; Home khong boc them de tranh gutter kep.
+    <>
       {/* ---------------- HERO CHIẾN DỊCH ---------------- */}
-      <section className="cafe-hero-v2">
-        <div className="cafe-hero-v2-inner">
-          <div className="cafe-hero-v2-copy">
-            <span className="cafe-eyebrow">BizOps Café · Thực đơn hằng ngày</span>
-            <h1 className="cafe-hero-v2-h">
+      <section className="cafe-hero cf-bleed" aria-labelledby="hero-h">
+        <div className="cafe-hero-in">
+          <div className="cafe-hero-copy">
+            <span className="cafe-eyebrow">BizOps Café · Thực đơn trực tuyến</span>
+            <h1 id="hero-h" className="cafe-hero-h">
               Cà phê, trà &amp; bánh<br />
               <em>cho ngày làm việc.</em>
             </h1>
-            <p className="cafe-hero-v2-lead">
-              Đặt món giao tận văn phòng, hoặc đặt teabreak cho cả team. Giá hiển thị là giá web,
-              hệ thống xác thực lại khi thanh toán.
+            <p className="cafe-hero-lead">
+              Chọn món từ thực đơn, kiểm tra giỏ hàng và hoàn tất đặt món trực tuyến.
+              Mọi giá trị đơn hàng được hệ thống xác thực lại trước khi thanh toán.
             </p>
-            <div className="cafe-hero-v2-cta">
+            <div className="cafe-hero-cta">
               <a className="ui-btn btn-primary ui-btn-lg" href="#menu">Xem thực đơn</a>
-              <Link className="ui-btn btn-ghost ui-btn-lg" to="/gio">
-                Giỏ hàng{cartN ? ` (${cartN})` : ''}
-              </Link>
+              <Link className="ui-btn btn-ghost ui-btn-lg" to="/khuyen-mai">Ưu đãi</Link>
             </div>
-            <dl className="cafe-hero-v2-facts">
-              <div><dt>Giao nội thành</dt><dd>1–2 ngày</dd></div>
-              <div><dt>Mở cửa</dt><dd>8h–22h</dd></div>
-              <div><dt>Hoá đơn VAT</dt><dd>Có</dd></div>
-            </dl>
           </div>
-
-          {/* Anh that cua mon dau tien; placeholder la mot tam giay co chu dich,
-              khong ve ly/tach minh hoa. */}
-          <div className="cafe-hero-v2-visual">
+          <div className="cafe-hero-visual">
             <img
-              className="cafe-hero-v2-img"
+              className="cafe-hero-img"
               src={CAFE_HERO}
-              alt="Ly cà phê sữa BizOps Café"
+              alt="Không gian và đồ uống BizOps Café"
               loading="eager"
               fetchPriority="high"
               decoding="async"
             />
-            {heroProduct ? (
-              <Link className="cafe-hero-v2-tag" to={`/san-pham/${heroProduct.slug}`}>
-                <span className="cafe-hero-v2-tag-k">Món hôm nay</span>
-                <span className="cafe-hero-v2-tag-n">{heroProduct.name}</span>
-                <strong>{fmtVND(heroProduct.price)}</strong>
-              </Link>
-            ) : null}
+            {/* Banner chien dich: khong gan ten/gia cua mot SKU khong tuong ung. */}
+            <div className="cafe-hero-caption">
+              <span>BizOps Café · Đặt món trực tuyến</span>
+              <Link to="/san-pham">Xem thực đơn →</Link>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* ---------------- DẢI DANH MỤC ---------------- */}
-      <nav className="cafe-cats" aria-label="Danh mục thực đơn">
+      {/* ---------------- DẢI DANH MỤC (lien ket route that) ---------------- */}
+      <nav className="cafe-cats cf-bleed" aria-label="Danh mục thực đơn">
         <span className="cafe-cats-label">Danh mục</span>
         <div className="cafe-cats-list" role="group" aria-label="Lọc theo danh mục">
           {MENU.map((m) => (
@@ -178,19 +150,19 @@ export default function Home({ toast, pageTitle, pageDesc }) {
             </button>
           ))}
         </div>
-        <Link className="cafe-cats-all" to="/san-pham">Toàn bộ thực đơn →</Link>
+        <Link className="cafe-cats-all" to="/san-pham">Tất cả sản phẩm →</Link>
       </nav>
 
       {/* ---------------- MÓN NỔI BẬT: rail ngang ---------------- */}
       {featured.length > 0 ? (
-        <section className="cafe-rail-sec" aria-labelledby="rail-h">
-          <header className="cafe-sec-head">
+        <section className="cafe-sec cafe-sec-tint cf-bleed" aria-labelledby="rail-h">
+          <div className="cafe-sec-head">
             <div>
               <h2 id="rail-h" className="cafe-sec-h">Món nổi bật</h2>
-              <p className="cafe-sec-sub">Những món khách gọi nhiều trong thực đơn demo.</p>
+              <p className="cafe-sec-sub">Gợi ý từ thực đơn hiện có.</p>
             </div>
             <Link className="ui-btn btn-ghost ui-btn-sm" to="/san-pham">Xem tất cả →</Link>
-          </header>
+          </div>
           <ul className="cafe-rail">
             {featured.map((p, i) => (
               <li key={p.sku} className="cafe-rail-item">
@@ -200,7 +172,6 @@ export default function Home({ toast, pageTitle, pageDesc }) {
                 <div className="cafe-rail-body">
                   <h3><Link to={`/san-pham/${p.slug}`}>{p.name}</Link></h3>
                   <span className="cafe-rail-price">{fmtVND(p.price)}</span>
-                  {p.description ? <p>{p.description}</p> : null}
                 </div>
               </li>
             ))}
@@ -208,40 +179,48 @@ export default function Home({ toast, pageTitle, pageDesc }) {
         </section>
       ) : null}
 
-      {/* ---------------- COMBO / ƯU ĐÃI NỔI BẬT ---------------- */}
-      {combo ? (
-        <section className="cafe-feature" aria-labelledby="combo-h">
+      {/* ---------------- COMBO: anh that cua chinh combo do ---------------- */}
+      {combo && comboPhoto ? (
+        <section className="cafe-feature cf-bleed" aria-labelledby="combo-h">
           <div className="cafe-feature-media">
-            <img className="cafe-feature-img" src={CAFE_COMBO_FEATURE} alt="Combo đồ uống và bánh BizOps Café" loading="lazy" decoding="async" />
+            <img
+              className="cafe-feature-img"
+              src={comboPhoto}
+              alt={combo.name}
+              loading="lazy"
+              decoding="async"
+            />
           </div>
           <div className="cafe-feature-copy">
-            <Badge tone="sale">Combo tiết kiệm</Badge>
+            <span className="cafe-eyebrow" style={{ color: 'var(--cafe-300)' }}>Combo BizOps Café</span>
             <h2 id="combo-h">{combo.name}</h2>
-            <p>{combo.description || 'Gồm nhiều món bán chạy, giá tốt hơn mua lẻ. Tồn kho tính theo thành phần.'}</p>
+            {combo.description ? <p>{combo.description}</p> : null}
             <div className="cafe-feature-price">{fmtVND(combo.price)}</div>
-            <Link className="ui-btn btn-primary" to={`/san-pham/${combo.slug}`}>Xem combo</Link>
+            <Link className="ui-btn btn-primary" to={`/san-pham/${combo.slug}`}>Xem chi tiết combo</Link>
           </div>
         </section>
       ) : null}
 
-      {/* ---------------- THỰC ĐƠN ---------------- */}
-      <section id="menu" aria-labelledby="menu-h" className="cafe-menu">
-        <header className="cafe-sec-head">
+      {/* ---------------- THỰC ĐƠN (luoi rong, 5-6 cot man hinh lon) ---------------- */}
+      <section id="menu" aria-labelledby="menu-h" className="cafe-sec">
+        <div className="cafe-sec-head">
           <div>
             <h2 id="menu-h" className="cafe-sec-h">Thực đơn</h2>
             <p className="cafe-sec-sub">
-              {all.length ? `${menu.length} món · giao tận văn phòng` : 'Đang tải thực đơn…'}
+              {all.length ? `${menu.length} món đang hiển thị` : 'Đang tải thực đơn…'}
             </p>
           </div>
-          <Link className="ui-btn btn-ghost ui-btn-sm" to="/gio">Giỏ hàng →</Link>
-        </header>
+          <Link className="ui-btn btn-ghost ui-btn-sm" to="/gio">
+            Giỏ hàng{cartN ? ` (${cartN})` : ''} →
+          </Link>
+        </div>
 
         {err ? (
           <ErrorState title="Không tải được thực đơn" description={err} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : null}
 
         {!items && !err ? (
-          <div className="commerce-grid">{[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}</div>
+          <div className="commerce-grid">{Array.from({ length: 6 }, (_, i) => <SkeletonCard key={i} />)}</div>
         ) : null}
 
         {items && menu.length === 0 ? (
@@ -249,7 +228,7 @@ export default function Home({ toast, pageTitle, pageDesc }) {
             icon="search"
             title="Chưa có món trong danh mục này"
             description="Thử danh mục khác hoặc xem tất cả."
-            action={<Button variant="ghost" onClick={() => setCat('')}>Xem tất cả</Button>}
+            action={<button type="button" className="ui-btn btn-ghost" onClick={() => setCat('')}>Xem tất cả</button>}
           />
         ) : null}
 
@@ -260,18 +239,18 @@ export default function Home({ toast, pageTitle, pageDesc }) {
         ) : null}
       </section>
 
-      {/* ---------------- ƯU ĐÃI (dữ liệu thật) ---------------- */}
-      {promos.length > 0 ? (
-        <section aria-labelledby="promo-h" className="cafe-promos">
-          <header className="cafe-sec-head">
+      {/* ---------------- ƯU ĐÃI ĐANG CHẠY (du lieu that) ---------------- */}
+      {livePromos.length > 0 ? (
+        <section aria-labelledby="promo-h" className="cafe-sec cafe-sec-tint cf-bleed">
+          <div className="cafe-sec-head">
             <div>
               <h2 id="promo-h" className="cafe-sec-h">Ưu đãi đang chạy</h2>
               <p className="cafe-sec-sub">Mã áp dụng ở bước thanh toán, hệ thống kiểm tra lại điều kiện.</p>
             </div>
-            <Link className="ui-btn btn-ghost ui-btn-sm" to="/khuyen-mai">Tất cả →</Link>
-          </header>
+            <Link className="ui-btn btn-ghost ui-btn-sm" to="/khuyen-mai">Tất cả ưu đãi →</Link>
+          </div>
           <ul className="cafe-promo-list">
-            {promos.slice(0, 4).map((m) => (
+            {livePromos.slice(0, 4).map((m) => (
               <li key={m.code}>
                 <span className="cafe-promo-code">{m.code}</span>
                 <strong>{m.title}</strong>
@@ -285,9 +264,9 @@ export default function Home({ toast, pageTitle, pageDesc }) {
         </section>
       ) : null}
 
-      {/* ---------------- QUY TRÌNH (đánh số, không phải thẻ) ---------------- */}
-      <section aria-labelledby="flow-h" className="cafe-flow">
-        <h2 id="flow-h" className="cafe-sec-h">Đặt món thế nào?</h2>
+      {/* ---------------- QUY TRÌNH ĐẶT MÓN ---------------- */}
+      <section aria-labelledby="flow-h" className="cafe-sec">
+        <div className="cafe-sec-head"><h2 id="flow-h" className="cafe-sec-h">Đặt món thế nào?</h2></div>
         <ol className="cafe-steps">
           {STEPS.map((s) => (
             <li key={s.n}>
@@ -301,27 +280,14 @@ export default function Home({ toast, pageTitle, pageDesc }) {
         </ol>
       </section>
 
-      {/* ---------------- CAM KẾT (văn bản, không phải 4 card) ---------------- */}
-      <section aria-labelledby="perk-h" className="cafe-perks">
-        <h2 id="perk-h" className="cafe-sec-h">Cam kết của quán</h2>
-        <ul>
-          {PERKS.map((p) => (
-            <li key={p.t}>
-              <Icon name={p.icon} size={18} />
-              <span><strong>{p.t}</strong> {p.d}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
       {/* ---------------- TEABREAK ---------------- */}
-      <section aria-labelledby="tb-h" className="cafe-teabreak">
+      <section aria-labelledby="tb-h" className="cafe-teabreak cf-bleed">
         <div>
-          <h2 id="tb-h">Đặt teabreak cho văn phòng</h2>
-          <p>Teabreak 30–1000 người, xuất hoá đơn VAT, setup tận nơi. Gửi yêu cầu để được báo giá trong 24h.</p>
+          <h2 id="tb-h">Teabreak cho văn phòng</h2>
+          <p>Xem các gói dịch vụ teabreak và gửi yêu cầu tư vấn.</p>
         </div>
-        <Link className="ui-btn btn-primary ui-btn-lg" to="/dich-vu">Gửi yêu cầu</Link>
+        <Link className="ui-btn btn-primary ui-btn-lg" to="/dich-vu">Xem dịch vụ →</Link>
       </section>
-    </div>
+    </>
   );
 }

@@ -37,7 +37,8 @@ export default function Login({ toast }) {
   }
 
   return (
-    <div className="auth-wrap">
+    <div className="cf-page cafe-scope">
+      <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Đăng nhập</h1>
         <p className="auth-sub">Không cần tài khoản vẫn mua được hàng. Đăng nhập để lưu địa chỉ và xem lại đơn.</p>
@@ -54,6 +55,7 @@ export default function Login({ toast }) {
           <Link to="/tai-khoan/dang-ky">Tạo tài khoản</Link>
         </div>
       </form>
+      </div>
     </div>
   );
 }

@@ -51,9 +51,9 @@
 @media (min-width: 768px) { .pmedia-thumb { width: 72px; height: 72px; } }
 
 /* Trong khu Cafe, placeholder am hon cho hop chat lieu */
-.cafe .pmedia { background: var(--cafe-100); }
-.cafe .pmedia-fallback { background: var(--cafe-50); }
-.cafe .pmedia-mono { color: var(--cafe-500); }
+.commerce-shell .pmedia { background: var(--cafe-100); }
+.commerce-shell .pmedia-fallback { background: var(--cafe-50); }
+.commerce-shell .pmedia-mono { color: var(--cafe-500); }
 
 /* Tam giay thay anh: co chu dich, khong gia lam san pham.
    Nen am nhe theo danh muc + nhan "Chua co anh" ro rang. */
@@ -73,63 +73,35 @@
   color: var(--ink-400);
   opacity: .7;
 }
-.cafe .pmedia-plate.is-cafe { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EFE0D1; }
-.cafe .pmedia-plate.is-tra { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #E8E9DA; }
-.cafe .pmedia-plate.is-banh { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #F3E7D3; }
-.cafe .pmedia-plate.is-combo { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EADFD4; }
+.commerce-shell .pmedia-plate.is-cafe { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EFE0D1; }
+.commerce-shell .pmedia-plate.is-tra { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #E8E9DA; }
+.commerce-shell .pmedia-plate.is-banh { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #F3E7D3; }
+.commerce-shell .pmedia-plate.is-combo { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EADFD4; }
 
 /* ============================================================
    2. THE SAN PHAM
    ============================================================ */
 .pcard {
+  position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   background: transparent;
-  border-radius: 0;
-  overflow: visible;
-  transition: none;
 }
-.pcard:hover { transform: none; box-shadow: none; }
 .pcard-media {
   display: block;
   overflow: hidden;
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
+  border-radius: var(--r-md);
+  background: var(--cafe-100);
 }
-/* Khung anh + lop dieu khien nhanh. */
-.pcard-figure { position: relative; }
-.pcard-quick {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(42, 27, 18, .88);
-  color: #fff;
-  font: inherit;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  cursor: pointer;
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
-}
-.pcard:hover .pcard-quick,
-.pcard-quick:focus-visible { opacity: 1; transform: none; }
-@media (hover: none) { .pcard-quick { display: none; } }
 .pcard-soldout {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  top: var(--s-2);
+  left: var(--s-2);
   padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, .92);
-  color: var(--ink-600);
+  border-radius: var(--r-pill);
+  background: rgba(250, 244, 236, .94);
+  color: var(--cafe-700);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
@@ -138,25 +110,40 @@
 .pcard .pbody {
   padding: var(--s-3) 0 0;
   display: flex; flex-direction: column; flex: 1; gap: var(--s-1);
-  border-top: 1px solid transparent;
+  min-width: 0;
 }
 .pcard-h {
   margin: 0;
-  font-size: var(--fs-md); font-weight: 600; line-height: var(--lh-snug);
-  letter-spacing: -.01em;
+  font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-snug);
+  letter-spacing: 0;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.pcard-h a:hover { color: var(--accent-600); }
+.pcard-h a { color: var(--ink-900); }
+.pcard-h a:hover { color: var(--cafe-700); }
 .pcard-meta { display: flex; gap: 6px; flex-wrap: wrap; margin: var(--s-1) 0; }
-.pcard-actions { display: flex; gap: var(--s-2); margin-top: auto; padding-top: var(--s-2); flex-wrap: wrap; }
+.pcard-actions { display: flex; margin-top: auto; padding-top: var(--s-3); }
+.pcard-actions .pcard-add {
+  width: 100%; min-height: 40px; justify-content: center;
+  background: var(--cafe-paper); color: var(--cafe-900);
+  border: 1px solid var(--cafe-200); border-radius: var(--r-pill);
+  font-size: var(--fs-sm); font-weight: 600;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.pcard-actions .pcard-add:hover:not(:disabled) {
+  background: var(--cafe-950); color: var(--cafe-50); border-color: var(--cafe-950);
+}
+.pcard-actions .pcard-add:disabled { opacity: .55; cursor: not-allowed; }
 
+/* Luoi san pham: min card 205px -> ~6 cot o 1440, 7-8 cot o 1920+;
+   van giu 2 cot de doc tren dien thoai. */
 .commerce-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: var(--s-5) var(--s-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
+  gap: clamp(20px, 2.4vw, 36px) var(--s-4);
 }
 @media (max-width: 560px) {
-  .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4) var(--s-3); }
-  .pcard-actions .ui-btn { padding-inline: var(--s-2); }
+  .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5) var(--s-3); }
 }
 
 /* ============================================================

@@ -58,22 +58,26 @@ export default function Detail({ toast }) {
 
   if (err) {
     return (
-      <ErrorState
-        heading="Chi tiết sản phẩm"
-        title="Không thấy sản phẩm này"
-        description="Món có thể đã hết hoặc đường dẫn không đúng."
-        onRetry={() => setReloadKey((k) => k + 1)}
-      />
+      <div className="cf-page cafe-scope">
+        <ErrorState
+          heading="Chi tiết sản phẩm"
+          title="Không thấy sản phẩm này"
+          description="Món có thể đã hết hoặc đường dẫn không đúng."
+          onRetry={() => setReloadKey((k) => k + 1)}
+        />
+      </div>
     );
   }
   if (!p) {
     return (
-      <div className="pdp">
-        <Skeleton h={320} r={14} />
-        <div>
-          <Skeleton h={32} w="70%" />
-          <Skeleton h={20} w="35%" style={{ marginTop: 12 }} />
-          <Skeleton h={90} style={{ marginTop: 12 }} />
+      <div className="cf-page cafe-scope">
+        <div className="pdp">
+          <Skeleton h={320} r={14} />
+          <div>
+            <Skeleton h={32} w="70%" />
+            <Skeleton h={20} w="35%" style={{ marginTop: 12 }} />
+            <Skeleton h={90} style={{ marginTop: 12 }} />
+          </div>
         </div>
       </div>
     );
@@ -82,6 +86,7 @@ export default function Detail({ toast }) {
   const out = p.stock === 'out_of_stock';
   const catLabel = p.is_combo ? 'Combo' : (CAT_LABEL[p.category] || 'Sản phẩm');
   const gallery = imageUrls(p, 5);
+  const hasGallery = gallery.length > 1;
 
   function add() {
     const added = addToCart(p.sku, qty);
@@ -91,7 +96,7 @@ export default function Detail({ toast }) {
   }
 
   return (
-    <>
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn">
         <Link to="/demo-fb">BizOps Café</Link> / <Link to="/san-pham">Thực đơn</Link> /{' '}
         <Link to={`/san-pham?category=${p.is_combo ? 'combo' : (p.category || '')}`}>{catLabel}</Link> / <span>{p.name}</span>
@@ -101,8 +106,8 @@ export default function Detail({ toast }) {
         {/* --- Gallery: chi hien anh THAT co trong du lieu (images_json).
             Khong tu ve them "anh phu" gia de lap cho day gallery. --- */}
         <div className="pdp-media">
-          <ProductMedia p={p} ratio="hero" priority index={imgIdx} />
-          {gallery.length > 1 ? (
+          <ProductMedia p={p} ratio="hero" priority index={hasGallery ? imgIdx : 0} />
+          {hasGallery ? (
             <div className="pdp-thumbs" role="group" aria-label="Ảnh sản phẩm">
               {gallery.map((src, i) => (
                 <button
@@ -179,9 +184,8 @@ export default function Detail({ toast }) {
           </dl>
 
           <ul className="pdp-perks">
-            <li><Icon name="truck" size={16} /> Giao nội thành 1–2 ngày, liên tỉnh 2–4 ngày</li>
-            <li><Icon name="refresh" size={16} /> Đổi trả 7 ngày khi lỗi nhà sản xuất</li>
-            <li><Icon name="shield" size={16} /> Thanh toán bảo mật · giữ mã đơn để tra cứu</li>
+            <li><Icon name="shield" size={16} /> Giá và tồn kho được hệ thống kiểm tra lại khi thanh toán</li>
+            <li><Icon name="cart" size={16} /> Giữ mã đơn để tra cứu trạng thái bất cứ lúc nào</li>
           </ul>
         </div>
       </div>
@@ -208,6 +212,6 @@ export default function Detail({ toast }) {
           </Button>
         </div>
       </div>
-    </>
+    </div>
   );
 }

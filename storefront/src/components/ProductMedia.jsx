@@ -19,7 +19,9 @@ import { imageUrls, monogram } from '../utils/media.js';
  *   index: chon anh thu n trong danh sach (gallery).
  */
 export default function ProductMedia({ p, ratio = 'card', className = '', priority = false, index = 0 }) {
-  const urls = imageUrls(p);
+  // Chi mot anh duy nhat cho PDP neu backend khong co nhieu anh that: khong
+  // fabricate gallery bang cach lap lai cung mot URL.
+  const urls = imageUrls(p, 1);
   const src = urls[index] || urls[0] || '';
   const [failed, setFailed] = useState(false);
 

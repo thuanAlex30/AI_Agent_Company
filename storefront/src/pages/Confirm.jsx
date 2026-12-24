@@ -93,6 +93,7 @@ export default function Confirm({ toast }) {
   }
 
   return (
+    <div className="cf-page cafe-scope">
     <div className="confirm-plane">
       <SuccessTick />
       {/* SPEC §8/§10: moi route phai co DUNG MOT <h1> (ke ca trang xac nhan).
@@ -148,6 +149,7 @@ export default function Confirm({ toast }) {
       <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-sm)' }}>
         Đơn đã tạo trong khu bán hàng mẫu (dữ liệu minh họa) — giữ mã đơn để tra cứu lại.
       </p>
+    </div>
     </div>
   );
 }

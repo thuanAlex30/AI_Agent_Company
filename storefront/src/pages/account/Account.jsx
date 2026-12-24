@@ -133,12 +133,12 @@ export default function Account({ toast }) {
     finally { setBusy(''); }
   }
 
-  if (!account) return <Skeleton h={200} />;
+  if (!account) return <div className="cf-page cafe-scope"><Skeleton h={200} /></div>;
 
   const initial = String(account.name || account.email || '?').trim().charAt(0).toUpperCase();
 
   return (
-    <>
+    <div className="cf-page cafe-scope">
       <header className="cat-head">
         <div className="cat-head-copy">
           <h1 className="page-h1">Tài khoản của tôi</h1>
@@ -328,6 +328,6 @@ export default function Account({ toast }) {
           ) : null}
         </div>
       </div>
-    </>
+    </div>
   );
 }

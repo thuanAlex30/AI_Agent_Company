@@ -255,9 +255,11 @@ export default function Checkout({ toast }) {
 
   if (loadState === 'loading') {
     return (
-      <div className="skel-stack" aria-busy="true">
-        <Skeleton h={28} w="35%" />
-        <Skeleton h={220} style={{ marginTop: 16 }} />
+      <div className="cf-page cafe-scope">
+        <div className="skel-stack" aria-busy="true">
+          <Skeleton h={28} w="35%" />
+          <Skeleton h={220} style={{ marginTop: 16 }} />
+        </div>
       </div>
     );
   }
@@ -266,31 +268,35 @@ export default function Checkout({ toast }) {
     // Khong phai "san pham khong ton tai" — catalog khong truy cap duoc.
     // Gio hang KHONG bi xoa; nguoi dung co the thu lai.
     return (
-      <ErrorState
-        heading="Thanh toán"
-        title="Không tải được thông tin sản phẩm"
-        description={`${loadErr} Giỏ hàng của bạn vẫn được giữ nguyên.`}
-        onRetry={() => setReloadTick((t) => t + 1)}
-      />
+      <div className="cf-page cafe-scope">
+        <ErrorState
+          heading="Thanh toán"
+          title="Không tải được thông tin sản phẩm"
+          description={`${loadErr} Giỏ hàng của bạn vẫn được giữ nguyên.`}
+          onRetry={() => setReloadTick((t) => t + 1)}
+        />
+      </div>
     );
   }
 
   if (!rows.length) {
     return (
-      <EmptyState
-        icon="cart"
-        heading="Thanh toán"
-        title="Giỏ trống"
-        description="Thêm sản phẩm vào giỏ trước khi thanh toán."
-        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
-      />
+      <div className="cf-page cafe-scope">
+        <EmptyState
+          icon="cart"
+          heading="Thanh toán"
+          title="Giỏ trống"
+          description="Thêm sản phẩm vào giỏ trước khi thanh toán."
+          action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
+        />
+      </div>
     );
   }
 
   const hasOut = rows.some((r) => r.missing || r.stock === 'out_of_stock');
 
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</nav>
       <h1 className="cart-head-h" style={{ marginBottom: 'var(--s-4)' }}>Thanh toán</h1>
 

@@ -281,45 +281,28 @@ function HeaderSearch() {
   );
 }
 
-// Shell theo loai mat phang. Moi loai co be ngang rieng:
-// - marketing: khong boc (trang tu dung .container de full-bleed dung)
-// - commerce: luoi san pham rong
-// - reading: van ban / bieu mau / tai khoan (hep hon de doc)
-// - checkout / account: mat phang rieng cua chung
-const MARKETING = ['/', '/nen-tang', '/ai-agent', '/ho-tro'];
-// Mat phang thuong mai: can rong de luoi san pham / 2 cot gio hang thở được.
-const COMMERCE = ['/gio', '/thanh-toan', '/xac-nhan', '/san-pham', '/tim-kiem', '/khuyen-mai', '/dich-vu', '/tra-cuu'];
-// Route dung header/footer cua BizOps Cafe (khong phai menu marketing ERP).
-const COMMERCE_ROUTES = ['/demo-fb', '/san-pham', '/gio', '/thanh-toan', '/xac-nhan', '/khuyen-mai', '/tra-cuu', '/tim-kiem', '/dich-vu'];
-const READING = ['/tai-khoan/dang-nhap', '/tai-khoan/dang-ky', '/tai-khoan/quen-mat-khau', '/tai-khoan/dat-lai-mat-khau', '/tai-khoan/xac-minh'];
-function shellFor(path) {
-  if (MARKETING.includes(path)) return '';
-  if (path.startsWith('/thanh-toan')) return 'page-shell page-shell-checkout';
-  if (path.startsWith('/tai-khoan')) return accountShell(path);
-  if (path.startsWith('/san-pham')) return 'page-shell page-shell-wide';
-  if (path === '/demo-fb') return 'page-shell page-shell-wide';
-  if (READING.includes(path)) return 'page-shell page-shell-narrow';
-  if (COMMERCE.includes(path)) return 'page-shell';
-  return '';
+// Mot nguon su that cua khu thong mai khach hang: moi route trong danh sach
+// nay deu dung CafeHeader + CafeFooter va mot outer full-width duy nhat.
+// Khong dung page-shell (co max-width) cho khu thuong mai.
+const COMMERCE_ROUTES = [
+  '/demo-fb', '/san-pham', '/tim-kiem', '/khuyen-mai',
+  '/gio', '/thanh-toan', '/xac-nhan', '/tra-cuu', '/dich-vu', '/tai-khoan',
+];
+function isCommercePath(path) {
+  return COMMERCE_ROUTES.some((p) => path === p || path.startsWith(p + '/'));
 }
-function accountShell(path) {
-  return path === '/tai-khoan/don-hang' || path.startsWith('/tai-khoan/don-hang/')
-    ? 'page-shell'
-    : 'page-shell page-shell-narrow';
-}
+
+// (Layout su dung `.commerce-shell` cho toan bo khu thuong mai; moi trang co
+// mot `.cf-page` gutter duy nhat.)
 
 export default function Layout({ children }) {
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const loc = useLocation();
-  // Shell theo loai mat phang: moi loai co be ngang phu hop, khong bat tat ca
-  // trang dung chung mot container. Trang marketing tu boc `.container` nen
-  // khong can shell (de full-bleed hoat dong).
-  const shell = shellFor(loc.pathname);
   // Khu thuong mai (BizOps Cafe) dung header/footer rieng: khach mua ca phe
   // khong can menu "Module nghiep vu" cua ERP. Cung cart, cung auth, cung API.
-  const isCommerce = COMMERCE_ROUTES.some((p) => loc.pathname === p || loc.pathname.startsWith(p + '/'));
+  const isCommerce = isCommercePath(loc.pathname);
   const menuBtnRef = useRef(null);
   const drawerRef = useRef(null);
   // true khi drawer dong VI DOI ROUTE: luc do khong duoc tra focus ve nut menu
@@ -405,9 +388,12 @@ export default function Layout({ children }) {
   }, [drawer]);
 
   return (
-    <>
+    <div className={isCommerce ? 'commerce-shell' : 'enterprise-shell'}>
     {isCommerce ? (
+      <>
+      <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
       <CafeHeader onOpenCart={() => setCartOpen(true)} />
+      </>
     ) : (
     <>
       <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
@@ -487,7 +473,7 @@ export default function Layout({ children }) {
     )}
 
       <main id="main" tabIndex={-1}>
-        {shell ? <div className={shell}>{children}</div> : children}
+        {children}
       </main>
 
       <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
@@ -538,6 +524,6 @@ export default function Layout({ children }) {
       </nav>
       </>
       )}
-    </>
+    </div>
   );
 }

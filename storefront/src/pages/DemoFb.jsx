@@ -8,7 +8,7 @@ import Home from './Home.jsx';
 
 export default function DemoFb({ toast }) {
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <div className="demo-note" role="note">
         <strong>Khu demo F&amp;B · dữ liệu minh hoạ</strong>
         <span>Luồng đặt món → tồn kho → công nợ → tra cứu chạy thật, nhưng mặt hàng và đơn là dữ liệu demo.</span>

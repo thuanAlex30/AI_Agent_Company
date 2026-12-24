@@ -68,7 +68,7 @@ export default function Promos() {
   const soon = (items || []).filter((m) => !isActive(m));
 
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Khuyến mãi</nav>
       <header className="cat-head">
         <div className="cat-head-copy">

@@ -190,7 +190,7 @@ export default function Catalog({ toast }) {
   );
 
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Thực đơn</nav>
 
       <header className="cat-head">

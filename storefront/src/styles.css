@@ -176,7 +176,11 @@ main { flex: 1; min-height: 60vh; }
    - khong co `.container` (trang marketing tu boc)
    - khong co `.page-shell` (Layout da boc theo loai mat phang)
    Neu ca hai deu khong co, noi dung se tran het be ngang -> day la lop chan cuoi. */
-main:not(:has(.container)):not(:has(.page-shell)) {
+/* Bei chan cuoi cho cac trang khong tu boc container. Khu thuong mai
+   (.commerce-shell) CO `.cf-page` rieng, nen day khong duoc ap vao: neu ap
+   se tao them gutter va max-width trai nguyen tắc full-bleed. */
+main:has(.cf-page) { max-width: none; padding-inline: 0; margin-inline: 0; }
+main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) {
   width: 100%;
   max-width: var(--container);
   margin-inline: auto;
@@ -187,7 +191,7 @@ main > .container, .page-shell {
   margin-inline: auto; padding-inline: var(--s-4);
 }
 @media (min-width: 768px) {
-  main:not(:has(.container)):not(:has(.page-shell)) { padding-inline: var(--s-5); }
+  main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) { padding-inline: var(--s-5); }
   main > .container, .page-shell { padding-inline: var(--s-5); }
 }
 
@@ -329,8 +333,15 @@ input:focus, select:focus, textarea:focus {
 .cat-sort:hover { color: var(--ink-900); }
 .cat-sort.is-active { color: var(--ink-900); font-weight: 700; border-bottom-color: var(--ink-900); }
 
-.catalog-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-7); align-items: start; }
-.catalog-filters { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
+.commerce-shell .catalog-layout { grid-template-columns: 210px minmax(0, 1fr); gap: clamp(24px, 3vw, 48px); align-items: start; }
+.commerce-shell .catalog-filters { position: sticky; top: calc(72px + var(--s-4)); }
+.commerce-shell .catfilter-h { color: var(--cafe-500); }
+.commerce-shell .catfilter-opt { color: #6B5140; }
+.commerce-shell .catfilter-opt:hover,
+.commerce-shell .catfilter-opt.is-active { color: var(--cafe-900); }
+.commerce-shell .catfilter-opt.is-active { border-left: 2px solid var(--cafe-500); padding-left: 8px; }
+.commerce-shell .catfilter-toggle { border-color: var(--cafe-200); color: var(--cafe-900); }
+.commerce-shell .catfilter-search svg { color: var(--cafe-500); }
 
 /* Bo loc: nhom lua chon dang chuoi, khong phai the */
 .catfilters { display: flex; flex-direction: column; gap: var(--s-5); }
@@ -585,7 +596,8 @@ input:focus, select:focus, textarea:focus {
 @media (max-width: 767px) {
   .hide-sm { display: none; }
   main > .container, .page-shell, .wrap { padding-inline: var(--s-3); }
-  main:not(:has(.container)):not(:has(.page-shell)) { padding-inline: var(--s-3); }
+  main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) { padding-inline: var(--s-3); }
+  .commerce-shell .mobile-nav { display: none; }
   main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + var(--s-4)); }
 
   .mobile-nav {

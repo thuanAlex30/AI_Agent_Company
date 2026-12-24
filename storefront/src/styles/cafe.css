@@ -1,298 +1,268 @@
 /* ============================================================
-   cafe.css — BizOps Café: nhận diện thương mại F&B
+   cafe.css — BizOps Café: HE THONG THIET KE THUONG MAI DUY NHAT
    ------------------------------------------------------------
-   Một hệ nhận diện riêng cho khu mua hàng, tách khỏi Storefront
-   enterprise (navy/blue). Dùng CÙNG thang chữ và khoảng cách với
-   hệ thống, khác ở bảng màu, chất liệu và nhịp bố cục.
+   Cau truc 3 cap (khong max-width ngoai):
+     A. Level A — `.commerce-shell`, `.cafe-header`, `.cafe-footer`,
+        `.cafe-band`: FULL VIEWPORT WIDTH (nen/background/ranh gioi).
+     B. Level B — `.cf-page`: mot gutter duy nhat
+        `padding-inline: var(--cafe-gutter)`, khong max-width.
+     C. Level C — `.cf-prose`: max-width chi cho doan van / form can doc.
 
-   Nguyên tắc:
-   - Nền giấy kem, chữ cà phê đậm. Không đỏ/xanh lá kiểu Highlands.
-   - Heading serif biên tập + body sans.
-   - Không card trắng viền bao quanh mọi thứ: ngăn bằng đường kẻ mảnh,
-     khoảng trắng có chủ đích và ảnh sản phẩm.
+   Mau va kich thuoc chi lay tu tokens.css (--cafe-*). Khong dinh nghia
+   lai --c-* hay ghi de max-width 1320px o bat cu dau.
    ============================================================ */
 
-.cafe-scope {
-  --c-ink: #2A1B12;
-  --c-ink-2: #6B5140;
-  --c-ink-3: #8A7364;
-  --c-line: #E4D3C1;
-  --c-line-soft: #EFE4D8;
-  --c-paper: #FAF4EC;
-  --c-cream: #F4E9DC;
-  --c-caramel: #8C5A3B;
-  --c-coffee: #5B3A25;
-  --c-green: #4A6B4A;
-  color: var(--c-ink);
+/* --- Level A: full viewport, khong co max-width / khong co padding lang --- */
+.commerce-shell {
+  width: 100%;
+  min-width: 0;
+  min-height: 100vh;
+  background: var(--cafe-50);
+  color: var(--cafe-900);
+  display: flex;
+  flex-direction: column;
+}
+.commerce-shell > main { flex: 1; width: 100%; min-width: 0; }
+.commerce-shell > .cafe-footer { margin-top: 0; }
+.enterprise-shell { display: block; width: 100%; min-width: 0; }
+
+/* --- Level B: mot gutter duy nhat cho moi trang thuong mai --- */
+.cf-page {
+  width: 100%;
+  min-width: 0;
+  padding-inline: var(--cafe-gutter);
+  margin: 0;
+}
+/* --- Level C: chinh xac noi can do dai doc --- */
+.cf-prose { max-width: 66ch; }
+
+/* Band tran full-bleed tu ben trong `.cf-page`: nen cham sat hai mep man hinh,
+   noi dung ben trong van dung cung mot gutter (khong them lop padding nao). */
+.cf-bleed {
+  width: calc(100% + (2 * var(--cafe-gutter)));
+  margin-inline: calc(-1 * var(--cafe-gutter));
+}
+.cafe-sec.cf-bleed { padding-inline: var(--cafe-gutter); }
+
+/* Scope chung: ke thua tokens cua cafe, khong tao bien moi xung dot. */
+.commerce-shell,
+.cafe-header,
+.cafe-footer,
+.cafe-band {
+  --ink-900: var(--cafe-900);
+  --ink-600: #6B5140;
+  --ink-400: #8A7364;
+  --line: var(--cafe-line);
+  --line-strong: var(--cafe-200);
+  --accent-600: var(--cafe-700);
+  --accent-700: var(--cafe-950);
+  --accent-100: var(--cafe-100);
+  --surface-2: var(--cafe-50);
+  --ok: var(--cafe-green);
+  color: var(--cafe-900);
+  font-family: var(--font);
 }
 
 /* ============================================================
-   1. HEADER THƯƠNG MẠI
+   1. THONG BAO CHIEN DICH (full-width, du lieu that)
+   ============================================================ */
+.cafe-band {
+  width: 100%;
+  background: var(--cafe-900);
+  color: var(--cafe-100);
+}
+.cafe-band-in {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  padding: 9px var(--cafe-gutter);
+  font-size: var(--fs-xs);
+  letter-spacing: .01em;
+  text-align: center;
+}
+.cafe-band-in strong { color: #fff; font-weight: 600; }
+.cafe-band-in a { color: var(--cafe-300); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.cafe-band-in a:hover { color: #fff; }
+
+/* ============================================================
+   2. HEADER FULL-WIDTH
    ============================================================ */
 .cafe-header {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: rgba(250, 244, 236, .92);
-  backdrop-filter: saturate(160%) blur(14px);
-  -webkit-backdrop-filter: saturate(160%) blur(14px);
-  border-bottom: 1px solid transparent;
-  transition: border-color var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease);
+  width: 100%;
+  background: var(--cafe-paper);
+  border-bottom: 1px solid var(--cafe-line);
+  transition: box-shadow var(--t-base) var(--ease);
 }
-.cafe-header.is-scrolled {
-  border-bottom-color: var(--cafe-line);
-  box-shadow: 0 6px 20px -16px rgba(42, 27, 18, .5);
-}
+.cafe-header.is-scrolled { box-shadow: 0 8px 24px -20px rgba(42, 27, 18, .55); }
 .cafe-header-inner {
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 0 clamp(16px, 3vw, 32px);
-  min-height: 68px;
+  width: 100%;
+  max-width: none;
+  padding-inline: var(--cafe-gutter);
+  min-height: 72px;
   display: flex;
   align-items: center;
-  gap: clamp(12px, 2vw, 28px);
+  gap: clamp(12px, 1.8vw, 32px);
 }
 
 .cafe-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   color: var(--cafe-900);
   flex: none;
 }
 .cafe-brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: var(--cafe-900);
-  color: var(--cafe-50);
-  flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: 50%;
+  background: var(--cafe-900); color: var(--cafe-50); flex: none;
 }
 .cafe-brand-txt {
   font-family: var(--font-serif);
-  font-size: 1.24rem;
-  letter-spacing: -.02em;
-  line-height: 1;
-  white-space: nowrap;
+  font-size: clamp(1.15rem, 1.4vw, 1.45rem);
+  letter-spacing: -.02em; line-height: 1; white-space: nowrap;
 }
-.cafe-brand-txt em {
-  font-style: italic;
-  color: var(--cafe-500);
-  margin-left: 3px;
-}
+.cafe-brand-txt em { font-style: italic; color: var(--cafe-500); margin-left: 3px; }
 
-/* --- Nav ngang --- */
 .cafe-nav {
   display: none;
   align-items: center;
-  gap: clamp(10px, 1.6vw, 22px);
+  justify-content: center;
+  gap: clamp(12px, 1.6vw, 28px);
   flex: 1;
   min-width: 0;
 }
-@media (min-width: 1000px) { .cafe-nav { display: flex; } }
+@media (min-width: 960px) { .cafe-nav { display: flex; } }
 .cafe-nav-link {
   position: relative;
   font-size: var(--fs-sm);
   font-weight: 500;
-  color: var(--c-ink-2, #6B5140);
+  color: #6B5140;
   white-space: nowrap;
-  padding: 6px 0;
-  border-bottom: 1.5px solid transparent;
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .cafe-nav-link:hover { color: var(--cafe-900); }
-.cafe-nav-link.is-active {
-  color: var(--cafe-900);
-  font-weight: 700;
-  border-bottom-color: var(--cafe-700);
-}
+.cafe-nav-link.is-active { color: var(--cafe-900); font-weight: 700; border-bottom-color: var(--cafe-500); }
+.cafe-nav-link:focus-visible,
+.cafe-icon:focus-visible,
+.cafe-cat:focus-visible { outline: 2px solid var(--cafe-500); outline-offset: 3px; }
 
-/* --- Actions --- */
-.cafe-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  flex: none;
-}
+.cafe-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 .cafe-search {
-  display: none;
-  align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, .7);
+  display: none; align-items: center; gap: 8px;
+  height: 40px; padding: 0 14px;
+  border-radius: var(--r-pill);
+  background: var(--cafe-50);
   border: 1px solid var(--cafe-line);
   color: var(--cafe-500);
 }
 .cafe-search:focus-within { border-color: var(--cafe-500); background: #fff; }
 .cafe-search input {
-  border: 0;
-  background: none;
-  outline: none;
-  font: inherit;
-  font-size: var(--fs-sm);
-  color: var(--cafe-900);
-  width: 132px;
+  border: 0; background: none; outline: none; font: inherit;
+  font-size: var(--fs-sm); color: var(--cafe-900);
+  width: clamp(100px, 10vw, 180px);
 }
 .cafe-search input::-webkit-search-cancel-button { display: none; }
-@media (min-width: 780px) { .cafe-search { display: flex; } }
+@media (min-width: 760px) { .cafe-search { display: flex; } }
 
 .cafe-icon {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--cafe-900);
-  cursor: pointer;
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 42px; height: 42px; border: 0; border-radius: 50%;
+  background: none; color: var(--cafe-900); cursor: pointer;
   transition: background-color var(--t-fast) var(--ease);
 }
 .cafe-icon:hover { background: rgba(42, 27, 18, .06); }
 .cafe-icon-dot {
-  position: absolute;
-  top: 9px;
-  right: 10px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--cafe-green, #4A6B4A);
+  position: absolute; top: 10px; right: 10px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--cafe-green);
 }
 .cafe-cart-n {
-  position: absolute;
-  top: 3px;
-  right: 1px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--cafe-700);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 17px;
-  text-align: center;
+  position: absolute; top: 3px; right: 1px; min-width: 18px; height: 18px;
+  padding: 0 4px; border-radius: var(--r-pill);
+  background: var(--cafe-700); color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 18px; text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .cafe-menu-btn { display: inline-flex; }
-@media (min-width: 1000px) { .cafe-menu-btn { display: none; } }
+@media (min-width: 960px) { .cafe-menu-btn { display: none; } }
 
-/* --- Drawer mobile --- */
 .cafe-drawer {
-  position: fixed;
-  inset: 0 0 0 auto;
-  width: min(86vw, 340px);
-  z-index: 60;
-  background: var(--cafe-50);
-  border-left: 1px solid var(--cafe-line);
-  padding: var(--s-4);
-  overflow-y: auto;
-  animation: cafe-slide-in 240ms var(--ease-out);
+  position: fixed; inset: 0 0 0 auto; width: min(88vw, 360px); z-index: 60;
+  background: var(--cafe-50); border-left: 1px solid var(--cafe-line);
+  padding: var(--s-4) var(--cafe-gutter); overflow-y: auto;
+  animation: cafe-slide-in 200ms var(--ease-out);
 }
+@media (prefers-reduced-motion: reduce) { .cafe-drawer { animation: none; } }
 @keyframes cafe-slide-in { from { transform: translateX(14px); opacity: 0; } to { transform: none; opacity: 1; } }
 .cafe-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: var(--s-3);
-  border-bottom: 1px solid var(--cafe-line);
-  margin-bottom: var(--s-3);
+  display: flex; align-items: center; justify-content: space-between;
+  padding-bottom: var(--s-3); border-bottom: 1px solid var(--cafe-line); margin-bottom: var(--s-3);
 }
 .cafe-drawer-nav { display: flex; flex-direction: column; }
 .cafe-drawer-nav a {
-  padding: var(--s-3) 0;
-  border-bottom: 1px solid var(--cafe-line);
-  color: var(--cafe-900);
-  font-size: var(--fs-md);
-  font-weight: 500;
+  padding: var(--s-3) 0; border-bottom: 1px solid var(--cafe-line);
+  color: var(--cafe-900); font-size: var(--fs-md); font-weight: 500;
 }
 .cafe-drawer-nav a:hover { color: var(--cafe-500); }
 
 /* ============================================================
-   2. FOOTER THƯƠNG MẠI
+   3. FOOTER FULL-WIDTH
    ============================================================ */
 .cafe-footer {
-  margin-top: var(--s-8);
-  background: var(--cafe-900);
+  width: 100%;
+  background: var(--cafe-950);
   color: rgba(250, 244, 236, .72);
 }
 .cafe-footer-inner {
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: var(--s-7) clamp(16px, 3vw, 32px) var(--s-6);
+  width: 100%; max-width: none;
+  padding: var(--cafe-section) var(--cafe-gutter) var(--s-6);
   display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--s-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--s-6) var(--s-5);
 }
-@media (min-width: 700px) {
-  .cafe-footer-inner { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: var(--s-5); }
-}
-.cafe-footer-brand .cafe-brand-txt { color: var(--cafe-50); font-size: 1.4rem; }
-.cafe-footer-brand p { margin: var(--s-3) 0 var(--s-3); font-size: var(--fs-sm); line-height: 1.65; max-width: 40ch; }
+.cafe-footer-brand { grid-column: 1 / -1; max-width: 60ch; }
+@media (min-width: 900px) { .cafe-footer-brand { grid-column: span 2; } }
+.cafe-footer-brand .cafe-brand-txt { color: var(--cafe-50); font-size: 1.5rem; }
+.cafe-footer-brand p { margin: var(--s-3) 0; font-size: var(--fs-sm); line-height: 1.65; }
 .cafe-footer-note {
-  font-size: var(--fs-xs);
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--cafe-300);
+  font-size: var(--fs-xs); letter-spacing: .06em; text-transform: uppercase; color: var(--cafe-300);
 }
-.cafe-footer-col { display: flex; flex-direction: column; gap: 9px; }
+.cafe-footer-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .cafe-footer-col h2 {
-  margin: 0 0 3px;
-  font-size: var(--fs-label);
-  letter-spacing: var(--tr-label);
-  text-transform: uppercase;
-  color: var(--cafe-300);
-  font-weight: 700;
+  margin: 0 0 2px; font-size: var(--fs-label); letter-spacing: var(--tr-label);
+  text-transform: uppercase; color: var(--cafe-300); font-weight: 700;
 }
-.cafe-footer-col a { color: rgba(250, 244, 236, .8); font-size: var(--fs-sm); }
+.cafe-footer-col a { color: rgba(250, 244, 236, .82); font-size: var(--fs-sm); }
 .cafe-footer-col a:hover { color: #fff; }
 .cafe-footer-legal {
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: var(--s-4) clamp(16px, 3vw, 32px);
+  width: 100%; max-width: none;
+  padding: var(--s-4) var(--cafe-gutter);
   border-top: 1px solid rgba(250, 244, 236, .14);
-  font-size: var(--fs-xs);
-  color: rgba(250, 244, 236, .5);
+  font-size: var(--fs-xs); color: rgba(250, 244, 236, .52);
 }
 
 /* ============================================================
-   3. DRAWER GIỎ HÀNG (dùng chung header)
+   4. DRAWER GIO HANG
    ============================================================ */
-.drawer-lines {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
+.drawer-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .drawer-line {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
-  gap: var(--s-3);
-  align-items: center;
-  padding: var(--s-3) 0;
-  border-bottom: 1px solid var(--line);
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: var(--s-3); align-items: center;
+  padding: var(--s-3) 0; border-bottom: 1px solid var(--line);
 }
-.drawer-line-thumb { width: 52px; }
+.drawer-line-thumb { width: 56px; }
 .drawer-line-thumb .pmedia { border-radius: var(--r-sm); }
 .drawer-line-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .drawer-line-name {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--ink-900);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--ink-900);
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 .drawer-line-price { font-size: var(--fs-xs); color: var(--ink-400); font-variant-numeric: tabular-nums; }
 .drawer-line-right { display: flex; align-items: center; gap: 2px; }
@@ -302,409 +272,237 @@
 .drawer-foot { display: flex; gap: var(--s-2); width: 100%; }
 .drawer-foot .btn-primary { margin-left: auto; }
 .drawer-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s-3);
-  padding: var(--s-6) var(--s-3);
-  text-align: center;
-  color: var(--ink-400);
+  display: flex; flex-direction: column; align-items: center; gap: var(--s-3);
+  padding: var(--s-6) var(--s-3); text-align: center; color: var(--ink-400);
 }
 .drawer-empty p { margin: 0; }
 .drawer-empty-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--ink-400);
-}
-
-/* Hiển thị khung thương mại: mọi trang mua hàng dùng chung một nhịp. */
-.cafe-page {
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 0 clamp(16px, 3vw, 32px);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 64px; height: 64px; border-radius: 50%; background: var(--surface-2); color: var(--ink-400);
 }
 
 /* ============================================================
-   4. CỬA HÀNG: TRANG CHỦ
+   5. TRANG CHỦ — HERO & SECTIONS
    ============================================================ */
-.cafe {
-  --ink-900: var(--cafe-900);
-  --ink-600: #6B5140;
-  --ink-400: #8A7364;
-  --line: var(--cafe-line);
-  --accent-600: var(--cafe-700);
-  --accent-700: var(--cafe-900);
-  --accent-100: var(--cafe-100);
-  --surface-2: var(--cafe-50);
-  color: var(--cafe-900);
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 0 clamp(16px, 3vw, 32px);
+.demo-note {
+  display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap;
+  padding: var(--s-2) 0 var(--s-3); border-bottom: 1px solid var(--cafe-line);
+  font-size: var(--fs-xs); color: #8A7364;
 }
+.demo-note strong { color: var(--cafe-700); }
+.demo-note .ui-btn { margin-left: auto; }
 
-/* --- Hero chiến dịch --- */
-.cafe-hero-v2 {
-  padding: var(--s-6) 0 var(--s-6);
+/* Hero: full-width background, noi dung toan gutter */
+.cafe-hero {
+  width: 100%;
+  background: var(--cafe-100);
   border-bottom: 1px solid var(--cafe-line);
 }
-.cafe-hero-v2-inner {
+.cafe-hero-in {
   display: grid;
   grid-template-columns: 1fr;
   gap: var(--s-6);
   align-items: center;
+  padding: var(--s-6) var(--cafe-gutter) var(--s-7);
 }
 @media (min-width: 900px) {
-  .cafe-hero-v2-inner {
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
-    gap: clamp(32px, 5vw, 72px);
-    align-items: end;
+  .cafe-hero-in {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+    gap: clamp(32px, 4vw, 80px);
+    padding: clamp(48px, 5vw, 96px) var(--cafe-gutter);
+    align-items: stretch;
   }
-  .cafe-hero-v2 { padding: clamp(40px, 5vw, 72px) 0 var(--s-7); }
 }
+.cafe-hero-copy { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .cafe-eyebrow {
-  display: inline-block;
-  font-size: var(--fs-label);
-  font-weight: 700;
-  letter-spacing: var(--tr-label);
-  text-transform: uppercase;
-  color: var(--cafe-500);
+  display: inline-block; font-size: var(--fs-label); font-weight: 700;
+  letter-spacing: var(--tr-label); text-transform: uppercase; color: var(--cafe-500);
 }
-.cafe-hero-v2-h {
-  font-family: var(--font-serif);
-  font-size: clamp(2.4rem, 6.4vw, 4.6rem);
-  line-height: .98;
-  letter-spacing: -.045em;
-  margin: var(--s-3) 0 var(--s-4);
-  font-weight: 400;
-  text-wrap: balance;
+.cafe-hero-h {
+  font-family: var(--font-serif); font-weight: 400;
+  font-size: clamp(2.4rem, 5.2vw, 4.8rem);
+  line-height: .98; letter-spacing: -.045em;
+  margin: var(--s-3) 0 var(--s-4); text-wrap: balance;
 }
-.cafe-hero-v2-h em { font-style: italic; color: var(--cafe-500); }
-.cafe-hero-v2-lead {
-  color: #6B5140;
-  max-width: 44ch;
-  margin: 0 0 var(--s-5);
-  font-size: var(--fs-lg);
-  line-height: 1.6;
+.cafe-hero-h em { font-style: italic; color: var(--cafe-500); }
+.cafe-hero-lead {
+  color: #6B5140; max-width: 48ch; margin: 0 0 var(--s-5);
+  font-size: var(--fs-lg); line-height: 1.6;
 }
-.cafe-hero-v2-cta { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.cafe-hero-cta { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.cafe-hero-visual {
+  position: relative; min-width: 0; display: flex; align-items: stretch;
+}
+.cafe-hero-img {
+  display: block; width: 100%; object-fit: cover;
+  aspect-ratio: 16 / 10; border-radius: var(--r-lg); background: var(--cafe-200);
+}
+@media (min-width: 900px) {
+  .cafe-hero-img { aspect-ratio: auto; min-height: clamp(320px, 34vw, 560px); }
+}
+@media (max-width: 640px) { .cafe-hero-img { aspect-ratio: 4 / 3; } }
+.cafe-hero-caption {
+  position: absolute; left: var(--s-3); right: var(--s-3); bottom: var(--s-3);
+  background: rgba(250, 244, 236, .94); backdrop-filter: blur(6px);
+  border-radius: var(--r-md); padding: var(--s-3) var(--s-4);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  font-size: var(--fs-sm); font-weight: 600;
+}
+.cafe-hero-caption strong { color: var(--cafe-700); font-variant-numeric: tabular-nums; }
 
-/* Ba dữ kiện ngắn thay cho một hàng badge trang trí. */
-.cafe-hero-v2-facts {
-  display: flex;
-  gap: var(--s-5);
-  flex-wrap: wrap;
-  margin: var(--s-6) 0 0;
-  padding-top: var(--s-4);
-  border-top: 1px solid var(--cafe-line);
-}
-.cafe-hero-v2-facts > div { display: flex; flex-direction: column; gap: 2px; }
-.cafe-hero-v2-facts dt {
-  font-size: var(--fs-xs);
-  letter-spacing: .05em;
-  text-transform: uppercase;
-  color: #8A7364;
-  font-weight: 600;
-}
-.cafe-hero-v2-facts dd {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: var(--fs-md);
-  color: var(--cafe-900);
-}
-
-.cafe-hero-v2-visual { position: relative; }
-.cafe-hero-v2-img {
-  display: block;
-  width: 100%;
-  aspect-ratio: 4 / 5;
-  object-fit: cover;
-  border-radius: 220px 220px var(--r-lg) var(--r-lg);
-  background: var(--cafe-100);
-}
-.cafe-hero-v2-tag {
-  position: absolute;
-  left: var(--s-3);
-  right: var(--s-3);
-  bottom: var(--s-3);
-  background: rgba(250, 244, 236, .95);
-  backdrop-filter: blur(8px);
-  border-radius: var(--r-md);
-  padding: var(--s-3) var(--s-4);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px var(--s-3);
-  align-items: center;
-  color: var(--cafe-900);
-}
-.cafe-hero-v2-tag-k {
-  grid-column: 1;
-  font-size: var(--fs-xs);
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--cafe-500);
-  font-weight: 700;
-}
-.cafe-hero-v2-tag-n {
-  grid-column: 1;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cafe-hero-v2-tag strong {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  color: var(--cafe-700);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-md);
-}
-
-/* --- Dải danh mục --- */
+/* Danh muc ngang */
 .cafe-cats {
-  display: flex;
-  align-items: center;
-  gap: var(--s-4);
-  padding: var(--s-3) 0;
+  display: flex; align-items: center; gap: var(--s-5);
+  padding: var(--s-3) var(--cafe-gutter);
   border-bottom: 1px solid var(--cafe-line);
-  margin-bottom: var(--s-6);
-  overflow-x: auto;
-  scrollbar-width: none;
+  background: var(--cafe-paper);
+  overflow-x: auto; scrollbar-width: none;
 }
 .cafe-cats::-webkit-scrollbar { display: none; }
 .cafe-cats-label {
-  font-size: var(--fs-label);
-  text-transform: uppercase;
-  letter-spacing: var(--tr-label);
-  color: #8A7364;
-  font-weight: 700;
-  flex: none;
+  font-size: var(--fs-label); text-transform: uppercase; letter-spacing: var(--tr-label);
+  color: #8A7364; font-weight: 700; flex: none;
 }
-.cafe-cats-list { display: flex; gap: var(--s-4); flex: 1; min-width: 0; }
+.cafe-cats-list { display: flex; gap: clamp(12px, 2vw, 32px); flex: 1; min-width: 0; }
 .cafe-cat {
-  border: 0;
-  background: none;
-  padding: 0 0 8px;
-  min-height: 34px;
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: #8A7364;
-  cursor: pointer;
-  white-space: nowrap;
-  border-bottom: 2px solid transparent;
+  border: 0; background: none; padding: 0 0 8px; min-height: 36px;
+  font: inherit; font-size: var(--fs-sm); font-weight: 500; color: #8A7364;
+  cursor: pointer; white-space: nowrap; border-bottom: 2px solid transparent;
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .cafe-cat:hover { color: var(--cafe-700); }
-.cafe-cat.is-active { color: var(--cafe-900); font-weight: 700; border-bottom-color: var(--cafe-700); }
+.cafe-cat.is-active { color: var(--cafe-900); font-weight: 700; border-bottom-color: var(--cafe-500); }
 .cafe-cats-all { flex: none; font-size: var(--fs-sm); color: var(--cafe-700); white-space: nowrap; }
 
-/* --- Section head dùng chung --- */
+/* Section head chung */
 .cafe-sec-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--s-3);
-  margin-bottom: var(--s-4);
-  flex-wrap: wrap;
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: var(--s-3); margin-bottom: var(--s-5); flex-wrap: wrap;
 }
 .cafe-sec-h {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: clamp(1.5rem, 3vw, 2rem);
-  letter-spacing: -.025em;
-  line-height: 1.1;
+  margin: 0; font-family: var(--font-serif); font-weight: 400;
+  font-size: clamp(1.5rem, 2.6vw, 2.2rem); letter-spacing: -.025em; line-height: 1.1;
 }
 .cafe-sec-sub { margin: 4px 0 0; font-size: var(--fs-sm); color: #8A7364; }
+.cafe-sec { padding-block: var(--cafe-section); }
+.cafe-sec + .cafe-sec { border-top: 1px solid var(--cafe-line); }
+.cafe-sec-tint { background: var(--cafe-paper); }
 
-/* --- Rail món nổi bật: cuộn ngang, không phải lưới --- */
-.cafe-rail-sec { margin-bottom: var(--s-7); }
+/* Rail noi bat */
 .cafe-rail {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 var(--s-3);
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(200px, 1fr);
+  list-style: none; margin: 0; padding: 0 0 var(--s-3);
+  display: grid; grid-auto-flow: column;
+  grid-auto-columns: clamp(190px, 18vw, 280px);
   gap: var(--s-4);
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: thin;
-  scrollbar-color: var(--cafe-line) transparent;
+  overflow-x: auto; scroll-snap-type: x mandatory;
+  scrollbar-width: thin; scrollbar-color: var(--cafe-line) transparent;
 }
-.cafe-rail-item {
-  scroll-snap-align: start;
-  min-width: 0;
-}
+.cafe-rail-item { scroll-snap-align: start; min-width: 0; }
 .cafe-rail-media { display: block; }
-.cafe-rail-media .pmedia {
-  border-radius: var(--r-md);
-  transition: transform var(--t-base) var(--ease);
-}
-.cafe-rail-media:hover .pmedia { transform: translateY(-2px); }
+.cafe-rail-media .pmedia-card { border-radius: var(--r-md); }
 .cafe-rail-body { padding-top: var(--s-2); }
 .cafe-rail-body h3 {
-  margin: 0 0 4px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: 0;
+  margin: 0 0 4px; font-size: var(--fs-sm); font-weight: 600; line-height: 1.35; letter-spacing: 0;
 }
 .cafe-rail-body h3 a { color: var(--cafe-900); }
-.cafe-rail-price {
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  color: var(--cafe-700);
-  font-variant-numeric: tabular-nums;
-}
-.cafe-rail-body p {
-  margin: 6px 0 0;
-  font-size: var(--fs-xs);
-  color: #8A7364;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
+.cafe-rail-price { font-size: var(--fs-sm); font-weight: 700; color: var(--cafe-700); font-variant-numeric: tabular-nums; }
 
-/* --- Combo: khối tối, ảnh tràn --- */
+/* Combo / campaign split full-width */
 .cafe-feature {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0;
-  background: var(--cafe-900);
-  color: var(--cafe-50);
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  margin-bottom: var(--s-7);
+  width: 100%; display: grid; grid-template-columns: 1fr;
+  background: var(--cafe-900); color: var(--cafe-50);
 }
-@media (min-width: 780px) { .cafe-feature { grid-template-columns: 1.1fr 1fr; } }
-.cafe-feature-media { min-height: 200px; }
-.cafe-feature-img { display: block; width: 100%; height: 100%; min-height: 200px; object-fit: cover; }
+@media (min-width: 860px) { .cafe-feature { grid-template-columns: 1.05fr 1fr; } }
+.cafe-feature-media { min-height: 240px; }
+.cafe-feature-img { display: block; width: 100%; height: 100%; min-height: 240px; object-fit: cover; }
 .cafe-feature-copy {
-  padding: clamp(20px, 3vw, 36px);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-  align-items: flex-start;
-  justify-content: center;
+  padding: clamp(24px, 4vw, 72px) var(--cafe-gutter);
+  display: flex; flex-direction: column; gap: var(--s-3);
+  align-items: flex-start; justify-content: center;
 }
 .cafe-feature-copy h2 {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: clamp(1.4rem, 2.6vw, 1.9rem);
-  letter-spacing: -.02em;
-  line-height: 1.14;
+  margin: 0; font-family: var(--font-serif); font-weight: 400;
+  font-size: clamp(1.5rem, 3vw, 2.4rem); letter-spacing: -.025em; line-height: 1.12;
 }
-.cafe-feature-copy p { margin: 0; color: rgba(250, 244, 236, .72); font-size: var(--fs-sm); line-height: 1.65; }
+.cafe-feature-copy p { margin: 0; color: rgba(250, 244, 236, .74); font-size: var(--fs-sm); line-height: 1.65; max-width: 52ch; }
 .cafe-feature-price { font-size: var(--fs-xl); font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
 
-/* --- Thực đơn --- */
-.cafe-menu { margin-bottom: var(--s-7); }
-
-/* --- Ưu đãi: danh sách chuỗi, không phải card --- */
-.cafe-promos { margin-bottom: var(--s-7); }
+/* Promo list */
 .cafe-promo-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--cafe-line); }
 .cafe-promo-list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--s-1) var(--s-4);
-  align-items: baseline;
-  padding: var(--s-3) 0;
-  border-bottom: 1px solid var(--cafe-line);
+  display: grid; grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-1) var(--s-4); align-items: baseline;
+  padding: var(--s-3) 0; border-bottom: 1px solid var(--cafe-line);
 }
-@media (min-width: 720px) {
-  .cafe-promo-list li { grid-template-columns: 110px minmax(0, 1.1fr) minmax(0, 1.6fr) auto; }
+@media (min-width: 760px) {
+  .cafe-promo-list li { grid-template-columns: 120px minmax(0, 1fr) minmax(0, 1.6fr) auto; }
 }
 .cafe-promo-code {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: .04em;
-  color: var(--cafe-700);
-  background: var(--cafe-100);
-  border-radius: var(--r-sm);
-  padding: 2px 8px;
-  justify-self: start;
+  font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700;
+  letter-spacing: .04em; color: var(--cafe-700); background: var(--cafe-100);
+  border-radius: var(--r-sm); padding: 3px 9px; justify-self: start;
 }
 .cafe-promo-list strong { font-size: var(--fs-sm); }
 .cafe-promo-desc { color: #8A7364; font-size: var(--fs-sm); }
 .cafe-promo-date { color: #8A7364; font-size: var(--fs-xs); white-space: nowrap; }
 
-/* --- Quy trình: đánh số --- */
-.cafe-flow { margin-bottom: var(--s-7); }
+/* Steps / perks / teabreak */
 .cafe-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: var(--s-4);
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s-5);
 }
 .cafe-steps li { border-top: 2px solid var(--cafe-900); padding-top: var(--s-3); }
 .cafe-steps a { display: flex; flex-direction: column; gap: 4px; }
 .cafe-steps a:hover strong { color: var(--cafe-700); }
-.cafe-step-n {
-  font-family: var(--font-serif);
-  font-size: var(--fs-lg);
-  color: var(--cafe-500);
-  line-height: 1;
-}
+.cafe-step-n { font-family: var(--font-serif); font-size: var(--fs-lg); color: var(--cafe-500); line-height: 1; }
 .cafe-steps strong { font-size: var(--fs-md); transition: color var(--t-fast) var(--ease); }
 .cafe-steps span:last-child { color: #8A7364; font-size: var(--fs-sm); }
 
-/* --- Cam kết --- */
-.cafe-perks { margin-bottom: var(--s-7); }
+.cafe-perks { list-style: none; margin: 0; padding: 0; }
 .cafe-perks ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--s-3) var(--s-5);
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--s-4) var(--s-6);
 }
 .cafe-perks li { display: flex; align-items: center; gap: var(--s-3); color: #6B5140; font-size: var(--fs-sm); }
 .cafe-perks svg { color: var(--cafe-500); flex: none; }
 .cafe-perks strong { color: var(--cafe-900); }
 
-/* --- Teabreak --- */
 .cafe-teabreak {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-5);
-  flex-wrap: wrap;
-  background: var(--cafe-100);
-  border-radius: var(--r-lg);
-  padding: clamp(24px, 4vw, 40px);
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s-5); flex-wrap: wrap;
+  background: var(--cafe-100); padding: clamp(24px, 4vw, 64px) var(--cafe-gutter);
 }
 .cafe-teabreak h2 {
-  margin: 0 0 var(--s-2);
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: clamp(1.4rem, 3vw, 1.9rem);
-  letter-spacing: -.02em;
+  margin: 0 0 var(--s-2); font-family: var(--font-serif); font-weight: 400;
+  font-size: clamp(1.5rem, 3vw, 2.2rem); letter-spacing: -.025em;
 }
-.cafe-teabreak p { margin: 0; color: #6B5140; max-width: 52ch; }
+.cafe-teabreak p { margin: 0; color: #6B5140; max-width: 56ch; }
 
 /* ============================================================
-   5. CHI TIẾT MÓN (PDP) trong khu Café
+   6. CATALOG / PDP / CART / CHECKOUT / ACCOUNT trong khu Cafe
    ============================================================ */
+.cafe-scope .crumb { color: #8A7364; }
+.cafe-scope .crumb a { color: #8A7364; }
+.cafe-scope .crumb a:hover { color: var(--cafe-700); }
+.cafe-scope .page-h1,
+.cafe-scope .cat-head-h,
+.cafe-scope .cart-head-h {
+  margin: 0; font-family: var(--font-serif); font-weight: 400;
+  font-size: clamp(1.9rem, 3.8vw, 3rem); letter-spacing: -.035em; line-height: 1.04;
+}
+.cafe-scope .cat-head-desc { margin: var(--s-2) 0 0; color: #6B5140; font-size: var(--fs-sm); max-width: 60ch; }
+.cafe-scope .cat-head-meta { color: #8A7364; }
+.cafe-scope .cat-head { border-bottom-color: var(--cafe-900); }
+.cafe-scope .cat-sort { color: #8A7364; }
+.cafe-scope .cat-sort.is-active { color: var(--cafe-900); border-bottom-color: var(--cafe-500); }
+.cafe-scope .catfilter-h { font-family: var(--font-serif); font-weight: 400; }
+.cafe-scope .pager { border-top-color: var(--cafe-line); }
+
 .cafe-scope .pdp { margin-top: var(--s-3); }
 .cafe-scope .pdp-title {
-  font-family: var(--font-serif);
-  font-weight: 400;
-  letter-spacing: -.03em;
-  font-size: clamp(1.9rem, 4vw, 2.9rem);
-  line-height: 1.06;
+  font-family: var(--font-serif); font-weight: 400;
+  letter-spacing: -.03em; font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.06;
 }
 .cafe-scope .pdp-media .pmedia-hero { border-radius: var(--r-lg); background: var(--cafe-100); }
 .cafe-scope .pdp-specs { border-color: var(--cafe-line); }
@@ -716,48 +514,67 @@
 .cafe-scope .pdp-perks li { color: #6B5140; }
 .cafe-scope .pdp-thumb.is-active { border-color: var(--cafe-700); }
 .cafe-scope .pdp-buy { padding: var(--s-3) 0; border-block: 1px solid var(--cafe-line); }
-.cafe-scope .pdp-buynow { background: var(--cafe-900); border-color: var(--cafe-900); }
+.cafe-scope .pdp-buynow { background: var(--cafe-950); border-color: var(--cafe-950); }
 .cafe-scope .pdp-buynow:hover { background: var(--cafe-700); border-color: var(--cafe-700); }
-.cafe-scope .crumb { color: #8A7364; }
-.cafe-scope .crumb a { color: #8A7364; }
-.cafe-scope .crumb a:hover { color: var(--cafe-700); }
-.cafe-scope .pdp-related { margin-top: var(--s-7); }
+.cafe-scope .pdp-related { margin-top: var(--cafe-section); }
 
-/* ============================================================
-   7. CHECKOUT trong khu Café
-   ============================================================ */
+.cafe-scope .cart-panel,
+.cafe-scope .cart-summary {
+  background: transparent; border: 0; border-radius: 0; padding: 0;
+}
+.cafe-scope .cart-panel-h { border-bottom: 1px solid var(--cafe-line); }
+.cafe-scope .cart-line { border-bottom: 1px solid var(--cafe-line); }
+.cafe-scope .cart-summary {
+  border-top: 1px solid var(--cafe-line); padding-top: var(--s-4); position: static;
+}
+.cafe-scope .cart-sum-row { border-bottom-color: var(--cafe-200); }
+.cafe-scope .cart-sum-row.is-total { border-top: 1px solid var(--cafe-line); }
+.cart-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: var(--s-3); flex-wrap: wrap;
+  padding-bottom: var(--s-3); border-bottom: 1px solid var(--cafe-line); margin-bottom: var(--s-5);
+}
+.cart-head-meta { color: #8A7364; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.cart-empty {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: var(--s-3); padding: clamp(48px, 8vw, 112px) var(--s-4);
+  max-width: 48ch; margin: 0 auto;
+}
+.cart-empty-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 76px; height: 76px; border-radius: 50%;
+  background: var(--cafe-100); color: var(--cafe-500); margin-bottom: var(--s-2);
+}
+.cart-empty-h { margin: 0; font-family: var(--font-serif); font-weight: 400; font-size: clamp(1.6rem, 3.6vw, 2.4rem); letter-spacing: -.03em; }
+.cart-empty-p { margin: 0; color: #8A7364; line-height: 1.65; }
+.cart-empty-cta { display: flex; gap: var(--s-2); flex-wrap: wrap; justify-content: center; margin-top: var(--s-2); }
+
 .cafe-scope .checkout-summary {
-  background: transparent;
-  border: 0;
-  border-left: 1px solid var(--cafe-line);
-  border-radius: 0;
-  padding: 0 0 0 var(--s-5);
+  background: transparent; border: 0;
+  border-left: 1px solid var(--cafe-line); border-radius: 0;
+  padding: 0 0 0 var(--s-5); position: sticky; top: calc(72px + var(--s-4)); align-self: start;
 }
 @media (max-width: 900px) {
-  .cafe-scope .checkout-summary { border-left: 0; border-top: 1px solid var(--cafe-line); padding: var(--s-5) 0 0; }
+  .cafe-scope .checkout-summary {
+    border-left: 0; border-top: 1px solid var(--cafe-line);
+    padding: var(--s-5) 0 0; position: static;
+  }
 }
 .cafe-scope .ck-block { border-top-color: var(--cafe-line); }
 .cafe-scope .ck-h { font-family: var(--font-serif); font-weight: 400; letter-spacing: -.02em; font-size: var(--fs-h2); }
-.cafe-scope .ck-line { border-bottom-color: var(--cafe-line-soft); }
+.cafe-scope .ck-line { border-bottom-color: var(--cafe-200); }
 .cafe-scope .sum-total { border-top: 1px solid var(--cafe-line); }
 .cafe-scope .promo-box { border-top-color: var(--cafe-line); }
 .cafe-scope .stepper-step.is-active,
 .cafe-scope .stepper-step[aria-current] { color: var(--cafe-900); }
 
-/* ============================================================
-   8. KHUYẾN MÃI trong khu Café
-   ============================================================ */
 .cafe-scope .promo-list { border-top-color: var(--cafe-line); }
 .cafe-scope .promo-item { border-bottom-color: var(--cafe-line); }
 .cafe-scope .promo-item-code {
-  font-family: var(--font-mono);
-  color: var(--cafe-700);
-  background: var(--cafe-100);
-  border-radius: var(--r-sm);
-  padding: 2px 8px;
-  font-weight: 700;
+  font-family: var(--font-mono); color: var(--cafe-700); background: var(--cafe-100);
+  border-radius: var(--r-sm); padding: 2px 8px; font-weight: 700;
 }
-.cafe-scope .promo-item-state.is-live { color: var(--cafe-green, #4A6B4A); }
+.cafe-scope .promo-item-state.is-live { color: var(--cafe-green); }
 .cafe-scope .promo-item-h { font-family: var(--font-serif); font-weight: 400; letter-spacing: -.02em; }
 .cafe-scope .promo-dates { color: #8A7364; }
 .cafe-scope .promo-note { border-top-color: var(--cafe-900); }
@@ -765,96 +582,9 @@
 .cafe-scope .promo-soon { margin-top: var(--s-6); }
 .cafe-scope .section-h2 { font-family: var(--font-serif); font-weight: 400; }
 
-/* Ghi chu demo: mot dai mong, khong phai alert do choang. */
-.demo-note {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  flex-wrap: wrap;
-  padding: var(--s-2) 0 var(--s-3);
-  border-bottom: 1px solid var(--cafe-line);
-  margin-bottom: var(--s-2);
-  font-size: var(--fs-xs);
-  color: #8A7364;
-}
-.demo-note strong { color: var(--cafe-700); font-size: var(--fs-xs); letter-spacing: .02em; }
-.demo-note .ui-btn { margin-left: auto; }
-
-/* ============================================================
-   6. GIỎ HÀNG trong khu Café
-   ============================================================ */
-.cafe-scope .cart-panel,
-.cafe-scope .cart-summary {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-}
-.cafe-scope .cart-panel-h { border-bottom: 1px solid var(--cafe-line); }
-.cafe-scope .cart-line { border-bottom: 1px solid var(--cafe-line); }
-.cafe-scope .cart-summary {
-  border-top: 1px solid var(--cafe-line);
-  padding-top: var(--s-4);
-  position: static;
-}
-.cafe-scope .cart-sum-row { border-bottom-color: var(--cafe-line-soft); }
-.cafe-scope .cart-sum-row.is-total { border-top: 1px solid var(--cafe-line); }
-.cafe-scope .page-h1 {
-  font-family: var(--font-serif);
-  font-weight: 400;
-  letter-spacing: -.03em;
-}
-.cafe-scope .sechd h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); }
-
-/* --- Đầu trang giỏ --- */
-.cart-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s-3);
-  flex-wrap: wrap;
-  padding-bottom: var(--s-3);
-  border-bottom: 1px solid var(--cafe-line);
-  margin-bottom: var(--s-5);
-}
-.cart-head-h {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: clamp(1.9rem, 4.4vw, 2.9rem);
-  letter-spacing: -.035em;
-  line-height: 1.04;
-}
-.cart-head-meta { color: #8A7364; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-
-/* --- Giỏ trống: có thiết kế, không phải một câu thông báo --- */
-.cart-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: var(--s-3);
-  padding: clamp(40px, 8vw, 96px) var(--s-4);
-  max-width: 46ch;
-  margin: 0 auto;
-}
-.cart-empty-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 74px;
-  height: 74px;
-  border-radius: 50%;
-  background: var(--cafe-100);
-  color: var(--cafe-500);
-  margin-bottom: var(--s-2);
-}
-.cart-empty-h {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: clamp(1.6rem, 3.6vw, 2.2rem);
-  letter-spacing: -.03em;
-}
-.cart-empty-p { margin: 0; color: #8A7364; line-height: 1.65; }
-.cart-empty-cta { display: flex; gap: var(--s-2); flex-wrap: wrap; justify-content: center; margin-top: var(--s-2); }
+/* Account: full-width shell, sidebar co ty le on dinh, khong bi page-shell-narrow */
+.cafe-scope .account-layout { grid-template-columns: 232px minmax(0, 1fr); }
+@media (max-width: 900px) { .cafe-scope .account-layout { grid-template-columns: 1fr; } }
+.cafe-scope .account-nav { border-right: 1px solid var(--cafe-line); }
+@media (max-width: 900px) { .cafe-scope .account-nav { border-right: 0; border-bottom: 1px solid var(--cafe-line); } }
+.cafe-scope .auth-shell { max-width: 480px; margin-inline: auto; }

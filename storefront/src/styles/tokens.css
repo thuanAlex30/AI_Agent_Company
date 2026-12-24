@@ -32,16 +32,25 @@
   --indigo-600: #4B3FD4;
   --indigo-100: #EAE7FB;
 
-  /* ---------- Warm commerce (BizOps Cafe) ----------
-     Dung cho khu F&B: nen giay, ca phe, do dam cua banh. Khong dung cho
-     trang doanh nghiep de hai ban sac khong lan vao nhau. */
+  /* ---------- Warm commerce (BizOps Cafe) — NGUON DUY NHAT ----------
+     Dung cho khu F&B: nen giay, ca phe, caramel, xanh la dịu chi cho trang
+     thai. Khong dung cho trang doanh nghiep de hai ban sac khong lan vao nhau.
+     Moi thanh phan thuong mai chi dung cac token --cafe-* nay, khong dinh
+     nghia lai --c-* trung lap. */
+  --cafe-950: #1F140D;   /* espresso: nen toi / CTA chinh */
   --cafe-900: #2A1B12;   /* ca phe dam — chu/nen toi */
   --cafe-700: #5B3A25;   /* ca phe */
-  --cafe-500: #8C5A3B;   /* caramel */
+  --cafe-500: #8C5A3B;   /* caramel / dong */
+  --cafe-400: #A97248;   /* dong nhe */
   --cafe-300: #C9A589;   /* sua */
+  --cafe-200: #E6D5C4;   /* ke nhe */
   --cafe-100: #F1E4D7;   /* latte nhat */
   --cafe-50:  #FAF4EC;   /* giay kem */
+  --cafe-paper: #FFFDF9; /* giay trang am */
   --cafe-line: #E4D3C1;
+  --cafe-green: #4A6B4A; /* xanh la muot: chi cho trang thai / ho tro */
+  --cafe-gutter: clamp(16px, 2.5vw, 56px);
+  --cafe-section: clamp(40px, 5vw, 88px);
 
   /* ---------- Surfaces ---------- */
   --bg: #F7F8FA;

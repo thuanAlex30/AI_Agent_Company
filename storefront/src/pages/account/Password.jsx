@@ -32,7 +32,8 @@ export function ForgotPassword({ toast }) {
   }
 
   return (
-    <div className="auth-wrap">
+    <div className="cf-page cafe-scope">
+      <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Quên mật khẩu</h1>
         <p className="auth-sub">Nhập email đã đăng ký. Bộ phận hỗ trợ sẽ xác minh và gửi liên kết đặt lại.</p>
@@ -44,6 +45,7 @@ export function ForgotPassword({ toast }) {
         <Button type="submit" size="lg" full loading={busy}>Gửi yêu cầu</Button>
         <div className="auth-links"><Link to="/tai-khoan/dang-nhap">Về trang đăng nhập</Link></div>
       </form>
+      </div>
     </div>
   );
 }
@@ -75,7 +77,8 @@ export function VerifyContact({ toast }) {
   }
 
   return (
-    <div className="auth-wrap">
+    <div className="cf-page cafe-scope">
+      <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Xác minh liên hệ</h1>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
@@ -86,6 +89,7 @@ export function VerifyContact({ toast }) {
         <Button type="submit" size="lg" full loading={busy}>Xác minh</Button>
         <div className="auth-links"><Link to="/tai-khoan">Về trang tài khoản</Link></div>
       </form>
+      </div>
     </div>
   );
 }
@@ -115,7 +119,8 @@ export function ResetPassword({ toast }) {
   }
 
   return (
-    <div className="auth-wrap">
+    <div className="cf-page cafe-scope">
+      <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Đặt lại mật khẩu</h1>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
@@ -131,6 +136,7 @@ export function ResetPassword({ toast }) {
         <Button type="submit" size="lg" full loading={busy}>Đổi mật khẩu</Button>
         <div className="auth-links"><Link to="/tai-khoan/dang-nhap">Về trang đăng nhập</Link></div>
       </form>
+      </div>
     </div>
   );
 }

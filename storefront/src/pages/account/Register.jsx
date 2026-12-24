@@ -54,7 +54,8 @@ export default function Register({ toast }) {
   }
 
   return (
-    <div className="auth-wrap">
+    <div className="cf-page cafe-scope">
+      <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Tạo tài khoản</h1>
         <p className="auth-sub">Chỉ dùng cho khách mua hàng. Nhân viên đăng nhập ở hệ thống ERP.</p>
@@ -85,6 +86,7 @@ export default function Register({ toast }) {
           <Link to="/tai-khoan/dang-nhap">Đăng nhập</Link>
         </div>
       </form>
+      </div>
     </div>
   );
 }

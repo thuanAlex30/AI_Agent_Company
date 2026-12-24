@@ -48,7 +48,7 @@ export default function SearchPage({ toast }) {
   }, [q, reloadKey]);
 
   return (
-    <div className="cafe cafe-scope">
+    <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Tìm kiếm</nav>
 
       <header className="cat-head">
