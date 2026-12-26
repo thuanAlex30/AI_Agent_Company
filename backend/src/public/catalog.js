@@ -49,7 +49,8 @@ async function stockOf(row) {
 // GET /api/public/products?page&limit&search&category&sort
 router.get('/products', __lim, async (req, res) => {
   try {
-    const page = Math.max(1, Number(req.query.page) || 1);
+    const requested = Number(req.query.page);
+    const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
     const category = (req.query.category || '').trim();
     const sort = (req.query.sort || 'sort').trim();
@@ -57,7 +58,7 @@ router.get('/products', __lim, async (req, res) => {
     const channel = (req.query.channel || 'web').trim();
 
     let rows = await all("SELECT * FROM products WHERE COALESCE(is_published, TRUE) IS TRUE ORDER BY sort_order, name");
-    if (category) rows = rows.filter(r => (r.category || 'cafe') === category);
+    if (category) rows = rows.filter(r => (r.category || 'cafe') === category || (category === 'combo' && r.is_combo));
     if (search) {
       const qn = norm(search);
       const qw = qn.split(' ').filter(Boolean);
@@ -66,18 +67,22 @@ router.get('/products', __lim, async (req, res) => {
         return qw.every(w => hay.includes(w));
       });
     }
-    if (sort === 'price_asc' || sort === 'price_desc') {
-      const withP = [];
-      for (const r of rows) withP.push({ r, p: (await resolvePrice(r.sku, r.price, channel)).price });
-      withP.sort((a, b) => sort === 'price_asc' ? a.p - b.p : b.p - a.p);
-      rows = withP.map(x => x.r);
-    } else if (sort === 'new') rows = rows.slice().reverse();
+    const prices = new Map();
+    const band = /^(\d{1,10})-(\d{0,10})$/.exec(String(req.query.price || ''));
+    const priceSort = sort === 'price_asc' || sort === 'price_desc';
+    if (band || priceSort) {
+      for (const row of rows) prices.set(row.sku, await resolvePrice(row.sku, row.price, channel));
+      const price = row => Number(prices.get(row.sku).price);
+      if (band) rows = rows.filter(row => price(row) >= Number(band[1]) && (!band[2] || price(row) < Number(band[2])));
+      if (priceSort) rows.sort((a,b) => (price(a) - price(b)) * (sort === 'price_asc' ? 1 : -1));
+    }
+    if (sort === 'new') rows.reverse();
 
     const total = rows.length;
     const items = [];
     for (const r of rows.slice((page - 1) * limit, page * limit)) {
       const st = await stockOf(r);
-      const pr = await resolvePrice(r.sku, r.price, channel);
+      const pr = prices.get(r.sku) || await resolvePrice(r.sku, r.price, channel);
       items.push(pubProduct(r, st, pr));
     }
     res.set('Cache-Control', 'public, max-age=60');
@@ -98,7 +103,10 @@ router.get('/products/:slug', __lim, async (req, res) => {
     const pr = await resolvePrice(row.sku, row.price, channel);
     const out = pubProduct(row, st, pr);
     if (row.is_combo) {
-      const parts = await all('SELECT * FROM product_combos WHERE parent_sku=?', [row.sku]);
+      const parts = await all(
+        'SELECT pc.*, p.name FROM product_combos pc LEFT JOIN products p ON p.sku=pc.child_sku AND COALESCE(p.is_published, TRUE) IS TRUE WHERE pc.parent_sku=?',
+        [row.sku]
+      );
       out.combo_items = parts;
     }
     res.set('Cache-Control', 'public, max-age=60');

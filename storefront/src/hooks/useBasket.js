@@ -1,0 +1,67 @@
+import {useEffect, useState, useRef} from 'react';
+import {useCart, useCoupon} from '../store/cart.js';
+import {getProductsBySkus, quoteCart} from '../services/api.js';
+import {useAuth} from '../store/auth.js';
+import {friendlyOrderError} from '../utils/format.js';
+
+export function useBasket(delivery = 'delivery', method = '', ready = true) {
+  const items = useCart();
+  const code = useCoupon();
+  const auth = useAuth();
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt(n => n + 1);
+  const skus = JSON.stringify(items.map(i => i.sku));
+  const [products, setProducts] = useState({});
+  useEffect(() => {
+    let active = true;
+    getProductsBySkus(JSON.parse(skus)).then(map => {
+      if (active) setProducts({skus, map, attempt});
+    }, () => {
+      if (active) setProducts({skus, error: true, attempt});
+    });
+    return () => { active = false; };
+  }, [skus, attempt]);
+  const current = products.skus === skus && products.attempt === attempt;
+  const loading = items.length && (!current || (!products.map && !products.error));
+  const error = current && products.error;
+  const rows = items.map(item => {
+    const p = products.map?.get(item.sku);
+    return {...p, ...item, name:p?.name || item.sku, missing: !p};
+  });
+  const unavailable = rows.some(r => r.missing || r.stock === 'out_of_stock');
+  const body = JSON.stringify({items, promo_code:code || undefined,
+    shipping_method: delivery === 'delivery' && method || undefined, delivery_type:delivery});
+  const key = ready && auth.status !== 'unknown' && items.length && !unavailable && !loading && !error
+    ? JSON.stringify([body, attempt, auth.status, auth.account?.id]) : '';
+  const [response, setResponse] = useState({});
+  const prices = useRef(new Map());
+  useEffect(() => {
+    setResponse({});
+    if (!key) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      const request = JSON.parse(body);
+      quoteCart(request).then(quote => {
+        if (!live) return;
+        const lines = new Map(quote.items.map(l => [l.sku,l]));
+        const money = value => value != null && Number.isFinite(Number(value)) && Number(value) >= 0;
+        if (lines.size !== request.items.length || ![quote.total,quote.subtotal,quote.discount].every(money) ||
+          (request.shipping_method && (request.shipping_method !== quote.shipping?.code || !money(quote.shipping.fee))) ||
+          request.items.some(i => Number(lines.get(i.sku)?.qty) !== i.qty ||
+            !money(lines.get(i.sku)?.unit_price) || !money(lines.get(i.sku)?.line_total))) throw Error();
+        const changed = quote.items.some(l => prices.current.has(l.sku) && prices.current.get(l.sku) !== l.unit_price);
+        prices.current = new Map(quote.items.map(l => [l.sku,l.unit_price]));
+        setResponse({key, quote, lines, changed});
+      }).catch(e => {
+        if (live) setResponse({key, message:e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
+      });
+    }, 200);
+    return () => { live = false; clearTimeout(timer); };
+  }, [key, body]);
+  const result = key && response.key === key ? response : {};
+  const {quote, lines, message} = result;
+  const invalid = Boolean(code && quote && (!quote.promo?.applied || quote.promo.code !== code));
+  const changed = result.changed || rows.some(r => lines && Number(lines.get(r.sku).unit_price) !== Number(r.price));
+  return {items, rows, loading, error, retry, unavailable, code, quote, lines, message, invalid, changed,
+    pending: Boolean(key && !quote && !message), valid: Boolean(quote && !invalid)};
+}

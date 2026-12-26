@@ -1,0 +1,66 @@
+import {useState} from 'react';
+import {Link} from 'react-router-dom';
+import {removeRow, setQty, setCoupon} from '../store/cart.js';
+import {fmtVND} from '../utils/format.js';
+import ProductMedia from './ProductMedia.jsx';
+import Icon from './ui/Icon.jsx';
+import QuantityInput from './ui/QuantityInput.jsx';
+import {useToast} from './ui/Toast.jsx';
+
+export function BasketLines({basket, onClose}) {
+  const toast = useToast();
+  return <ul className="basket-lines">{basket.rows.map(row => {
+    const line = basket.lines?.get(row.sku);
+    const out = row.missing || row.stock === 'out_of_stock';
+    return <li className="basket-row" key={row.sku}>
+      <ProductMedia ratio="thumb" p={row}/>
+      <div>{row.missing ? row.name : <Link onClick={onClose} to={'/san-pham/' + encodeURIComponent(row.slug || row.sku)}>{row.name}</Link>}
+        <small>{row.missing ? 'Ngừng bán' : out ? 'Hết hàng' : line ? fmtVND(line.unit_price) : '—'}</small></div>
+      <button type="button" className="icon-btn" aria-label={'Xóa ' + row.name} onClick={() => removeRow(row.sku,toast)}><Icon name="trash"/></button>
+      <QuantityInput label={'Số lượng ' + row.name} value={row.qty} disabled={out} onChange={v => setQty(row.sku,v)}/>
+      <strong>{line ? fmtVND(line.line_total) : '—'}{row.qty === 100 && <small>Đã đạt tối đa</small>}</strong>
+    </li>;
+  })}</ul>;
+}
+
+function couponReason(reason = '') {
+  const minimum = /^Don toi thieu (\d+) d/.exec(reason);
+  if (minimum) return 'Mã áp dụng cho đơn từ ' + fmtVND(minimum[1]) + '.';
+  if (reason?.includes('het han')) return 'Mã không tồn tại hoặc đã hết hạn.';
+  if (reason?.includes('het luot')) return 'Mã đã hết lượt sử dụng.';
+  if (reason?.includes('san pham')) return 'Các món trong giỏ chưa đủ điều kiện dùng mã.';
+  return 'Kiểm tra hoặc gỡ mã để tiếp tục.';
+}
+function Coupon({basket}) {
+  const {code, quote, invalid, retry} = basket;
+  const [draft, setDraft] = useState(code);
+  return <>
+    <form className="cart-coupon" onSubmit={e => {
+      e.preventDefault();
+      if (draft.trim() && draft.trim().length <= 40) code === draft.trim() ? retry() : setCoupon(draft);
+    }}>
+      <input aria-label="Mã giảm giá" className="ui-input" placeholder="Mã giảm giá" maxLength={40} value={draft}
+        onChange={e => setDraft(e.target.value.toUpperCase())}/>
+      <button className="ui-btn btn-subtle" disabled={!draft.trim()}>Áp dụng</button>
+    </form>
+    {code && <div className="line"><span role="status">{invalid ? 'Mã chưa hợp lệ' : quote ? 'Đã áp dụng' : 'Mã'} · {code}</span>
+      <button type="button" className="ui-btn btn-ghost" onClick={() => setCoupon('')}>Gỡ mã</button></div>}
+    {invalid && <p className="ui-error" role="alert">{couponReason(quote.promo?.reason)}</p>}
+  </>;
+}
+export function Totals({basket, checkout}) {
+  const {quote, message, changed, pending, retry, unavailable} = basket;
+  return <>
+    <Coupon key={basket.code} basket={basket}/>
+    {pending && <p role="status">Đang cập nhật giá…</p>}
+    {message && <div role="alert">{message} <button className="ui-btn btn-ghost" onClick={retry}>Thử lại</button></div>}
+    {unavailable && <p role="alert">Vui lòng bỏ món hết hàng hoặc ngừng bán trong <Link to="/gio">giỏ hàng</Link>.</p>}
+    {changed && <p role="alert">Giá món đã thay đổi. Vui lòng kiểm tra lại đơn.</p>}
+    {quote && <>
+      <div className="line"><span>Tiền món</span><span>{fmtVND(quote.subtotal)}</span></div>
+      {Number(quote.discount) > 0 && <div className="line"><span>Giảm giá</span><span>−{fmtVND(quote.discount)}</span></div>}
+      <div className="line"><span>Phí giao</span><span>{quote.shipping?.code && quote.shipping.fee != null ? fmtVND(quote.shipping.fee) : 'Tính khi chọn giao hàng'}</span></div>
+      <div className="sum-total"><strong>{checkout ? 'Tổng cộng' : 'Tạm tính'}</strong><strong>{fmtVND(quote.total)}</strong></div>
+    </>}
+  </>;
+}

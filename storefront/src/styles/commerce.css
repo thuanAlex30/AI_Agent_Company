@@ -21,7 +21,7 @@
   overflow: hidden;
   background: var(--surface-2);
 }
-.pmedia > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pmedia > img { position:absolute; inset:0; width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* Placeholder khi chua co anh: o nen trung tinh + monogram. Khong minh hoa. */
 .pmedia-fallback {
@@ -43,7 +43,7 @@
 }
 
 /* Ty le theo ngu canh */
-.pmedia-card { aspect-ratio: 4 / 5; width: 100%; }
+.pmedia-card { aspect-ratio: 1; width: 100%; }
 .pmedia-square { aspect-ratio: 1; width: 100%; }
 .pmedia-hero { aspect-ratio: 4 / 3; width: 100%; }
 .pmedia-wide { aspect-ratio: 16 / 9; width: 100%; }
@@ -55,32 +55,6 @@
 .commerce-shell .pmedia-fallback { background: var(--cafe-50); }
 .commerce-shell .pmedia-mono { color: var(--cafe-500); }
 
-/* Tam giay thay anh: co chu dich, khong gia lam san pham.
-   Nen am nhe theo danh muc + nhan "Chua co anh" ro rang. */
-.pmedia-plate {
-  grid-auto-rows: min-content;
-  align-content: center;
-  gap: 6px;
-  background:
-    radial-gradient(120% 100% at 30% 20%, rgba(255, 255, 255, .55), rgba(255, 255, 255, 0) 55%),
-    var(--surface-2);
-}
-.pmedia-plate .pmedia-mono { opacity: .55; letter-spacing: .1em; }
-.pmedia-plate-l {
-  font-size: 10px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  color: var(--ink-400);
-  opacity: .7;
-}
-.commerce-shell .pmedia-plate.is-cafe { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EFE0D1; }
-.commerce-shell .pmedia-plate.is-tra { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #E8E9DA; }
-.commerce-shell .pmedia-plate.is-banh { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #F3E7D3; }
-.commerce-shell .pmedia-plate.is-combo { background: radial-gradient(120% 100% at 30% 20%, #fff, transparent 55%), #EADFD4; }
-
-/* ============================================================
-   2. THE SAN PHAM
-   ============================================================ */
 .pcard {
   position: relative;
   display: flex;
@@ -106,7 +80,7 @@
   font-weight: 600;
 }
 .pcard-media .pmedia-card { transition: transform var(--t-slow) var(--ease-out); }
-.pcard:hover .pcard-media .pmedia { transform: scale(1.03); }
+@media (hover:hover) { .pcard:hover .pcard-media .pmedia { transform: scale(1.02); } }
 .pcard .pbody {
   padding: var(--s-3) 0 0;
   display: flex; flex-direction: column; flex: 1; gap: var(--s-1);
@@ -124,7 +98,7 @@
 .pcard-meta { display: flex; gap: 6px; flex-wrap: wrap; margin: var(--s-1) 0; }
 .pcard-actions { display: flex; margin-top: auto; padding-top: var(--s-3); }
 .pcard-actions .pcard-add {
-  width: 100%; min-height: 40px; justify-content: center;
+  width:100%; min-height:44px; justify-content:center;
   background: var(--cafe-paper); color: var(--cafe-900);
   border: 1px solid var(--cafe-200); border-radius: var(--r-pill);
   font-size: var(--fs-sm); font-weight: 600;
@@ -135,31 +109,21 @@
 }
 .pcard-actions .pcard-add:disabled { opacity: .55; cursor: not-allowed; }
 
-/* Luoi san pham: so cot tang theo breakpoint co gioi han tren man lon
-   (khong auto-fill vo han -> tranh 7-8 cot qua nho o 1920px+).
-   Catalog co sidebar nen dung auto-fill theo chieu rong con lai cua no. */
 .commerce-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s-5) var(--s-3);
+  display:grid;
+  gap:24px clamp(12px,1.3vw,24px);
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card-min,220px)),1fr));
 }
-@media (min-width: 640px) { .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 768px) { .commerce-grid { gap: clamp(20px, 2.4vw, 36px) var(--s-4); } }
-@media (min-width: 1024px) { .commerce-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 1440px) { .commerce-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (min-width: 1920px) { .commerce-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-.catalog-layout .commerce-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-@media (min-width: 640px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (min-width: 1280px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 1600px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-@media (min-width: 1920px) { .catalog-layout .commerce-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+@media (max-width:767px) { .commerce-grid { --card-min: min(170px, calc((100% - 12px) / 2)); } }
+@media (min-width:1280px) { .commerce-grid { --card-min:224px; } }
+@media (min-width:1600px) { .commerce-grid { --card-min:230px; } }
+@media (min-width:1920px) { .commerce-grid { --card-min:238px; } }
+@media (min-width:2160px) { .commerce-grid { --card-min:300px; } }
 
-/* ============================================================
-   3. PRODUCT DETAIL (PDP)
-   ============================================================ */
 .pdp {
+  max-width:1340px; margin-inline:auto;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0,1fr);
   gap: var(--s-5);
   align-items: start;
   margin-top: var(--s-2);
@@ -169,8 +133,9 @@
 }
 
 .pdp-media { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
-.pdp-media .pmedia-hero { border-radius: var(--r-lg); }
+.pdp-media .pmedia-hero { max-height:min(42dvh,490px); border-radius: var(--r-lg); }
 @media (min-width: 900px) {
+  .pdp-media .pmedia-hero { max-height:min(62dvh,490px); }
   .pdp-media { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
 }
 .pdp-thumbs { display: flex; gap: var(--s-2); overflow-x: auto; scrollbar-width: none; }
@@ -226,8 +191,11 @@
 .pdp-specs dd { margin: 0; font-weight: 600; font-size: var(--fs-sm); }
 
 .pdp-buy { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
-.pdp-buy > .ui-btn:first-of-type { flex: 1; min-width: 160px; }
-.pdp-buynow { width: 100%; justify-content: center; }
+.pdp-buy > .ui-btn:first-of-type { flex: 1; min-width: 132px; }
+@media(max-width:540px) {
+  .pdp-buy > .btn-ghost { width:100%; }
+  .pdp-buy .ui-btn { padding-inline:8px; }
+}
 
 .pdp-perks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
 .pdp-perks li { display: flex; gap: var(--s-2); align-items: center; color: var(--ink-600); font-size: var(--fs-sm); }
@@ -238,122 +206,54 @@
    4. GIO HANG
    ============================================================ */
 .cart-layout {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--s-5);
-  align-items: start;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:28px; align-items:start;
 }
-@media (min-width: 900px) {
-  .cart-layout { grid-template-columns: minmax(0, 1fr) 340px; gap: var(--s-6); }
+.cart-panel { container-type:inline-size; }
+.cart-panel-h, .drawer-foot, .cart-coupon, .sum-total {
+  display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
 }
-
-.cart-panel { border-block: 1px solid var(--line); }
-.cart-panel-h {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-3);
-  padding: var(--s-4) 0;
+.drawer-foot { width:100%; }
+.drawer-foot > * { flex:1 1 auto; }
+.cart-coupon { margin-block:12px; }
+.cart-coupon input { flex:1; min-width:0; margin:0; }
+.cart-summary,.checkout-summary { min-width:0; }
+.cart-summary h2 { margin:0; }
+.cart-panel-h { margin-bottom:20px; }
+.cart-summary .ui-btn.btn-primary { width:100%; margin-top:14px; }
+.cart-summary .sum-total { font-size:1.2rem; padding-top:14px; }
+.basket-lines { margin:0 0 16px; padding:0; list-style:none; }
+.basket-row {
+  display:grid; grid-template-areas:"photo info remove" "qty qty total";
+  grid-template-columns:60px minmax(0,1fr) auto; align-items:center;
+  gap:12px; padding:16px 0; border-bottom:1px solid var(--line); font-weight:600;
 }
-.cart-panel-h h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
-
-.cart-line {
-  display: grid;
-  grid-template-columns: 60px minmax(0, 1fr) auto;
-  grid-template-areas:
-    'thumb info del'
-    'thumb qty  sum';
-  gap: var(--s-2) var(--s-3);
-  padding: var(--s-3) 0;
-  border-top: 1px solid var(--line);
-  align-items: center;
+.basket-row > * { min-width:0; }
+.basket-row .pmedia { grid-area:photo; width:60px; height:60px; }
+.basket-row > div:not(.pmedia,.ui-qty) { grid-area:info; }
+.basket-row small, .ck-line-name small { display:block; font-weight:400; color:var(--ink-600); }
+.basket-row .ui-qty { grid-area:qty; justify-self:start; }
+.basket-row .icon-btn { grid-area:remove; justify-self:end; }
+.basket-row strong { grid-area:total; text-align:right; }
+@container (min-width:610px) {
+  .basket-row { grid-template-areas:"photo info qty total remove"; grid-template-columns:60px minmax(0,1fr) auto minmax(90px,auto) 44px; }
 }
-.cart-line-thumb { grid-area: thumb; align-self: start; }
-.cart-line-info { grid-area: info; min-width: 0; }
-.cart-line-name {
-  font-weight: 600;
-  font-size: var(--fs-sm);
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cart-line-name:hover { color: var(--accent-600); }
-.cart-line-meta { color: var(--ink-400); font-size: var(--fs-xs); }
-.cart-line-qty { grid-area: qty; }
-.cart-line-sum {
-  grid-area: sum;
-  justify-self: end;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.cart-line-del { grid-area: del; }
-
-@media (min-width: 640px) {
-  .cart-line {
-    grid-template-columns: 72px minmax(0, 1fr) auto auto auto;
-    grid-template-areas: 'thumb info qty sum del';
-    gap: var(--s-4);
+@media(min-width:1024px) {
+  .cart-layout { grid-template-columns:minmax(0,1fr) clamp(320px,29%,430px); }
+  .cart-summary,.checkout-summary,.catalog-filters {
+    position:sticky; top:calc(var(--header-h) + 16px); max-height:calc(100dvh - var(--header-h) - 32px);
+    overflow-y:auto; padding:4px; scrollbar-width:thin;
   }
-  .cart-line-name { font-size: var(--fs-md); }
+}
+.account-shell, .account-side, .account-main, .account-nav, .acc-card, .acc-row, .account-id > *, .acc-row > *, .acc-addr > * {
+  min-width:0; overflow-wrap:anywhere; max-width:100%;
 }
 
-.cart-summary {
-  background: var(--surface);
-  border-radius: var(--r-lg);
-  padding: var(--s-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-  box-shadow: var(--shadow-1);
-}
-@media (min-width: 900px) {
-  .cart-summary { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
-}
-.cart-summary h2 { margin: 0; font-size: var(--fs-md); font-weight: 700; }
-.cart-sum-row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s-3);
-  font-size: var(--fs-sm);
-  color: var(--ink-600);
-}
-.cart-sum-row > span:last-child { font-variant-numeric: tabular-nums; color: var(--ink-900); }
-.cart-sum-row.is-total {
-  border-top: 1px solid var(--line);
-  padding-top: var(--s-3);
-  font-size: var(--fs-md);
-  color: var(--ink-900);
-  font-weight: 700;
-}
-.cart-sum-row.is-total > span:last-child { font-size: var(--fs-xl); }
-.cart-sum-note { font-size: var(--fs-xs); color: var(--ink-400); margin: 0; }
-
-.cart-coupon { display: flex; gap: var(--s-2); }
-.cart-coupon input { flex: 1; min-width: 0; margin: 0; }
-
-.cart-sticky {
-  position: fixed;
-  left: 0; right: 0;
-  bottom: calc(var(--nav-h) + var(--safe-b));
-  z-index: 40;
-  background: var(--surface);
-  border-top: 1px solid var(--line);
-  padding: var(--s-2) var(--s-3);
-  box-shadow: 0 -2px 12px rgba(15, 23, 42, .08);
-}
-.cart-sticky-inner { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
-.cart-sticky-inner small { display: block; color: var(--ink-400); font-size: var(--fs-xs); }
-.cart-sticky-inner strong { font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
-@media (min-width: 900px) { .cart-sticky { display: none; } }
-
-/* ============================================================
-   5. TAI KHOAN KHACH HANG
-   ============================================================ */
+.account-main form, .svc-form { max-width:760px; }
+.account-nav :is(button,a) { min-height:44px; }
+.account-nav :focus-visible { outline-offset:-3px; }
 .account-shell {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0,1fr);
   gap: var(--s-4);
   align-items: start;
 }
@@ -401,7 +301,7 @@
   text-align: left;
   width: 100%;
   cursor: pointer;
-  min-height: 40px;
+  min-height: 44px;
   transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .account-nav a:hover, .account-nav button:hover { color: var(--ink-900); border-left-color: var(--line-strong); }
@@ -451,7 +351,7 @@
 .skel-stack { display: flex; flex-direction: column; }
 
 .acc-row {
-  display: flex;
+  display: flex; flex-wrap:wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s-3);
@@ -482,6 +382,7 @@
    Khong dung card: form va tom tat duoc phan tach bang duong ke mong,
    nhip doc ro rang, CTA la diem nhan duy nhat.
    ============================================================ */
+.cf-page:has(.checkout-layout) { max-width:calc(1280px + 2 * var(--cafe-gutter)); margin-inline:auto; }
 .checkout-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
@@ -532,10 +433,8 @@
 
 /* --- Cot tom tat --- */
 .checkout-summary {
-  position: sticky;
-  top: calc(var(--header-h) + var(--s-4));
   min-width: 0;
-  padding: var(--s-5) 0 var(--s-5) var(--s-6);
+  padding: 4px 6px 16px 20px;
   border-left: 1px solid var(--line);
 }
 .checkout-summary .sum-total {
@@ -554,11 +453,18 @@
 .ck-lines { display: flex; flex-direction: column; gap: var(--s-2); }
 .ck-line { display: flex; gap: var(--s-3); align-items: center; font-size: var(--fs-sm); }
 .ck-line-art { width: 44px; height: 44px; border-radius: var(--r-sm); flex: none; }
-.ck-line-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-line-name { flex:1; min-width:0; }
+.ui-btn.summary-toggle { display:none; }
+.checkout-summary .ck-h { margin-top:0; }
+
 .ck-line-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 @media (max-width: 1023px) {
-  .checkout-layout { grid-template-columns: 1fr; gap: var(--s-5); }
+  .checkout-summary:has(.summary-toggle[aria-expanded=false]) > :is(.sum-total,.line:not(:has([role=status]))) { display:none; }
+  .checkout-summary .ck-h, .checkout-summary .ck-lines:not(.expanded) { display:none; }
+  .ui-btn.summary-toggle { display:flex; width:100%; }
+  .checkout-summary .ck-lines { max-height:36dvh; overflow-y:auto; }
+  .checkout-layout { grid-template-columns: minmax(0,1fr); gap: var(--s-5); }
   .checkout-summary {
     position: static;
     order: -1;
@@ -642,7 +548,7 @@
 .svc-form > .ui-btn { min-height: 48px; }
 
 @media (max-width: 900px) {
-  .svc-book { grid-template-columns: 1fr; gap: var(--s-5); }
+  .svc-book { grid-template-columns: minmax(0,1fr); gap: var(--s-5); }
   .svc-book-intro { position: static; }
   .svc-item { grid-template-columns: 32px minmax(0, 1fr); }
   .svc-pick { grid-column: 2; justify-self: start; padding-top: 0; }
@@ -651,6 +557,7 @@
 /* ============================================================
    6c. TRA CUU DON — mat phang doc, ket qua nhu mot phieu
    ============================================================ */
+.order-page { max-width:calc(720px + 2 * var(--cafe-gutter)); margin-inline:auto; }
 .lookup-plane {
   display: grid;
   grid-template-columns: minmax(0, .85fr) minmax(0, 1fr);
@@ -704,7 +611,7 @@
 .lookup-meta { margin: 0; font-size: var(--fs-sm); color: var(--ink-600); }
 
 @media (max-width: 900px) {
-  .lookup-plane { grid-template-columns: 1fr; gap: var(--s-5); }
+  .lookup-plane { grid-template-columns: minmax(0,1fr); gap: var(--s-5); }
 }
 
 /* ============================================================
@@ -763,7 +670,7 @@
 .order-timeline strong { display: block; font-size: var(--fs-sm); }
 .order-timeline small { color: var(--ink-400); font-size: var(--fs-xs); }
 
-.order-item {
+.order-item { flex-wrap:wrap;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   padding: var(--s-3);
@@ -784,7 +691,7 @@
   flex-direction: column;
   gap: var(--s-2);
 }
-.order-sheet-head {
+.order-sheet-head { flex-wrap:wrap;
   display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap;
   padding-bottom: var(--s-2);
   border-bottom: 1px solid var(--ink-900);
@@ -813,7 +720,7 @@
 .order-sheet-figures dd.is-due { color: var(--err); }
 
 .order-sheet-items { list-style: none; margin: 0; padding: 0; }
-.order-sheet-items li {
+.order-sheet-items li { flex-wrap:wrap;
   display: flex; justify-content: space-between; gap: var(--s-3);
   padding: var(--s-2) 0;
   border-bottom: 1px solid var(--line);
@@ -868,4 +775,4 @@
 }
 .header-search input:focus { outline: none; }
 .header-search input::-webkit-search-cancel-button { display: none; }
-@media (min-width: 1080px) { .header-search { display: flex; } }
+@media (min-width:1550px) { .header-search { display:flex; width:205px; } }

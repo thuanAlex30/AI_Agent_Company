@@ -2,14 +2,14 @@
 //
 // B2 chia ma theo route (React.lazy + Suspense) — JS ban dau giam, cac trang tai ve sau
 import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { bootAuth } from './store/auth.js';
-import Layout from './components/Layout.jsx';
+import Layout, {isCommercePath} from './components/Layout.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { ToastProvider, useToast } from './components/ui/Toast.jsx';
-import { SkeletonCard } from './components/ui/Skeleton.jsx';
-import Landing from './pages/Landing.jsx';
+import { SkeletonCard, Skeleton } from './components/ui/Skeleton.jsx';
+const Landing = lazy(() => import('./pages/Landing.jsx'));
 
 const DemoFb = lazy(() => import('./pages/DemoFb.jsx'));
 const NenTang = lazy(() => import('./pages/NenTang.jsx'));
@@ -39,11 +39,15 @@ const MyOrderDetail = lazy(() => import('./pages/account/MyOrders.jsx').then((m)
 const ChatWidget = lazy(() => import('./components/ChatWidget.jsx'));
 
 function RouteFallback() {
-  return (
-    <div className="grid" style={{ marginTop: 'var(--s-4)' }}>
-      {[1, 2, 3, 4].map((i) => <SkeletonCard key={i} />)}
-    </div>
-  );
+  const {pathname} = useLocation();
+  const products = ['/san-pham','/tim-kiem'].includes(pathname);
+  const detail = pathname.startsWith('/san-pham/');
+  return <div className={isCommercePath(pathname) ? 'cf-page' : 'container'} aria-busy="true">
+    {pathname === '/demo-fb' && <Skeleton h="clamp(240px,28vw,440px)"/>}
+    {detail ? <div className="pdp"><Skeleton h={300}/><Skeleton h={90}/></div> :
+      products ? <div className="commerce-grid">{[1,2,3,4].map(n => <SkeletonCard key={n}/>)}</div> :
+        <div className="skel-stack"><Skeleton w="min(70%,320px)" h={32}/><Skeleton w="min(95%,560px)" h={120}/></div>}
+  </div>;
 }
 
 function NotFound() {
@@ -58,6 +62,9 @@ function NotFound() {
 
 function Shell() {
   const toast = useToast();
+  const {pathname} = useLocation();
+  const cafe = isCommercePath(pathname);
+  const quiet = /^\/(thanh-toan|tai-khoan|tra-cuu|xac-nhan|dich-vu|gio)(\/|$)/.test(pathname);
   // Kiem tra phien khach hang 1 lan khi app khoi dong (khong chan render).
   useEffect(() => { bootAuth(); }, []);
   return (
@@ -95,7 +102,7 @@ function Shell() {
         </ErrorBoundary>
       </Layout>
       <Suspense fallback={null}>
-        <ChatWidget />
+        <ChatWidget key={String(cafe)} cafe={cafe} path={pathname} quiet={quiet}/>
       </Suspense>
     </ErrorBoundary>
   );

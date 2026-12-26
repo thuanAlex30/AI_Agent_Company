@@ -43,7 +43,7 @@ export const ORDER_STATUS_VN = {
   pending: 'Chờ duyệt', pending_approval: 'Đang chờ duyệt', draft: 'Đang chờ duyệt',
   approved: 'Đã duyệt', in_progress: 'Đang chuẩn bị', delivered: 'Đã giao',
   paid: 'Đã thanh toán', partial: 'Đã thanh toán một phần', unpaid: 'Chưa thanh toán',
-  done: 'Hoàn tất', cancelled: 'Đã hủy', rejected: 'Đã bị từ chối', refunded: 'Đã hoàn tiền',
+  shipping: 'Đang giao', failed: 'Giao chưa thành công', closed: 'Đã đóng', done: 'Hoàn tất', cancelled: 'Đã hủy', rejected: 'Đã bị từ chối', refunded: 'Đã hoàn tiền',
 };
 export function statusVN(s) { return ORDER_STATUS_VN[String(s || '')] || 'Đang xử lý'; }
 

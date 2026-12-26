@@ -1,5 +1,6 @@
 // components/ui/Toast.jsx — B4 Toast: hang doi, role="status", tu dong dong, nut dong
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {createPortal} from 'react-dom';
 import Icon from './Icon.jsx';
 
 const ToastCtx = createContext(null);
@@ -8,6 +9,12 @@ const ICONS = { success: 'check', error: 'alert', info: 'info' };
 
 export function ToastProvider({ children, defaultDuration = 4000 }) {
   const [items, setItems] = useState([]);
+  const [host,setHost] = useState(null);
+  useEffect(() => {
+    const change = e => setHost(e.detail);
+    document.addEventListener('bizops-toast-host',change);
+    return () => document.removeEventListener('bizops-toast-host',change);
+  },[]);
   const seq = useRef(0);
   // Timer tu dong dong phai duoc huy khi provider unmount, neu khong se ro ri
   // timer va goi setState tren component da bi go (React StrictMode remount).
@@ -26,7 +33,7 @@ export function ToastProvider({ children, defaultDuration = 4000 }) {
   const push = useCallback((message, opts = {}) => {
     const id = ++seq.current;
     const duration = opts.duration ?? defaultDuration;
-    setItems((t) => [...t, { id, message, tone: opts.tone || 'info', action: opts.action || null }]);
+    setItems((t) => [...t.filter(item => item.action), { id, message, tone: opts.tone || 'info', action: opts.action || null }]);
     if (duration > 0) timers.current.set(id, setTimeout(() => dismiss(id), duration));
     return id;
   }, [dismiss, defaultDuration]);
@@ -47,8 +54,8 @@ export function ToastProvider({ children, defaultDuration = 4000 }) {
   return (
     <ToastCtx.Provider value={api}>
       {children}
-      <div className="toast-stack" role="status" aria-live="polite" aria-atomic="false">
-        {items.map((t) => (
+      {createPortal(<div className="toast-stack" role="status" aria-live="polite" aria-atomic="false">
+        {items.slice(host ? -1 : -2).map((t) => (
           <div key={t.id} className={'toast toast-' + t.tone}>
             <Icon name={ICONS[t.tone] || 'info'} size={18} className="toast-ico" />
             <span className="toast-msg">{t.message}</span>
@@ -62,7 +69,7 @@ export function ToastProvider({ children, defaultDuration = 4000 }) {
             </button>
           </div>
         ))}
-      </div>
+      </div>,host || document.getElementById('root'))}
     </ToastCtx.Provider>
   );
 }

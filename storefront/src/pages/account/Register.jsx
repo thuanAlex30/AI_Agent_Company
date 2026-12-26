@@ -1,5 +1,5 @@
 // pages/account/Register.jsx — dang ky tai khoan khach hang
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { registerCustomer } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
@@ -17,6 +17,12 @@ export default function Register({ toast }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
 
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => nav('/tai-khoan/dang-nhap', {replace:true}),1500);
+    return () => clearTimeout(timer);
+  },[done,nav]);
+
   usePageMeta('Đăng ký', 'Tạo tài khoản khách hàng BizOps AI để lưu địa chỉ nhận hàng và theo dõi đơn.');
 
   function validate() {
@@ -28,6 +34,7 @@ export default function Register({ toast }) {
     else if (!/[A-Za-z]/.test(f.password) || !/[0-9]/.test(f.password)) e.password = 'Cần có cả chữ và số';
     if (f.confirm !== f.password) e.confirm = 'Mật khẩu nhập lại không khớp';
     setErrs(e);
+    if (Object.keys(e).length) requestAnimationFrame(() => document.querySelector('.auth-card [aria-invalid=true]')?.focus());
     return Object.keys(e).length === 0;
   }
 
@@ -45,9 +52,8 @@ export default function Register({ toast }) {
       });
       // Backend khong tiet lo email da ton tai hay chua: hien dung thong bao server tra ve.
       setDone(out.message || 'Đăng ký thành công');
-      toast && toast.success('Đã tạo tài khoản');
-      if (out.created) setTimeout(() => nav('/tai-khoan/dang-nhap', { replace: true }), 900);
-      else setTimeout(() => nav('/tai-khoan/dang-nhap', { replace: true }), 1500);
+      toast && toast.success('Đã nhận yêu cầu đăng ký');
+
     } catch (ex) {
       setErr((ex && ex.message) || 'Đăng ký chưa thành công');
     } finally { setBusy(false); }
@@ -58,7 +64,7 @@ export default function Register({ toast }) {
       <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Tạo tài khoản</h1>
-        <p className="auth-sub">Chỉ dùng cho khách mua hàng. Nhân viên đăng nhập ở hệ thống ERP.</p>
+        <p className="auth-sub">Lưu địa chỉ nhận hàng và xem lại đơn đã đặt.</p>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
         {done ? <div className="alert ok" role="status">{done}</div> : null}
         <Field label="Họ tên" required error={errs.name}>
@@ -80,7 +86,7 @@ export default function Register({ toast }) {
           <input type="checkbox" checked={f.marketing_opt_in} onChange={(e) => setF({ ...f, marketing_opt_in: e.target.checked })} />
           <span>Nhận thông tin khuyến mãi (có thể tắt bất cứ lúc nào)</span>
         </label>
-        <Button type="submit" size="lg" full loading={busy}>Đăng ký</Button>
+        <Button type="submit" size="lg" full loading={busy} disabled={!!done}>Đăng ký</Button>
         <div className="auth-links">
           <span>Đã có tài khoản?</span>
           <Link to="/tai-khoan/dang-nhap">Đăng nhập</Link>

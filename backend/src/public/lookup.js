@@ -15,6 +15,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function normContact(s) {
   const raw = String(s || '').trim().toLowerCase().replace(/\s+/g, '');
   // [U6] SĐT nhập bằng +84/84/dấu chấm-gạch phải khớp SĐT đã lưu dạng 0...
+  if (raw.includes('@')) return String(s).trim().toLowerCase();
   let v = raw.replace(/[\.\-()]/g, '');
   if (v.startsWith('+84')) v = '0' + v.slice(3);
   else if (/^84\d{9,10}$/.test(v)) v = '0' + v.slice(2);
@@ -213,4 +214,3 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
 });
 
 module.exports = router;
-

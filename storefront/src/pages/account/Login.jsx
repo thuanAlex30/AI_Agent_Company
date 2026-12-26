@@ -25,7 +25,10 @@ export default function Login({ toast }) {
     if (!email.trim()) next.email = 'Nhập email';
     if (!password) next.password = 'Nhập mật khẩu';
     setErrs(next);
-    if (Object.keys(next).length) return;
+    if (Object.keys(next).length) {
+      requestAnimationFrame(() => document.querySelector('.auth-card [aria-invalid=true]')?.focus());
+      return;
+    }
     setBusy(true); setErr('');
     try {
       await loginCustomer(email.trim().toLowerCase(), password);
@@ -44,7 +47,7 @@ export default function Login({ toast }) {
         <p className="auth-sub">Không cần tài khoản vẫn mua được hàng. Đăng nhập để lưu địa chỉ và xem lại đơn.</p>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
         <Field label="Email" required error={errs.email}>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" inputMode="email" maxLength={160} />
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" inputMode="email" maxLength={160} />
         </Field>
         <Field label="Mật khẩu" required error={errs.password}>
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={128} />

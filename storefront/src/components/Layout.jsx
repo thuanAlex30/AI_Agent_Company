@@ -4,11 +4,11 @@ import Icon from './ui/Icon.jsx';
 import CartDrawer from './CartDrawer.jsx';
 import CafeHeader, { CafeFooter } from './CafeHeader.jsx';
 import { useAuth } from '../store/auth.js';
-import { cartCount } from '../store/cart.js';
+import { useCart } from '../store/cart.js';
 
-// Dung `localhost` (khong phai 127.0.0.1): Vite co the chi lang nghe IPv6 (::1),
-// khi do 127.0.0.1 bi tu choi ket noi con localhost van phan giai dung.
-const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://localhost:5173';
+import usePagePosition from '../hooks/usePagePosition.js';
+const ERP_URL = import.meta.env.VITE_ERP_URL;
+export const erpLink = ERP_URL && !/localhost|127\.0\.0\.1/i.test(ERP_URL) ? ERP_URL : null;
 
 // Phan tu co the focus trong drawer (dung cho focus trap va focus ban dau).
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -232,7 +232,7 @@ function AccountLink() {
   if (status === 'authed' && account) {
     return (
       <Link className="ui-btn btn-ghost ui-btn-sm hide-sm account-chip" to="/tai-khoan">
-        <Icon name="user" size={16} /> {String(account.name || 'Tài khoản').split(' ').slice(-1)[0]}
+        <Icon name="user" size={16} /> <span>{String(account.name || 'Tài khoản').split(' ').slice(-1)[0]}</span>
       </Link>
     );
   }
@@ -244,12 +244,7 @@ function AccountLink() {
 // Bam vao mo drawer tom tat gio ngay tai cho (khong phai roi trang), van co
 // link sang trang gio day du.
 function CartLink({ onOpen }) {
-  const [n, setN] = useState(cartCount());
-  useEffect(() => {
-    const fn = () => setN(cartCount());
-    window.addEventListener('bizops-cart', fn);
-    return () => window.removeEventListener('bizops-cart', fn);
-  }, []);
+  const n = useCart().reduce((sum,item) => sum + item.qty,0);
   return (
     <button type="button" className="icon-btn cart-link" aria-label={n ? `Giỏ hàng, ${n} sản phẩm` : 'Giỏ hàng'} onClick={onOpen}>
       <Icon name="cart" size={20} />
@@ -288,7 +283,7 @@ const COMMERCE_ROUTES = [
   '/demo-fb', '/san-pham', '/tim-kiem', '/khuyen-mai',
   '/gio', '/thanh-toan', '/xac-nhan', '/tra-cuu', '/dich-vu', '/tai-khoan',
 ];
-function isCommercePath(path) {
+export function isCommercePath(path) {
   return COMMERCE_ROUTES.some((p) => path === p || path.startsWith(p + '/'));
 }
 
@@ -296,6 +291,7 @@ function isCommercePath(path) {
 // mot `.cf-page` gutter duy nhat.)
 
 export default function Layout({ children }) {
+  usePagePosition();
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
@@ -327,13 +323,13 @@ export default function Layout({ children }) {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { routeCloseRef.current = true; setDrawer(false); }, [loc.pathname]);
 
-  // Scroll toi hash khi dieu huong tu trang khac (React Router khong tu scroll)
+  useEffect(() => { setCartOpen(false); }, [loc.key]);
   useEffect(() => {
-    if (loc.hash) {
-      const el = document.querySelector(loc.hash);
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [loc]);
+    const wide = matchMedia('(min-width:1400px)');
+    const close = () => setDrawer(false);
+    wide.addEventListener('change',close);
+    return () => wide.removeEventListener('change',close);
+  }, []);
 
   /* Drawer di dong = dialog modal that su:
      - khoa scroll nen, don dep o CUNG mot cleanup (khong de body bi khoa lai);
@@ -446,7 +442,7 @@ export default function Layout({ children }) {
                 <Icon name="close" size={20} />
               </button>
             </div>
-            <nav className="site-drawer-nav" aria-label="Menu di động">
+            <nav onClick={e => {if (e.target.closest('a')) setDrawer(false);}} className="site-drawer-nav" aria-label="Menu di động">
               {MOBILE_NAV.map((n) => (
                 <NavLink key={n.to} to={n.to} end={n.end} className="drawer-link">
                   <Icon name={n.icon} size={18} /> {n.label}
@@ -459,9 +455,9 @@ export default function Layout({ children }) {
               <Link className="drawer-link" to="/tai-khoan/dang-nhap">
                 <Icon name="user" size={18} /> Tài khoản khách hàng
               </Link>
-              <a className="drawer-link" href={ERP_URL} target="_blank" rel="noreferrer">
+              {erpLink && <a className="drawer-link" href={erpLink} target="_blank" rel="noreferrer">
                 <Icon name="lock" size={18} /> Đăng nhập ERP (nhân viên)
-              </a>
+              </a>}
               <Link className="ui-btn btn-primary ui-btn-full" to="/#demo" style={{ marginTop: 'var(--s-3)' }}>
                 Đăng ký tư vấn
               </Link>
@@ -500,7 +496,7 @@ export default function Layout({ children }) {
           <div className="site-footer-col">
             <h2 className="footer-h">Liên hệ</h2>
             <Link to="/ho-tro">Trung tâm hỗ trợ</Link>
-            <a href={ERP_URL} target="_blank" rel="noreferrer">Đăng nhập ERP</a>
+            {erpLink && <a href={erpLink} target="_blank" rel="noreferrer">Đăng nhập ERP</a>}
             <Link to="/#demo">Đăng ký tư vấn</Link>
           </div>
         </div>

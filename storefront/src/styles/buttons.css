@@ -14,7 +14,7 @@
 
 /* ---------- 1. Vùng chạm tối thiểu ---------- */
 @media (pointer: coarse), (max-width: 640px) {
-  .quickq button,
+  .ui-btn, .catfilter-opt, .quickq button,
   .xbtn,
   .toast-action,
   .toast-close,
@@ -33,7 +33,8 @@
 a.ui-btn,
 .ui-btn {
   /* Chữ không bị cắt khi nhãn dài trên màn hẹp. */
-  text-wrap: balance;
+  text-wrap: balance; white-space:normal; overflow-wrap:anywhere; max-width:100%; line-height:1.25;
+  padding-block:6px;
 }
 a.ui-btn:active:not(.disabled):not([aria-disabled="true"]) { transform: translateY(1px); }
 a.ui-btn.btn-primary:hover:not(.disabled):not([aria-disabled="true"]) {

@@ -290,15 +290,15 @@
    Không dùng JS theo dõi chuột (tốn listener, giật trên mobile). Thay vào đó:
    dịch nhẹ + bóng sáng khi hover, lún khi nhấn. Cảm giác "nặng, đáng tin".
    ------------------------------------------------------------------------- */
-.btn-primary, .ui-btn.btn-primary {
+.enterprise-shell .btn-primary, .enterprise-shell .ui-btn.btn-primary {
   transition: transform 260ms var(--ease-out), box-shadow 260ms var(--ease-out),
               background 260ms var(--ease);
 }
-.btn-primary:hover, .ui-btn.btn-primary:hover {
+.enterprise-shell .btn-primary:hover, .enterprise-shell .ui-btn.btn-primary:hover {
   transform: translate3d(0, -2px, 0);
   box-shadow: 0 12px 28px -12px rgba(37, 99, 235, .62), 0 2px 6px rgba(37, 99, 235, .2);
 }
-.btn-primary:active, .ui-btn.btn-primary:active { transform: translate3d(0, 0, 0); }
+.enterprise-shell .btn-primary:active, .enterprise-shell .ui-btn.btn-primary:active { transform: translate3d(0, 0, 0); }
 
 /* Icon mũi tên trong CTA: nhích sang khi hover (gợi "đi tới").
    Button.jsx gan class `is-arrow` cho iconRight, `is-lead` cho icon dau. */

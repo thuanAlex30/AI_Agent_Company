@@ -46,7 +46,7 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 
 .btn-primary {
   background: var(--accent-600); color: #fff;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, .25), 0 6px 16px -8px rgba(37, 99, 235, .6);
+  box-shadow: var(--shadow-1);
 }
 .btn-primary:hover:not(.is-disabled) { background: var(--accent-700); }
 .btn-ghost { background: var(--surface); color: var(--ink-900); border-color: var(--line-strong); }
@@ -78,11 +78,11 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 @keyframes ui-spin { to { transform: rotate(360deg); } }
 
 /* ================= Field / Input ================= */
-.ui-field { display: flex; flex-direction: column; gap: var(--s-1); margin-bottom: var(--s-4); }
+.ui-field { min-width:0; display: flex; flex-direction: column; gap: var(--s-1); margin-bottom: var(--s-4); }
 .ui-label { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-900); }
 .ui-req { color: var(--err); }
 .ui-input {
-  width: 100%;
+  min-width:0; max-width:100%; width:100%;
   min-height: 46px;
   padding: var(--s-2) var(--s-3);
   border: 1px solid var(--line-strong);
@@ -96,7 +96,7 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 .ui-input:hover { border-color: var(--ink-400); }
 .ui-input:focus { outline: none; border-color: var(--accent-600); box-shadow: 0 0 0 3px var(--accent-100); }
 .ui-textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
-.ui-select { appearance: none; padding-right: var(--s-6); }
+.ui-select { appearance:auto; padding-right:var(--s-2); }
 .ui-hint { margin: 0; font-size: var(--fs-xs); color: var(--ink-400); }
 .ui-error { margin: 0; font-size: var(--fs-xs); color: var(--err); font-weight: 500; }
 .has-error .ui-input { border-color: var(--err); }
@@ -153,12 +153,12 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 .toast-stack {
   position: fixed;
   right: var(--s-4);
-  bottom: calc(var(--s-4) + var(--safe-b));
+  top:calc(var(--header-h) + var(--overlay-gap)); overflow-wrap:anywhere;
   z-index: 90;
   display: flex;
   flex-direction: column;
   gap: var(--s-2);
-  max-width: min(380px, calc(100vw - 32px));
+  max-width: min(380px, calc(100% - 32px));
   pointer-events: none;
 }
 .toast {
@@ -169,14 +169,17 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
   border-radius: var(--r-sm);
   box-shadow: var(--shadow-3);
   font-size: var(--fs-sm);
-  pointer-events: auto;
+  pointer-events:none;
   animation: toast-in var(--t-base) var(--ease);
 }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
-.toast-msg { flex: 1; }
+.toast-msg { flex:1; min-width:0; overflow-wrap:anywhere; max-height:20dvh; overflow:auto; }
+body:has(.toast) .fab { display:none; }
 .toast-success { background: var(--ok); }
 .toast-error { background: var(--err); }
 .toast-ico { flex: none; }
+.toast-action,.toast-close { pointer-events:auto; }
+.ui-panel .toast-stack { position:static; max-width:none; padding-inline:10px; }
 .toast-action {
   background: rgba(255, 255, 255, .16);
   border: none; color: #fff;
@@ -195,7 +198,7 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 
 /* ================= Modal / Drawer ================= */
 .ui-overlay {
-  position: fixed; inset: 0; z-index: 100;
+  position:fixed; inset:var(--visual-top,0px) 0 auto; height:var(--visual-h,100dvh); z-index:100;
   background: rgba(15, 23, 42, .52);
   display: flex;
   animation: overlay-in var(--t-base) var(--ease);
@@ -207,7 +210,7 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 .ui-panel {
   background: var(--surface);
   width: 100%; max-width: 520px;
-  max-height: calc(100dvh - var(--s-7));
+  max-height:100%; min-width:0;
   display: flex; flex-direction: column;
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
@@ -215,7 +218,7 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 }
 @keyframes panel-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
 .ui-panel-drawer {
-  max-width: 420px; height: 100dvh; max-height: 100dvh;
+  max-width: 420px; height:100%;
   border-radius: var(--r-lg) 0 0 var(--r-lg);
   animation: ui-drawer-in var(--t-base) var(--ease);
 }
@@ -226,8 +229,8 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
   border-bottom: 1px solid var(--line);
 }
 .ui-panel-title { margin: 0; font-size: var(--fs-lg); font-weight: 700; }
-.ui-panel-body { padding: var(--s-4); overflow-y: auto; flex: 1; }
-.ui-panel-foot { padding: var(--s-4); border-top: 1px solid var(--line); display: flex; gap: var(--s-2); justify-content: flex-end; }
+.ui-panel-body { min-height:0; overscroll-behavior:contain; padding: var(--s-4); overflow-y: auto; flex: 1; }
+.ui-panel-foot { padding:var(--s-3) var(--s-3) calc(var(--safe-b) + var(--s-3)); flex-wrap:wrap; border-top: 1px solid var(--line); display: flex; gap: var(--s-2); justify-content: flex-end; }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 44px; height: 44px;
@@ -279,8 +282,9 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 }
 .ui-step-label {
   font-size: var(--fs-xs); font-weight: 500; color: var(--ink-400);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-align:center;
 }
+@media(max-width:550px) { .ui-step { flex-direction:column; } }
 .ui-step-current .ui-step-num { background: var(--accent-600); color: #fff; border-color: var(--accent-600); }
 .ui-step-current .ui-step-label { color: var(--ink-900); font-weight: 600; }
 .ui-step-done .ui-step-num { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
@@ -293,14 +297,14 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
   background: var(--surface); overflow: hidden;
 }
 .ui-qty-btn {
-  width: 40px; height: 42px;
+  width:44px; height:44px;
   display: inline-flex; align-items: center; justify-content: center;
   border: none; background: transparent; cursor: pointer; color: var(--ink-900);
 }
 .ui-qty-btn:hover:not(:disabled) { background: var(--surface-2); }
 .ui-qty-btn:disabled { color: var(--ink-400); cursor: not-allowed; }
 .ui-qty-input {
-  width: 48px; height: 42px;
+  width:48px; height:44px; padding:0; margin:0;
   border: none; text-align: center;
   font-size: var(--fs-sm); font-weight: 600;
   background: transparent;
@@ -309,7 +313,10 @@ a.ui-btn:focus-visible { outline: 2px solid var(--accent-600); outline-offset: 2
 }
 .ui-qty-input::-webkit-outer-spin-button,
 .ui-qty-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.ui-qty-input:focus { outline: none; }
+.ui-qty:focus-within { outline:2px solid var(--accent-600); }
+@media(max-width:767px), (pointer:coarse) {
+  body :is(input,select,textarea):is(.ui-input,.ui-qty-input,[type],textarea), .chatform input { font-size:16px; }
+}
 
 /* ================= Price ================= */
 .ui-price { display: inline-flex; align-items: baseline; gap: var(--s-2); flex-wrap: wrap; }

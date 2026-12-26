@@ -9,7 +9,8 @@
  */
 
 /* ================= App shell ================= */
-#root { min-height: 100vh; display: flex; flex-direction: column; }
+.mobile-nav { display:none; }
+#root { min-height:100dvh; min-width:0; display: flex; flex-direction: column; }
 
 /* ================= Header ================= */
 .site-header {
@@ -25,6 +26,7 @@
   box-shadow: 0 1px 2px rgba(14, 22, 38, .04), 0 8px 24px -18px rgba(14, 22, 38, .35);
   background: rgba(255, 255, 255, .95);
 }
+.site-header-inner.container { max-width:1600px; white-space:nowrap; }
 .site-header-inner {
   display: flex; align-items: center; gap: var(--s-5);
   min-height: var(--header-h);
@@ -180,7 +182,7 @@ main { flex: 1; min-height: 60vh; }
    (.commerce-shell) CO `.cf-page` rieng, nen day khong duoc ap vao: neu ap
    se tao them gutter va max-width trai nguyen tắc full-bleed. */
 main:has(.cf-page) { max-width: none; padding-inline: 0; margin-inline: 0; }
-main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) {
+.enterprise-shell main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) {
   width: 100%;
   max-width: var(--container);
   margin-inline: auto;
@@ -191,7 +193,7 @@ main > .container, .page-shell {
   margin-inline: auto; padding-inline: var(--s-4);
 }
 @media (min-width: 768px) {
-  main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) { padding-inline: var(--s-5); }
+  .enterprise-shell main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) { padding-inline: var(--s-5); }
   main > .container, .page-shell { padding-inline: var(--s-5); }
 }
 
@@ -333,16 +335,14 @@ input:focus, select:focus, textarea:focus {
 .cat-sort:hover { color: var(--ink-900); }
 .cat-sort.is-active { color: var(--ink-900); font-weight: 700; border-bottom-color: var(--ink-900); }
 
-.commerce-shell .catalog-layout { grid-template-columns: 210px minmax(0, 1fr); gap: clamp(24px, 3vw, 48px); align-items: start; }
-.commerce-shell .catalog-filters { position: sticky; top: calc(72px + var(--s-4)); }
-.commerce-shell .catfilter-h { color: var(--cafe-500); }
-.commerce-shell .catfilter-opt { color: #6B5140; }
-.commerce-shell .catfilter-opt:hover,
-.commerce-shell .catfilter-opt.is-active { color: var(--cafe-900); }
-.commerce-shell .catfilter-opt.is-active { border-left: 2px solid var(--cafe-500); padding-left: 8px; }
-.commerce-shell .catfilter-toggle { border-color: var(--cafe-200); color: var(--cafe-900); }
-.commerce-shell .catfilter-search svg { color: var(--cafe-500); }
-
+.catalog-layout { display:grid; grid-template-columns:220px minmax(0,1fr); gap:clamp(22px,2.5vw,40px); align-items:start; }
+.catalog-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:20px; }
+.catalog-tools form { flex:1 1 260px; max-width:520px; min-width:0; }
+.catalog-tools select { width:auto; max-width:100%; }
+.catalog-tools .ui-input { margin:0; }
+#catalog-results { min-width:0; }
+#catalog-results p[role=status] { margin:0 0 12px; color:var(--ink-600); }
+.catfilter-opt[aria-pressed=true] { color:var(--accent-600); border-left:3px solid; padding-left:10px; }
 /* Bo loc: nhom lua chon dang chuoi, khong phai the */
 .catfilters { display: flex; flex-direction: column; gap: var(--s-5); }
 .catfilter-group { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -372,17 +372,13 @@ input:focus, select:focus, textarea:focus {
   border-radius: var(--r-pill);
   padding: var(--s-2) var(--s-4); min-height: 40px;
   font-size: var(--fs-sm); font-weight: 600; color: var(--ink-900);
-  cursor: pointer; margin-bottom: var(--s-3);
+  cursor:pointer; margin-bottom:0;
 }
 
 @media (max-width: 1023px) {
-  .catalog-layout { grid-template-columns: 1fr; gap: var(--s-5); }
-  .catalog-filters { position: static; }
-  .catfilter-toggle { display: inline-flex; }
-  /* Bo loc thu gon tren mobile: chi hien khi nguoi dung mo (khong an vinh vien,
-     neu an thi khong loc duoc gi tren dien thoai). */
-  .catalog-filters-body { display: none; }
-  .catalog-filters.is-open .catalog-filters-body { display: block; }
+  .catalog-layout { grid-template-columns:minmax(0,1fr); }
+  .catalog-filters { display:none; }
+  .catfilter-toggle { display:inline-flex; min-height:44px; }
 }
 
 /* ================= Pager ================= */
@@ -463,8 +459,8 @@ input:focus, select:focus, textarea:focus {
 
 /* ================= Auth (dang nhap / dang ky) =================
    Khong phai the noi: mot mat phang doc, tieu de lon, duong ke mong. */
-.auth-wrap { display: flex; justify-content: flex-start; padding-block: var(--s-6) var(--s-7); }
-.auth-card {
+.auth-wrap { display:flex; justify-content:center; padding-block: var(--s-6) var(--s-7); }
+.auth-card { min-width:0;
   width: 100%; max-width: 420px;
   display: flex; flex-direction: column; gap: var(--s-3);
   background: transparent;
@@ -485,7 +481,8 @@ input:focus, select:focus, textarea:focus {
 .auth-check input { width: auto; margin-top: 3px; accent-color: var(--accent-600); }
 
 /* ================= Tai khoan: bo sung ================= */
-.account-chip { gap: 6px; }
+.account-chip { gap:6px; }
+.account-chip span { white-space:nowrap; max-width:10ch; text-overflow:ellipsis; overflow:hidden; }
 .addr-list { display: flex; flex-direction: column; gap: var(--s-2); }
 .addr-form { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
 .addr-form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); }
@@ -501,12 +498,12 @@ input:focus, select:focus, textarea:focus {
 .promo-box { margin-top: var(--s-3); }
 @media (max-width: 720px) {
   .addr-form-2 { grid-template-columns: 1fr; }
-  .order-row { align-items: flex-start; }
+  .order-row { align-items:flex-start; flex-wrap:wrap; }
 }
 
 /* ================= FAB / Chat ================= */
 .fab {
-  position: fixed; right: var(--s-4); bottom: calc(var(--s-4) + var(--safe-b));
+  position: fixed; right: var(--s-4); bottom:var(--overlay-base);
   display: flex; flex-direction: column; gap: var(--s-3);
   z-index: 30;
 }
@@ -521,31 +518,27 @@ input:focus, select:focus, textarea:focus {
 .fab button:active { transform: scale(.96); }
 .fab button.secondary { background: var(--surface); color: var(--ink-600); border: 1px solid var(--line); }
 
-.chatbox {
-  position: fixed; right: var(--s-4); bottom: calc(var(--s-4) + var(--safe-b) + 120px);
-  width: min(380px, calc(100vw - 32px));
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-lg); z-index: 31;
-  display: flex; flex-direction: column; overflow: hidden;
-  box-shadow: var(--shadow-pop);
+.ui-overlay-chat { align-items:flex-end; justify-content:flex-end; padding:var(--overlay-gap); }
+.ui-panel-chat { width:min(400px,100%); height:min(590px,100%); }
+.ui-panel-chat .ui-panel-body { padding:0; display:flex; flex-direction:column; }
+.ui-panel-chat .ui-panel-head { background:var(--grad-brand); color:white; padding:10px 14px; }
+.ui-panel-chat .icon-btn { color:inherit; }
+@media(max-height:480px),(max-width:420px) {
+  .ui-overlay-chat { padding:0; }
+  .ui-panel-chat { width:100%; max-width:none; height:100%; border-radius:0; }
 }
-.chatbox header {
-  background: var(--grad-brand); color: #fff;
-  padding: var(--s-3) var(--s-4); font-weight: 600; font-size: var(--fs-sm);
-  display: flex; align-items: center; justify-content: space-between; gap: var(--s-2);
-}
-.chatlog { max-height: 330px; overflow: auto; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
-.msg { background: var(--surface-2); border-radius: var(--r-sm); padding: var(--s-2) var(--s-3); font-size: var(--fs-sm); align-self: flex-start; max-width: 88%; }
+.chatlog { flex:1; min-height:0; overflow: auto; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.msg { flex:none; overflow-wrap:anywhere; background: var(--surface-2); border-radius: var(--r-sm); padding: var(--s-2) var(--s-3); font-size: var(--fs-sm); align-self: flex-start; max-width: 88%; }
 .msg.me { background: var(--accent-600); color: #fff; align-self: flex-end; }
-.quickq { display: flex; gap: var(--s-1); flex-wrap: wrap; padding: 0 var(--s-3) var(--s-2); }
-.quickq button {
+.quickq { display:flex; gap:6px; overflow-x:auto; flex:none; padding: 0 var(--s-3) var(--s-2); }
+.quickq button { flex:none;
   border: 1px solid var(--line); background: var(--surface);
   border-radius: var(--r-pill); padding: var(--s-1) var(--s-3);
   font-size: var(--fs-xs); cursor: pointer; min-height: 32px; color: var(--ink-600);
 }
 .quickq button:hover { background: var(--surface-2); color: var(--ink-900); border-color: var(--line-strong); }
-.chatform { display: flex; gap: var(--s-2); padding: var(--s-3); border-top: 1px solid var(--line); }
-.chatform input { flex: 1; margin: 0; }
+.chatform { flex:none; display:flex; gap:var(--s-2); padding:var(--s-3) var(--s-3) max(var(--safe-b),12px); border-top: 1px solid var(--line); }
+.chatform input { min-width:0; flex:1; margin: 0; }
 .xbtn { background: transparent; border: none; color: #fff; cursor: pointer; display: inline-flex; padding: var(--s-1); border-radius: var(--r-sm); min-height: 32px; }
 .msg.typing { opacity: .7; }
 .dots span { animation: blink 1s infinite; }
@@ -563,28 +556,21 @@ input:focus, select:focus, textarea:focus {
 .trustgrid svg { color: var(--accent-600); flex: none; }
 
 /* ================= Sticky CTA (mobile) ================= */
-.sticky-cta { display: none; }
-@media (max-width: 767px) {
-  .sticky-cta {
-    display: block;
-    position: fixed;
-    left: 0; right: 0;
-    bottom: calc(var(--nav-h) + var(--safe-b));
-    z-index: 35;
-    background: var(--surface);
-    border-top: 1px solid var(--line);
-    padding: var(--s-2) var(--s-3);
-    box-shadow: 0 -2px 12px rgba(14, 22, 38, .08);
+.sticky-cta, .cart-sticky { display:none; }
+@media(max-width:1023px) {
+  .cart-sticky, .sticky-cta {
+    display:block; position:fixed; z-index:35; inset:auto 0 var(--nav-h);
+    background:var(--surface); border-top:1px solid var(--line);
+    padding:10px var(--cafe-gutter) calc(10px + var(--safe-b));
   }
-  .sticky-cta-inner { display: flex; align-items: center; gap: var(--s-3); }
-  .sticky-cta-price { font-size: var(--fs-md); white-space: nowrap; }
-  .sticky-cta .ui-btn { flex: 1; }
-  .has-sticky-cta main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 76px); }
-  .has-sticky-cta .fab { bottom: calc(var(--nav-h) + var(--safe-b) + 76px); }
+  .cart-sticky-inner, .sticky-cta-inner { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .sticky-cta-inner .ui-btn { flex:1; }
 }
-
+html[data-keyboard] :is(.fab,.sticky-cta,.cart-sticky,.mobile-nav),
+body:has(.ui-overlay,.site-drawer) :is(.fab,.sticky-cta,.cart-sticky) { display:none; }
+@media(max-height:480px) { .fab button.secondary { display:none; } }
 /* ================= Responsive shell ================= */
-@media (max-width: 1024px) {
+@media (max-width: 1399px) {
   .site-nav { display: none; }
   .menu-toggle { display: inline-flex; }
 }
@@ -596,9 +582,8 @@ input:focus, select:focus, textarea:focus {
 @media (max-width: 767px) {
   .hide-sm { display: none; }
   main > .container, .page-shell, .wrap { padding-inline: var(--s-3); }
-  main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) { padding-inline: var(--s-3); }
-  .commerce-shell .mobile-nav { display: none; }
-  main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + var(--s-4)); }
+  .enterprise-shell main:not(:has(.container)):not(:has(.page-shell)):not(:has(.cf-page)) { padding-inline: var(--s-3); }
+  .enterprise-shell .site-footer { padding-bottom:var(--overlay-base); }
 
   .mobile-nav {
     display: flex;
@@ -625,9 +610,7 @@ input:focus, select:focus, textarea:focus {
   .site-footer { margin-top: var(--s-7); }
   .site-footer-inner { grid-template-columns: 1fr 1fr; padding-block: var(--s-6) var(--s-4); }
   .site-footer-brand { grid-column: 1 / -1; }
-  .fab { bottom: calc(var(--nav-h) + var(--safe-b) + var(--s-3)); }
-  .chatbox { bottom: calc(var(--nav-h) + var(--safe-b) + var(--s-3) + 120px); }
-  .site-header-inner { gap: var(--s-2); }
+  .site-header-inner, .site-actions { gap:2px; }
   .brand { font-size: 1.05rem; }
 }
 @media (max-width: 430px) {

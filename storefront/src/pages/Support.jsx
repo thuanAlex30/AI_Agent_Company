@@ -71,7 +71,7 @@ export default function Support() {
         </div>
         <p className="support-contact-note">
           <Icon name="mail" size={16} />{' '}
-          {mailto ? <a href={mailto}>{CONTACT_EMAIL}</a> : 'Chưa cấu hình email liên hệ (VITE_CONTACT_EMAIL)'}
+          {mailto ? <a href={mailto}>{CONTACT_EMAIL}</a> : 'Bạn có thể xem câu trả lời ở trên'}
           {' '}· hoặc chat với trợ lý demo ở góc phải
         </p>
       </div>

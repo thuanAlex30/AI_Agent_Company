@@ -1,51 +1,76 @@
-// cart store: localStorage + cross-tab sync (storage event) + bizops-cart event
+import { useSyncExternalStore } from 'react';
+
 const KEY = 'bizops-cart-v1';
-const MAX_QTY = 100;
+const COUPON = 'bizops-cart-coupon';
+export const MAX_QTY = 100;
 export const MAX_LINES = 20;
-function load() {
+
+function read(key) {
+  try { return localStorage.getItem(key) || ''; } catch { return ''; }
+}
+function parse(raw) {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) || '[]');
-    return Array.isArray(v) ? v.filter((i) => i && i.sku).slice(0, MAX_LINES) : [];
+    const rows = JSON.parse(raw);
+    return rows.filter(i => i?.sku && Number(i.qty) > 0).slice(0, MAX_LINES)
+      .map(i => ({sku: i.sku, qty: Math.min(MAX_QTY, Math.max(1, Math.floor(i.qty)))}));
   } catch { return []; }
 }
-function save(items) {
-  const capped = (items || []).slice(0, MAX_LINES);
-  try { localStorage.setItem(KEY, JSON.stringify(capped)); } catch { /* [U6] privacy/incognito/quota: giỏ sống trong bộ nhớ phiên này */ }
-  try { window.dispatchEvent(new Event('bizops-cart')); } catch {}
+let cart = parse(read(KEY));
+let coupon = read(COUPON);
+const notify = () => window.dispatchEvent(new Event('bizops-cart'));
+function subscribe(fn) {
+  window.addEventListener('bizops-cart', fn);
+  return () => window.removeEventListener('bizops-cart', fn);
 }
-export function getCart() { return load(); }
-export function cartCount() { return load().reduce((s, i) => s + Number(i.qty || 0), 0); }
-export function cartSkus() { return load().map((i) => i.sku); }
-export function addToCart(sku, qty = 1) {
-  sku = String(sku || '').slice(0, 32);
-  qty = Math.max(1, Math.min(MAX_QTY, Number(qty) || 1));
-  if (!sku) return;
-  const items = load();
-  const ex = items.find((i) => i.sku === sku);
-  if (ex) ex.qty = Math.min(MAX_QTY, Number(ex.qty || 0) + qty);
-  else if (items.length < MAX_LINES) items.push({ sku, qty });
-  else return false;
-  save(items);
-  return true;
-}
-export function setQty(sku, qty) {
-  qty = Number(qty) || 0;
-  let items = load();
-  if (qty <= 0) items = items.filter((i) => i.sku !== sku);
-  else {
-    const ex = items.find((i) => i.sku === sku);
-    if (ex) ex.qty = Math.min(MAX_QTY, Math.max(1, Math.floor(qty)));
-  }
-  save(items);
-}
-export function clearCart() { save([]); }
-// cross-tab: tab khac doi gio -> cap nhat badge
-if (typeof window !== 'undefined' && !window.__bizopsCartSync) {
-  window.__bizopsCartSync = true;
-  window.addEventListener('storage', (e) => {
-    if (e.key === KEY) window.dispatchEvent(new Event('bizops-cart'));
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => {
+    if (e.key === KEY || !e.key) cart = parse(read(KEY));
+    if (e.key === COUPON || !e.key) coupon = read(COUPON);
+    if (!e.key || [KEY, COUPON].includes(e.key)) notify();
   });
 }
-export function useCartTick(setTick) {
-  window.addEventListener('bizops-cart', () => setTick((t) => t + 1));
+function persist(key, value) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch { /* Keep the in-memory snapshot when storage is unavailable. */ }
+  notify();
 }
+function save(items) {
+  cart = items;
+  persist(KEY, JSON.stringify(cart));
+  return true;
+}
+export const getCart = () => cart;
+export const getCoupon = () => coupon;
+export const useCart = () => useSyncExternalStore(subscribe, getCart);
+export const useCoupon = () => useSyncExternalStore(subscribe, getCoupon);
+export const cartCount = () => cart.reduce((sum, i) => sum + i.qty, 0);
+export const cartSkus = () => cart.map(i => i.sku);
+export function setCoupon(code) {
+  coupon = code.trim().toUpperCase();
+  persist(COUPON, coupon);
+}
+export function addToCart(sku, qty = 1, index = cart.length) {
+  if (!sku || sku.length > 32 || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return false;
+  const previous = cart.find(i => i.sku === sku);
+  if (previous) return setQty(sku, previous.qty + qty);
+  if (cart.length >= MAX_LINES) return false;
+  const next = cart.slice();
+  next.splice(index, 0, {sku, qty});
+  return save(next);
+}
+export function setQty(sku, qty) {
+  if (!Number.isInteger(qty) || qty < 0 || qty > MAX_QTY || !cart.some(i => i.sku === sku)) return false;
+  return save(qty ? cart.map(i => i.sku === sku ? {...i, qty} : i) : cart.filter(i => i.sku !== sku));
+}
+export function removeRow(sku, toast) {
+  const index = cart.findIndex(i => i.sku === sku);
+  if (index < 0) return;
+  const {qty} = cart[index];
+  setQty(sku, 0);
+  toast.info('Đã xóa món khỏi giỏ', {action: {label: 'Hoàn tác', onClick() {
+    if (!addToCart(sku, qty, index)) toast.error('Không thể khôi phục. Giỏ tối đa 20 món khác nhau, mỗi món tối đa 100.');
+  }}});
+}
+export function clearCart() { save([]); setCoupon(''); }

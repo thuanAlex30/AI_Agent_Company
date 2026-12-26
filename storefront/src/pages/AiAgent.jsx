@@ -19,7 +19,7 @@ const CAPS = [
   { icon: 'chart', t: 'Đọc số liệu tổng hợp', d: 'Skill phòng ban đọc KPI tổng hợp như DSO, win rate, retention, SLA.' },
   { icon: 'shield', t: 'Che số ngoài ngữ cảnh', d: 'Con số không kiểm chứng được bị che kèm cờ [CẦN-DUYỆT].' },
   { icon: 'lock', t: 'Không lộ dữ liệu nhạy cảm', d: 'Không đưa cost hay lương của nhân viên vào ngữ cảnh trả lời.' },
-  { icon: 'chat', t: 'Giới hạn lượt', d: 'Chat công khai giới hạn số lượt, key agent giữ ở server.' },
+  { icon: 'chat', t: 'Giới hạn lượt', d: 'Số lượt trò chuyện công khai có giới hạn.' },
 ];
 
 const LIMITS = [

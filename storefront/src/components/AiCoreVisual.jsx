@@ -33,6 +33,9 @@ export default function AiCoreVisual({ className = '', label = 'Mô hình 3D: l�
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
+    if (navigator.connection?.saveData || (navigator.deviceMemory && navigator.deviceMemory <= 2)) {
+      setStatus('fallback'); return;
+    }
 
     let cleanup = null;
     let cancelled = false;

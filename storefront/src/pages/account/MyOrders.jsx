@@ -1,7 +1,7 @@
 // pages/account/MyOrders.jsx — lich su don + chi tiet don cua CHINH khach dang nhap.
 // Khong co du lieu ca nhan nao trong URL: quyen so huu kiem tra o backend
 // (WHERE customer_account_id = tai khoan trong token).
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
 import { fmtVND, statusVN, payMethodVN, deliveryTypeVN } from '../../utils/format.js';
@@ -98,13 +98,17 @@ export default function MyOrders() {
   const [tick, setTick] = useState(0);
   usePageMeta('Đơn hàng của tôi', 'Lịch sử và trạng thái đơn hàng đã đặt bằng tài khoản của bạn.');
 
-  const load = useCallback(() => {
-    setErr('');
-    customerApi.orders('limit=20')
-      .then(setData)
-      .catch((e) => setErr((e && e.message) || 'Không tải được đơn hàng'));
-  }, []);
-  useEffect(load, [load, tick]);
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setErr(''); setData(null);
+    customerApi.orders('limit=20&offset=' + offset).then(result => {
+      if (!live) return;
+      if (!result.items.length && offset) setOffset(0);
+      else setData(result);
+    }).catch(e => { if (live) setErr(e.message || 'Không tải được đơn hàng'); });
+    return () => {live = false;};
+  }, [tick,offset]);
 
   if (err) return <div className="cf-page cafe-scope"><ErrorState heading="Đơn hàng của tôi" title="Không tải được đơn hàng" description={err} onRetry={() => setTick((t) => t + 1)} /></div>;
   if (!data) return <div className="cf-page cafe-scope"><div className="skel-stack"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div></div>;
@@ -130,7 +134,7 @@ export default function MyOrders() {
           <h1 className="page-h1">Đơn hàng của tôi</h1>
           <p className="cat-head-meta">
             {data.meta && data.meta.total ? `${data.meta.total} đơn` : 'Lịch sử đơn đã đặt bằng tài khoản của bạn'}
-            {data.meta && data.meta.total > data.items.length ? ` · hiển thị ${data.items.length} gần nhất` : ''}
+            {data.meta && data.meta.total > data.items.length ? ` · ${offset+1}–${offset+data.items.length}` : ''}
           </p>
         </div>
         <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan">Tài khoản</Link>
@@ -141,7 +145,7 @@ export default function MyOrders() {
             <div style={{ minWidth: 0 }}>
               <strong className="mono">{o.code}</strong>
               <small style={{ display: 'block', color: 'var(--ink-400)' }}>
-                {o.order_date || ''} · {o.items_count != null ? o.items_count + ' sản phẩm · ' : ''}{payMethodVN(o.pay_method)}
+                {o.order_date ? new Date(o.order_date).toLocaleDateString('vi-VN') : ''} · {o.items_count != null ? o.items_count + ' sản phẩm · ' : ''}{payMethodVN(o.pay_method)}
               </small>
             </div>
             <div className="order-row-right">
@@ -151,6 +155,10 @@ export default function MyOrders() {
           </Link>
         ))}
       </div>
+      {data.meta?.total > 20 && <nav className="pager" aria-label="Lịch sử đơn hàng">
+        <Button variant="ghost" disabled={!offset} onClick={() => setOffset(offset-20)}>Trang trước</Button>
+        <Button disabled={offset + data.items.length >= data.meta.total} onClick={() => setOffset(offset+20)}>Trang sau</Button>
+      </nav>}
     </div>
   );
 }
@@ -164,9 +172,11 @@ export function MyOrderDetail() {
 
   useEffect(() => {
     setErr('');
-    customerApi.order(code)
-      .then(setO)
-      .catch((e) => setErr((e && e.message) || 'Không tải được đơn'));
+    let live = true;
+    setO(null);
+    customerApi.order(code).then(value => { if (live) setO(value); })
+      .catch(e => { if (live) setErr(e.message || 'Không tải được đơn'); });
+    return () => {live = false;};
   }, [code, tick]);
 
   if (err) return <div className="cf-page cafe-scope"><ErrorState heading="Chi tiết đơn" title="Không tải được đơn" description={err} onRetry={() => setTick((t) => t + 1)} /></div>;
@@ -180,7 +190,7 @@ export function MyOrderDetail() {
           <h1 className="order-sheet-code">{o.code}</h1>
           <Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge>
         </header>
-        <p className="order-sheet-meta">{o.order_date || ''} · {payMethodVN(o.pay_method)} · {deliveryTypeVN(o.delivery_type)}</p>
+        <p className="order-sheet-meta">{o.order_date ? new Date(o.order_date).toLocaleDateString('vi-VN') : ''} · {payMethodVN(o.pay_method)} · {deliveryTypeVN(o.delivery_type)}</p>
 
         <dl className="order-sheet-figures">
           <div><dt>Tạm tính</dt><dd>{fmtVND(o.subtotal == null ? o.amount : o.subtotal)}</dd></div>
@@ -216,7 +226,7 @@ export function MyOrderDetail() {
         <h2 className="acc-section-h">Trạng thái xử lý</h2>
         <div className="acc-row"><span>Đơn hàng</span><span><Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge></span></div>
         {o.fulfillment_status ? (
-          <div className="acc-row"><span>Giao hàng</span><span>{statusVN(o.fulfillment_status)}</span></div>
+          <div className="acc-row"><span>{o.delivery_type === 'pickup' ? 'Nhận tại quán' : 'Giao hàng'}</span><span>{statusVN(o.fulfillment_status)}</span></div>
         ) : null}
         {o.payment_status ? (
           <div className="acc-row"><span>Thanh toán</span><span>{statusVN(o.payment_status)}</span></div>

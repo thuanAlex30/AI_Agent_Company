@@ -59,7 +59,7 @@ const container = document.getElementById('root');
 function preloadRouteChunk() {
   const path = window.location.pathname;
   const MAP = {
-    '/': null, // Landing da la import tinh -> da nam trong bundle chinh
+    '/': () => import('./pages/Landing.jsx'),
     '/nen-tang': () => import('./pages/NenTang.jsx'),
     '/ai-agent': () => import('./pages/AiAgent.jsx'),
     '/demo-fb': () => import('./pages/DemoFb.jsx'),
@@ -73,9 +73,7 @@ function preloadRouteChunk() {
     '/khuyen-mai': () => import('./pages/Promos.jsx'),
     '/ho-tro': () => import('./pages/Support.jsx'),
   };
-  let key = path;
-  if (path.indexOf('/san-pham/') === 0) key = '/san-pham';
-  const loader = MAP[key];
+  const loader = /^\/san-pham\/[^/]+/.test(path) ? () => import('./pages/Detail.jsx') : MAP[path];
   if (!loader) return;
   // ChatWidget: phu add-on, tai song song de mo FAB ngay.
   import('./components/ChatWidget.jsx').catch(() => {});

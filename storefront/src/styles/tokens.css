@@ -49,8 +49,8 @@
   --cafe-paper: #FFFDF9; /* giay trang am */
   --cafe-line: #E4D3C1;
   --cafe-green: #4A6B4A; /* xanh la muot: chi cho trang thai / ho tro */
-  --cafe-gutter: clamp(16px, 2.5vw, 56px);
-  --cafe-section: clamp(40px, 5vw, 88px);
+  --cafe-gutter: clamp(14px, 3vw, 72px);
+  --cafe-section: clamp(28px, 3.4vw, 60px);
 
   /* ---------- Surfaces ---------- */
   --bg: #F7F8FA;
@@ -144,7 +144,10 @@
 
   --header-h: 68px;
   --safe-b: env(safe-area-inset-bottom, 0px);
-  --nav-h: 60px;
+  --nav-h: 0px;
+  --purchase-height: 0px;
+  --overlay-gap: 12px;
+  --overlay-base: calc(var(--nav-h) + max(var(--safe-b), var(--purchase-height)) + var(--overlay-gap));
 }
 
 /* Reset + nen tang */
@@ -152,7 +155,7 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  scroll-behavior: smooth;
+  scroll-padding-bottom:var(--overlay-base);
   scroll-padding-top: calc(var(--header-h) + var(--s-3));
 }
 
@@ -165,7 +168,7 @@ body {
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+
 }
 
 img, svg, video { max-width: 100%; height: auto; display: block; }

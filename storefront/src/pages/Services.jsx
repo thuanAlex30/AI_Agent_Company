@@ -7,7 +7,7 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-import { fmtNumber, normalizePhoneVN, isPhoneVN, friendlyOrderError, todayISO } from '../utils/format.js';
+import { fmtNumber, normalizePhoneVN, isPhoneVN, friendlyOrderError } from '../utils/format.js';
 const MST_RE = /^\d{10}(-\d{3})?$/;
 
 // Khung gio (chip) — chi kiem tra o client, server van la nguon quyet dinh
@@ -31,14 +31,17 @@ export default function Services({ toast }) {
   usePageMeta('Dịch vụ (demo F&B)', 'Gói dịch vụ mẫu trong khu demo F&B — dữ liệu minh họa.');
 
   useEffect(() => {
+    let live = true;
     setItems(null); setErr('');
     getServices()
       .then((d) => {
-        const arr = Array.isArray(d) ? d : d.items || [];
+        if (!live) return;
+        const arr = (Array.isArray(d) ? d : d.items || []).filter(s => !['vat','delivery'].includes(s.type));
         setItems(arr);
         setF((v) => (v.service_id || !arr.length ? v : { ...v, service_id: arr[0].code }));
       })
-      .catch((e) => setErr(e.message));
+      .catch(e => {if (live) setErr(e.message);});
+    return () => {live = false;};
   }, [reloadKey]);
 
   function validate() {
@@ -47,8 +50,9 @@ export default function Services({ toast }) {
     if (!f.name.trim()) e.name = 'Nhập tên người đặt';
     if (!isPhoneVN(f.phone)) e.phone = 'SĐT chưa đúng. Ví dụ: 0901234567';
     if (f.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Email chưa đúng';
+    if (Boolean(f.slot_date) !== Boolean(f.slot_time)) e.slot_time = 'Vui lòng chọn cả ngày và giờ tổ chức.';
     if (f.slot_date && f.slot_time) {
-      const t = new Date(f.slot_date + 'T' + f.slot_time);
+      const t = new Date(f.slot_date + 'T' + f.slot_time + ':00+07:00');
       if (isNaN(t.getTime()) || t.getTime() <= Date.now()) e.slot_time = 'Giờ phải trong tương lai';
     }
     const ps = Number(f.party_size);
@@ -62,11 +66,14 @@ export default function Services({ toast }) {
     ev.preventDefault();
     if (sendingRef.current) return;
     setDone(null);
-    if (!validate()) return;
+    if (!validate()) {
+      requestAnimationFrame(() => document.querySelector('.svc-form [aria-invalid=true]')?.focus());
+      return;
+    }
     sendingRef.current = true;
     setBusy(true);
     try {
-      const slot = f.slot_date && f.slot_time ? `${f.slot_date} ${f.slot_time}` : '';
+      const slot = f.slot_date && f.slot_time ? `${f.slot_date}T${f.slot_time}:00+07:00` : '';
       const d = await postServiceReq({
         ...f,
         slot_time: slot,
@@ -77,7 +84,7 @@ export default function Services({ toast }) {
       setDone(d);
       toast && toast.success('Đã nhận yêu cầu ' + d.code);
     } catch (ex) {
-      toast && toast.error(friendlyOrderError(ex));
+      setFerr({submit:friendlyOrderError(ex)});
     } finally {
       sendingRef.current = false;
       setBusy(false);
@@ -123,7 +130,8 @@ export default function Services({ toast }) {
               className="svc-pick"
               onClick={() => {
                 setF((v) => ({ ...v, service_id: s.code }));
-                document.getElementById('bookform')?.scrollIntoView({ behavior: 'smooth' });
+                document.querySelector('.svc-form input')?.focus({preventScroll:true});
+                document.querySelector('.svc-form')?.scrollIntoView({block:'start'});
               }}
             >
               Chọn gói này
@@ -133,19 +141,14 @@ export default function Services({ toast }) {
         ))}
 
         {items && items.length === 0 ? (
-          <EmptyState icon="gift" title="Chưa có gói dịch vụ" description="Teabreak 30–1000 người · setup tận nơi · xuất VAT." />
+          <EmptyState icon="gift" title="Chưa có gói dịch vụ" description="Vui lòng quay lại sau." />
         ) : null}
       </div>
 
-      <div className="svc-book" id="bookform">
+      {!!items?.length && <div className="svc-book" id="bookform">
         <div className="svc-book-intro">
           <h2 className="section-h2" style={{ marginTop: 0 }}>Đặt lịch / báo giá teabreak</h2>
-          <p>Cho chúng tôi biết quy mô và thời điểm. CSKH xác nhận thực đơn và báo giá trong 24 giờ.</p>
-          <ul className="svc-facts">
-            <li><Icon name="check" size={15} /> Không cần đặt cọc online</li>
-            <li><Icon name="check" size={15} /> Setup tận nơi, xuất VAT</li>
-            <li><Icon name="check" size={15} /> Từ 30 đến 1000 người</li>
-          </ul>
+          <p>Cho chúng tôi biết quy mô và thời điểm. Cửa hàng sẽ liên hệ để xác nhận yêu cầu.</p>
         </div>
 
         <form className="svc-form" onSubmit={submit} noValidate>
@@ -171,12 +174,12 @@ export default function Services({ toast }) {
           <Input
             type="date"
             value={f.slot_date}
-            min={todayISO()}
+            min={new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).format(new Date())}
             onChange={(e) => setF({ ...f, slot_date: e.target.value })}
           />
         </Field>
 
-        <Field label="Khung giờ" hint="Chọn khung giờ mong muốn — server sẽ xác nhận lại">
+        <Field label="Khung giờ" hint="Giờ Việt Nam">
           <div className="chip-row" style={{ flexWrap: 'wrap' }} role="group" aria-label="Khung giờ">
             {SLOTS.map((s) => (
               <button
@@ -217,15 +220,13 @@ export default function Services({ toast }) {
         <Button type="submit" loading={busy} disabled={busy} icon="check">
           {busy ? 'Đang gửi…' : 'Gửi yêu cầu báo giá'}
         </Button>
-        <small style={{ color: 'var(--ink-400)' }}>
-          <Icon name="info" size={14} /> Gửi là có mã SRV + phiếu CSKH — không cần đặt cọc online.
-        </small>
+        {ferr.submit && <p role="alert" className="ui-error">{ferr.submit}</p>}
         </form>
-      </div>
+      </div>}
 
       {done ? (
         <div className="alert ok" role="status">
-          Đã nhận mã <strong>{done.code}</strong> + phiếu {done.ticket}. CSKH báo giá trong 24h qua SĐT/email.
+          Đã nhận yêu cầu <strong>{done.code}</strong>. Hãy giữ mã này để liên hệ khi cần.
         </div>
       ) : null}
     </div>

@@ -11,7 +11,7 @@ export default function RequireAuth({ children }) {
   // Trang co the duoc mo truc tiep (F5): kiem tra phien 1 lan.
   useEffect(() => { bootAuth(); }, []);
   if (status === 'unknown') {
-    return <div className="card"><Skeleton h={24} w="30%" /><Skeleton h={120} style={{ marginTop: 12 }} /></div>;
+    return <div className="cf-page skel-stack" aria-busy="true"><Skeleton h={24} w="30%" /><Skeleton h={120} style={{ marginTop: 12 }} /></div>;
   }
   if (status !== 'authed') return <Navigate to="/tai-khoan/dang-nhap" replace state={{ from: loc.pathname + loc.search }} />;
   return children;

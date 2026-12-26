@@ -1,19 +1,25 @@
-// hooks/useStickyCta.js — B2 danh dau <html> khi trang co STICKY CTA (mobile)
-// de CSS day noi dung va nang FAB len, tranh CHONG CHAP vung cham (WCAG target-size).
-//
-// Ly do: Detail.jsx render <div class="sticky-cta"> fixed o day man hinh. Neu
-// FAB (nut chat + nut len dau trang) cung fixed o goc phai, chung se CHONG CHAP
-// -> Lighthouse audit "target-size" FAIL va nguoi dung khong bam duoc nut.
-//
-// Cach dung: const hasStickyCta = useStickyCta();  (trong page component)
-// -> hook tu gan/tach class 'has-sticky-cta' tren <html> theo vong doi mount.
-import { useEffect } from 'react';
+import {useLayoutEffect, useRef, useState} from 'react';
 
-export default function useStickyCta(active = true) {
-  useEffect(() => {
-    const el = document.documentElement;
-    if (!el) return undefined;
-    if (active) el.classList.add('has-sticky-cta');
-    return () => el.classList.remove('has-sticky-cta');
+export default function useStickyCta(active) {
+  const target = useRef(null);
+  const bar = useRef(null);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => {
+    if (!active || !target.current) { setVisible(false); return; }
+    const observer = new IntersectionObserver(([entry]) => setVisible(!entry.isIntersecting),
+      {rootMargin:'0px 0px 12px 0px'});
+    observer.observe(target.current);
+    return () => observer.disconnect();
   }, [active]);
+  useLayoutEffect(() => {
+    const node = bar.current;
+    if (!node) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--purchase-height', node.offsetHeight + 'px');
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => {observer.disconnect(); root.style.removeProperty('--purchase-height');};
+  }, [visible, active]);
+  return {target, bar, visible};
 }

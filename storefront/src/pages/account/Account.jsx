@@ -9,7 +9,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
 import { logoutCustomer, logoutAllDevices, updateAccount, useAuth, invalidateAuth } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
-import Field, { Input } from '../../components/ui/Field.jsx';
+import Field, { Input, Textarea } from '../../components/ui/Field.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Icon from '../../components/ui/Icon.jsx';
@@ -39,6 +39,7 @@ export default function Account({ toast }) {
   const [addrErr, setAddrErr] = useState('');
   const [editing, setEditing] = useState(null); // null | { id?, ...fields }
   const [pw, setPw] = useState({ old_password: '', new_password: '', confirm: '' });
+  const [errors,setErrors] = useState({});
   const [busy, setBusy] = useState('');
 
   usePageMeta('Tài khoản của tôi', 'Hồ sơ, địa chỉ nhận hàng và bảo mật tài khoản khách hàng.');
@@ -57,6 +58,7 @@ export default function Account({ toast }) {
 
   async function saveProfile(e) {
     e.preventDefault();
+    setErrors(profile.name.trim() ? {} : {name:'Nhập họ tên'});
     if (!profile.name.trim()) { toast && toast.error('Vui lòng nhập họ tên'); return; }
     setBusy('profile');
     try {
@@ -69,6 +71,11 @@ export default function Account({ toast }) {
 
   async function saveAddress(e) {
     e.preventDefault();
+    setErrors({
+      recipient: !editing.recipient_name.trim() && 'Nhập tên người nhận',
+      phone: !editing.phone.trim() && 'Nhập số điện thoại',
+      address: !editing.address.trim() && 'Nhập địa chỉ',
+    });
     if (!editing.recipient_name.trim() || !editing.phone.trim() || !editing.address.trim()) {
       toast && toast.error('Nhập tên người nhận, SĐT và địa chỉ');
       return;
@@ -95,6 +102,7 @@ export default function Account({ toast }) {
 
   async function changePassword(e) {
     e.preventDefault();
+    setErrors({password:pw.new_password.length < 8 && 'Mật khẩu cần ít nhất 8 ký tự',confirm:pw.new_password !== pw.confirm && 'Mật khẩu nhập lại không khớp'});
     if (pw.new_password.length < 8) { toast && toast.error('Mật khẩu mới cần ít nhất 8 ký tự'); return; }
     if (pw.new_password !== pw.confirm) { toast && toast.error('Mật khẩu nhập lại không khớp'); return; }
     setBusy('pw');
@@ -142,7 +150,7 @@ export default function Account({ toast }) {
       <header className="cat-head">
         <div className="cat-head-copy">
           <h1 className="page-h1">Tài khoản của tôi</h1>
-          <p className="cat-head-meta">{account.email}</p>
+
         </div>
         <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
       </header>
@@ -165,7 +173,7 @@ export default function Account({ toast }) {
                 type="button"
                 aria-current={tab === t.id ? 'page' : undefined}
                 className={tab === t.id ? 'is-active' : ''}
-                onClick={() => setTab(t.id)}
+                onClick={e => {setTab(t.id); e.currentTarget.scrollIntoView({block:'nearest',inline:'nearest'});}}
               >
                 <Icon name={t.icon} size={16} /> {t.label}
               </button>
@@ -188,7 +196,7 @@ export default function Account({ toast }) {
                     <p>Tên và số điện thoại dùng khi giao hàng.</p>
                   </div>
                 </div>
-                <Field label="Họ tên" required>
+                <Field label="Họ tên" required error={errors.name}>
                   <Input value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} maxLength={120} autoComplete="name" />
                 </Field>
                 <Field label="Số điện thoại" hint="Dùng để liên hệ giao hàng">
@@ -260,14 +268,14 @@ export default function Account({ toast }) {
 
               {editing ? (
                 <form className="addr-form" onSubmit={saveAddress} style={{ marginTop: 'var(--s-4)' }}>
-                  <Field label="Tên người nhận" required>
-                    <Input value={editing.recipient_name} onChange={(e) => setEditing({ ...editing, recipient_name: e.target.value })} maxLength={120} />
+                  <Field label="Tên người nhận" required error={errors.recipient}>
+                    <Input autoComplete="shipping name" value={editing.recipient_name} onChange={(e) => setEditing({ ...editing, recipient_name: e.target.value })} maxLength={120} />
                   </Field>
-                  <Field label="SĐT" required>
-                    <Input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} inputMode="tel" maxLength={20} />
+                  <Field label="SĐT" required error={errors.phone}>
+                    <Input autoComplete="shipping tel" value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} inputMode="tel" maxLength={20} />
                   </Field>
-                  <Field label="Địa chỉ" required>
-                    <Input value={editing.address} onChange={(e) => setEditing({ ...editing, address: e.target.value })} maxLength={300} />
+                  <Field label="Địa chỉ" required error={errors.address}>
+                    <Textarea autoComplete="shipping street-address" rows={3} value={editing.address} onChange={(e) => setEditing({ ...editing, address: e.target.value })} maxLength={300} />
                   </Field>
                   <div className="addr-form-2">
                     <Field label="Phường/Xã"><Input value={editing.ward || ''} onChange={(e) => setEditing({ ...editing, ward: e.target.value })} maxLength={80} /></Field>
@@ -299,10 +307,10 @@ export default function Account({ toast }) {
                 <Field label="Mật khẩu hiện tại" required>
                   <Input type="password" value={pw.old_password} onChange={(e) => setPw({ ...pw, old_password: e.target.value })} autoComplete="current-password" />
                 </Field>
-                <Field label="Mật khẩu mới" required hint="Ít nhất 8 ký tự, có chữ và số">
+                <Field label="Mật khẩu mới" required error={errors.password} hint="Ít nhất 8 ký tự, có chữ và số">
                   <Input type="password" value={pw.new_password} onChange={(e) => setPw({ ...pw, new_password: e.target.value })} autoComplete="new-password" />
                 </Field>
-                <Field label="Nhập lại mật khẩu mới" required>
+                <Field label="Nhập lại mật khẩu mới" required error={errors.confirm}>
                   <Input type="password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} autoComplete="new-password" />
                 </Field>
                 <Button type="submit" loading={busy === 'pw'}>Đổi mật khẩu</Button>

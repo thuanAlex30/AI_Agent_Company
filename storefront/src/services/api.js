@@ -56,8 +56,15 @@ export const postServiceReq = (body) =>
 // --- Gia / giao hang / khuyen mai: server la nguon su that -------------------
 // Gio hang chi gui SKU + so luong + ma giam gia + phuong thuc giao; moi con so
 // (don gia, giam gia, phi ship, tong) deu do backend tinh tu PostgreSQL.
-export const quoteCart = (body) =>
-  pub('/api/public/orders/quote', { method: 'POST', body: JSON.stringify(body) });
+const quotes = new Map();
+export function quoteCart(body) {
+  const key = JSON.stringify(body);
+  if (!quotes.has(key)) {
+    quotes.set(key, request('/api/public/orders/quote', {method:'POST', body:key})
+      .finally(() => quotes.delete(key)));
+  }
+  return quotes.get(key);
+}
 export const getShippingMethods = () => pub('/api/public/shipping-methods').then((d) => d.items || []);
 export const validateCoupon = (body) =>
   pub('/api/public/coupons/validate', { method: 'POST', body: JSON.stringify(body) });

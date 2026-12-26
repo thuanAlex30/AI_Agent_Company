@@ -73,8 +73,8 @@ export default function NenTang() {
             <FeatureCard icon="chat" title="CSKH & Helpdesk" desc="Ticket theo quy trình, SLA theo giờ lịch, chat web qua AI Agent, đánh giá sau hỗ trợ." />
             <FeatureCard icon="shield" title="Phê duyệt & kiểm soát" desc="Ma trận duyệt theo ngưỡng tiền, không tự duyệt, audit append-only cùng transaction." />
             <FeatureCard icon="target" title="Marketing" desc="Chiến dịch, chi phí, lead và đơn quy về từng campaign." />
-            <FeatureCard icon="settings" title="IT Operations" desc="Sự cố theo IT_FLOW, mức ưu tiên, thời gian khắc phục." />
-            <FeatureCard icon="scale" title="Pháp chế & QA & Product" desc="Sổ rủi ro, nhật ký audit, kiểm lỗi theo ref_type, tính năng theo giai đoạn." />
+            <FeatureCard icon="settings" title="IT Operations" desc="Theo dõi mức ưu tiên và thời gian khắc phục sự cố." />
+            <FeatureCard icon="scale" title="Pháp chế & QA & Product" desc="Sổ rủi ro, nhật ký audit, theo dõi lỗi theo nhóm công việc, tính năng theo giai đoạn." />
           </div>
         </div>
       </Reveal>
@@ -84,7 +84,7 @@ export default function NenTang() {
           <SectionHead
             eyebrow="Quy trình"
             title="Luồng nghiệp vụ có trạng thái rõ ràng"
-            desc="Các state machine được định nghĩa trong docs/contract/state-machines.md và thực thi ở server."
+            desc="Quy trình quy định ai có thể chuyển từng bước và khi nào cần phê duyệt."
           />
           <ol className="m-flow">
             <FlowStep n="1" icon="receipt" title="Tiếp nhận" desc="Đơn/yêu cầu được tạo ở trạng thái đầu tiên, chưa có quyền thực thi." />

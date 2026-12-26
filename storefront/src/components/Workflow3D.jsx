@@ -16,7 +16,7 @@ const STAGES = [
   { id: 'process', n: '02', icon: 'sparkle', t: 'Processing', d: 'Rule engine chuẩn hóa tiếng Việt, khớp từ có dấu trước khi tra cứu.' },
   { id: 'analysis', n: '03', icon: 'search', t: 'AI Analysis', d: 'RAG trích top-3 đoạn tài liệu kèm nguồn; skill phòng ban đọc KPI tổng hợp.' },
   { id: 'decision', n: '04', icon: 'shield', t: 'Decision', d: 'Kiểm soát phạm vi: số ngoài ngữ cảnh bị che và gắn cờ [CẦN-DUYỆT].' },
-  { id: 'action', n: '05', icon: 'workflow', t: 'Action', d: 'State machine thực thi theo ORDER_FLOW hoặc IT_FLOW; sai quy tắc bị chặn.' },
+  { id: 'action', n: '05', icon: 'workflow', t: 'Action', d: 'Hệ thống kiểm tra quy trình bán hàng hoặc xử lý sự cố trước khi thực hiện.' },
   { id: 'result', n: '06', icon: 'check', t: 'Result', d: 'Kết quả kèm nguồn, mọi thay đổi ghi audit append-only trong cùng transaction.' },
 ];
 
@@ -32,6 +32,9 @@ export default function Workflow3D() {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return undefined;
+    if (navigator.connection?.saveData || (navigator.deviceMemory && navigator.deviceMemory <= 2)) {
+      setStatus('fallback'); return;
+    }
     let cancelled = false;
     let io = null;
 

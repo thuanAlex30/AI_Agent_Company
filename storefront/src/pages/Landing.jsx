@@ -16,7 +16,7 @@ import AiCoreVisual from '../components/AiCoreVisual.jsx';
 import Workflow3D from '../components/Workflow3D.jsx';
 
 const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL || '';
-const ERP_URL = import.meta.env.VITE_ERP_URL || 'http://127.0.0.1:5173';
+import {erpLink} from '../components/Layout.jsx';
 
 // 12 khoi nghiep vu theo contract (departments12) + mo ta trich tu contract/module that.
 const DEPARTMENTS = [
@@ -27,7 +27,7 @@ const DEPARTMENTS = [
   { key: 'hr', name: 'Nhân sự', icon: 'users', desc: 'Hồ sơ, chấm công gắn JWT, tuyển dụng, đào tạo, bảng lương tạm tính theo ngày present.' },
   { key: 'cskh', name: 'CSKH & Helpdesk', icon: 'chat', desc: 'Ticket open → processing → resolved → closed, SLA theo giờ lịch, đánh giá sau hỗ trợ.' },
   { key: 'marketing', name: 'Marketing', icon: 'target', desc: 'Chiến dịch, chi phí, lead và đơn quy về từng campaign.' },
-  { key: 'it', name: 'IT Operations', icon: 'settings', desc: 'Sự cố theo IT_FLOW, mức ưu tiên P1..P3, theo dõi thời gian khắc phục.' },
+  { key: 'it', name: 'IT Operations', icon: 'settings', desc: 'Theo dõi sự cố, mức ưu tiên và thời gian khắc phục.' },
   { key: 'legal', name: 'Pháp chế & tuân thủ', icon: 'scale', desc: 'Sổ rủi ro và nhật ký audit append-only cho mọi thay đổi.' },
   { key: 'qa', name: 'Quality Assurance', icon: 'shield', desc: 'Kiểm tra chất lượng gắn theo ref_type (đơn, sản phẩm, lô).' },
   { key: 'product', name: 'Product', icon: 'layers', desc: 'Tính năng theo giai đoạn: idea → spec → building → testing → released.' },
@@ -35,7 +35,7 @@ const DEPARTMENTS = [
 ];
 
 const SECURITY = [
-  { icon: 'shield', t: 'RBAC server-side', d: 'Quyền theo vai đọc từ roles-permissions.json; client không tự nâng quyền.' },
+  { icon: 'shield', t: 'RBAC server-side', d: 'Mỗi vai trò chỉ được thực hiện những tác vụ đã cấp quyền.' },
   { icon: 'lock', t: 'Phân quyền theo phòng ban', d: 'Phạm vi dữ liệu chặn ở server, fail-closed: sai phạm vi bị từ chối, không lộ dữ liệu.' },
   { icon: 'key', t: 'Quản lý phiên', d: 'Access token 30 phút + refresh xoay vòng atomic; phát hiện dùng lại thì thu hồi toàn bộ phiên.' },
   { icon: 'file', t: 'Audit append-only', d: 'Audit ghi trong cùng transaction với mutation; bảng audit bị trigger chặn sửa/xóa.' },
@@ -56,7 +56,7 @@ const FAQS = [
   { q: 'Ai nên dùng BizOps AI?', a: 'Chủ doanh nghiệp và quản lý cần một hệ thống quản trị chung thay cho file rời rạc. ERP nội bộ phân quyền theo 12 phòng ban (sales, finance, supply, HR, CSKH…) nên mỗi vai chỉ thấy đúng phạm vi của mình.' },
   { q: 'AI Agent làm được gì?', a: 'Agent hiện tại là rule engine + RAG (trích top-3 đoạn tài liệu kèm nguồn) + 12 skill theo dõi theo phòng ban + bản brief mỗi sáng. Nó hỗ trợ tra cứu và CSKH, không phải hệ multi-agent tự hành.' },
   { q: 'Dữ liệu trên trang này có thật không?', a: 'Đây là bản demo: số liệu, sản phẩm mẫu và đoạn chat minh họa chỉ phục vụ demo. Khu demo bán hàng F&B được tách riêng tại /demo-fb và gắn nhãn dữ liệu minh họa.' },
-  { q: 'Xem demo bằng cách nào?', a: 'Mở khu demo F&B tại /demo-fb để thấy luồng đặt món → tồn kho → công nợ → tra cứu. Ứng dụng ERP nội bộ chạy riêng (mặc định http://127.0.0.1:5173) và cần tài khoản demo do quản trị viên cấp.' },
+  { q: 'Xem demo bằng cách nào?', a: 'Mở khu demo F&B tại /demo-fb để thấy luồng đặt món → tồn kho → công nợ → tra cứu. Ứng dụng ERP nội bộ chạy riêng và cần tài khoản demo do quản trị viên cấp.' },
   { q: 'Đăng ký demo thế nào?', a: 'Hiện website chưa có form nhận lead public. Để đăng ký demo, gửi email cho chúng tôi (xem mục Liên hệ) kèm tên công ty, quy mô và module quan tâm.' },
 ];
 
@@ -122,8 +122,8 @@ export default function Landing() {
             <WorkflowStrip
               label="Luồng nghiệp vụ mẫu: đơn hàng đến thanh toán"
               steps={[
-                { label: 'Đơn hàng', hint: 'pending' },
-                { label: 'Trừ kho', hint: 'cùng transaction' },
+                { label: 'Đơn hàng', hint: 'chờ xử lý' },
+                { label: 'Trừ kho', hint: 'cùng lúc tạo đơn' },
                 { label: 'Công nợ', hint: 'phải thu' },
                 { label: 'Thanh toán', hint: 'ghi nhận' },
               ]}
@@ -267,12 +267,12 @@ export default function Landing() {
           <SectionHead
             eyebrow="Quy trình nghiệp vụ"
             title="Luồng mẫu: đơn → kho → nợ → tiền"
-            desc="Trạng thái đi theo ORDER_FLOW đã định nghĩa, không nhảy bước. Chuyển trạng thái sai quy tắc trả 400 và hệ thống không cập nhật lệch."
+            desc="Theo dõi từng bước từ khi nhận đơn đến khi hoàn tất thanh toán."
           />
           <ol className="m-flow">
-            <FlowStep n="1" icon="receipt" title="Tạo đơn" desc="Đơn ở trạng thái pending; từ 50 triệu lên pending_approval. Giá do server tính, combo tách thành phần." />
-            <FlowStep n="2" icon="truck" title="Trừ kho" desc="Trừ tồn trong cùng transaction, khóa dòng theo SKU. Thiếu hàng → 409, toàn bộ đơn rollback." />
-            <FlowStep n="3" icon="wallet" title="Công nợ & giao" desc="Sinh công nợ phải thu và vận đơn; trạng thái theo ORDER_FLOW." />
+            <FlowStep n="1" icon="receipt" title="Tạo đơn" desc="Hệ thống tính giá và chuyển đơn cần phê duyệt đến người phụ trách." />
+            <FlowStep n="2" icon="truck" title="Trừ kho" desc="Kiểm tra số lượng từng mặt hàng trước khi ghi nhận đơn và cập nhật tồn kho." />
+            <FlowStep n="3" icon="wallet" title="Công nợ & giao" desc="Ghi nhận khoản phải thu và theo dõi quá trình vận chuyển." />
             <FlowStep n="4" icon="check" title="Thanh toán" desc="Trả trước một phần hay toàn bộ đều ghi nhận đúng; chuyển khoản VietQR đối chiếu tự động." />
           </ol>
 
@@ -338,7 +338,7 @@ export default function Landing() {
           <div className="m-grid m-grid-3">
             <FeatureCard icon="bot" title="AI Business Assistant" desc="Trợ lý chat trả lời câu hỏi về sản phẩm và vận hành; chat public giới hạn lượt, xác thực qua backend." points={['Key giữ ở server', 'Giới hạn lượt theo khách']} />
             <FeatureCard icon="users" title="Department Agents" desc="Mỗi phòng ban có skill đọc số liệu tổng hợp của khối mình và bản brief sáng." points={['12 skill theo 12 khối', 'Không đưa cost/lương vào ngữ cảnh']} tone="indigo" />
-            <FeatureCard icon="workflow" title="Workflow Automation" desc="Luồng nghiệp vụ chạy theo state machine đã định nghĩa; sai quy tắc bị chặn ở server." points={['ORDER_FLOW, IT_FLOW', 'Không nhảy bước']} />
+            <FeatureCard icon="workflow" title="Workflow Automation" desc="Luồng nghiệp vụ chạy theo state machine đã định nghĩa; sai quy tắc bị chặn ở server." points={['Bán hàng và xử lý sự cố', 'Không nhảy bước']} />
             <FeatureCard icon="book" title="Knowledge Retrieval" desc="RAG trích top-3 đoạn tài liệu liên quan, kèm nguồn để người đọc đối chiếu." points={['Chuẩn hóa tiếng Việt', 'Khớp từ có dấu trước']} tone="ok" />
             <FeatureCard icon="chart" title="Business Intelligence" desc="KPI tổng hợp theo khối, phục vụ câu hỏi điều hành hằng ngày." points={['DSO, win rate, retention', 'SLA theo giờ lịch']} />
             <FeatureCard icon="shield" title="Human Approval" desc="Số liệu ngoài ngữ cảnh bị che và gắn cờ cần duyệt; agent không tự thực thi nghiệp vụ." points={['Cờ [CẦN-DUYỆT]', 'Con người phê duyệt']} tone="warn" />
@@ -439,17 +439,17 @@ export default function Landing() {
             <FeatureCard
               icon="mail"
               title="Đăng ký tư vấn"
-              desc={mailto ? 'Gửi email kèm tên công ty, quy mô và module quan tâm để được cấp tài khoản demo ERP.' : 'Chưa cấu hình email liên hệ trên bản triển khai này.'}
-              href={mailto || '#demo'}
+              desc={mailto ? 'Gửi email kèm tên công ty, quy mô và module quan tâm để được cấp tài khoản demo ERP.' : 'Xem các câu hỏi thường gặp hoặc mở chat hỗ trợ.'}
+              href={mailto || '/ho-tro'}
             />
           </div>
           <div style={{ marginTop: 'var(--s-5)' }}>
             {mailto
               ? <a className="ui-btn btn-primary ui-btn-lg" href={mailto}>Gửi email đăng ký tư vấn <Icon name="arrowRight" size={16} /></a>
-              : <p className="lz-note">Chưa cấu hình email liên hệ (<code>VITE_CONTACT_EMAIL</code>) nên chưa có nút gửi thư. Chủ repo bổ sung để bật.</p>}
-            <a className="ui-btn btn-ghost ui-btn-lg" href={ERP_URL} target="_blank" rel="noreferrer" style={{ marginLeft: 'var(--s-2)' }}>
+              : <p className="lz-note"><a href="/ho-tro">Liên hệ qua trung tâm hỗ trợ →</a></p>}
+            {erpLink && <a className="ui-btn btn-ghost ui-btn-lg" href={erpLink} target="_blank" rel="noreferrer" style={{ marginLeft: 'var(--s-2)' }}>
               Mở ERP nội bộ <Icon name="external" size={15} />
-            </a>
+            </a>}
           </div>
         </div>
       </Reveal>

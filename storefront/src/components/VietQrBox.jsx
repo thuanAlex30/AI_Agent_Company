@@ -8,23 +8,15 @@ import { fmtVND } from '../utils/format.js';
 export default function VietQrBox({ vietqr, code, amount, onCopy, copied }) {
   if (!vietqr) return null;
   const amt = Number(vietqr.amount ?? amount ?? 0);
-  if (!vietqr.configured) {
-    return (
-      <div className="alert" role="status">
-        <strong>Chuyển khoản VietQR:</strong> quét mã VietQR của ngân hàng với số tiền{' '}
-        <strong>{amt ? fmtVND(amt) : ''}</strong> và nội dung chuyển khoản là mã đơn{' '}
-        <strong>{code || vietqr.content}</strong>.
-      </div>
-    );
-  }
+  if (!(amt > 0) || amt !== Number(amount) || !vietqr.configured) return null;
   return (
     <div className="paybox vietqr-box">
       <p style={{ marginTop: 0 }}><strong>Quét VietQR để thanh toán</strong></p>
       {vietqr.qr_url ? (
         <img src={vietqr.qr_url} alt={`Mã VietQR thanh toán ${fmtVND(amt)} cho đơn ${code || vietqr.content}`}
-          width="220" height="220" loading="lazy" />
+          width="220" height="220" loading="lazy" onError={e => {e.currentTarget.hidden = true;}} />
       ) : null}
-      <div className="line"><span>Ngân hàng (BIN)</span><strong>{vietqr.bank_bin}</strong></div>
+      <div className="line"><span>Mã ngân hàng</span><strong>{vietqr.bank_bin}</strong></div>
       <div className="line"><span>Số tài khoản</span><strong>{vietqr.account_no}</strong></div>
       {vietqr.account_name ? <div className="line"><span>Chủ tài khoản</span><strong>{vietqr.account_name}</strong></div> : null}
       <div className="line"><span>Số tiền</span><strong>{fmtVND(amt)}</strong></div>
@@ -38,7 +30,7 @@ export default function VietQrBox({ vietqr, code, amount, onCopy, copied }) {
         </button>
       ) : null}
       <p style={{ color: 'var(--ink-400)', fontSize: 'var(--fs-sm)' }}>
-        Hệ thống tự ghi nhận sau khi tiền về tài khoản (có thể mất ~1 phút).
+        Sau khi chuyển khoản, hãy cập nhật trạng thái đơn.
       </p>
     </div>
   );

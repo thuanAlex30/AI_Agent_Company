@@ -1,6 +1,6 @@
 // pages/account/ForgotPassword.jsx + ResetPassword: 2 trang nho trong 1 file,
 // export rieng de route lazy-load cung 1 chunk.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
@@ -19,12 +19,9 @@ export function ForgotPassword({ toast }) {
     e.preventDefault();
     setBusy(true); setErr(''); setMsg('');
     try {
-      const out = await customerApi.forgotPassword(email.trim().toLowerCase());
+      await customerApi.forgotPassword(email.trim().toLowerCase());
       // Thong bao chung: khong tiet lo email co ton tai hay khong.
-      setMsg(out.message || 'Nếu email đã đăng ký, hướng dẫn đặt lại mật khẩu sẽ được gửi.');
-      if (out.dev_reset_token) {
-        setMsg((m) => m + ' [dev] token: ' + out.dev_reset_token);
-      }
+      setMsg('Nếu email đã đăng ký, hướng dẫn đặt lại mật khẩu sẽ được gửi.');
       toast && toast.success('Đã gửi yêu cầu');
     } catch (ex) {
       setErr((ex && ex.message) || 'Chưa gửi được yêu cầu');
@@ -34,10 +31,10 @@ export function ForgotPassword({ toast }) {
   return (
     <div className="cf-page cafe-scope">
       <div className="auth-wrap">
-      <form className="auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit}>
         <h1 className="page-h1 auth-h">Quên mật khẩu</h1>
         <p className="auth-sub">Nhập email đã đăng ký. Bộ phận hỗ trợ sẽ xác minh và gửi liên kết đặt lại.</p>
-        {err ? <div className="alert err" role="alert">{err}</div> : null}
+        {err ? <div className="ui-error" role="alert">{err}</div> : null}
         {msg ? <div className="alert ok" role="status">{msg}</div> : null}
         <Field label="Email" required>
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" maxLength={160} />
@@ -60,6 +57,12 @@ export function VerifyContact({ toast }) {
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
 
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => nav('/tai-khoan',{replace:true}),1200);
+    return () => clearTimeout(timer);
+  },[done,nav]);
+
   usePageMeta('Xác minh liên hệ', 'Xác minh email hoặc số điện thoại của tài khoản khách hàng.');
 
   async function submit(e) {
@@ -70,7 +73,7 @@ export function VerifyContact({ toast }) {
       const d = await customerApi.confirmVerification(token.trim());
       setDone(d.target_type === 'phone' ? 'Đã xác minh số điện thoại.' : 'Đã xác minh email.');
       toast && toast.success('Xác minh thành công');
-      setTimeout(() => nav('/tai-khoan', { replace: true }), 1200);
+
     } catch (ex) {
       setErr((ex && ex.message) || 'Liên kết không hợp lệ hoặc đã hết hạn');
     } finally { setBusy(false); }
@@ -79,12 +82,12 @@ export function VerifyContact({ toast }) {
   return (
     <div className="cf-page cafe-scope">
       <div className="auth-wrap">
-      <form className="auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit}>
         <h1 className="page-h1 auth-h">Xác minh liên hệ</h1>
-        {err ? <div className="alert err" role="alert">{err}</div> : null}
+        {err ? <div className="ui-error" role="alert">{err}</div> : null}
         {done ? <div className="alert ok" role="status">{done}</div> : null}
         <Field label="Mã xác minh" required hint="Lấy từ liên kết vừa gửi tới email/SĐT của bạn">
-          <Input value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" maxLength={200} />
+          <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" maxLength={200} />
         </Field>
         <Button type="submit" size="lg" full loading={busy}>Xác minh</Button>
         <div className="auth-links"><Link to="/tai-khoan">Về trang tài khoản</Link></div>
@@ -121,16 +124,16 @@ export function ResetPassword({ toast }) {
   return (
     <div className="cf-page cafe-scope">
       <div className="auth-wrap">
-      <form className="auth-card" onSubmit={submit} noValidate>
+      <form className="auth-card" onSubmit={submit}>
         <h1 className="page-h1 auth-h">Đặt lại mật khẩu</h1>
-        {err ? <div className="alert err" role="alert">{err}</div> : null}
+        {err ? <div className="ui-error" role="alert">{err}</div> : null}
         <Field label="Mã đặt lại" required hint="Lấy từ liên kết hỗ trợ gửi cho bạn">
-          <Input value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" maxLength={200} />
+          <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" maxLength={200} />
         </Field>
         <Field label="Mật khẩu mới" required hint="Ít nhất 8 ký tự, có chữ và số">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" maxLength={128} />
+          <Input type="password" value={password} minLength={8} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" maxLength={128} />
         </Field>
-        <Field label="Nhập lại mật khẩu" required>
+        <Field label="Nhập lại mật khẩu" required error={confirm && confirm !== password ? "Mật khẩu chưa khớp" : undefined}>
           <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" maxLength={128} />
         </Field>
         <Button type="submit" size="lg" full loading={busy}>Đổi mật khẩu</Button>
