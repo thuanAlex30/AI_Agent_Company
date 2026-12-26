@@ -139,7 +139,15 @@ function sodPolicyFor(refType) {
   };
 }
 
-// P1-6: KHONG tin `level` tu client — LUON tinh tu approval-matrix.json.
+function assertApprovable(refType, row) {
+  if (['cancelled', 'rejected', 'received', 'done'].includes(row.status) ||
+      (refType === 'contract' && ['signed', 'terminated'].includes(row.status)) ||
+      (refType === 'order' && row.fulfillment_status !== 'pending_approval')) {
+    throw new AppError('CONFLICT', 'Chung tu khong con cho duyet', 409);
+  }
+}
+
+// P1-6: KHONG tin `level` tu client - LUON tinh tu approval-matrix.json.
 // Client gui `level` khac cap that => 400 (khong throw 500).
 async function requestApproval(conn, { ref_type, ref_id, requester, requester_username = null, level = null, note = null }) {
   const db = require('../../common/db');
@@ -159,10 +167,7 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
   // decideApproval) => 2 yeu cau dong thoi khong tao duoc 2 approval trung.
   const row = (await lockDocument(c, ref_type, ref_id)) || await c.get(`SELECT * FROM ${tbl} WHERE id=?`, [ref_id]);
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
-  if (['cancelled','rejected','received','done'].includes(row.status) ||
-      (ref_type === 'order' && row.fulfillment_status !== 'pending_approval')) {
-    throw new AppError('CONFLICT', 'Chung tu khong con cho duyet', 409);
-  }
+  assertApprovable(ref_type, row);
   // F-03: nguoi de xuat khong duoc de xuat buoc ma chinh ho (hoac dong nghiep cung
   // chung tu) se phai duyet — chi ghi nhan o day, chan o decideApproval.
 
@@ -286,6 +291,13 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
   const runIn = async (tc) => {
     const ap0 = await tc.get('SELECT * FROM approvals WHERE id=?', [approvalId]);
     if (!ap0) throw new AppError('NOT_FOUND', 'Khong tim thay approval', 404);
+    // Signing a contract may lock its pending orders. Take that same order of
+    // locks here, then verify the link against the locked order before writing.
+    const approvingOrder = ap0.ref_type === 'order' && decision === 'approved';
+    const contract = approvingOrder ? await tc.get(
+      'SELECT ct.id, ct.customer_id, ct.status FROM contracts ct JOIN orders o ON o.contract_id=ct.id WHERE o.id=? FOR UPDATE OF ct',
+      [ap0.ref_id]
+    ) : null;
     // F-03: khoa chung tu goc TRUOC khi kiem tra SoD (cung thu tu voi requestApproval),
     // roi khoa toan bo approval cua chung tu: khong approval nao chen vao giua
     // luc kiem tra va luc ghi.
@@ -298,10 +310,7 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     if (ap.status !== 'pending') throw new AppError('VALIDATION', 'Approval da quyet, cam chuyen tiep', 400);
     if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
 
-    if (document && (['cancelled','rejected','received','done'].includes(document.status) ||
-        (ap.ref_type === 'order' && document.fulfillment_status !== 'pending_approval'))) {
-      throw new AppError('CONFLICT', 'Chung tu khong con cho duyet', 409);
-    }
+    if (document) assertApprovable(ap.ref_type, document);
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && Number(ap.requester) === Number(decider)) {
       await auditSodDenied(ap, decider, decider_username, { rule: 'self_approval', decider });
@@ -338,6 +347,7 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     if (!canDecide(dl, ap.level)) {
       throw new AppError('FORBIDDEN', `Level ${dl} khong duoc duyet buoc ${ap.level}`, 403);
     }
+    if (approvingOrder) require('../sales/service').assertOrderContract(document, contract);
     // P1-7: conditional update — chi 1 request duoc quyet.
     // PHASE 4 (A12): ghi `decision_note`, KHONG ghi de `note` (ly do de xuat)
     // — note cu quyet dinh legal/nguong khi duyet tiep.

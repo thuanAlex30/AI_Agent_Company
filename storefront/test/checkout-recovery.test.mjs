@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {checkout,pendingOrder} from '../src/services/checkout.js';
+import {checkout,pendingOrder,readOrderReceipt} from '../src/services/checkout.js';
 import {request} from '../src/services/http.js';
 
 function storage() {
@@ -38,8 +38,51 @@ test('lost response reconciles the original attempt without persisting contacts 
   assert.equal(call.path,'/api/public/orders/reconcile');
   assert.equal(call.opts.headers['Idempotency-Key'],key);
   assert.equal(result.unchanged,false);
+  assert.equal(pendingOrder(null),true);
+  result.acknowledge();
   assert.equal(pendingOrder(null),false);
-  assert.equal(sessionStorage.getItem('bizops-lookup:confirmed'),'lookup');
+  assert.equal(readOrderReceipt(null,'confirmed'),'lookup');
+  assert.equal(readOrderReceipt(1,'confirmed'),'');
+});
+
+test('a successful response after leaving checkout stays recoverable until acknowledged', async t => {
+  if (!globalThis.crypto) globalThis.crypto=webcrypto;
+  globalThis.localStorage=storage();
+  globalThis.sessionStorage=storage();
+  const original=globalThis.fetch;
+  t.after(()=>{ globalThis.fetch=original; delete globalThis.localStorage; delete globalThis.sessionStorage; });
+  const calls=[];
+  globalThis.fetch=async(path,opts)=>{
+    calls.push([path,opts.headers['Idempotency-Key']]);
+    return response({code:'placed',lookup_token:'receipt'});
+  };
+  const first=await checkout(7,{expected_account:7},()=> 'cart');
+  assert.equal(pendingOrder(7),true);
+  assert.equal(readOrderReceipt(7,'placed'),'');
+  const recovered=await checkout(7,null,()=> 'cart');
+  assert.deepEqual(calls,[['/api/public/orders',calls[0][1]],['/api/public/orders/reconcile',calls[0][1]]]);
+  assert.equal(recovered.unchanged,true);
+  recovered.acknowledge();
+  assert.equal(pendingOrder(7),false);
+  assert.equal(readOrderReceipt(7,'placed'),'receipt');
+  assert.equal(readOrderReceipt(null,'placed'),'');
+  await checkout(7,{expected_account:7},()=> 'new cart');
+  first.acknowledge();
+  assert.equal(pendingOrder(7),true);
+});
+
+test('checkout retains proofs for uncertain conflicts and releases definitive quote rejections', async t => {
+  if (!globalThis.crypto) globalThis.crypto=webcrypto;
+  globalThis.localStorage=storage();
+  const original=globalThis.fetch;
+  t.after(()=>{ globalThis.fetch=original; delete globalThis.localStorage; });
+  const rejectWith = (code, status) => new Response(JSON.stringify({ok:false,error:{code}}),{status});
+  globalThis.fetch=async()=>rejectWith('CONFLICT',409);
+  await assert.rejects(checkout(null,{},()=> 'cart'),{code:'CONFLICT'});
+  assert.equal(pendingOrder(null),true);
+  globalThis.fetch=async()=>rejectWith('QUOTE_CHANGED',409);
+  await assert.rejects(checkout(7,{expected_account:7},()=> 'cart'),{code:'QUOTE_CHANGED'});
+  assert.equal(pendingOrder(7),false);
 });
 
 test('aborting one consumer does not cancel shared public GET',async t=>{

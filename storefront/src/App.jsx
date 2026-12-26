@@ -9,6 +9,7 @@ import RequireAuth from './components/RequireAuth.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { ToastProvider, useToast } from './components/ui/Toast.jsx';
 import { SkeletonCard, Skeleton } from './components/ui/Skeleton.jsx';
+import usePageMeta from './hooks/usePageMeta.js';
 const Landing = lazy(() => import('./pages/Landing.jsx'));
 
 const DemoFb = lazy(() => import('./pages/DemoFb.jsx'));
@@ -51,6 +52,7 @@ function RouteFallback() {
 }
 
 function NotFound() {
+  usePageMeta('Không tìm thấy trang', '', {noIndex: true});
   return (
     <div className="ui-state">
       <h1 className="ui-state-title" style={{ fontSize: 'var(--fs-3xl)' }}>404</h1>
@@ -70,7 +72,7 @@ function Shell() {
   return (
     <ErrorBoundary name="shell">
       <Layout>
-        <ErrorBoundary name="page">
+        <ErrorBoundary name="page" key={pathname}>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<Landing toast={toast} />} />

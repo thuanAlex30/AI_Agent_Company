@@ -453,7 +453,15 @@
 .ck-lines { display: flex; flex-direction: column; gap: var(--s-2); }
 .ck-line { display: flex; gap: var(--s-3); align-items: center; font-size: var(--fs-sm); }
 .ck-line-art { width: 44px; height: 44px; border-radius: var(--r-sm); flex: none; }
-.ck-line-name { flex:1; min-width:0; }
+.ck-line-name { flex:1; min-width:0; overflow-wrap:anywhere; }
+.ck-line-amt { font-variant-numeric: tabular-nums; }
+.ck-form .pay-method:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
+.ck-form .ck-block, .checkout-summary { scroll-margin-top: 6rem; }
+@media (max-width: 480px) {
+  .ck-form .ck-actions > .ui-btn { width: 100%; min-height: 48px; white-space: normal; }
+  .ck-form :is(input, select, textarea) { font-size: 16px; }
+  .ck-form .line strong { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+}
 .ui-btn.summary-toggle { display:none; }
 .checkout-summary .ck-h { margin-top:0; }
 

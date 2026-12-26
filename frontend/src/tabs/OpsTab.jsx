@@ -1,39 +1,47 @@
 import { useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 async function loadOps() {
   const settled = await Promise.allSettled([api('/api/products'), api('/api/shipments'), api('/api/purchase-orders')]);
   const val = (i) => (settled[i].status === 'fulfilled' ? (settled[i].value || []) : []);
-  const firstErr = settled.find((s) => s.status === 'rejected');
-  return { stock: val(0), ships: val(1), pos: val(2), firstErr: firstErr ? firstErr.reason : null };
+  return { stock: val(0), ships: val(1), pos: val(2), errors: settled.map((s) => s.reason || null) };
 }
 
-export default function OpsTab({ toast }) {
-  const { data, loading, error, reload } = useQuery(loadOps, []);
-  const [sku, setSku] = useState('CF-SUA-01');
-  const [qty, setQty] = useState(10);
+const isLow = (product) => product.stock != null && product.stock_alert != null && Number(product.stock) <= Number(product.stock_alert);
+
+export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
+  const { data, loading, refreshing, error, reload } = useQuery(loadOps, []);
+  const [sku, setSku] = useState('');
+  const [qty, setQty] = useState('');
   const [poCode, setPoCode] = useState('');
   const [poAmt, setPoAmt] = useState('');
   const [confirm, setConfirm] = useState(null);
+  const operation = useUnconfirmedRequest(unconfirmedRequests, 'ops');
+  const canWriteStock = !permissions || permissions.includes('stock.write');
+  const canWritePo = !permissions || permissions.includes('po.write');
+  const canWriteShipment = !permissions || permissions.includes('shipments.write');
   const m = useMutation(async (kind, payload) => {
-    if (kind === 'in') {
-      await api('/api/stock/in', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, body: JSON.stringify({ sku: payload.sku, qty: Number(payload.qty) }) });
-      toast('Đã nhập kho ' + payload.sku, 'ok');
-    } else if (kind === 'out') {
-      await api('/api/stock/out', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, body: JSON.stringify({ sku: payload.sku, qty: Number(payload.qty) }) });
-      toast('Đã xuất kho ' + payload.sku, 'ok');
+    if (['in', 'out', 'po'].includes(kind)) {
+      await operation.submit({ kind, payload }, (original) => {
+        const item = original.payload;
+        const purchase = original.kind === 'po';
+        return api(purchase ? '/api/purchase-orders' : `/api/stock/${original.kind}`, {
+          method: 'POST', headers: { 'Idempotency-Key': item.idem },
+          body: JSON.stringify(purchase ? { code: item.code, amount: Number(item.amt) } : { sku: item.sku, qty: Number(item.qty) }),
+        });
+      });
+      if (kind === 'po') { toast('Đã tạo PO ' + payload.code, 'ok'); setPoCode(''); setPoAmt(''); }
+      else toast((kind === 'in' ? 'Đã nhập kho ' : 'Đã xuất kho ') + payload.sku, 'ok');
     } else if (kind === 'ship') {
       await api('/api/shipments/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.next }) });
       toast('Vận đơn → ' + payload.next, 'ok');
-    } else if (kind === 'po') {
-      await api('/api/purchase-orders', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, body: JSON.stringify({ code: payload.code, amount: Number(payload.amt) }) });
-      toast('Đã tạo PO ' + payload.code, 'ok'); setPoCode(''); setPoAmt('');
     } else if (kind === 'receive') {
       await api('/api/purchase-orders/' + payload.id + '/receive', { method: 'POST', body: JSON.stringify({ items: [] }) });
-      toast('Đã receive ' + payload.code, 'ok');
+      toast('Đã ghi nhận nhập hàng cho ' + payload.code, 'ok');
     }
     setConfirm(null);
     reload();
@@ -46,32 +54,33 @@ export default function OpsTab({ toast }) {
   }, [stock]);
 
   if (loading) return (<><PageHeader title="Kho & Vận hành" desc="Đang tải tồn kho, vận đơn và đơn mua…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Kho & Vận hành" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
-  const { ships, pos, firstErr } = data;
-  const low = stock.filter((p) => Number(p.stock) <= Number(p.stock_alert));
+  if (!data) return (<><PageHeader title="Kho & Vận hành" /><ErrorState error={error} onRetry={reload} /></>);
+  const { ships, pos, errors } = data;
+  const [stockError, shipmentError, purchaseError] = errors;
+  const low = stock.filter(isLow);
+  const validStock = sku.trim() && Number.isSafeInteger(Number(qty)) && Number(qty) > 0;
+  function openStock(kind) {
+    setConfirm({ kind, payload: { sku: sku.trim(), qty: Number(qty), idem: uuid() } });
+  }
 
   return (
     <>
       <PageHeader
         title="Kho & Vận hành"
         eyebrow="Operations Control"
-        desc="Tồn kho, nhập/xuất, vận đơn và đơn mua. Tồn kho do backend tính — giao diện không ước lượng."
-        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        desc="Theo dõi tồn kho, nhập xuất, vận đơn và đơn mua hàng."
+        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
 
-      {firstErr && (
-        <div className="alert err" role="alert">
-          <span className="alert-icon"><Icon name="alert" size={18} /></span>
-          <div className="alert-body">Một phần dữ liệu không tải được: {friendlyErr(firstErr)}</div>
-          <button type="button" className="btn small ghost" onClick={reload}>Thử lại</button>
-        </div>
-      )}
+      {error && <ErrorState error={error} onRetry={reload} />}
+      {operation.pending && <div className="alert warn" role="status"><div className="alert-body">{operation.sending ? 'Đang gửi giao dịch…' : 'Chưa xác nhận kết quả giao dịch trước đó.'}</div>
+        <button type="button" className="btn small ghost" disabled={operation.sending || m.busy} onClick={() => setConfirm(operation.pending)}>Xem lại giao dịch đang chờ</button></div>}
 
       <div className="stat-strip" aria-label="Tóm tắt vận hành">
-        <div className="stat-box"><span>SKU theo dõi</span><b>{stock.length}</b><em>từ /api/products</em></div>
-        <div className="stat-box"><span>Tồn thấp</span><b style={{ color: low.length ? 'var(--err)' : undefined }}>{low.length}</b><em>≤ ngưỡng cảnh báo</em></div>
-        <div className="stat-box"><span>Vận đơn</span><b>{ships.length}</b><em>{ships.filter((s) => s.status === 'pending' || s.status === 'shipping').length} đang chạy</em></div>
-        <div className="stat-box"><span>Đơn mua</span><b>{pos.length}</b><em>{pos.filter((p) => p.status === 'draft' || p.status === 'pending_approval').length} chờ xử lý</em></div>
+        <div className="stat-box"><span>SKU theo dõi</span><b>{stockError ? '—' : stock.length}</b><em>trong danh sách đã tải</em></div>
+        <div className="stat-box"><span>Tồn thấp</span><b style={{ color: low.length ? 'var(--err)' : undefined }}>{stockError ? '—' : low.length}</b><em>≤ ngưỡng cảnh báo</em></div>
+        <div className="stat-box"><span>Vận đơn</span><b>{shipmentError ? '—' : ships.length}</b><em>{shipmentError ? 'Chưa tải được vận đơn' : `${ships.filter((s) => s.status === 'pending' || s.status === 'shipping').length} đang chạy`}</em></div>
+        <div className="stat-box"><span>Đơn mua</span><b>{purchaseError ? '—' : pos.length}</b><em>{purchaseError ? 'Chưa tải được đơn mua' : `${pos.filter((p) => p.status === 'draft' || p.status === 'pending_approval').length} chờ xử lý`}</em></div>
       </div>
 
       {!!low.length && (
@@ -82,70 +91,70 @@ export default function OpsTab({ toast }) {
       )}
 
       <div className="split-main-side">
-        <SectionCard title="Tồn kho hiện tại" desc="Từ /api/products. Cột tồn màu đỏ khi chạm ngưỡng cảnh báo.">
-          <DataTable caption="Tồn kho hiện tại"
+        <SectionCard title="Tồn kho hiện tại">
+          {stockError ? <ErrorState error={stockError} onRetry={reload} /> : <DataTable caption="Tồn kho hiện tại"
             columns={[
               { key: 'sku', head: 'SKU', render: (p) => <code>{p.sku}</code> },
               { key: 'name', head: 'Tên' },
-              { key: 'stock', head: 'Tồn', align: 'right', render: (p) => Number(p.stock) <= Number(p.stock_alert) ? <StatusBadge value={'tồn ' + p.stock} tone="err" /> : <b className="num-tight">{p.stock}</b> },
-              { key: 'alert', head: 'Ngưỡng', align: 'right', render: (p) => p.stock_alert },
+              { key: 'stock', head: 'Tồn', align: 'right', render: (p) => isLow(p) ? <StatusBadge value={`${p.stock} · Tồn thấp`} tone="err" /> : <b className="num-tight">{p.stock ?? '—'}</b> },
+              { key: 'stock_alert', head: 'Ngưỡng', align: 'right', render: (p) => p.stock_alert ?? '—' },
             ]}
             rows={stock} keyOf={(p) => p.sku}
-            empty={{ title: 'Chưa có sản phẩm', hint: 'Kho liên hệ IT nếu API trống bất thường.' }} />
+            empty={{ title: 'Chưa có sản phẩm' }} />}
         </SectionCard>
 
         <div className="stack">
-          <SectionCard title="Phân bố tồn kho" desc="Top SKU theo số lượng tồn.">
+          {!stockError && <SectionCard title="Phân bố tồn kho" desc="8 SKU có lượng tồn cao nhất trong danh sách đã tải.">
             <BarList items={distribution} valueFmt={(v) => v.toLocaleString('vi-VN')} />
-          </SectionCard>
+          </SectionCard>}
 
-          <SectionCard title="Nhập / Xuất kho" desc="Mọi thao tác đều xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
+          {canWriteStock && <SectionCard title="Nhập / Xuất kho" desc="Xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
             <form className="row" onSubmit={(e) => e.preventDefault()}>
               <FormField label="SKU"><input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU" /></FormField>
               <FormField label="Số lượng"><input className="input" style={{ width: 110 }} value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
               <span className="btn-row" style={{ marginBottom: 8 }}>
-                <button type="button" className="btn" disabled={m.busy || !sku.trim()} onClick={() => setConfirm({ kind: 'in', payload: { sku: sku.trim(), qty } })}>Nhập kho</button>
-                <button type="button" className="btn ghost" disabled={m.busy || !sku.trim()} onClick={() => setConfirm({ kind: 'out', payload: { sku: sku.trim(), qty } })}>Xuất kho</button>
+                <button type="button" className="btn" disabled={m.busy || !!operation.pending || !validStock} onClick={() => openStock('in')}>Nhập kho</button>
+                <button type="button" className="btn ghost" disabled={m.busy || !!operation.pending || !validStock} onClick={() => openStock('out')}>Xuất kho</button>
               </span>
             </form>
-          </SectionCard>
+          </SectionCard>}
 
-          <SectionCard title="Tạo đơn mua" desc="PO mới ở trạng thái nháp, duyệt theo workflow backend.">
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (!poCode.trim()) { toast('Nhập mã PO', 'err'); return; } setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: poAmt } }); }}>
-              <FormField label="Mã PO"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} placeholder="mã PO" /></FormField>
-              <FormField label="Giá trị"><input className="input" style={{ width: 140 }} value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="0" placeholder="amount" /></FormField>
-              <button className="btn" type="submit" disabled={m.busy}>Tạo PO</button>
+          {canWritePo && <SectionCard title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
+            <form className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
+              <FormField label="Mã đơn mua"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} required /></FormField>
+              <FormField label="Giá trị (VND)"><input className="input" style={{ width: 140 }} value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>
+              <button className="btn" type="submit" disabled={m.busy || !!operation.pending}>Tạo đơn mua</button>
             </form>
-          </SectionCard>
+          </SectionCard>}
         </div>
       </div>
 
       <div className="split-2">
         <SectionCard title="Vận đơn" desc="Chỉ chuyển pending → shipping → done theo state machine backend.">
-          <DataTable
+          {shipmentError ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable
             columns={[
               { key: 'id', head: 'ID', align: 'right' },
               { key: 'order_id', head: 'Đơn' },
               { key: 'status', head: 'Trạng thái', render: (s) => <StatusBadge value={s.status} /> },
               { key: 'act', head: '', render: (s) => {
                 const next = s.status === 'pending' ? 'shipping' : s.status === 'shipping' ? 'done' : null;
-                return next ? <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>→ {next}</button> : '—';
+                return next && canWriteShipment ? <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>{next === 'shipping' ? 'Bắt đầu giao' : 'Hoàn tất giao'}</button> : '—';
               } },
             ]}
             rows={ships} keyOf={(s) => s.id} pageSize={10}
-            empty={{ title: 'Chưa có vận đơn', hint: 'Đơn mới tạo sẽ sinh shipment tại đây.' }} />
+            empty={{ title: 'Chưa có vận đơn' }} />}
         </SectionCard>
 
         <SectionCard title="Đơn mua hàng" desc="Nhập hàng tăng tồn kho theo items backend trả về.">
-          <DataTable
+          {purchaseError ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable
             columns={[
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (p) => fmtVND(p.amount) },
               { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
-              { key: 'act', head: '', render: (p) => <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> },
+              { key: 'act', head: '', render: (p) => canWritePo ? <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> : '—' },
             ]}
             rows={pos} keyOf={(p) => p.id} pageSize={10}
-            empty={{ title: 'Chưa có PO', hint: 'Tạo PO đầu tiên bằng form phía trên.' }} />
+            empty={{ title: 'Chưa có đơn mua' }} />}
         </SectionCard>
       </div>
 

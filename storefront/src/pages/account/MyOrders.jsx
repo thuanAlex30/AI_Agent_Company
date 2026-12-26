@@ -169,7 +169,7 @@ export function MyOrderDetail() {
   const [o, setO] = useState(null);
   const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
-  usePageMeta('Chi tiết đơn ' + code, 'Chi tiết đơn hàng của bạn.');
+  usePageMeta('Chi tiết đơn hàng', 'Chi tiết đơn hàng của bạn.');
 
   useEffect(() => {
     setErr('');

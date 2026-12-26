@@ -48,7 +48,7 @@ export default function QaTab({ toast }) {
               { key: 'defect', head: 'Lỗi phát hiện', render: (r) => r.defect || '—' },
               { key: 'repeat_of', head: 'Lặp lại của', align: 'right', render: (r) => r.repeat_of ?? '—' },
             ]}
-            rows={rows.slice(0, 20)} keyOf={(r, i) => (r.id ?? '') + i}
+            rows={rows} pageSize={20} keyOf={(r, i) => (r.id ?? '') + i}
             empty={{ title: 'Chưa có kiểm tra QA', hint: 'Ghi lượt kiểm tra đầu tiên bằng form bên cạnh.', icon: 'qa' }} />
         </SectionCard>
 

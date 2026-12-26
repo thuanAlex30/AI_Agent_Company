@@ -197,6 +197,8 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
         // dedupe thanh cong, va khong duoc cham vao cong no.
         const row = ins.row || await c.get('SELECT * FROM payments WHERE idempotency_key=?', [idempotency_key]);
         const same = row && row.debt_id != null && Number(row.debt_id) === Number(debt_id)
+          && row.expense_id == null
+          && (row.order_id == null ? authOrderId == null : Number(row.order_id) === authOrderId)
           && Number(row.amount) === Number(amount) && String(row.method) === String(method);
         if (!same) throw new AppError('CONFLICT', 'Idempotency-Key da dung cho giao dich khac (noi dung khong khop)', 409);
         return { id: ins.id, deduped: true };
@@ -210,7 +212,6 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
     let status;
     if (newPaid >= Number(d.amount)) status = 'done';
     // [L14] Tra mot phan ma da qua han => GIU 'overdue' (khong ha ve 'open').
-    else if (newPaid <= 0) status = 'open';
     else if (d.due_date && String(d.due_date).slice(0, 10) < todayVN()) status = 'overdue';
     else if (String(d.status) === 'overdue') status = 'overdue';
     else status = 'open';
@@ -255,6 +256,7 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
     // Cung key nhung khac expense/amount/method => CONFLICT, khong dedupe.
     const row = insE.row || await c.get('SELECT * FROM payments WHERE idempotency_key=?', [idempotency_key]);
     const same = row && row.expense_id != null && Number(row.expense_id) === Number(expense_id)
+      && row.debt_id == null && row.order_id == null
       && Number(row.amount) === Number(amount) && String(row.method) === String(method);
     if (!same) throw new AppError('CONFLICT', 'Idempotency-Key da dung cho giao dich khac (noi dung khong khop)', 409);
     return { id: insE.id, deduped: true };

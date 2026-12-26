@@ -110,6 +110,7 @@ function CheckoutForm({ toast }) {
   function validateStep(s) {
     const e = {};
     if (s === 0) {
+      if (!['delivery', 'pickup'].includes(f.delivery_type)) e.delivery_type = 'Chọn giao hàng hoặc nhận tại cửa hàng';
       if (!f.name.trim()) e.name = 'Nhập họ tên';
       const ph = normalizePhoneVN(f.phone);
       if (!f.phone.trim() && !f.email.trim()) e.phone = 'Cần SĐT VN hoặc email';
@@ -119,8 +120,6 @@ function CheckoutForm({ toast }) {
     }
     if (s === 1) {
       if (!['cash', 'bank', 'ewallet'].includes(f.pay_method)) e.pay_method = 'Chọn phương thức thanh toán';
-      if (!['delivery', 'pickup'].includes(f.delivery_type)) e.delivery_type = 'Chọn giao hàng hoặc nhận tại cửa hàng';
-      if (f.delivery_type === 'delivery' && f.address.trim().length < 10) e.address = 'Nhập địa chỉ giao hàng đầy đủ';
     }
     setErrs(e);
     return Object.keys(e).length === 0;
@@ -152,7 +151,8 @@ function CheckoutForm({ toast }) {
       toast && toast.error(basket.message || 'Đang cập nhật giá — thử lại sau vài giây');
       return;
     }
-    if (!validateStep(0) || !validateStep(1)) { setStep(0); return; }
+    if (!validateStep(0)) { setStep(0); return; }
+    if (!validateStep(1)) { setStep(1); return; }
 
     const payload = {
       expected_account: account, quote_id: quote.quote_id,
@@ -179,11 +179,13 @@ function CheckoutForm({ toast }) {
       if (!mounted.current) return;
       setPending(false);
       if (d.closed) {
+        d.acknowledge();
         basket.retry();
         toast?.info('Lần đặt trước chưa tạo đơn. Hãy kiểm tra lại trước khi đặt.');
         return;
       }
       if (d.unchanged && items === getCart() && code === getCoupon()) clearCart();
+      d.acknowledge();
       nav('/xac-nhan?code=' + encodeURIComponent(d.code), {replace:true});
     } catch (ex) {
       if (!mounted.current) return;
@@ -202,7 +204,7 @@ function CheckoutForm({ toast }) {
       }
     } finally {
       submitLock.current = false;
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -260,7 +262,10 @@ function CheckoutForm({ toast }) {
   return (
     <div className="cf-page cafe-scope">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</nav>
-      <h1 className="cart-head-h" style={{ marginBottom: 'var(--s-4)' }}>Thanh toán</h1>
+      <header className="shop-page-head">
+        <h1 className="cart-head-h">Thanh toán</h1>
+        <p>Chọn cách nhận món, thanh toán và kiểm tra đơn trước khi đặt.</p>
+      </header>
 
       <Stepper steps={STEPS} current={step} />
 
@@ -424,10 +429,10 @@ function CheckoutForm({ toast }) {
 
         <aside className="checkout-summary" aria-label="Tóm tắt đơn hàng">
           <h2 className="ck-h">Tóm tắt đơn</h2>
-          <button className="summary-toggle ui-btn btn-ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <button type="button" className="summary-toggle ui-btn btn-ghost" aria-expanded={expanded} aria-controls="checkout-items" onClick={() => setExpanded(!expanded)}>
             {expanded ? 'Thu gọn' : 'Xem'} {items.reduce((sum,i) => sum + i.qty,0)} món · {quote ? fmtVND(quote.total) : '—'}
           </button>
-          <div className={'ck-lines' + (expanded ? ' expanded' : '')}>
+          <div id="checkout-items" className={'ck-lines' + (expanded ? ' expanded' : '')}>
             {rows.map(r => {
               const line = basket.lines?.get(r.sku);
               return <div className="ck-line" key={r.sku}>

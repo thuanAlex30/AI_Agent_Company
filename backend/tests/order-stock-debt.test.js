@@ -37,13 +37,20 @@ test('o2c1: createOrder tru kho + sinh receivable + shipment', async () => {
   assert.equal(ship.status, 'pending');
 });
 
-test('o2c2: trung Idempotency-Key khong tao don moi', async () => {
+test('o2c2: identical order retries dedupe, changed intent conflicts without creating another order', async () => {
   const n0 = (await get("SELECT COUNT(*) c FROM orders WHERE code LIKE 'DHT-%'")).c;
-  const dup = await salesService.createOrder(null, {
-    code: `DHT-${S}-KHAC`, customer_id: 1, items: [{ sku: 'CF-SUA-01', qty: 1 }],
+  const original = await get('SELECT * FROM orders WHERE code=?', [`DHT-${S}`]);
+  const input = {
+    code: original.code, customer_id: original.customer_id, items: [{ sku: 'CF-SUA-01', qty: 2 }],
     created_by: 'test', idempotency_key: `idem-${S}`,
-  });
+  };
+  const dup = await salesService.createOrder(null, input);
   assert.equal(dup.deduped, true);
+  assert.equal(dup.id, original.id);
+  // The old test accepted a changed code and quantity as a successful retry.
+  // Neither edit may silently return the order from the previous submission.
+  await assert.rejects(salesService.createOrder(null, { ...input, code: `DHT-${S}-KHAC` }), { code: 'CONFLICT', status: 409 });
+  await assert.rejects(salesService.createOrder(null, { ...input, items: [{ sku: 'CF-SUA-01', qty: 1 }] }), { code: 'CONFLICT', status: 409 });
   const n1 = (await get("SELECT COUNT(*) c FROM orders WHERE code LIKE 'DHT-%'")).c;
   assert.equal(n0, n1);
 });

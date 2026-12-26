@@ -13,9 +13,13 @@ export default function Cart() {
   const {target, bar, visible} = useStickyCta(basket.valid);
   const shop = <Link className="ui-btn btn-ghost" to="/san-pham">Xem thực đơn</Link>;
   const pay = <Link className="ui-btn btn-primary" to="/thanh-toan">Thanh toán</Link>;
-  return <div className="cf-page">
-    <h1>Giỏ hàng</h1>
-    {!basket.items.length ? <EmptyState title="Giỏ đang trống" action={shop}/>
+  const count = basket.items.reduce((total, item) => total + item.qty, 0);
+  return <div className="cf-page cart-page">
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Giỏ hàng</nav>
+    <header className="shop-page-head"><h1>Giỏ hàng</h1>
+      {count > 0 && <p>{count} món · Kiểm tra số lượng trước khi thanh toán.</p>}
+    </header>
+    {!basket.items.length ? <EmptyState icon="cart" title="Giỏ đang trống" description="Chọn cà phê, trà hoặc bánh để bắt đầu đặt món." action={shop}/>
       : basket.loading ? <p role="status">Đang tải giỏ…</p>
       : basket.error ? <ErrorState title="Không tải được giỏ hàng" onRetry={basket.retry}/>
       : <div className="cart-layout">

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, ErrorState, FormField, LoadingState, PageHeader, Pager, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // [U1] Legal chỉ còn rủi ro + nhật ký kiểm tra (phê duyệt đã tách sang tab riêng).
@@ -17,15 +17,15 @@ const fmtDiff = (row) => {
 async function loadLegal() {
   const settled = await Promise.allSettled([api('/api/risks'), api('/api/audit?limit=500')]);
   const val = (i, fb) => (settled[i].status === 'fulfilled' ? (settled[i].value ?? fb) : fb);
-  const firstErr = settled.find((s) => s.status === 'rejected');
-  return { risks: val(0, []), audit: val(1, []), risksOk: settled[0].status === 'fulfilled', auditOk: settled[1].status === 'fulfilled', firstErr: firstErr ? firstErr.reason : null };
+  const errors = settled.map((s) => s.status === 'rejected' ? s.reason : null);
+  return { risks: val(0, []), audit: val(1, []), risksOk: settled[0].status === 'fulfilled', auditOk: settled[1].status === 'fulfilled', riskError: errors[0], auditError: errors[1] };
 }
 
 export default function LegalTab({ toast }) {
   const { data, loading, refreshing, error, reload } = useQuery(loadLegal, []);
   const [rkTitle, setRkTitle] = useState('');
   const [rkLevel, setRkLevel] = useState('medium');
-  const [page, setPage] = useState(1);
+
 
   const m = useMutation(async (kind, payload) => {
     await api('/api/risks', { method: 'POST', body: JSON.stringify({ title: payload.title, level: payload.level }) });
@@ -35,8 +35,8 @@ export default function LegalTab({ toast }) {
   if (loading && !data) return (<><PageHeader title="Pháp chế & Kiểm soát" desc="Đang tải rủi ro và nhật ký kiểm tra…" /><LoadingState /></>);
   if (error && !data) return (<><PageHeader title="Pháp chế & Kiểm soát" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const { risks, audit, risksOk, auditOk } = data || { risks: [], audit: [] };
-  const forbidden = data && data.firstErr && data.firstErr.status === 403;
-  const pageRows = (audit || []).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const { riskError, auditError } = data || {};
+
   const openRisks = (risks || []).filter((r) => r.status === 'open').length;
 
   return (
@@ -48,16 +48,12 @@ export default function LegalTab({ toast }) {
         actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
 
-      {forbidden && (
-        <div className="alert info" role="status">
-          <span className="alert-icon"><Icon name="lock" size={18} /></span>
-          <div className="alert-body">Nhật ký kiểm tra chỉ dành cho vai trò được cấp quyền — từ chối truy cập là đúng quyền, không phải lỗi hệ thống.</div>
-        </div>
-      )}
+      {riskError && <SectionCard title="Không tải được sổ rủi ro"><ErrorState error={riskError} onRetry={reload} /></SectionCard>}
+      {auditError && <SectionCard title="Không tải được nhật ký kiểm tra"><ErrorState error={auditError} onRetry={reload} /></SectionCard>}
 
       <div className="stat-strip" aria-label="Tóm tắt pháp chế">
-        <div className="stat-box"><span>Rủi ro</span><b>{risksOk ? (risks || []).length : '—'}</b><em>{risksOk ? openRisks + ' đang mở' : 'không có quyền'}</em></div>
-        <div className="stat-box"><span>Sự kiện kiểm tra</span><b>{auditOk ? (audit || []).length : '—'}</b><em>{auditOk ? 'read-only audit log' : 'không có quyền'}</em></div>
+        <div className="stat-box"><span>Rủi ro</span><b>{risksOk ? (risks || []).length : '—'}</b><em>{risksOk ? openRisks + ' đang mở' : (riskError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
+        <div className="stat-box"><span>Sự kiện kiểm tra</span><b>{auditOk ? (audit || []).length : '—'}</b><em>{auditOk ? 'read-only audit log' : (auditError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
       </div>
 
       <div className="split-main-side">
@@ -69,7 +65,7 @@ export default function LegalTab({ toast }) {
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Tạo rủi ro</button>
             </form>
             <DataTable columns={[{ key: 'title', head: 'Tiêu đề' }, { key: 'level', head: 'Mức độ', render: (r) => <StatusBadge value={r.level} /> }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
-              rows={risks.slice(0, 20)} keyOf={(r, i) => (r.id ?? '') + i} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
+              rows={risks} pageSize={20} keyOf={(r, i) => (r.id ?? '') + i} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
           </SectionCard>
         )}
 
@@ -81,10 +77,10 @@ export default function LegalTab({ toast }) {
               { key: 'action', head: 'Thao tác', render: (r) => <StatusBadge value={r.action} dot={false} /> },
               { key: 'table_name', head: 'Bảng', render: (r) => <code>{r.table_name}</code> },
               { key: 'record_id', head: 'Bản ghi', align: 'right' },
-              { key: 'diff', head: 'Thay đổi', render: (r) => <span className="muted" style={{ display: 'inline-block', maxWidth: 340, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', verticalAlign: 'middle' }} title={fmtDiff(r)}>{fmtDiff(r)}</span> },
+              { key: 'diff', head: 'Thay đổi', render: (r) => <details style={{ minWidth: 140, maxWidth: 340 }}><summary style={{ cursor: 'pointer' }}>Xem thay đổi</summary><div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{fmtDiff(r)}</div></details> },
             ]}
-              rows={pageRows} keyOf={(r, i) => (r.id ?? i)} empty={{ title: 'Chưa có nhật ký kiểm tra', icon: 'clock' }} />
-            <Pager page={page} pageSize={PAGE_SIZE} total={(audit || []).length} onPage={setPage} />
+              rows={audit || []} pageSize={PAGE_SIZE} pageInfo="Tối đa 500 bản ghi từ API" keyOf={(r, i) => (r.id ?? i)} empty={{ title: 'Chưa có nhật ký kiểm tra', icon: 'clock' }} />
+
           </SectionCard>
         )}
       </div>

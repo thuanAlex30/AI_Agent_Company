@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
+import { normText } from '../hooks/useSearch.js';
 import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
@@ -45,47 +47,75 @@ function OrderAiPanel({ order, onClose }) {
   );
 }
 
-function Combobox({ id, label, value, options, onPick, placeholder }) {  const [query, setQuery] = useState(value || '');
+function Combobox({ id, label, value, options, onPick, placeholder }) {
+  const [draft, setDraft] = useState(null);
   const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const selected = options.find((option) => option.value === value);
+  const query = draft ?? selected?.label ?? '';
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return options.slice(0, 8);
-    return options.filter((o) => o.label.toLowerCase().includes(q)).slice(0, 8);
-  }, [query, options]);
+    const q = normText(draft).trim();
+    return options.filter((option) => normText(option.label).includes(q)).slice(0, 8);
+  }, [draft, options]);
+  function select(option) {
+    onPick(option);
+    setDraft(null);
+    setOpen(false);
+    setActive(-1);
+  }
+  function onKeyDown(event) {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation();
+      setOpen(false);
+      return;
+    }
+    if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      setOpen(true);
+      if (filtered.length) setActive((current) => event.key === 'ArrowDown' ? (current + 1) % filtered.length : (current <= 0 ? filtered.length - 1 : current - 1));
+    } else if (event.key === 'Enter' && open) {
+      event.preventDefault();
+      if (filtered.length) select(filtered[active] || filtered[0]);
+    }
+  }
   return (
     <FormField label={label} htmlFor={id}>
-      <input id={id} className="input" role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={id + '-list'} autoComplete="off"
+      <input id={id} className="input" role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-controls={open ? id + '-list' : undefined} autoComplete="off"
+        aria-autocomplete="list" aria-activedescendant={open && filtered[active] ? `${id}-option-${active}` : undefined}
         value={query} placeholder={placeholder}
-        onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
-      {open && filtered.length > 0 && (
+        onChange={(e) => { setDraft(e.target.value); setOpen(true); setActive(-1); onPick(null); }}
+        onFocus={() => { setOpen(true); setActive(-1); }} onBlur={() => setOpen(false)} onKeyDown={onKeyDown} />
+      {open && (
         <ul id={id + '-list'} className="combo-list" role="listbox" aria-label={label}>
-          {filtered.map((o) => (
-            <li key={o.value} role="option" aria-selected={false}
-              onMouseDown={(e) => { e.preventDefault(); setQuery(o.label); setOpen(false); onPick(o); }}>{o.label}</li>
+          {filtered.map((o, index) => (
+            <li key={o.value} id={`${id}-option-${index}`} role="option" aria-selected={active === index}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => select(o)}>{o.label}</li>
           ))}
+          {!filtered.length && <li role="presentation">Không có kết quả phù hợp</li>}
         </ul>
       )}
     </FormField>
   );
 }
 
-export default function SalesTab({ toast }) {
+const orderLine = (sku = null) => ({ key: uuid(), sku, qty: 1 });
+
+export default function SalesTab({ toast, unconfirmedRequests }) {
   const { data, loading, refreshing, error, reload } = useQuery(loadSales, []);
   const [ln, setLn] = useState('');
   const [lp, setLp] = useState('');
   const [cust, setCust] = useState(null); // {id,label}
-  const [lines, setLines] = useState([{ sku: '', skuLabel: '', qty: 1 }]);
+  const [lines, setLines] = useState(() => [orderLine()]);
   const [confirm, setConfirm] = useState(null);
-  const [orderKey, setOrderKey] = useState(() => uuid());
+  const order = useUnconfirmedRequest(unconfirmedRequests, 'order');
   // Don dang mo panel "Agent da lam gi" (null = dong).
   const [aiOrder, setAiOrder] = useState(null);
 
   // Dòng đầu mặc định chọn sản phẩm đầu tiên (người dùng vẫn đổi bằng combobox).
   // Suy ra lúc render thay vì setState trong effect (tránh render dây chuyền).
   const firstProduct = (data && data.products && data.products[0]) || null;
-  const shownLines = firstProduct && lines.length && !lines[0].sku
-    ? lines.map((l, j) => (j === 0 ? { ...l, sku: firstProduct.sku, skuLabel: firstProduct.name ? firstProduct.name + ' — ' + firstProduct.sku : firstProduct.sku } : l))
+  const shownLines = firstProduct && lines[0]?.sku === null
+    ? lines.map((l, j) => (j === 0 ? { ...l, sku: firstProduct.sku } : l))
     : lines;
 
   const m = useMutation(async (kind, payload) => {
@@ -96,9 +126,12 @@ export default function SalesTab({ toast }) {
       const r = await api('/api/leads/' + payload.id + '/convert', { method: 'POST' });
       toast('Đã chuyển thành khách hàng ' + r.customer_id, 'ok');
     } else if (kind === 'order') {
-      const created = await api('/api/orders', { method: 'POST', headers: { 'Idempotency-Key': payload.idem }, body: JSON.stringify({ customer_id: Number(payload.custId), items: payload.items }) });
+      const created = await order.submit(payload, (original) => api('/api/orders', {
+        method: 'POST', headers: { 'Idempotency-Key': original.idem },
+        body: JSON.stringify({ customer_id: Number(original.custId), items: original.items }),
+      }));
       toast('Đã tạo đơn' + (created && created.code ? ' ' + created.code : ''), 'ok');
-      setOrderKey(uuid()); setCust(null); setLines([{ sku: '', skuLabel: '', qty: 1 }]);
+      setCust(null); setLines([orderLine()]);
     } else if (kind === 'cancel') {
       await api('/api/orders/' + payload.id + '/cancel', { method: 'POST' });
       toast('Đã hủy ' + payload.code, 'ok');
@@ -157,27 +190,33 @@ export default function SalesTab({ toast }) {
       <div className="split-main-side">
         <div className="stack">
           <SectionCard title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
+            {order.pending && <div className="alert warn" role="status"><div className="alert-body">{order.sending ? 'Đang gửi đơn hàng…' : 'Chưa xác nhận kết quả tạo đơn. Có thể gửi lại đúng đơn trước đó.'}</div>
+              <button type="button" className="btn small ghost" disabled={m.busy || order.sending} onClick={() => setConfirm({ kind: 'order', payload: order.pending })}>Xem lại đơn đang chờ</button></div>}
             <form onSubmit={(e) => {
               e.preventDefault();
-              const items = shownLines.filter((l) => l.sku && Number(l.qty) > 0).map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
+              if (order.pending) return;
               if (!cust) { toast('Chọn khách hàng', 'err'); return; }
-              if (!items.length) { toast('Thêm ít nhất một sản phẩm', 'err'); return; }
-              setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: orderKey } });
+              if (shownLines.some((l) => !l.sku || !Number.isSafeInteger(Number(l.qty)) || Number(l.qty) < 1)) { toast('Chọn sản phẩm và nhập số lượng hợp lệ cho từng dòng.', 'err'); return; }
+              const items = shownLines.map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
+              m.setError(null);
+              setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: uuid() } });
             }}>
-              <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" onPick={(o) => setCust({ id: o.value, label: o.label })} />
+              <fieldset className="workspace-fieldset" disabled={!!order.pending || m.busy}>
+              <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" value={cust?.id} onPick={(o) => setCust(o && { id: o.value, label: o.label })} />
               <div className="stack" style={{ gap: 10 }}>
                 {shownLines.map((line, i) => (
-                  <div className="row" key={i} style={{ alignItems: 'flex-start' }}>
-                    <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" value={line.sku} onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o.value, skuLabel: o.label } : l))} />
-                    <FormField label="Số lượng" htmlFor={`order-qty-${i}`}><input id={`order-qty-${i}`} className="input" style={{ width: 100 }} value={line.qty} onChange={(e) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, qty: e.target.value } : l))} type="number" min="1" /></FormField>
+                  <div className="row" key={line.key} style={{ alignItems: 'flex-start' }}>
+                    <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" value={line.sku} onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o?.value || '' } : l))} />
+                    <FormField label="Số lượng" htmlFor={`order-qty-${i}`}><input id={`order-qty-${i}`} className="input" style={{ width: 100 }} value={line.qty} onChange={(e) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, qty: e.target.value } : l))} type="number" min="1" required /></FormField>
                     {shownLines.length > 1 && <button type="button" className="btn small ghost" style={{ marginBottom: 20 }} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Icon name="close" size={13} />Xóa dòng</button>}
                   </div>
                 ))}
               </div>
               <div className="btn-row" style={{ marginTop: 4 }}>
-                <button type="button" className="btn small ghost" onClick={() => setLines((ls) => [...ls, prodOptions[0] ? { sku: prodOptions[0].value, skuLabel: prodOptions[0].label, qty: 1 } : { sku: '', skuLabel: '', qty: 1 }])}><Icon name="plus" size={13} />Thêm dòng</button>
+                <button type="button" className="btn small ghost" onClick={() => setLines((ls) => [...ls, orderLine(prodOptions[0]?.value || '')])}><Icon name="plus" size={13} />Thêm dòng</button>
                 <button className="btn" type="submit" disabled={m.busy}>Tạo đơn</button>
               </div>
+              </fieldset>
             </form>
           </SectionCard>
 
@@ -196,7 +235,7 @@ export default function SalesTab({ toast }) {
                   </span>
                 ) },
               ]}
-              rows={orders.slice(0, 30)} keyOf={(o) => o.id}
+              rows={orders} pageSize={30} keyOf={(o) => o.id}
               empty={{ title: 'Chưa có đơn hàng', hint: 'Tạo đơn đầu tiên bằng form bên cạnh.' }} />
           </SectionCard>
           {aiOrder && <OrderAiPanel order={aiOrder} onClose={() => setAiOrder(null)} />}
@@ -218,7 +257,7 @@ export default function SalesTab({ toast }) {
                 { key: 'act', head: '', render: (l) => (l.stage !== 'won' && l.stage !== 'lost')
                   ? <button type="button" className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
               ]}
-              rows={leads.slice(0, 30)} keyOf={(l) => l.id}
+              rows={leads} pageSize={30} keyOf={(l) => l.id}
               empty={{ title: 'Chưa có khách tiềm năng', hint: 'Thêm khách tiềm năng đầu tiên bằng form phía trên.' }} />
           </SectionCard>
         </div>

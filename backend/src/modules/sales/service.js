@@ -1,7 +1,7 @@
 const { AppError } = require('../../common/errors');
 const { writeAudit } = require('../../common/audit');
 const { setBusinessScope, resolveResourceDept } = require('../../common/scope');
-const { insertedId } = require('../../common/db');
+const { insertedId, normalizeIdParam } = require('../../common/db');
 
 // INV-8 (P1-21): ORDER_FLOW la bang transition (khong phai mang ke).
 // Nguon: docs/contract/state-machines.md. Chuyen sai => VALIDATION 400,
@@ -123,6 +123,19 @@ async function withTx(fn, conn) {
   return db.tx(fn);
 }
 
+// Validate both the original link and the customer under the transaction's locks.
+// A stale or changed link must never authorize a different order.
+function assertOrderContract(order, contract, requireSigned = true) {
+  if (order.contract_id == null && !contract) return;
+  if (!contract || String(contract.id) !== String(order.contract_id) ||
+      contract.customer_id == null || String(contract.customer_id) !== String(order.customer_id)) {
+    throw new AppError('CONFLICT', 'Hop dong khong khop voi don hang', 409);
+  }
+  if (['rejected', 'terminated'].includes(contract.status) || (requireSigned && contract.status !== 'signed')) {
+    throw new AppError('CONFLICT', 'Hop dong chua ky hoac da dong', 409);
+  }
+}
+
 /**
  * [L2] Don co can duyet khong — nguong lay tu approval-matrix.json
  * (`amount_routing.order`) qua gov.levelForAmount, KHONG hardcode trong service.
@@ -131,13 +144,9 @@ async function withTx(fn, conn) {
  *  - Nguong tien: levelForAmount tra ve cap dau tien khop; chi can duyet khi
  *    cap do CAO HON cap thap nhat (manager) tuc amount >= nguong order.
  */
-async function orderNeedsApproval(c, { amount, contract_id = null }) {
+function orderNeedsApproval(amount, contract) {
   const gov = require('../governance/approvals');
-  if (contract_id) {
-    const ct = await c.get('SELECT * FROM contracts WHERE id=?', [contract_id]);
-    if (!ct) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
-    if (ct.status !== 'signed') return true;
-  }
+  if (contract && contract.status !== 'signed') return true;
   return gov.needsApproval(Number(amount), 'order');
 }
 
@@ -174,6 +183,36 @@ async function readOnhand(c, sku) {
   return Number(row?.s || 0);
 }
 
+// Reordered lines and split quantities describe the same SKU totals.
+function skuTotals(lines) {
+  const totals = new Map();
+  for (const line of lines) {
+    if (typeof line?.sku !== 'string' || !line.sku || !['number', 'string'].includes(typeof line.qty)) return null;
+    const qty = Number(line.qty);
+    const total = (totals.get(line.sku) || 0) + qty;
+    if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(total)) return null;
+    totals.set(line.sku, total);
+  }
+  return totals;
+}
+
+// The orders table also contains storefront purchases. A matching key alone
+// previously returned success for a different purchase. Fail with 409 before
+// returning any details unless the persisted ERP intent also matches.
+async function assertOrderRetry(c, existing, intent) {
+  const conflict = () => new AppError('CONFLICT', 'Idempotency-Key da dung cho mot don khac', 409);
+  const sameId = (left, right) => left == null ? right == null : right != null && String(left) === String(right);
+  if (existing?.source !== 'erp' ||
+      !sameId(existing.created_by, normalizeIdParam('orders', 'created_by', intent.created_by)) ||
+      !sameId(existing.employee_id, normalizeIdParam('orders', 'employee_id', intent.employee_id)) ||
+      !sameId(existing.customer_id, intent.customer_id) || !sameId(existing.contract_id, intent.contract_id) ||
+      (intent.code && existing.code !== intent.code)) throw conflict();
+  const requested = skuTotals(intent.items);
+  const stored = skuTotals(await c.query('SELECT product_sku AS sku, qty FROM order_items WHERE order_id=?', [existing.id]));
+  if (!requested || !stored || requested.size !== stored.size ||
+      [...requested].some(([sku, qty]) => stored.get(sku) !== qty)) throw conflict();
+}
+
 // Phase 1 (P0-1): quy uoc moi cho signature:
 //   - `created_by` = ID NGUOI (SO) -> cot BIGINT
 //   - `actor`      = USERNAME (TEXT) -> audit_log.actor
@@ -184,16 +223,25 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       throw new AppError('VALIDATION', 'Đơn cần khách hàng + danh sách hàng', 400);
     }
     // [U3] Mã đơn do server tự sinh (crypto, không dựa vào đồng hồ) khi client không gửi.
+    const intent = { code, customer_id, contract_id, employee_id, created_by, items };
     if (!code) {
       const { newBusinessCode } = require('../../common/codes');
       code = newBusinessCode('DH', 6);
     }
     if (idempotency_key) {
       const dup = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
-      if (dup) return { id: dup.id, deduped: true };
+      if (dup) {
+        await assertOrderRetry(c, dup, intent);
+        return { id: dup.id, deduped: true };
+      }
     }
     const cust = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
     if (!cust) throw new AppError('NOT_FOUND', 'Khong tim thay khach hang', 404);
+    // Match approval lock order. Never wait on a contract while holding a SKU.
+    const contract = contract_id == null ? null
+      : await c.lock('SELECT id, customer_id, status FROM contracts WHERE id=?', [contract_id]);
+    if (contract_id != null && !contract) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
+    assertOrderContract({ contract_id, customer_id }, contract, false);
     let amount = 0;
     // TX-02: khoa tat ca SKU theo thu tu alphabet de tranh deadlock khi
     // 2 don cung chay song song (PG: SELECT ... FOR UPDATE).
@@ -224,15 +272,28 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       amount += Number(p.price) * Number(it.qty);
     }
     // Sort the actual components, since different combos can share SKUs.
+    let shortage = null;
     for (const [sku, qty] of [...reserved].sort((a,b) => String(a[0]).localeCompare(String(b[0])))) {
       const onhand = await readOnhand(c, sku);
-      if (onhand < qty) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
+      if (onhand < qty) {
+        // The first submission may have taken the last item while we waited.
+        shortage = new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
+        break;
+      }
     }
+    if (idempotency_key) {
+      const pre = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
+      if (pre) {
+        await assertOrderRetry(c, pre, intent);
+        return { id: pre.id, amount: Number(pre.amount), status: pre.status, deduped: true };
+      }
+    }
+    if (shortage) throw shortage;
     if (!Number.isSafeInteger(amount) || amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
     // cong duyet: contract chua signed hoac so tien >= nguong trong approval-matrix.json
     // [L2] KHONG hardcode 50tr: nguong la 1 nguon (docs/contract/approval-matrix.json
     // amount_routing.order) qua gov.levelForAmount.
-    const needsApproval = await orderNeedsApproval(c, { amount, contract_id });
+    const needsApproval = orderNeedsApproval(amount, contract);
     // PHASE 4 (A1): don chua duyet => CHUA tru kho, CHUA tao shipment/cong no.
     const fulfillment = needsApproval ? 'pending_approval' : 'approved';
     const payment = 'unpaid';
@@ -242,13 +303,12 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
     // Van giu SELECT-check truoc de tra nhanh deduped (khong tao audit/scope trung).
     let r; // khai bao 1 lan: 2 nhanh if/else gan cho CUNG bien (no-redeclare)
     if (idempotency_key) {
-      const pre = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
-      if (pre) return { id: pre.id, amount: Number(pre.amount), status: pre.status, deduped: true };
       const ins = await c.insertIdempotent('orders',
         { code, customer_id, contract_id, employee_id, amount, status, fulfillment_status: fulfillment, payment_status: payment, order_date: todayVN(), created_by, idempotency_key },
         'idempotency_key');
       if (ins.deduped) {
         const dup = ins.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
+        await assertOrderRetry(c, dup, intent);
         return { id: Number(dup.id), amount: Number(dup.amount), status: dup.status, deduped: true };
       }
       r = { changes: 1, lastInsertRowid: ins.id };
@@ -295,6 +355,11 @@ async function releaseOrder(conn, orderId, actor = null, actor_id = null) {
     if (o.released_at) return { id: orderId, released: false, deduped: true };
     if (!['approved', 'in_progress'].includes(String(o.fulfillment_status || ''))) {
       throw new AppError('VALIDATION', `Don ${o.code} chua duoc duyet (${o.fulfillment_status})`, 400);
+    }
+    // Creation and approval already locked the contract first. Do not take
+    // another contract lock here, after the order lock.
+    if (o.contract_id != null) {
+      assertOrderContract(o, await c.get('SELECT id, customer_id, status FROM contracts WHERE id=?', [o.contract_id]));
     }
     const supplyService = require('../supply/service');
     const financeService = require('../finance/service');
@@ -626,7 +691,7 @@ async function convertLead(conn, leadId, actor) {
 
 module.exports = {
   createOrder, setOrderPaid, cancelOrder, refundOrder, convertLead,
-  releaseOrder, rejectOrder, allocateUnallocated, deriveLegacyStatus,
+  releaseOrder, rejectOrder, allocateUnallocated, deriveLegacyStatus, assertOrderContract,
   advanceFulfillmentFromShipments,
   ORDER_FLOW, ORDER_STATES, assertOrderTransition, orderTransitionPath, APPROVED_REVENUE_SQL,
   FULFILLMENT_FLOW, PAYMENT_FLOW, assertFulfillmentTransition, assertPaymentTransition,

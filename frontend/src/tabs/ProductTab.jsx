@@ -7,6 +7,20 @@ import { Icon } from '../components/icons.jsx';
 const STAGES = ['idea', 'spec', 'building', 'testing', 'released'];
 const STAGE_LABEL = { idea: 'Ý tưởng', spec: 'Đặc tả', building: 'Đang xây', testing: 'Kiểm thử', released: 'Đã phát hành' };
 
+function KanbanColumn({ stage, items }) {
+  const [limit, setLimit] = useState(12);
+  const remaining = Math.max(0, items.length - limit);
+  return (
+    <div className="kanban-col" aria-label={STAGE_LABEL[stage] || stage}>
+      <div className="kanban-col-head"><b>{STAGE_LABEL[stage] || stage}</b><span className="kanban-count">{items.length}</span></div>
+      {items.slice(0, limit).map((r, i) => <div className="kanban-card" key={r.id ?? i}>{r.title}</div>)}
+      {!items.length && <div className="kanban-empty">Chưa có mục nào</div>}
+      {remaining > 0 && <button type="button" className="btn small ghost" aria-label={'Xem thêm ' + (STAGE_LABEL[stage] || stage)} onClick={() => setLimit((n) => n + 12)}>Xem thêm ({remaining})</button>}
+      {limit > 12 && items.length > 12 && <button type="button" className="btn small ghost" onClick={() => setLimit(12)}>Thu gọn</button>}
+    </div>
+  );
+}
+
 export default function ProductTab({ toast }) {
   const { data, loading, error, reload } = useQuery(async () => api('/api/product-features'), []);
   const [title, setTitle] = useState('');
@@ -18,6 +32,7 @@ export default function ProductTab({ toast }) {
   if (loading) return (<><PageHeader title="Sản phẩm" desc="Đang tải danh sách tính năng…" /><LoadingState /></>);
   if (error) return (<><PageHeader title="Sản phẩm" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const rows = data || [];
+  const stages = [...STAGES, ...new Set(rows.map((r) => r.stage || 'unknown').filter((s) => !STAGES.includes(s)))];
 
   return (
     <>
@@ -47,16 +62,7 @@ export default function ProductTab({ toast }) {
         : (
           <SectionCard title="Bảng tính năng" desc="Kanban theo stage do backend quyết định.">
             <div className="kanban">
-              {STAGES.map((s) => {
-                const items = rows.filter((x) => x.stage === s);
-                return (
-                  <div className="kanban-col" key={s} aria-label={'Cột ' + s}>
-                    <div className="kanban-col-head"><b>{STAGE_LABEL[s]}</b><span className="kanban-count">{items.length}</span></div>
-                    {items.slice(0, 12).map((r, i) => <div className="kanban-card" key={i}>{r.title}</div>)}
-                    {!items.length && <div className="kanban-empty">Chưa có mục nào</div>}
-                  </div>
-                );
-              })}
+              {stages.map((s) => <KanbanColumn key={s} stage={s} items={rows.filter((x) => (x.stage || 'unknown') === s)} />)}
             </div>
           </SectionCard>
         )}

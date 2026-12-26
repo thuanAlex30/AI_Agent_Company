@@ -60,7 +60,7 @@ export default function HrTab({ toast }) {
               { key: 'dept_code', head: 'Phòng' },
               { key: 'salary', head: 'Lương', align: 'right', render: (e) => e.salary_base != null ? fmtVND(e.salary_base) : <span className="muted">(ẩn theo quyền)</span> },
             ]}
-            rows={list.slice(0, 40)} keyOf={(e) => e.code}
+            rows={list} pageSize={40} keyOf={(e) => e.code}
             empty={{ title: 'Chưa có nhân sự', icon: 'hr' }} />
         </SectionCard>
 
@@ -77,7 +77,7 @@ export default function HrTab({ toast }) {
             {today && (
               <div style={{ marginTop: 12 }}>
                 <DataTable columns={[{ key: 'employee_code', head: 'Mã' }, { key: 'name', head: 'Tên' }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
-                  rows={today.slice(0, 30)} keyOf={(r, i) => (r.employee_code || '') + i} empty={{ title: 'Hôm nay chưa có chấm công' }} sticky={false} />
+                  rows={today} pageSize={30} keyOf={(r, i) => (r.employee_code || '') + i} empty={{ title: 'Hôm nay chưa có chấm công' }} sticky={false} />
               </div>
             )}
           </SectionCard>
@@ -87,7 +87,7 @@ export default function HrTab({ toast }) {
               <FormField label="Tháng" hint="YYYY-MM, để trống = tháng hiện tại"><input className="input" value={month} onChange={(e) => setMonth(e.target.value)} placeholder="YYYY-MM" /></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Xem</button>
             </form>
-            {pay && <DataTable columns={[{ key: 'code', head: 'Mã', render: (p) => p.employee_code || p.code }, { key: 'days', head: 'Ngày công', align: 'right', render: (p) => p.present_days ?? p.days ?? '' }, { key: 'pay', head: 'Lương', align: 'right', render: (p) => fmtVND(p.pay ?? p.amount) }]} rows={pay.slice(0, 30)} keyOf={(p, i) => (p.employee_code || p.code || '') + i} empty={{ title: 'Không có dữ liệu payroll tháng này' }} sticky={false} />}
+            {pay && <DataTable columns={[{ key: 'code', head: 'Mã', render: (p) => p.employee_code || p.code }, { key: 'days', head: 'Ngày công', align: 'right', render: (p) => p.present_days ?? p.days ?? '' }, { key: 'pay', head: 'Lương', align: 'right', render: (p) => fmtVND(p.pay ?? p.amount) }]} rows={pay} pageSize={30} keyOf={(p, i) => (p.employee_code || p.code || '') + i} empty={{ title: 'Không có dữ liệu payroll tháng này' }} sticky={false} />}
           </SectionCard>
         </div>
       </div>

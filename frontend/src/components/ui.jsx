@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { errText } from '../hooks/useApi.js';
 import { filterRows, useSearch } from '../hooks/useSearch.js';
 import { Icon } from './icons.jsx';
@@ -137,12 +137,22 @@ export function Alert({ kind = 'info', title, children, action }) {
 
 /* ---------- Form field ---------- */
 export function FormField({ label, hint, error, children, htmlFor }) {
+  const fieldId = useId();
+  const isControl = isValidElement(children) && ['input', 'select', 'textarea'].includes(children.type);
+  const inputId = isControl ? (htmlFor || children.props.id || fieldId) : htmlFor;
+  const hintId = hint ? `${fieldId}-hint` : undefined;
+  const errorId = error ? `${fieldId}-error` : undefined;
+  const description = isControl && [children.props['aria-describedby'], hintId, errorId].filter(Boolean).join(' ');
   return (
-    <label className="field" htmlFor={htmlFor}>
-      <span className="field-label">{label}</span>
-      {children}
-      {hint && <small className="field-hint">{hint}</small>}
-      {error && <span className="ferr" role="alert">{error}</span>}
+    <label className="field" htmlFor={inputId}>
+      <span className="field-label">{label}{isControl && children.props.required && <span className="field-required" aria-hidden="true"> *</span>}</span>
+      {isControl ? cloneElement(children, {
+        id: inputId,
+        'aria-describedby': description || undefined,
+        'aria-invalid': error ? true : children.props['aria-invalid'],
+      }) : children}
+      {hint && <small id={hintId} className="field-hint">{hint}</small>}
+      {error && <span id={errorId} className="ferr" role="alert">{error}</span>}
     </label>
   );
 }
@@ -159,6 +169,10 @@ function sortValue(row, col) {
   if (v !== '' && Number.isFinite(n) && String(v).trim() !== '') return n;
   return String(v).toLowerCase();
 }
+
+const columnCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+const actionColumn = (column) => ['action', 'act'].includes(column.key);
+const sortableColumn = (column) => !actionColumn(column) && column.sortable !== false;
 
 export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize = 50, highlightKey }) {
   const query = useSearch();
@@ -218,37 +232,39 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
     const arr = [...filtered];
     arr.sort((a, b) => {
       const va = sortValue(a, col); const vb = sortValue(b, col);
-      const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'vi');
+      const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : columnCollator.compare(String(va), String(vb));
       return sort.dir === 'asc' ? cmp : -cmp;
     });
     return arr;
   }, [filtered, sort, columns]);
 
-  const visibleCols = columns.filter((c) => !hidden.has(c.key));
+  const visibleCols = columns.filter((c) => actionColumn(c) || !hidden.has(c.key));
+  const dataColumns = visibleCols.filter((c) => !actionColumn(c)).length;
   // Phân trang phía client cho tập dữ liệu đã tải; reset về trang 1 khi lọc/sắp xếp đổi.
   const totalPages = pageSize ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
   const safePage = Math.min(page, totalPages);
   const paged = pageSize ? sorted.slice((safePage - 1) * pageSize, safePage * pageSize) : sorted;
-  const canSort = sortable && columns.filter((c) => c.key !== 'act').length > 1;
+  const canSort = sortable && columns.some(sortableColumn);
   const toggleSort = (c) => {
-    if (!canSort || c.key === 'act' || c.sortable === false) return;
+    if (!canSort || !sortableColumn(c)) return;
     setPage(1);
     setSort((s) => (!s || s.key !== c.key ? { key: c.key, dir: 'asc' } : s.dir === 'asc' ? { key: c.key, dir: 'desc' } : null));
   };
 
   if (!all.length) {
-    return <EmptyState title={empty?.title || 'Chưa có dữ liệu'} hint={empty?.hint} action={empty?.action} />;
+    if (isValidElement(empty)) return empty;
+    return <EmptyState title={typeof empty === 'string' ? empty : empty?.title || 'Chưa có dữ liệu'} hint={empty?.hint} action={empty?.action} icon={empty?.icon} />;
   }
 
   return (
     <div className="tbl-block">
-      {(columns.length > 2) && (
+      {(columns.length > 2 || pageInfo || (searchable && query.trim())) && (
         <div className="tbl-tools">
           <span className="tbl-count" aria-live="polite">
             {searchable && query.trim() ? <>{sorted.length} / {all.length} dòng khớp “{query.trim()}”</> : <>{all.length} dòng{pageInfo ? ' · ' + pageInfo : ''}</>}
           </span>
-          <div className="pop-wrap" ref={colsRef}>
-            <button ref={colsBtnRef} type="button" className="btn small ghost" aria-haspopup="true" aria-expanded={colsOpen} aria-controls={colsPopId} onClick={() => setColsOpen((v) => !v)}>
+          {columns.length > 2 && <div className="pop-wrap" ref={colsRef}>
+            <button ref={colsBtnRef} type="button" className="btn small ghost" aria-expanded={colsOpen} aria-controls={colsOpen ? colsPopId : undefined} onClick={() => setColsOpen((v) => !v)}>
               <Icon name="filter" size={13} />Cột ({visibleCols.length}/{columns.length})
             </button>
             {colsOpen && (
@@ -256,13 +272,21 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
                 <div className="popover-head">Hiển thị cột</div>
                 {columns.map((c) => (
                   <label key={c.key} className="popover-check">
-                    <input type="checkbox" disabled={visibleCols.length === 1 && !hidden.has(c.key)} checked={!hidden.has(c.key)} onChange={() => setHidden((h) => { const n = new Set(h); if (n.has(c.key)) n.delete(c.key); else n.add(c.key); return n; })} />
-                    <span>{c.head || c.key}</span>
+                    <input type="checkbox" disabled={actionColumn(c) || (dataColumns <= 1 && !hidden.has(c.key))} checked={!hidden.has(c.key)} onChange={() => {
+                      setHidden((current) => {
+                        const next = new Set(current);
+                        if (next.has(c.key)) next.delete(c.key);
+                        else next.add(c.key);
+                        return next;
+                      });
+                      if (sort?.key === c.key && !hidden.has(c.key)) setSort(null);
+                    }} />
+                    <span>{c.head || (actionColumn(c) ? 'Thao tác' : c.key)}</span>
                   </label>
                 ))}
               </div>
             )}
-          </div>
+          </div>}
         </div>
       )}
       <div className="tbl-wrap" tabIndex={0} role="region" aria-label={caption || "Bảng dữ liệu"}>
@@ -272,7 +296,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
             <tr>
               {visibleCols.map((c) => {
                 const active = sort && sort.key === c.key;
-                const thSortable = canSort && c.key !== 'act' && c.sortable !== false;
+                const thSortable = canSort && sortableColumn(c);
                 return (
                   <th key={c.key} scope="col"
                     aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
@@ -455,7 +479,8 @@ export function Drawer({ open, title, onClose, children, footer }) {
    Theo mẫu WAI-ARIA tabs: chỉ tab đang chọn nằm trong tab order (roving tabindex),
    ←/→/Home/End di chuyển và kích hoạt tab — người dùng bàn phím không phải Tab qua từng tab. */
 export function Tabs({ items, value, onChange, ariaLabel = 'Chọn mục', panelId }) {
-  const tabId = (id) => 'tab-' + id;
+  const instanceId = useId();
+  const tabId = (id) => `${panelId || instanceId}-tab-${id}`;
   function onKeyDown(e) {
     const i = items.findIndex((it) => it.id === value);
     if (i < 0) return;

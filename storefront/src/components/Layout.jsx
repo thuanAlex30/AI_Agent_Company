@@ -1,10 +1,8 @@
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
 import CartDrawer from './CartDrawer.jsx';
 import CafeHeader, { CafeFooter } from './CafeHeader.jsx';
-import { useAuth } from '../store/auth.js';
-import { useCart } from '../store/cart.js';
 
 import usePagePosition from '../hooks/usePagePosition.js';
 const ERP_URL = import.meta.env.VITE_ERP_URL;
@@ -50,8 +48,7 @@ const MOBILE_NAV = [
   { to: '/', label: 'Tổng quan', icon: 'home', end: true },
   { to: '/nen-tang', label: 'Nền tảng', icon: 'layers' },
   { to: '/ai-agent', label: 'AI Agent', icon: 'sparkle' },
-  { to: '/san-pham', label: 'Sản phẩm', icon: 'grid' },
-  { to: '/tai-khoan', label: 'Tài khoản', icon: 'user' },
+  { to: '/demo-fb', label: 'BizOps Café', icon: 'service' },
 ];
 
 const FOOTER = [  {
@@ -216,7 +213,7 @@ function NavMenu({ label, items, id, onNavigate }) {
           return it.to ? (
             <Link key={it.label} to={it.to} className="nav-pop-item" onClick={go}>{inner}</Link>
           ) : (
-            <a key={it.label} href={it.href} className="nav-pop-item" onClick={go}>{inner}</a>
+            <Link key={it.label} to={it.href} className="nav-pop-item" onClick={go}>{inner}</Link>
           );
         })}
       </div>
@@ -224,57 +221,6 @@ function NavMenu({ label, items, id, onNavigate }) {
   );
 }
 
-
-// Tai khoan khach hang (khong phai dang nhap nhan vien ERP).
-// Chua dang nhap => /tai-khoan/dang-nhap. Da dang nhap => ten + menu tai khoan.
-function AccountLink() {
-  const { status, account } = useAuth();
-  if (status === 'authed' && account) {
-    return (
-      <Link className="ui-btn btn-ghost ui-btn-sm hide-sm account-chip" to="/tai-khoan">
-        <Icon name="user" size={16} /> <span>{String(account.name || 'Tài khoản').split(' ').slice(-1)[0]}</span>
-      </Link>
-    );
-  }
-  return <Link className="ui-btn btn-ghost ui-btn-sm hide-sm" to="/tai-khoan/dang-nhap">Đăng nhập</Link>;
-}
-
-// Nut gio hang: so luong lay tu store (localStorage) va cap nhat qua su kien
-// 'bizops-cart' (them/xoa, ke ca tab khac qua storage event).
-// Bam vao mo drawer tom tat gio ngay tai cho (khong phai roi trang), van co
-// link sang trang gio day du.
-function CartLink({ onOpen }) {
-  const n = useCart().reduce((sum,item) => sum + item.qty,0);
-  return (
-    <button type="button" className="icon-btn cart-link" aria-label={n ? `Giỏ hàng, ${n} sản phẩm` : 'Giỏ hàng'} onClick={onOpen}>
-      <Icon name="cart" size={20} />
-      {n > 0 ? <span className="cart-badge" aria-hidden="true">{n > 99 ? '99+' : n}</span> : null}
-    </button>
-  );
-}
-
-// Tim kiem nhanh tren header: dieu huong sang /tim-kiem?q=...
-function HeaderSearch() {
-  const [q, setQ] = useState('');
-  const nav = useNavigate();
-  return (
-    <form
-      className="header-search"
-      role="search"
-      onSubmit={(e) => { e.preventDefault(); const v = q.trim(); if (v) { nav('/tim-kiem?q=' + encodeURIComponent(v)); setQ(''); } }}
-    >
-      <Icon name="search" size={16} aria-hidden="true" />
-      <input
-        type="search"
-        aria-label="Tìm sản phẩm"
-        placeholder="Tìm món, sản phẩm…"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        maxLength={60}
-      />
-    </form>
-  );
-}
 
 // Mot nguon su that cua khu thong mai khach hang: moi route trong danh sach
 // nay deu dung CafeHeader + CafeFooter va mot outer full-width duy nhat.
@@ -321,11 +267,11 @@ export default function Layout({ children }) {
   // setState trong effect la dung o day: drawer phai dong DONG BO voi su kien
   // dieu huong (he thong ngoai React = router), khong the tinh tu du lieu render.
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { routeCloseRef.current = true; setDrawer(false); }, [loc.pathname]);
+  useEffect(() => { routeCloseRef.current = true; setDrawer(false); }, [loc.pathname, loc.hash]);
 
   useEffect(() => { setCartOpen(false); }, [loc.key]);
   useEffect(() => {
-    const wide = matchMedia('(min-width:1400px)');
+    const wide = matchMedia('(min-width:1024px)');
     const close = () => setDrawer(false);
     wide.addEventListener('change',close);
     return () => wide.removeEventListener('change',close);
@@ -413,10 +359,8 @@ export default function Layout({ children }) {
           </nav>
 
           <div className="site-actions">
-            <HeaderSearch />
-            <AccountLink />
-            <CartLink onOpen={() => setCartOpen(true)} />
-            <Link className="ui-btn btn-primary ui-btn-sm hide-sm" to="/#demo">Đăng ký tư vấn</Link>
+            <Link className="b2b-cafe-link" to="/demo-fb">BizOps Café <Icon name="arrowRight" size={15} /></Link>
+            <Link className="ui-btn btn-primary ui-btn-sm b2b-contact-link" to="/#demo">Liên hệ tư vấn</Link>
             <button
               ref={menuBtnRef}
               type="button"
@@ -449,17 +393,16 @@ export default function Layout({ children }) {
                 </NavLink>
               ))}
               <div className="drawer-sep" />
-              <Link className="drawer-link" to="/gio">
-                <Icon name="cart" size={18} /> Giỏ hàng
-              </Link>
-              <Link className="drawer-link" to="/tai-khoan/dang-nhap">
-                <Icon name="user" size={18} /> Tài khoản khách hàng
-              </Link>
+              {NAV.filter(group => group.items).flatMap(group => group.items)
+                .filter(item => item.to !== '/nen-tang' && item.to !== '/demo-fb')
+                .map(item => <Link className="drawer-link" key={item.label} to={item.to || item.href}>
+                  <Icon name={item.icon} size={18} /> {item.label}
+                </Link>)}
               {erpLink && <a className="drawer-link" href={erpLink} target="_blank" rel="noreferrer">
                 <Icon name="lock" size={18} /> Đăng nhập ERP (nhân viên)
               </a>}
               <Link className="ui-btn btn-primary ui-btn-full" to="/#demo" style={{ marginTop: 'var(--s-3)' }}>
-                Đăng ký tư vấn
+                Liên hệ tư vấn
               </Link>
             </nav>
           </div>
@@ -490,7 +433,7 @@ export default function Layout({ children }) {
               <h2 className="footer-h">{col.h}</h2>
               {col.links.map((l) => (l.to
                 ? <Link key={l.label} to={l.to}>{l.label}</Link>
-                : <a key={l.label} href={l.href}>{l.label}</a>))}
+                : <Link key={l.label} to={l.href}>{l.label}</Link>))}
             </div>
           ))}
           <div className="site-footer-col">

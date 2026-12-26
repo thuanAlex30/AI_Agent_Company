@@ -38,14 +38,18 @@ function Product({slug,toast}) {
   // tranh CHONG CHAP nut chat voi CTA (WCAG 2.2 target-size).
   const {target, bar, visible} = useStickyCta(Boolean(p && p.stock !== 'out_of_stock'));
 
-  usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '');
+  usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '', {noIndex: err === 'missing'});
 
   useEffect(() => {
-    let live = true;
-    getProduct(slug).then(value => {if (live) setP(value);}).catch(e => {
-      if (live) setErr(e.status === 404 || e.code === 'NOT_FOUND' ? 'missing' : 'network');
+    const controller = new AbortController();
+    const {signal} = controller;
+    getProduct(slug, {signal, cache: reloadKey === 0}).then(value => {
+      if (!value?.sku || !value.name || value.price == null) throw new Error('Invalid product');
+      if (!signal.aborted) setP(value);
+    }).catch(e => {
+      if (!signal.aborted) setErr(e.status === 404 || e.code === 'NOT_FOUND' ? 'missing' : 'network');
     });
-    return () => {live = false;};
+    return () => controller.abort();
   }, [slug, reloadKey]);
 
   // San pham tuong tu: lay tu catalog THAT (cung danh muc truoc), khong bia du lieu.
@@ -72,15 +76,17 @@ function Product({slug,toast}) {
           heading="Chi tiết sản phẩm"
           title={err === "missing" ? "Không thấy sản phẩm này" : "Không tải được sản phẩm"}
           description={err === "missing" ? "Món đã ngừng bán hoặc đường dẫn không đúng." : "Kiểm tra kết nối rồi thử lại."}
-          onRetry={() => {setErr(''); setReloadKey(k => k + 1);}}
+          onRetry={err !== 'missing' ? () => {setErr(''); setReloadKey(k => k + 1);} : undefined}
         />
+        <Link className="ui-btn btn-ghost" to="/san-pham">Về thực đơn</Link>
       </div>
     );
   }
   if (!p) {
     return (
       <div className="cf-page cafe-scope">
-        <div className="pdp">
+        <div className="pdp" aria-busy="true">
+          <p role="status" className="sr-only">Đang tải chi tiết món…</p>
           <Skeleton h={320} r={14} />
           <div>
             <Skeleton h={32} w="70%" />
@@ -100,6 +106,7 @@ function Product({slug,toast}) {
   const remaining = Math.max(0,max - (cart.find(i => i.sku === p.sku)?.qty || 0));
   const count = Math.min(qty, Math.max(1, remaining));
   function add(immediate = false) {
+    if (out) return;
     if (!remaining) return toast.error('Món này chỉ còn tối đa ' + max + ' sản phẩm.');
     if (!addToCart(p.sku, count)) return toast.error('Giỏ đã đủ 20 món khác nhau.');
     if (immediate === true) navigate('/thanh-toan');
@@ -152,7 +159,7 @@ function Product({slug,toast}) {
             <span className="pdp-unit">{p.unit ? `/${p.unit}` : ''}</span>
           </div>
           <div ref={target}>
-            <p>{remaining ? count + ' món · ' + fmtVND(count * p.price) : 'Đã đạt giới hạn của món này.'}</p>
+            {!out && <p className="pdp-price-note">{remaining ? `Tạm tính ${count} món · ${fmtVND(count * p.price)}` : 'Đã đạt giới hạn của món này.'}</p>}
             <div className="pdp-buy">
               <QuantityInput value={count} max={Math.max(1,remaining)} onChange={setQty} disabled={out || !remaining}/>
               <Button disabled={out || !remaining} icon="cart" onClick={add}>{out ? 'Hết hàng' : !remaining ? 'Đã đạt giới hạn' : 'Thêm vào giỏ'}</Button>
@@ -199,7 +206,7 @@ function Product({slug,toast}) {
             <Link className="ui-btn btn-ghost ui-btn-sm" to="/san-pham">Xem tất cả →</Link>
           </div>
           <div className="commerce-grid">
-            {related.map((x) => <ProductCard key={x.sku} p={x} toast={toast} />)}
+            {related.map((x) => <ProductCard key={x.sku} p={x} toast={toast} heading="h3" />)}
           </div>
         </section>
       ) : null}

@@ -42,13 +42,15 @@ test('l14c: cong no chua qua han van ve open khi tra mot phan', async () => {
   assert.equal(cur.status, 'open');
 });
 
-test('l14d: hoan tien mot phan cua no da done => mo lai (khong done gia)', async () => {
+test('l14d: direct negative payment cannot reopen a settled debt outside refundOrder', async () => {
   const c = await mkCustomer();
   const d = await financeService.createReceivable(null, { customer_id: c.id, amount: 400000, created_by: null });
   await financeService.recordPayment(null, { debt_id: d.id, amount: 400000, method: 'cash', actor: 'test' });
   assert.equal((await get('SELECT * FROM debts WHERE id=?', [d.id])).status, 'done');
-  await financeService.recordPayment(null, { debt_id: d.id, amount: -100000, method: 'cash', actor: 'test' });
+  assert.throws(() => financeService.recordPayment(null, {
+    debt_id: d.id, amount: -100000, method: 'cash', actor: 'test',
+  }), { code: 'VALIDATION' });
   const cur = await get('SELECT * FROM debts WHERE id=?', [d.id]);
-  assert.notEqual(cur.status, 'done', 'hoan tien phai mo lai trang thai');
-  assert.equal(Number(cur.paid), 300000);
+  assert.equal(cur.status, 'done');
+  assert.equal(Number(cur.paid), 400000);
 });

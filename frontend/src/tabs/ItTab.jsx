@@ -56,12 +56,12 @@ export default function ItTab({ toast }) {
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
               { key: 'act', head: '', render: (r) => (
                 <span className="btn-row">
-                  <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Fixing</button>
-                  <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>
+                  {r.status === 'open' && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Fixing</button>}
+                  {r.status === 'fixing' && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>}
                 </span>
               ) },
             ]}
-            rows={rows.slice(0, 20)} keyOf={(r) => r.id}
+            rows={rows} pageSize={20} keyOf={(r) => r.id}
             empty={{ title: 'Không có sự cố', hint: 'Hệ thống đang hoạt động ổn định.', icon: 'shield' }} />
         </SectionCard>
 

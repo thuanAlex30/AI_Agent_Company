@@ -8,6 +8,8 @@ import CeoTab from './tabs/CeoTab.jsx';
 import ApprovalsTab from './tabs/ApprovalsTab.jsx';
 import SalesTab from './tabs/SalesTab.jsx';
 import FinanceTab from './tabs/FinanceTab.jsx';
+import { SearchContext } from './hooks/useSearch.js';
+import { createUnconfirmedRequests } from './hooks/useUnconfirmedRequest.js';
 import { mockFetch, okBody, errBody } from './test/mockFetch.js';
 
 const noop = () => {};
@@ -88,6 +90,20 @@ describe('[U1] CEO dashboard allSettled: 403 mot khoi khong lam sap ca tab', () 
 });
 
 describe('[U2] Phe duyet: ma chung tu + tien + nguoi de xuat + ly do', () => {
+  it('searches beyond the first approval page and exposes decided history', async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({ id: i + 1, ref_code: `DH-${i + 1}`, status: 'pending' }));
+    mockFetch({ '/api/approvals': () => ({ body: okBody([...rows, { id: 26, ref_code: 'Đã duyệt 26', status: 'approved' }]) }) });
+    const renderTab = (value) => <SearchContext.Provider value={value}><ApprovalsTab toast={noop} /></SearchContext.Provider>;
+    const { rerender } = render(renderTab(''));
+    expect(await screen.findByText('DH-1')).toBeInTheDocument();
+    expect(screen.queryByText('DH-25')).not.toBeInTheDocument();
+    rerender(renderTab('DH-25'));
+    expect(await screen.findByText('DH-25')).toBeInTheDocument();
+    rerender(renderTab(''));
+    await userEvent.click(screen.getByRole('tab', { name: /Đã xử lý/ }));
+    expect(screen.getByText('Đã duyệt 26')).toBeInTheDocument();
+  });
+
   it('hien ref_code/ref_amount/requester va gui decision_note', async () => {
     const fetchFn = mockFetch({
       '/api/approvals': () => ({ body: okBody([{ id: 9, ref_type: 'order', ref_id: 42, ref_code: 'DH-001', ref_amount: 75000000, requester_username: 'lan', level: 'manager', status: 'pending', created_at: '2026-12-01 09:00:00', note: 'Don lon' }]) }),
@@ -121,7 +137,7 @@ describe('[U3] Sales: combobox KH/SP, nhieu dong, khong nhap ma don, nut Huy/Hoa
     // chon khach bang tim kiem
     const custInput = screen.getByLabelText('Khách hàng');
     await userEvent.type(custInput, 'An Nguyen');
-    await userEvent.click(await screen.findByRole('option', { name: /An Nguyen/ }));
+    await userEvent.keyboard('{ArrowDown}{Enter}');
     // them dong thu hai
     await userEvent.click(screen.getByRole('button', { name: /Thêm dòng/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Tạo đơn' }));
@@ -159,18 +175,24 @@ describe('[U4] Finance: idempotency theo dialog, cong no phai tra, tien cho phan
       '/api/unallocated-payments': () => ({ body: okBody([{ id: 8, bank_ref: 'BR-HELD', amount: 20000, status: 'held' }]) }),
       '/api/payments': () => { posts++; return posts === 1 ? { status: 500, body: errBody('INTERNAL', 'loi tam') } : { body: okBody({ id: 99 }) }; },
     });
-    render(<FinanceTab toast={noop} />);
+    const unconfirmedRequests = createUnconfirmedRequests();
+    const first = render(<FinanceTab toast={noop} unconfirmedRequests={unconfirmedRequests} />);
     expect(await screen.findByText(/Công nợ phải trả/)).toBeInTheDocument();
     expect((await screen.findAllByText(/BR-HELD/)).length).toBeGreaterThan(0);
     await userEvent.type(screen.getByLabelText(/Mã khoản nợ/), '3');
     await userEvent.type(screen.getByLabelText(/Số tiền/), '50000');
     await userEvent.click(screen.getByRole('button', { name: 'Ghi khoản thanh toán' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Ghi thanh toán' }));
-    // loi 500 -> dialog van mo, bam lai
+    await waitFor(() => expect(unconfirmedRequests.get('payment')?.sending).toBe(false));
+    first.unmount();
+    render(<FinanceTab toast={noop} unconfirmedRequests={unconfirmedRequests} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Xem lại khoản thanh toán đang chờ' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Ghi thanh toán' }));
     await waitFor(() => expect(posts).toBe(2));
     const keys = fetchFn.mock.calls.filter(([u]) => String(u).includes('/api/payments')).map(([, i]) => i.headers['Idempotency-Key']);
     expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBe(keys[0]);
+    const bodies = fetchFn.mock.calls.filter(([url]) => String(url).includes('/api/payments')).map(([, init]) => init.body);
+    expect(bodies[1]).toBe(bodies[0]);
   });
 });

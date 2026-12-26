@@ -165,6 +165,25 @@ describe('useNotifications — ket noi realtime', () => {
     expect(screen.getByTestId('ids').textContent).not.toContain('301');
   });
 
+  it('reconnects after a deploy with its cursor and reloads history without expiring the session', async () => {
+    render(<Harness />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const previous = FakeEventSource.instances[0];
+    act(() => previous.emit('notification', N(31)));
+    vi.useFakeTimers();
+    act(() => previous.emit('session', { reason: 'shutdown' }));
+    expect(previous.closed).toBe(true);
+    expect(txt('state')).toBe('reconnecting');
+    expect(txt('ids')).toContain('31');
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    const current = FakeEventSource.instances[1];
+    expect(current.url).toBe('/api/notifications/stream?lastEventId=31');
+    mockFetch(allRoutes([N(32)], 2));
+    await act(async () => current.emit('ready', { unread: 2 }));
+    expect(txt('state')).toBe('live');
+    expect(txt('ids')).toContain('32');
+  });
+
   it('V19.3: doi identity (A logout / B login) -> khong thay thong bao cua A', async () => {
     const { rerender } = render(<Harness enabled identity="user-A" />);
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));

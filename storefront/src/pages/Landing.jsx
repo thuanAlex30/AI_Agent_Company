@@ -11,8 +11,6 @@ import { Link } from 'react-router-dom';
 import usePageMeta from '../hooks/usePageMeta.js';
 import Icon from '../components/ui/Icon.jsx';
 import { Reveal, SectionHead, FeatureCard, Stat, FlowStep, ProblemRow, CtaBand } from '../components/marketing.jsx';
-import { WorkflowStrip } from '../components/motion.jsx';
-import AiCoreVisual from '../components/AiCoreVisual.jsx';
 import Workflow3D from '../components/Workflow3D.jsx';
 
 const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL || '';
@@ -71,72 +69,30 @@ export default function Landing() {
 
   return (
     <>
-      {/* ================= HERO =================
-          Nền tối sâu (Deep Midnight) + aurora + mockup sản phẩm "phát sáng".
-          Thứ tự vào: eyebrow -> headline -> lead -> CTA -> proof -> visual
-          (class hero-seq/hero-visual, đều tôn trọng prefers-reduced-motion). */}
-      <section className="lz-hero" aria-labelledby="lz-hero-h">
-        {/* Lớp aurora: 3 quầng sáng trôi chậm, thuần trang trí -> aria-hidden */}
-        <div className="hero-aurora" aria-hidden="true"><span /><span /><span /></div>
-
+      <section className="lz-hero b2b-hero" aria-labelledby="lz-hero-h">
         <div className="container lz-hero-inner">
           <div className="lz-hero-copy hero-seq">
-            <span className="m-eyebrow">Enterprise Operations Platform</span>
+            <span className="b2b-product-type">ERP & AI Agent</span>
             <h1 id="lz-hero-h" className="lz-hero-h">
-              Điều hành doanh nghiệp.<br /><em className="sf-sheen">Không phải chạy theo giấy tờ.</em>
+              Điều hành doanh nghiệp <em>trên một nền tảng.</em>
             </h1>
             <p className="lz-hero-lead">
-              BizOps AI kết nối toàn bộ hoạt động doanh nghiệp trên một nền tảng duy nhất —
-              từ bán hàng, tài chính, nhân sự đến vận hành thông minh bằng AI Agents.
+              Kết nối bán hàng, kho, tài chính và nhân sự. Theo dõi công việc theo phòng ban và dùng AI Agent để tra cứu thông tin kèm nguồn.
             </p>
             <div className="lz-hero-cta">
               <Link className="ui-btn btn-primary ui-btn-lg" to="/nen-tang">
                 Khám phá nền tảng <Icon name="arrowRight" size={16} className="is-arrow" />
               </Link>
-              <a className="ui-btn btn-ghost ui-btn-lg" href="#demo">Đăng ký trải nghiệm</a>
+              <Link className="ui-btn btn-ghost ui-btn-lg" to="/demo-fb">Thử demo F&B</Link>
             </div>
-
-            {/* Chi muc chuong: dieu huong kieu bien tap (so thu tu + nhan ngan)
-                thay cho mot dai nut nua. Moi muc tro toi section that trong trang. */}
-            <nav className="lz-hero-index" aria-label="Mục lục nội dung trang">
-              {[
-                { n: '01', label: 'Vì sao', href: '#van-de' },
-                { n: '02', label: 'Module nghiệp vụ', href: '#module' },
-                { n: '03', label: 'Quy trình', href: '#quy-trinh' },
-                { n: '04', label: 'AI Agent', href: '#ai-agent' },
-                { n: '05', label: 'Bảo mật', href: '#bao-mat' },
-                { n: '06', label: 'Demo', href: '#demo' },
-              ].map((s) => (
-                <a key={s.n} href={s.href}>
-                  <span>{s.n}</span>{s.label}
-                </a>
-              ))}
-            </nav>
             <div className="lz-hero-proof">
-              <span><Icon name="check" size={14} /> Một database cho mọi phòng ban</span>
-              <span><Icon name="check" size={14} /> Phân quyền theo vai, chặn ở server</span>
-              <span><Icon name="check" size={14} /> Không cần đăng nhập để xem demo</span>
+              <span><Icon name="layers" size={16} /> 12 khối nghiệp vụ</span>
+              <span><Icon name="shield" size={16} /> Phân quyền theo vai trò</span>
             </div>
-
-            {/* Luồng nghiệp vụ thật (ORDER_FLOW) — không phải hình trang trí */}
-            <WorkflowStrip
-              label="Luồng nghiệp vụ mẫu: đơn hàng đến thanh toán"
-              steps={[
-                { label: 'Đơn hàng', hint: 'chờ xử lý' },
-                { label: 'Trừ kho', hint: 'cùng lúc tạo đơn' },
-                { label: 'Công nợ', hint: 'phải thu' },
-                { label: 'Thanh toán', hint: 'ghi nhận' },
-              ]}
-            />
           </div>
 
-          {/* Product showcase — 3D AI Core làm nền, dashboard nổi phía trước.
-              Dữ liệu minh họa; canvas 3D là trang trí (đã có mô tả cho SR). */}
-          <div className="hero-visual hero-stage">
-            <AiCoreVisual className="hero-core" label="Mô hình 3D: lõi AI BizOps kết nối 12 khối nghiệp vụ" />
-            <div className="m-dash hero-dash" role="img" aria-label="Minh họa dashboard ERP BizOps AI: KPI, biểu đồ doanh thu, danh sách đơn và hoạt động AI Agent. Dữ liệu minh họa.">
-              {/* Lớp quét sáng: gợi "AI đang đọc dữ liệu" */}
-              <div className="m-dash-scan" aria-hidden="true" />
+          <div className="b2b-preview">
+            <div className="m-dash hero-dash" role="img" aria-label="Minh họa bảng điều hành BizOps AI: doanh thu, số đơn, các mục chờ duyệt và tóm tắt hằng ngày của AI Agent.">
               <div className="m-dash-top">
                 <div className="m-dash-dots" aria-hidden="true"><span /><span /><span /></div>
                 <span className="m-dash-title">BizOps AI · Tổng quan điều hành</span>
@@ -175,7 +131,7 @@ export default function Landing() {
                 </div>
 
                 <div className="m-panel">
-                  <div className="m-panel-h"><span>Hoạt động</span><span>Live</span></div>
+                  <div className="m-panel-h"><span>Hoạt động</span><span>Gần đây</span></div>
                   <div className="m-list">
                     <div className="m-list-row"><span className="m-list-dot ok" /><span className="m-list-name">Đơn DH-0421 đã duyệt</span><span className="m-list-meta">2p</span></div>
                     <div className="m-list-row"><span className="m-list-dot warn" /><span className="m-list-name">PO-118 chờ duyệt</span><span className="m-list-meta">9p</span></div>
@@ -198,6 +154,15 @@ export default function Landing() {
           </div>
         </div>
       </section>
+
+      <nav className="b2b-sections" aria-label="Nội dung trang">
+        <div className="container">
+          <Link to="/#module"><Icon name="grid" size={17}/> Module nghiệp vụ</Link>
+          <Link to="/#quy-trinh"><Icon name="workflow" size={17}/> Quy trình mẫu</Link>
+          <Link to="/#bao-mat"><Icon name="shield" size={17}/> Quản trị & bảo mật</Link>
+          <Link to="/#demo"><Icon name="mail" size={17}/> Liên hệ tư vấn</Link>
+        </div>
+      </nav>
 
       {/* ================= TRUST ================= */}
       <section className="lz-sec" aria-label="Giá trị cốt lõi">
@@ -446,7 +411,7 @@ export default function Landing() {
           <div style={{ marginTop: 'var(--s-5)' }}>
             {mailto
               ? <a className="ui-btn btn-primary ui-btn-lg" href={mailto}>Gửi email đăng ký tư vấn <Icon name="arrowRight" size={16} /></a>
-              : <p className="lz-note"><a href="/ho-tro">Liên hệ qua trung tâm hỗ trợ →</a></p>}
+              : <Link className="ui-btn btn-primary ui-btn-lg" to="/ho-tro#support-contact">Mở trung tâm hỗ trợ <Icon name="arrowRight" size={16}/></Link>}
             {erpLink && <a className="ui-btn btn-ghost ui-btn-lg" href={erpLink} target="_blank" rel="noreferrer" style={{ marginLeft: 'var(--s-2)' }}>
               Mở ERP nội bộ <Icon name="external" size={15} />
             </a>}

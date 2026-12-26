@@ -3,22 +3,24 @@
 // process-local counters cannot enforce a shared limit across instances.
 // Fail-safe: when accounting storage is unavailable, deny the call rather
 // than letting an unmetered request through.
-const { getPool, todayVN, tx } = require('../db');
+const db = require('../db');
+const { getPool, todayVN } = db;
 
-const DAILY_LIMIT = () => Math.max(0, Number(process.env.AI_DAILY_TOKEN_BUDGET || 0));
+const DAILY_LIMIT = () => Number(process.env.AI_DAILY_TOKEN_BUDGET || 0);
 const ACTOR = () => String(process.env.AI_BUDGET_ACTOR || 'agent_svc').slice(0, 80);
 const COST_PER_MILLION_MICRO_USD = () => Math.max(0, Number(process.env.AI_COST_MICRO_USD_PER_MILLION || 0));
 const ESTIMATED_CHARS_PER_TOKEN = () => Math.max(1, Number(process.env.AI_ESTIMATED_CHARS_PER_TOKEN || 4));
 
 function usageOf(usage, messages, maxTokens) {
-  const p = Number(usage?.prompt_tokens);
-  const c = Number(usage?.completion_tokens);
-  if (Number.isFinite(p) && Number.isFinite(c)) return { input: Math.max(0, p), output: Math.max(0, c), estimated: false };
+  const p = usage?.prompt_tokens;
+  const c = usage?.completion_tokens;
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  if (valid(p) && valid(c)) return { input: p, output: c, estimated: false };
   // Safe estimate ONLY when the provider does not report usage.
   const chars = Array.isArray(messages) ? messages.reduce((s, m) => s + String(m?.content || '').length, 0) : 0;
   return {
-    input: Math.ceil(chars / ESTIMATED_CHARS_PER_TOKEN()),
-    output: Math.max(0, Number(maxTokens) || 0),
+    input: valid(p) ? p : Math.ceil(chars / ESTIMATED_CHARS_PER_TOKEN()),
+    output: valid(c) ? c : Math.max(0, Number(maxTokens) || 0),
     estimated: true,
   };
 }
@@ -27,14 +29,14 @@ function usageOf(usage, messages, maxTokens) {
 async function reserve({ requestKey, model, task, inputTokens = 0, maxTokens = 0 }) {
   const limit = DAILY_LIMIT();
   const day = todayVN();
-  if (!Number.isSafeInteger(limit) || !requestKey) throw new Error('Invalid AI budget configuration');
+  if (!Number.isSafeInteger(limit) || limit < 0 || !requestKey) throw new Error('Invalid AI budget configuration');
   if (!limit) return { ok: true, unlimited: true, day, used: 0, limit };
   const actor = ACTOR();
   const total = inputTokens + maxTokens;
   if (![inputTokens, maxTokens, total].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('Invalid token reservation');
   }
-  return tx(async (conn) => {
+  return db.tx(async (conn) => {
     // Serialize admission per actor/day across workers. Read the sum after acquiring
     // the lock so READ COMMITTED sees the previous worker's committed reservation.
     await conn.query('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['ai-budget:' + actor, day]);

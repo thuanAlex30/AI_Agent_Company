@@ -11,6 +11,8 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
       id="app-sidebar"
       className={'erp-side' + (collapsed ? ' collapsed' : '') + (mobileOpen ? ' mobile-open' : '')}
       aria-label="Điều hướng ERP"
+      role={mobileOpen ? 'dialog' : undefined}
+      aria-modal={mobileOpen ? true : undefined}
     >
       <div className="erp-brand">
         <span className="brand-mark" aria-hidden="true">
@@ -42,6 +44,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
                 key={t.id}
                 type="button"
                 className={'nav-item' + (active === t.id ? ' active' : '')}
+                aria-label={t.label}
                 aria-current={active === t.id ? 'page' : undefined}
                 title={collapsed ? t.label : undefined}
                 onClick={() => onNavigate(t.id)}
@@ -71,7 +74,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', onSearch, onOpenPalette, onOpenHelp, canDecide, canReadApprovals = false, onGoApprovals, notif, onNavigate }) {
+export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', searchRef, onSearch, onOpenPalette, onOpenHelp, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef(null);
   const accountBtnRef = useRef(null);
@@ -123,6 +126,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen =
             <div className="top-search">
               <Icon name="search" size={14} />
               <input
+                ref={searchRef}
                 type="search"
                 value={searchValue}
                 onChange={(e) => onSearch(e.target.value)}
@@ -147,7 +151,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen =
         )}
         <NotificationBell notif={notif} onNavigate={onNavigate} onOpenAll={() => onNavigate && onNavigate('/notifications')} />
         <div className="pop-wrap" ref={accountRef}>
-          <button ref={accountBtnRef} type="button" className="account-btn" aria-haspopup="menu" aria-expanded={accountOpen} aria-controls="account-menu" onClick={() => setAccountOpen((v) => !v)}>
+          <button ref={accountBtnRef} type="button" className="account-btn" aria-label={`Tài khoản ${user?.username || ''}`} aria-expanded={accountOpen} aria-controls={accountOpen ? 'account-menu' : undefined} onClick={() => setAccountOpen((v) => !v)}>
             <span className="avatar" aria-hidden="true">{initial}</span>
             <span className="account-text">
               <b>{user?.username}</b>
@@ -156,7 +160,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen =
             <Icon name="chevronDown" size={13} />
           </button>
           {accountOpen && (
-            <div id="account-menu" className="popover popover-account" role="menu" aria-label="Tài khoản">
+            <div id="account-menu" className="popover popover-account" role="group" aria-label="Tài khoản">
               <div className="popover-head">
                 <span className="avatar" aria-hidden="true">{initial}</span>
                 <span>
@@ -164,7 +168,7 @@ export function CommandBar({ title, groups = [], activeLabel, onMenu, menuOpen =
                   <em>{role}{user?.employee_code ? ' · ' + user.employee_code : ''}</em>
                 </span>
               </div>
-              <button type="button" className="popover-item" role="menuitem" onClick={onLogout}>
+              <button type="button" className="popover-item" onClick={onLogout}>
                 <Icon name="logout" size={15} />Đăng xuất
               </button>
             </div>

@@ -39,7 +39,7 @@ export default function Login({ onDone, toast }) {
         <span className="muted" style={{ letterSpacing: '.12em', textTransform: 'uppercase', fontWeight: 700, fontSize: 10 }}>Khu vực nội bộ</span>
       </div>
       <h2>Đăng nhập BizOps AI</h2>
-      <p>ERP nội bộ. Phiên dùng cookie httpOnly + CSRF, tự refresh khi hết hạn.</p>
+      <p>Dùng tài khoản do doanh nghiệp cấp để vào không gian làm việc.</p>
       <form onSubmit={submit} noValidate>
         <label className="field" htmlFor="login-u"><span className="field-label">Tên đăng nhập</span>
           <input id="login-u" className="input" value={u} onChange={(e) => setU(e.target.value)} placeholder="username" autoComplete="username" required />

@@ -60,11 +60,11 @@ export default function Support() {
         })}
       </div>
 
-      <div className="support-contact">
+      <div className="support-contact" id="support-contact">
         <h2 className="support-contact-h">Liên hệ nhanh</h2>
         <div className="support-contact-row">
           <Link className="ui-btn btn-primary ui-btn-sm" to="/demo-fb">Mở demo F&B</Link>
-          <a className="ui-btn btn-ghost ui-btn-sm" href="/#demo">Đăng ký demo</a>
+          {mailto && <a className="ui-btn btn-ghost ui-btn-sm" href={mailto}>Gửi email tư vấn</a>}
           <Button variant="ghost" icon="chat" onClick={() => window.dispatchEvent(new Event('bizops-open-chat'))}>
             Mở chat trợ lý
           </Button>

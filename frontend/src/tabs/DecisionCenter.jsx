@@ -3,14 +3,15 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, ErrorState, LoadingState, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, ErrorState, LoadingState, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 
 const KIND_TONE = { fact: 'ok', strong_inference: 'ok', weak_inference: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 const CONF_TONE = { verified: 'ok', strong: 'ok', weak: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 
-export default function DecisionCenter({ toast, onChanged }) {
+export default function DecisionCenter({ toast, onChanged, canDecide = false }) {
   const { data, loading, error, reload } = useQuery(() => api('/api/ai/decisions?needs_approval=1'), []);
   const [open, setOpen] = useState(null);
+  const [confirm, setConfirm] = useState(null);
   const detail = useQuery(() => (open ? api(`/api/ai/decisions/${open}`) : Promise.resolve(null)), [open]);
   const m = useMutation(async (id, decision) => {
     await api(`/api/ai/decisions/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) });
@@ -22,7 +23,7 @@ export default function DecisionCenter({ toast, onChanged }) {
       <SectionCard title="Quyết định cần thẩm quyền" desc="Mức 3–4 phải có người phê duyệt. AI không tự nâng mức tự chủ.">
         {loading && <LoadingState />}
         {error && <ErrorState error={error} onRetry={reload} />}
-        {!loading && !error && (
+        {!loading && data && (
           <DataTable
             rows={data || []}
             keyOf={(r) => r.id}
@@ -38,8 +39,10 @@ export default function DecisionCenter({ toast, onChanged }) {
                 key: 'act', head: '', render: (r) => (
                   <span className="btn-row">
                     <button type="button" className="btn small ghost" onClick={() => setOpen(r.id)}>Xem</button>
-                    <button type="button" className="btn small" disabled={m.busy} onClick={() => m.run(r.id, 'accepted').catch((e) => toast(friendlyErr(e), 'err'))}>Chấp nhận</button>
-                    <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run(r.id, 'rejected').catch((e) => toast(friendlyErr(e), 'err'))}>Từ chối</button>
+                    {canDecide && <>
+                      <button type="button" className="btn small" disabled={m.busy} onClick={() => { m.setError(null); setConfirm({ row: r, decision: 'accepted' }); }}>Chấp nhận</button>
+                      <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => { m.setError(null); setConfirm({ row: r, decision: 'rejected' }); }}>Từ chối</button>
+                    </>}
                   </span>
                 ),
               },
@@ -49,9 +52,9 @@ export default function DecisionCenter({ toast, onChanged }) {
       </SectionCard>
       {open && (
         <SectionCard title={`Chi tiết quyết định #${open}`} desc="Bằng chứng, nguyên nhân, phương án — tất cả từ DB.">
-          {detail.loading && <LoadingState />}
+          {(detail.loading || detail.refreshing) && <LoadingState />}
           {detail.error && <ErrorState error={detail.error} onRetry={detail.reload} />}
-          {detail.data && (
+          {detail.data && String(detail.data.decision?.id) === String(open) && (
             <>
               <DataTable
                 rows={detail.data.findings || []}
@@ -71,6 +74,11 @@ export default function DecisionCenter({ toast, onChanged }) {
           )}
         </SectionCard>
       )}
+      <ConfirmDialog open={!!confirm} danger={confirm?.decision === 'rejected'}
+        title={confirm?.decision === 'accepted' ? 'Chấp nhận quyết định?' : 'Từ chối quyết định?'}
+        body={confirm && <><p>{confirm.row.code} · {confirm.row.problem}</p>{m.error && <div className="alert err" role="alert">{friendlyErr(m.error)}</div>}</>}
+        busy={m.busy} onCancel={() => setConfirm(null)}
+        onConfirm={() => m.run(confirm.row.id, confirm.decision).then(() => setConfirm(null)).catch(() => {})} />
     </>
   );
 }

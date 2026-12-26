@@ -6,6 +6,7 @@ import {CAFE_CATS} from '../components/CafeHeader.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 import {Offers} from './Promos.jsx';
 import {ProductResults} from './Catalog.jsx';
+import Icon from '../components/ui/Icon.jsx';
 
 function Combo({exclude}) {
   const [items, setItems] = useState([]);
@@ -26,13 +27,16 @@ export default function Home({toast}) {
   return <>
     <section className="cafe-hero">
       <img src={CAFE_HERO} alt="" fetchpriority="high" onError={e => {e.currentTarget.hidden = true;}}/>
-      <div><h1>Một chút thảnh thơi</h1>
-        <p>Chọn ly cà phê, tách trà hay chiếc bánh cho giờ nghỉ của bạn.</p>
-        <a className="ui-btn btn-primary" href="#menu">Chọn món ngay ↓</a>
+      <div className="cafe-hero-copy"><h1>Một chút<br/>thảnh thơi.</h1>
+        <p>Cà phê, trà và bánh cho giờ nghỉ của bạn. Đặt giao tận nơi hoặc nhận tại quán.</p>
+        <div className="cafe-hero-actions">
+          <Link className="ui-btn btn-primary" to="/san-pham">Xem thực đơn <Icon name="arrowRight" size={16}/></Link>
+          <Link className="ui-btn cafe-hero-secondary" to="/tra-cuu">Tra cứu đơn</Link>
+        </div>
       </div>
     </section>
-    <section className="cf-page" id="menu">
-      <div className="sechd"><h2>Thực đơn</h2><Link to={'/san-pham' + (category ? '?category=' + category : '')}>Xem tất cả →</Link></div>
+    <section className="cf-page cafe-menu-preview" id="menu" aria-labelledby="cafe-menu-title">
+      <div className="sechd"><h2 id="cafe-menu-title">Chọn món theo gu</h2><Link to={'/san-pham' + (category ? '?category=' + encodeURIComponent(category) : '')}>Toàn bộ thực đơn <Icon name="arrowRight" size={15}/></Link></div>
       <div className="cafe-cats" role="group" aria-label="Danh mục">
         {[{key:'',label:'Tất cả'},...CAFE_CATS].map(c => <button key={c.key} aria-pressed={category === c.key}
           onClick={e => {e.currentTarget.scrollIntoView({block:'nearest',inline:'nearest'}); if (c.key !== category) setShown(null); setParams(c.key ? {category:c.key} : {});}}>{c.label}</button>)}

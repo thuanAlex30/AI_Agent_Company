@@ -179,14 +179,17 @@ router.post('/contracts/:id/submit-approval', requireScoped('quotes.write'), asy
   try {
     // Phase 3 (P0-4): kiem tra scope truoc khi submit (khong submit hop dong
     // cua phong ban khac).
-    await assertBusinessScope(null, req.user, 'contracts', req.params.id);
-    const ct = await get('SELECT * FROM contracts WHERE id=?', [req.params.id]);
-    if (!ct) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
     // P1-6: cap duyet LUON tinh tu approval-matrix.json (goi gov.requestApproval)
     // — KHONG hardcode 50tr, KHONG tin `level` tu client.
     const gov = require('../modules/governance/approvals');
     const out = await tx(async (c) => {
-      await c.run('UPDATE contracts SET status=? WHERE id=?', ['pending_approval', ct.id]);
+      await assertBusinessScope(c, req.user, 'contracts', req.params.id);
+      const ct = await c.lock('SELECT * FROM contracts WHERE id=?', [req.params.id]);
+      if (!ct) throw new AppError('NOT_FOUND', 'Khong tim thay hop dong', 404);
+      if (!['draft', 'pending_approval'].includes(ct.status)) {
+        throw new AppError('CONFLICT', 'Hop dong khong con o buoc trinh duyet', 409);
+      }
+      if (ct.status === 'draft') await c.run('UPDATE contracts SET status=? WHERE id=?', ['pending_approval', ct.id]);
       const ap = await gov.requestApproval(c, {
         ref_type: 'contract', ref_id: ct.id,
         requester: req.user.id, requester_username: req.user.username,
@@ -203,9 +206,9 @@ router.post('/contracts/:id/submit-approval', requireScoped('quotes.write'), asy
         });
       }
       await writeAudit(c, req.user.username, 'update', 'contracts', ct.id, { status: ct.status }, { status: 'pending_approval', level: ap.level });
-      return ap;
+      return { id: ct.id, status: 'pending_approval', level: ap.level };
     });
-    return ok(res, { id: ct.id, status: 'pending_approval', level: out.level });
+    return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 
@@ -237,10 +240,8 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
     const created = await tx(async (c) => {
       const cid = reqIntPos(req.body, 'customer_id');
       await assertBusinessScope(c, req.user, 'customers', cid);
-      if (req.body.contract_id) {
-        const ctId = Number(req.body.contract_id);
-        if (Number.isInteger(ctId) && ctId > 0) await assertBusinessScope(c, req.user, 'contracts', ctId);
-      }
+      const ctId = reqIntPos(req.body, 'contract_id', { optional: true }) ?? null;
+      if (ctId != null) await assertBusinessScope(c, req.user, 'contracts', ctId);
       const row = await salesService.createOrder(c, {
         code: req.body.code ? reqCode(req.body, 'code') : null, // [U3] server tu sinh ma don
         customer_id: cid,
@@ -248,7 +249,7 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
         employee_id: employeeId,
         created_by: actorId(req.user), actor: req.user.username,
         idempotency_key: key,
-        contract_id: req.body.contract_id || null,
+        contract_id: ctId,
       });
       // deduped: don da ton tai (idempotent) => khong phat lai event.
       if (row && row.id && !row.deduped) {
@@ -258,7 +259,7 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
       }
       return row;
     });
-    if (created && created.id) {
+    if (created && created.id && !created.deduped) {
       try {
         await tx((c) => notify.onOrderEvent(c, { order: created, event: 'created', actorUsername: req.user.username }));
         await notify.flushOutbox();

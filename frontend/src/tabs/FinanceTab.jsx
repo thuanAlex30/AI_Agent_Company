@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, fmtVND, timeLeft, uuid, apiUpload } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
@@ -14,7 +15,7 @@ async function loadFinance() {
 const remainOf = (d) => d.status === 'cancelled' ? 0 : Number(d.amount || 0) - Number(d.paid || 0);
 const sum = (rows, f) => rows.reduce((s, r) => s + Number(f(r) || 0), 0);
 
-export default function FinanceTab({ toast }) {
+export default function FinanceTab({ toast, unconfirmedRequests }) {
   const { data, loading, refreshing, error, reload } = useQuery(loadFinance, []);
   const [kpi, setKpi] = useState(null);
   const [debtId, setDebtId] = useState('');
@@ -23,14 +24,18 @@ export default function FinanceTab({ toast }) {
   const [csvOut, setCsvOut] = useState('');
   const [uploading, setUploading] = useState(false);
   const [confirm, setConfirm] = useState(null);
-  const [payKey, setPayKey] = useState(() => uuid());
+  const payment = useUnconfirmedRequest(unconfirmedRequests, 'payment');
   const [refundRefs,setRefundRefs] = useState({});
   const [manualOrder, setManualOrder] = useState({}); // txId -> orderId text
 
   const m = useMutation(async (kind, payload) => {
     if (kind === 'payment') {
-      await api('/api/payments', { method: 'POST', headers: { 'Idempotency-Key': payload.idem }, body: JSON.stringify({ debt_id: Number(payload.debtId), amount: Number(payload.amt), method: payload.method }) });
-      toast('Đã ghi khoản thanh toán', 'ok'); setDebtId(''); setAmt(''); setPayKey(uuid());
+      const result = await payment.submit(payload, (original) => api('/api/payments', {
+        method: 'POST', headers: { 'Idempotency-Key': original.idem },
+        body: JSON.stringify({ debt_id: Number(original.debtId), amount: Number(original.amt), method: original.method }),
+      }));
+      toast(`Đã ghi khoản thanh toán${result?.id != null ? ` #${result.id}` : ''} cho khoản nợ #${payload.debtId}`, 'ok');
+      setDebtId(''); setAmt('');
     } else if (kind === 'remind') {
       const r = await api('/api/debts/' + payload.id + '/remind', { method: 'POST' });
       toast('Đã gửi nhắc nợ: ' + (r.sent_date || 'xong'), 'ok');
@@ -86,8 +91,8 @@ export default function FinanceTab({ toast }) {
   const apTotal = sum(paya, remainOf);
 
   const openPayment = () => {
-    setPayKey((k) => (debtId || amt ? k : uuid()));
-    setConfirm({ kind: 'payment', payload: { debtId, amt, method, idem: payKey } });
+    m.setError(null);
+    setConfirm({ kind: 'payment', payload: { debtId, amt, method, idem: uuid() } });
   };
 
   return (
@@ -138,7 +143,7 @@ export default function FinanceTab({ toast }) {
               { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
               { key: 'act', head: '', render: (d) => <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'remind', payload: d })}>Nhắc nợ</button> },
             ]}
-            rows={recv.slice(0, 30)} keyOf={(d) => d.id}
+            rows={recv} pageSize={30} keyOf={(d) => d.id}
             empty={{ title: 'Không có công nợ phải thu', hint: 'Đơn mới tạo sẽ sinh khoản phải thu tại đây.' }} />
         </SectionCard>
 
@@ -152,17 +157,21 @@ export default function FinanceTab({ toast }) {
               { key: 'remain', head: 'Còn lại', align: 'right', render: (d) => <b>{fmtVND(remainOf(d))}</b> },
               { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
             ]}
-            rows={paya.slice(0, 30)} keyOf={(d) => d.id}
+            rows={paya} pageSize={30} keyOf={(d) => d.id}
             empty={{ title: 'Không có công nợ phải trả' }} />
         </SectionCard>
       </div>
 
-      <SectionCard title="Ghi khoản thanh toán" desc="Mỗi lần mở hộp xác nhận dùng một mã chống trùng; thử lại cùng thao tác giữ nguyên mã đó.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!debtId || !amt) { toast('Nhập mã khoản nợ và số tiền', 'err'); return; } openPayment(); }}>
-          <FormField label="Mã khoản nợ" htmlFor="pay-debt"><input id="pay-debt" className="input" value={debtId} onChange={(e) => setDebtId(e.target.value)} placeholder="Mã khoản nợ" type="number" min="1" /></FormField>
-          <FormField label="Số tiền (VND)" htmlFor="pay-amt"><input id="pay-amt" className="input" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="Số tiền" type="number" min="1" /></FormField>
+      <SectionCard title="Ghi khoản thanh toán" desc="Kiểm tra khoản nợ, số tiền và phương thức trước khi ghi sổ.">
+        {payment.pending && <div className="alert warn" role="status"><div className="alert-body">{payment.sending ? 'Đang gửi thanh toán' : 'Chưa xác nhận kết quả thanh toán'} cho khoản nợ #{payment.pending.debtId}.</div>
+          <button type="button" className="btn small ghost" disabled={m.busy || payment.sending} onClick={() => setConfirm({ kind: 'payment', payload: payment.pending })}>Xem lại khoản thanh toán đang chờ</button></div>}
+        <form onSubmit={(e) => { e.preventDefault(); if (!payment.pending && debtId && amt) openPayment(); }}>
+          <fieldset className="row workspace-fieldset" disabled={!!payment.pending || m.busy}>
+          <FormField label="Mã khoản nợ" htmlFor="pay-debt"><input id="pay-debt" className="input" value={debtId} onChange={(e) => setDebtId(e.target.value)} placeholder="Mã khoản nợ" type="number" min="1" required /></FormField>
+          <FormField label="Số tiền (VND)" htmlFor="pay-amt"><input id="pay-amt" className="input" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="Số tiền" type="number" min="1" required /></FormField>
           <FormField label="Phương thức" htmlFor="pay-method"><select id="pay-method" className="input" value={method} onChange={(e) => setMethod(e.target.value)}><option value="cash">Tiền mặt</option><option value="bank">Ngân hàng</option><option value="ewallet">Ví điện tử</option></select></FormField>
           <button className="btn" type="submit" disabled={m.busy}>Ghi khoản thanh toán</button>
+          </fieldset>
         </form>
       </SectionCard>
 

@@ -3,6 +3,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./setup');
 
+test('invalid usage preserves known counts and negative limits cannot disable budgeting', async () => {
+  const budget = require('../src/ai/budget');
+  await withEnv({ AI_DAILY_TOKEN_BUDGET: '-1', AI_ESTIMATED_CHARS_PER_TOKEN: '4' }, async () => {
+    await assert.rejects(budget.reserve({ requestKey: 'negative' }), /Invalid AI budget/);
+    assert.deepEqual(budget.usageOf({ prompt_tokens: null, completion_tokens: 7 },
+      [{ content: 'hello' }], 20), { input: 2, output: 7, estimated: true });
+  });
+});
+
 async function withEnv(vars, fn) {
   const saved = { ...process.env };
   Object.assign(process.env, vars);

@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { afterEach, describe, it, expect } from 'vitest';
+import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { canSeeTab, defaultTabFor, orderGroupsForRole } from './App.jsx';
 import { mockFetch, okBody } from './test/mockFetch.js';
+
+afterEach(() => window.history.replaceState(null, '', '/'));
 
 const ME_STAFF = {
   user: { username: 'nv1', role: 'staff', employee_code: 'NV001' },
@@ -67,6 +69,44 @@ describe('canSeeTab (phan quyen giao dien)', () => {
 });
 
 describe('App', () => {
+  it('opens a permitted deep link, restores it on Back, and focuses the actual search field', async () => {
+    window.history.replaceState(null, '', '/#/qa');
+    mockFetch({ '/api/auth/me': () => ({ body: okBody(ME_STAFF) }), '/api/qa-checks': () => ({ body: okBody([]) }), ...healthRoute() });
+    render(<App />);
+    const nav = within(await screen.findByRole('navigation', { name: 'Module nghiệp vụ' }));
+    expect(nav.getByRole('button', { name: 'QA' })).toHaveAttribute('aria-current', 'page');
+    await userEvent.keyboard('/');
+    expect(screen.getByRole('searchbox', { name: 'Lọc bảng trong trang' })).toHaveFocus();
+    await userEvent.click(nav.getByRole('button', { name: 'Sales' }));
+    expect(window.location.hash).toBe('#/sales');
+    act(() => window.history.back());
+    await waitFor(() => expect(nav.getByRole('button', { name: 'QA' })).toHaveAttribute('aria-current', 'page'));
+  });
+
+  it('explains a denied deep link without fetching the restricted module', async () => {
+    window.history.replaceState(null, '', '/#/finance');
+    const fetchFn = mockFetch({ '/api/auth/me': () => ({ body: okBody(ME_STAFF) }), ...healthRoute() });
+    render(<App />);
+    expect(await screen.findByText('Tài khoản của bạn không có quyền mở module được liên kết.')).toBeInTheDocument();
+    expect(fetchFn.mock.calls.some(([url]) => String(url).startsWith('/api/finance'))).toBe(false);
+    expect(window.location.hash).toBe('#/qa');
+  });
+
+  it('shows the same notification history in the bell and the linked page', async () => {
+    mockFetch({
+      '/api/auth/me': () => ({ body: okBody(ME_STAFF) }),
+      '/api/notifications?limit=30': () => ({ body: okBody([{ id: 42, category: 'system', title: 'Báo cáo mới', priority: 'normal' }]) }),
+      '/api/notifications/unread-count': () => ({ body: okBody({ unread: 1 }) }),
+      '/api/notifications/preferences': () => ({ body: okBody([]) }),
+      ...healthRoute(),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Thông báo (1 chưa đọc)' }));
+    expect(screen.getByRole('button', { name: 'Chưa đọc: Báo cáo mới' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Xem tất cả thông báo' }));
+    expect(await within(screen.getByRole('main')).findByRole('button', { name: 'Chưa đọc: Báo cáo mới' })).toBeInTheDocument();
+  });
+
   it('hien form dang nhap khi /api/auth/me tra 401', async () => {
     mockFetch({
       '/api/auth/me': () => ({ status: 401, body: { ok: false, error: { code: 'AUTH', message: 'chua dang nhap' } } }),

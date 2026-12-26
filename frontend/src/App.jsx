@@ -10,6 +10,7 @@ import CommandPalette from './components/CommandPalette.jsx';
 import { ConfirmDialog, LoadingState, EmptyState } from './components/ui.jsx';
 import { SearchContext } from './hooks/useSearch.js';
 import { useNotifications } from './hooks/useNotifications.js';
+import { createUnconfirmedRequests } from './hooks/useUnconfirmedRequest.js';
 
 // Tab nghiệp vụ được tách theo route (lazy) để giữ bundle khởi đầu nhỏ:
 // chỉ shell + tab đang mở được tải; tab khác tải khi người dùng chuyển sang.
@@ -36,7 +37,7 @@ export const GROUPS = [
       // RBAC-09: dashboard theo vai, chi can dang nhap (khong doi quyen doc module cu the).
       { id: 'role', label: 'Tổng quan', need: [] },
       // AI Control Tower: trung tam dieu hanh AI (can quyen xem dashboard dieu hanh).
-      { id: 'ai', label: 'AI Control Tower', need: ['executive.dashboard.read'] },
+      { id: 'ai', label: 'AI Control Tower', need: ['executive.dashboard.read', 'ai.agents.read'] },
       // Thong bao: chi can dang nhap (server chi tra thong bao cua chinh minh).
       { id: 'notifications', label: 'Thông báo', need: [] },
       { id: 'ceo', label: 'CEO', need: ['executive.dashboard.read'] },
@@ -146,6 +147,15 @@ const TAB_VIEW = {
   role: RoleDashboard,
 };
 
+function routeFromLocation() {
+  const hash = window.location.hash;
+  return hash.startsWith('#/') ? hash.slice(2) : null;
+}
+
+function replaceRoute(id) {
+  window.history.replaceState(null, '', window.location.pathname + window.location.search + (id ? `#/${id}` : ''));
+}
+
 // RBAC-10: thu tu menu theo vai - module chinh cua vai dung dau sidebar.
 // Chi SAP XEP lai cac tab role DA CO quyen; KHONG them quyen (loc van do canSeeTab).
 const ROLE_MENU_ORDER = {
@@ -182,12 +192,14 @@ export default function App() {
   const [perms, setPerms] = useState([]);
   const [scope, setScope] = useState(null);
   // RBAC-03: 'ceo' chi duoc chon SAU khi server tra quyen. Truoc do tab = null.
-  const [tab, setTab] = useState(null);
+  const [tab, setTab] = useState(routeFromLocation);
   // RBAC-04: chua biet phien dang nhap => hien loading, khong render dashboard nao.
   const [booting, setBooting] = useState(true);
   const [toasts, setToasts] = useState([]);
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
+  const [routeNotice, setRouteNotice] = useState('');
+  const [unconfirmedRequests] = useState(createUnconfirmedRequests);
   // Ghi nhớ lựa chọn thu gọn sidebar giữa các phiên (ưu tiên người dùng, không phải mặc định).
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('bizops.sidebar.collapsed') === '1'; } catch { return false; }
@@ -252,6 +264,7 @@ export default function App() {
     // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
     identity: user ? String(user.id ?? user.username ?? '') : '',
     onNotify: (n) => toast(String(n.title || 'Thông báo mới'), n.priority === 'urgent' || n.priority === 'high' ? 'err' : 'ok'),
+    onError: (message) => toast(message, 'err'),
   });
 
   async function boot() {
@@ -345,11 +358,14 @@ export default function App() {
       setPaletteOpen(false);
       setHelpOpen(false);
       setNavOpen(false);
+      setRouteNotice('');
+      unconfirmedRequests.clear();
+      if (routeFromLocation()) replaceRoute(null);
       toast('Phiên đăng nhập đã hết, vui lòng đăng nhập lại', 'err');
     }
     window.addEventListener('auth:expired', onExpired);
     return () => window.removeEventListener('auth:expired', onExpired);
-  }, []);
+  }, [unconfirmedRequests]);
 
   // Phím tắt: Ctrl/Cmd+K bảng lệnh · "/" tìm nhanh · "?" trợ giúp.
   // Bỏ qua khi đang gõ trong ô nhập để không cướp phím của người dùng.
@@ -375,7 +391,7 @@ export default function App() {
         return;
       }
       if (isTyping(e.target)) return;
-      if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === '/' && searchRef.current) { e.preventDefault(); searchRef.current.focus(); }
       else if (e.key === '?') { e.preventDefault(); setHelpOpen(true); }
       else if (e.key === 'Escape') { setSearch(''); }
     }
@@ -387,14 +403,30 @@ export default function App() {
   useEffect(() => {
     if (!navOpen) return undefined;
     // Tren desktop sidebar luon hien thi -> khong co gi de quan ly focus.
-    const isMobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1024px)').matches;
-    if (!isMobile) return undefined;
+    const media = window.matchMedia?.('(max-width: 1024px)');
+    if (media && !media.matches) return undefined;
     const side = document.getElementById('app-sidebar');
     const opener = document.activeElement;
     // Sao chep ref ra bien: cleanup chay sau nay, ref co the da doi.
     const menuBtn = menuBtnRef.current;
     side?.querySelector('.side-close')?.focus();
+    function onWidthChange(event) { if (!event.matches) setNavOpen(false); }
+    function trapFocus(event) {
+      if (event.key !== 'Tab') return;
+      const controls = side?.querySelectorAll('.side-close, .nav-item');
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if ((event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+    media?.addEventListener?.('change', onWidthChange);
+    side?.addEventListener('keydown', trapFocus);
     return () => {
+      media?.removeEventListener?.('change', onWidthChange);
+      side?.removeEventListener('keydown', trapFocus);
       const cur = document.activeElement;
       // Chi gianh lai focus khi no da mat (ve body hoac con nam trong sidebar
       // vua bi an). Neu da co dich den cu the (vd nut menu) thi ton trong.
@@ -407,6 +439,31 @@ export default function App() {
       else document.getElementById('main')?.focus();
     };
   }, [navOpen]);
+
+  const role = user?.role;
+  useEffect(() => {
+    if (!role || mustChange) return undefined;
+    function readRoute() {
+      const requested = routeFromLocation();
+      if (!requested && window.location.hash) return;
+      const next = resolveTab(requested, perms, role);
+      setTab(next);
+      setSearch('');
+      setNavOpen(false);
+      if (requested && next !== requested) {
+        setRouteNotice(Object.hasOwn(TAB_VIEW, requested) ? 'Tài khoản của bạn không có quyền mở module được liên kết.' : 'Không tìm thấy module được liên kết.');
+        replaceRoute(next);
+      } else setRouteNotice('');
+    }
+    const requested = routeFromLocation();
+    if (requested) readRoute();
+    window.addEventListener('popstate', readRoute);
+    window.addEventListener('hashchange', readRoute);
+    return () => {
+      window.removeEventListener('popstate', readRoute);
+      window.removeEventListener('hashchange', readRoute);
+    };
+  }, [mustChange, perms, role]);
 
   async function logout() {
     try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* logout luôn clear FE */ }
@@ -423,15 +480,28 @@ export default function App() {
     setPaletteOpen(false);
     setHelpOpen(false);
     setToasts([]);
+    setRouteNotice('');
+    unconfirmedRequests.clear();
+    if (routeFromLocation()) replaceRoute(null);
   }
 
   function goto(id) {
-    setTab(resolveTab(id, perms, user?.role));
+    if (resolveTab(id, perms, role) !== id) return;
+    if (routeFromLocation() !== id) window.history.pushState(null, '', `#/${id}`);
+    setTab(id);
     setNavOpen(false);
     setSearch('');
+    setRouteNotice('');
+    requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
+    if (tab !== id && document.scrollingElement) document.scrollingElement.scrollTop = 0;
   }
 
-  const role = user?.role;
+  function navigateNotification(link) {
+    const match = /^\/([a-z]+)(?:[/?#]|$)/.exec(String(link || ''));
+    const id = match?.[1];
+    goto(id && resolveTab(id, perms, role) === id ? id : 'notifications');
+  }
+
   const visibleGroups = useMemo(
     () => orderGroupsForRole(
       GROUPS
@@ -530,7 +600,7 @@ export default function App() {
         )}
       />
 
-      <div className="erp-main">
+      <div className="erp-main" inert={navOpen ? '' : undefined}>
         <CommandBar
           title={TITLES[tab] || 'BizOps AI'}
           activeLabel={activeLabel}
@@ -541,18 +611,12 @@ export default function App() {
           role={role}
           onLogout={logout}
           searchValue={search}
+          searchRef={searchRef}
           onSearch={setSearch}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenHelp={() => setHelpOpen(true)}
-          canDecide={canDecide}
-          canReadApprovals={perms.includes('approvals.read')}
-          onGoApprovals={() => goto('approvals')}
           notif={notif}
-          onNavigate={(link) => {
-            // Link noi bo da duoc server chuan hoa ('/approvals'...). Map sang tab.
-            const id = String(link || '').replace(/^\//, '');
-            goto(GROUPS.flatMap((g) => g.items).some((t) => t.id === id) ? id : 'notifications');
-          }}
+          onNavigate={navigateNotification}
           scopePill={scope && (
             <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">
               <Icon name="building" size={12} />
@@ -566,12 +630,14 @@ export default function App() {
           )}
         />
         <main id="main" className="erp-content" tabIndex={-1}>
+          {routeNotice && <div className="alert warn workspace-route-notice" role="status">{routeNotice}</div>}
           {View ? (
             <div className="workspace" key={tab + ':' + reloadKey}>
               <ErrorBoundary resetKey={tab + ':' + reloadKey}>
                 <SearchContext.Provider value={search}>
                   <Suspense fallback={<LoadingState label="Đang tải module…" />}>
-                    <View toast={toast} canDecide={canDecide} search={search} user={user} />
+                    <View toast={toast} canDecide={canDecide} search={search} user={user} permissions={perms} scope={scope}
+                      notif={notif} onNavigate={goto} onNotificationNavigate={navigateNotification} unconfirmedRequests={unconfirmedRequests} />
                   </Suspense>
                 </SearchContext.Provider>
               </ErrorBoundary>
@@ -588,7 +654,7 @@ export default function App() {
         </main>
       </div>
 
-      {navOpen && <button type="button" className="scrim" aria-label="Đóng menu" onClick={() => { setNavOpen(false); menuBtnRef.current?.focus(); }} />}
+      {navOpen && <button type="button" className="scrim" tabIndex={-1} aria-label="Đóng menu" onClick={() => setNavOpen(false)} />}
 
       <CommandPalette
         open={paletteOpen}
@@ -599,7 +665,7 @@ export default function App() {
           { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => setReloadKey((k) => k + 1) },
           { id: 'act:clearsearch', kind: 'Hành động', label: 'Xóa từ khóa tìm nhanh', icon: 'close', run: () => setSearch('') },
           { id: 'act:help', kind: 'Hành động', label: 'Xem phím tắt & trợ giúp', icon: 'info', run: () => setHelpOpen(true) },
-          canDecide && { id: 'act:approvals', kind: 'Hành động', label: 'Mở hàng chờ phê duyệt', icon: 'approvals', run: () => goto('approvals') },
+          perms.includes('approvals.read') && { id: 'act:approvals', kind: 'Hành động', label: 'Mở hàng chờ phê duyệt', icon: 'approvals', run: () => goto('approvals') },
           { id: 'act:logout', kind: 'Hành động', label: 'Đăng xuất', icon: 'logout', run: logout },
         ].filter(Boolean)}
       />

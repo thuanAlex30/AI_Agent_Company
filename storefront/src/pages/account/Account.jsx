@@ -35,8 +35,11 @@ export default function Account({ toast }) {
   };
 
   const [profile, setProfile] = useState({ name: '', phone: '', marketing_opt_in: false });
-  const [addr, setAddr] = useState([]);
-  const [addrErr, setAddrErr] = useState('');
+  const [addressLoad, setAddressLoad] = useState(0);
+  const [addressResult, setAddressResult] = useState({});
+  const addrLoading = addressResult.load !== addressLoad;
+  const addr = addressResult.items || [];
+  const addrErr = addrLoading ? '' : addressResult.error;
   const [editing, setEditing] = useState(null); // null | { id?, ...fields }
   const [pw, setPw] = useState({ old_password: '', new_password: '', confirm: '' });
   const [errors,setErrors] = useState({});
@@ -48,13 +51,16 @@ export default function Account({ toast }) {
     if (account) setProfile({ name: account.name || '', phone: account.phone || '', marketing_opt_in: account.marketing_opt_in === true });
   }, [account]);
 
-  function loadAddresses() {
-    setAddrErr('');
-    customerApi.addresses()
-      .then((d) => setAddr(d.items || []))
-      .catch((e) => setAddrErr((e && e.message) || 'Không tải được địa chỉ'));
-  }
-  useEffect(() => { loadAddresses(); }, []);
+  const loadAddresses = () => setAddressLoad(n => n + 1);
+  useEffect(() => {
+    let active = true;
+    customerApi.addresses().then(d => {
+      if (active) setAddressResult({ load: addressLoad, items: d.items || [] });
+    }).catch(e => {
+      if (active) setAddressResult(previous => ({ ...previous, load: addressLoad, error: e.message || 'Không tải được địa chỉ' }));
+    });
+    return () => { active = false; };
+  }, [addressLoad]);
 
   async function saveProfile(e) {
     e.preventDefault();
@@ -147,10 +153,11 @@ export default function Account({ toast }) {
 
   return (
     <div className="cf-page cafe-scope">
-      <header className="cat-head">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Tài khoản</nav>
+      <header className="cat-head shop-page-head">
         <div className="cat-head-copy">
           <h1 className="page-h1">Tài khoản của tôi</h1>
-
+          <p>Quản lý hồ sơ, địa chỉ nhận hàng và mật khẩu.</p>
         </div>
         <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
       </header>
@@ -246,7 +253,8 @@ export default function Account({ toast }) {
               </div>
 
               {addrErr ? <ErrorState title="Không tải được địa chỉ" description={addrErr} onRetry={loadAddresses} /> : null}
-              {!addrErr && !addr.length ? <p style={{ color: 'var(--ink-400)' }}>Chưa có địa chỉ nào.</p> : null}
+              {addrLoading && <p role="status">Đang tải địa chỉ…</p>}
+              {!addrLoading && !addrErr && !addr.length ? <p>Chưa có địa chỉ nào.</p> : null}
 
               <div className="addr-list">
                 {addr.map((a) => (

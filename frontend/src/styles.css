@@ -90,6 +90,23 @@ code, kbd, pre { font-family: var(--font-mono); }
 .auth-aside-list .icon { color: #8FB4FF; flex: none; }
 .auth-main { display: flex; align-items: center; justify-content: center; padding: clamp(20px, 4vw, 48px); }
 .login-wrap { max-width: 412px; width: 100%; margin: 0; }
+.auth-main:has(.login-wrap) {
+  min-height: 100svh;
+  background: radial-gradient(ellipse at 50% 15%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%);
+}
+.auth-main .login-wrap {
+  padding: clamp(20px, 4vw, 36px);
+  border-radius: 22px;
+  box-shadow: 0 18px 56px rgb(15 35 58 / 10%);
+}
+.auth-main .login-wrap form { gap: 16px; }
+.auth-main .login-wrap .field { flex: none; min-width: 0; margin: 0; }
+.auth-main .login-wrap .btn[type="submit"] { margin-top: 4px; }
+.auth-main .login-wrap :is(input, button) { min-height: 46px; font-size: 1rem; }
+.erp-content :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 
 /* thẻ đăng nhập */
 .card {

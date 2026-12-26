@@ -156,7 +156,7 @@ export default function CeoTab({ toast, user }) {
                   { key: 'level', head: 'Cấp duyệt' },
                   { key: 'status', head: 'Trạng thái', render: (a) => <StatusBadge value={a.status} /> },
                 ]}
-                rows={pending.slice(0, 20)} keyOf={(a) => a.id}
+                rows={pending} pageSize={20} keyOf={(a) => a.id}
                 empty={{ title: 'Không có phê duyệt tồn', hint: 'Mọi đề xuất đã được xử lý.' }} />
             </SectionCard>
           )}

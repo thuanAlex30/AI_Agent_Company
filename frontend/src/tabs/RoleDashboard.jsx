@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { api, fmtVND, timeLeft } from '../api.js';
-import { useQuery } from '../hooks/useApi.js';
+import { friendlyErr, useQuery } from '../hooks/useApi.js';
 import {
   BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero,
-  LoadingState, SectionCard, StatusBadge,
+  LoadingState, SectionCard, StatusBadge, useMutation,
 } from '../components/ui.jsx';
 import { Icon, NAV_ICON } from '../components/icons.jsx';
 import { focusForRole } from '../roleFocus.js';
@@ -119,7 +119,7 @@ export async function loadRoleDashboard(blocks) {
     else if (s.reason && s.reason.status === 403) out[blocks[i][0]] = null;
     else if (!firstErr) firstErr = s.reason;
   });
-  return { out, firstErr };
+  return { out, firstErr, loadedAt: new Date() };
 }
 
 export function kvRows(obj, limit = 8) {
@@ -193,7 +193,7 @@ const ROLE_LABEL = {
 
 // Việc AI giao cho tôi / AI đang làm thay tôi / chờ tôi tiếp quản.
 // P1-02, tách khỏi RoleDashboard để mỗi file giữ một việc; 403 => ẩn khối.
-function AiWorkQueue({ ai, takeover, takingId }) {
+function AiWorkQueue({ ai, takeover, takingId, canTakeover }) {
   const aiData = ai.data || null;
   if (!aiData) return null;
   const myAiTasks = aiData.tasks || [];
@@ -215,13 +215,13 @@ function AiWorkQueue({ ai, takeover, takingId }) {
               { key: 'agent_key', head: 'Từ AI', render: (r) => <code>{r.agent_key || '—'}</code> },
               { key: 'reason', head: 'Lý do' },
               { key: 'severity', head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} tone={r.severity === 'urgent' || r.severity === 'high' ? 'err' : 'warn'} /> },
-              {
+              ...(canTakeover ? [{
                 key: 'action', head: '', render: (r) => (
-                  <button type="button" className="btn small" disabled={takingId === r.id} onClick={() => takeover(r.id)}>
+                  <button type="button" className="btn small" disabled={takingId != null} onClick={() => takeover(r.id)}>
                     {takingId === r.id ? 'Đang nhận…' : 'Tiếp quản'}
                   </button>
                 ),
-              },
+              }] : []),
             ]}
             rows={takeoverItems}
             empty={<EmptyState title="Không có việc chờ tiếp quản" icon="check" />}
@@ -273,11 +273,10 @@ function AiWorkQueue({ ai, takeover, takingId }) {
   );
 }
 
-export default function RoleDashboard({ user, toast }) {
+export default function RoleDashboard({ user, toast, permissions = [], scope, onNavigate }) {
   const role = user?.role;
   const blocks = useMemo(() => blocksFor(role), [role]);
   const { data, loading, refreshing, error, reload } = useQuery(() => loadRoleDashboard(blocks), [blocks]);
-  const [range] = useState('30d');
   // P1-02: viec AI giao cho toi / AI dang lam thay toi / cho toi tiep quan.
   // 403 (khong co quyen xem AI) => an khoi, khong lam sap dashboard.
   const ai = useQuery(async () => {
@@ -285,15 +284,16 @@ export default function RoleDashboard({ user, toast }) {
   }, []);
   const [takingId, setTakingId] = useState(null);
 
-  async function takeover(id) {
+  const takeoverAction = useMutation(async (id) => {
     setTakingId(id);
     try {
       await api(`/api/ai/fallback/${id}/takeover`, { method: 'POST', body: JSON.stringify({ note: 'Nhan vien tiep quan tu workspace' }) });
       if (toast) toast('Đã tiếp quản công việc', 'ok');
       ai.reload(); reload();
-    } catch (e) {
-      if (toast) toast(e.message || 'Không tiếp quản được', 'err');
     } finally { setTakingId(null); }
+  });
+  function takeover(id) {
+    takeoverAction.run(id).catch((e) => toast?.(friendlyErr(e), 'err'));
   }
 
   if (!blocks.length) {
@@ -312,6 +312,10 @@ export default function RoleDashboard({ user, toast }) {
 
   // ---- Sắp xếp khối theo thứ tự ưu tiên điều hành (ổn định trong cùng nhóm) ----
   const ordered = [...blocks].sort((a, b) => rankOf(a[3]) - rankOf(b[3]));
+  const refresh = () => { reload(); ai.reload(); };
+  const busy = refreshing || ai.refreshing;
+  const team = scope?.user_dept || scope?.dept_code || scope?.dept;
+  const coverage = scope?.all_depts || scope?.depts === 'ALL' ? 'Toàn công ty' : Array.isArray(scope?.depts) ? scope.depts.join(', ') : team;
 
   // ---- Dải "Cần xử lý ngay": CHỈ đếm từ dữ liệu thật đã tải được ----
   const priorities = [];
@@ -321,7 +325,7 @@ export default function RoleDashboard({ user, toast }) {
     if (pending.length) {
       priorities.push({
         key: 'approvals', tone: 'warn', icon: 'approvals',
-        label: 'Chứng từ chờ quyết định', value: pending.length, unit: 'phiếu',
+        label: 'Chứng từ đang chờ', value: pending.length, unit: 'phiếu', route: 'approvals', permission: 'approvals.read',
       });
     }
   }
@@ -329,14 +333,14 @@ export default function RoleDashboard({ user, toast }) {
   if (alertBlock && Array.isArray(out[alertBlock[0]]) && out[alertBlock[0]].length) {
     priorities.push({
       key: 'stock', tone: 'err', icon: 'ops',
-      label: 'SKU dưới định mức tồn', value: out[alertBlock[0]].length, unit: 'SKU',
+      label: 'SKU dưới định mức tồn', value: out[alertBlock[0]].length, unit: 'SKU', route: 'ops', permission: 'products.read',
     });
   }
   const slaBlock = blocks.find(([id]) => id === 'sla');
   if (slaBlock && Array.isArray(out[slaBlock[0]]) && out[slaBlock[0]].length) {
     priorities.push({
       key: 'sla', tone: 'err', icon: 'clock',
-      label: 'Ticket quá hạn SLA', value: out[slaBlock[0]].length, unit: 'ticket',
+      label: 'Ticket quá hạn SLA', value: out[slaBlock[0]].length, unit: 'ticket', route: 'cskh', permission: 'cskh.tickets.read',
     });
   }
   const incBlock = blocks.find(([, , , k]) => k === 'inc');
@@ -345,7 +349,7 @@ export default function RoleDashboard({ user, toast }) {
     if (openInc.length) {
       priorities.push({
         key: 'inc', tone: 'warn', icon: 'alert',
-        label: 'Sự cố đang mở', value: openInc.length, unit: 'sự cố',
+        label: 'Sự cố đang mở', value: openInc.length, unit: 'sự cố', route: 'it', permission: 'it.incidents.read',
       });
     }
   }
@@ -369,8 +373,8 @@ export default function RoleDashboard({ user, toast }) {
         <div className="exec-hero-top">
           <div className="exec-greet">
             <div className="exec-eyebrow">
-              <span className="exec-live"><i />Trực tuyến</span>
               <span>{todayVN()}</span>
+              {data?.loadedAt && visible.length > 0 && <span>Cập nhật {data.loadedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span>}
             </div>
             <h2 className="exec-title">
               {greetingVN()}, <span>{user?.username || 'bạn'}</span>.
@@ -379,15 +383,12 @@ export default function RoleDashboard({ user, toast }) {
               <span>{ROLE_LABEL[role] || role || 'Tổng quan'}</span>
               <span className="dot-sep" />
               <span className="exec-focus">Trọng tâm: {focus.label}</span>
-              <span className="dot-sep" />
-              <span>Phạm vi dữ liệu do server quyết định</span>
-              <span className="dot-sep" />
-              <span>{range === '30d' ? '30 ngày gần nhất' : range}</span>
+              {coverage && <><span className="dot-sep" /><span>Phạm vi: {coverage}</span></>}
             </p>
           </div>
           <div className="exec-hero-actions">
-            <button type="button" className="btn ghost small" onClick={reload} disabled={refreshing} aria-busy={refreshing || undefined}>
-              <Icon name="refresh" size={14} />{refreshing ? 'Đang đồng bộ…' : 'Làm mới'}
+            <button type="button" className="btn ghost small" onClick={refresh} disabled={busy} aria-busy={busy || undefined}>
+              <Icon name="refresh" size={14} />{busy ? 'Đang đồng bộ…' : 'Làm mới'}
             </button>
           </div>
         </div>
@@ -396,22 +397,27 @@ export default function RoleDashboard({ user, toast }) {
           <>
             <div className="exec-strip-label">Cần xử lý ngay</div>
             <div className="exec-strip stagger-1 bz-stagger" role="group" aria-label="Việc cần xử lý">
-              {priorities.map((p) => (
-                <div className={'exec-strip-item tone-' + p.tone} key={p.key}>
+              {[...priorities].sort((a, b) => Number(b.tone === 'err') - Number(a.tone === 'err')).map((p) => {
+                const actionable = onNavigate && p.route && permissions.includes(p.permission);
+                const Item = actionable ? 'button' : 'div';
+                return <Item className={'exec-strip-item tone-' + p.tone} key={p.key}
+                  type={actionable ? 'button' : undefined} onClick={actionable ? () => onNavigate(p.route) : undefined}>
                   <span className="exec-strip-ico"><Icon name={p.icon} size={14} /></span>
                   <span>{p.label}</span>
                   <b>{p.value}<small>{p.unit}</small></b>
-                </div>
-              ))}
+                  {actionable && <Icon name="chevronRight" size={14} />}
+                </Item>;
+              })}
             </div>
           </>
         )}
       </section>
 
       {/* ================= 1b. VIỆC AI ĐIỀU HÀNH CHO TÔI (P1-02) ============ */}
-      <AiWorkQueue ai={ai} takeover={takeover} takingId={takingId} />
+      {ai.error && <SectionCard title="Công việc AI"><ErrorState error={ai.error} onRetry={ai.reload} /></SectionCard>}
+      <AiWorkQueue ai={ai} takeover={takeover} takingId={takingId} canTakeover={permissions.includes('ai.takeover')} />
 
-      {!visible.length && (
+      {!visible.length && !data?.firstErr && (
         <EmptyState
           title="Chưa có dữ liệu trong phạm vi"
           hint="Tài khoản chưa được cấp quyền đọc khối tổng quan nào."
@@ -419,7 +425,7 @@ export default function RoleDashboard({ user, toast }) {
         />
       )}
 
-      {error && !data && <ErrorState error={error} onRetry={reload} />}
+      {(error || data?.firstErr) && <ErrorState error={error || data.firstErr} onRetry={reload} />}
 
       {/* ================= 2..6. CÁC KHỐI THEO THỨ TỰ ƯU TIÊN ================= */}
       {ordered.map(([id, title, , kind]) => {
@@ -490,7 +496,7 @@ export default function RoleDashboard({ user, toast }) {
                     { key: 'ref_amount', head: 'Số tiền', render: (r) => (r.ref_amount != null ? fmtVND(r.ref_amount) : '—') },
                     { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
                   ]}
-                  rows={list.slice(0, 20)}
+                  rows={list} pageSize={20}
                   highlightKey={pending.length ? pending[0] && String(pending[0].id) : undefined}
                   empty={<EmptyState title="Không có chứng từ" />}
                 />

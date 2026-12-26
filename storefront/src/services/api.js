@@ -17,8 +17,8 @@ export async function pub(path, opts = {}) {
   return out;
 }
 
-export const getProducts = (q = '') => pub('/api/public/products' + (q ? `?${q}` : ''));
-export const getProduct = (slug) => pub(`/api/public/products/${encodeURIComponent(slug)}`);
+export const getProducts = (q = '', opts) => pub('/api/public/products' + (q ? `?${q}` : ''), opts);
+export const getProduct = (slug, opts) => pub(`/api/public/products/${encodeURIComponent(slug)}`, opts);
 
 // Batch chi tiet (gio hang/checkout): gom N sku thanh 1 lan goi catalog + loc client -> tranh N+1 waterfall
 export async function getProductsBySkus(skus = []) {
@@ -60,11 +60,11 @@ export const validateCoupon = (body) =>
 // Query string bi luu vao browser history, access log cua nginx/CDN, referer
 // va analytics => lo PII (SDT/email) cho ben thu ba. Header khong bi luu o
 // nhung cho nay.
-export const lookupOrder = (code, contact) =>
+export const lookupOrder = (code, contact, signal) =>
   pub(`/api/public/orders/${encodeURIComponent(code.trim())}`, {
-    headers: { 'X-Contact': (contact || '').trim() },
+    signal, headers: { 'X-Contact': (contact || '').trim() },
   });
-export const lookupByToken = (code, token) =>
-  pub(`/api/public/orders/${encodeURIComponent(code.trim())}`, { headers: { 'X-Lookup-Token': (token || '').trim() } });
+export const lookupByToken = (code, token, signal) =>
+  pub(`/api/public/orders/${encodeURIComponent(code.trim())}`, { signal, headers: { 'X-Lookup-Token': (token || '').trim() } });
 export const postChat = (body) =>
   pub('/api/public/chat', { method: 'POST', body: JSON.stringify(body) });

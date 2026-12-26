@@ -11,5 +11,6 @@ import './styles.css';
 import './styles/luxury.css';
 // Button Experience 2.0: lop nang cap sau luxury.css de giu dung thu tu uu tien.
 import './styles/buttons.css';
+import './styles/workspace.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(<App />);

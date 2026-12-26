@@ -78,8 +78,8 @@ export default function CafeHeader({ onOpenCart }) {
           </Link>
 
           <nav className="cafe-nav" aria-label="Danh mục cửa hàng">
-            <NavLink to="/demo-fb" end className={({ isActive }) => 'cafe-nav-link' + (isActive ? ' is-active' : '')}>
-              Trang chủ
+            <NavLink to="/san-pham" end className="cafe-nav-link" aria-current={loc.pathname === '/san-pham' && !cat ? 'page' : null}>
+              Thực đơn
             </NavLink>
             {CAFE_CATS.map((c) => (
               <Link key={c.key} to={c.to} className="cafe-nav-link"
@@ -95,7 +95,6 @@ export default function CafeHeader({ onOpenCart }) {
 
           <div className="cafe-actions">
             <form className="cafe-search" role="search" onSubmit={submitSearch}>
-              <Icon name="search" size={15} aria-hidden="true" />
               <input
                 type="search"
                 aria-label="Tìm món"
@@ -104,7 +103,9 @@ export default function CafeHeader({ onOpenCart }) {
                 onChange={(e) => setQ(e.target.value)}
                 maxLength={60}
               />
+              <button type="submit" className="cafe-search-submit" aria-label="Tìm món"><Icon name="search" size={17}/></button>
             </form>
+            <Link className="cafe-icon cafe-track" to="/tra-cuu" aria-label="Tra cứu đơn"><Icon name="receipt" size={19} /></Link>
             <Link className="cafe-icon cafe-account" to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'} aria-label={status === 'authed' ? 'Tài khoản của tôi' : 'Đăng nhập'}>
               <Icon name="user" size={19} />
               {status === 'authed' && account ? <span className="cafe-icon-dot" aria-hidden="true" /> : null}

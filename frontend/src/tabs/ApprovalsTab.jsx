@@ -1,21 +1,31 @@
 import { useState } from 'react';
 import { api, fmtVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, Pager, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Tabs, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // [U2] Tab Phê duyệt riêng: mã chứng từ, số tiền, người đề xuất, ngày; xác nhận + lý do trước khi quyết định.
 const PAGE_SIZE = 20;
+const APPROVAL_LIMIT = 500;
 const fmtDate = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '—');
+const requesterName = (a) => a.requester_username || (a.requester != null ? 'Người dùng #' + a.requester : 'Hệ thống');
+const summaryColumns = [
+  { key: 'ref_code', head: 'Mã chứng từ', render: (a) => <b>{a.ref_code || ('#' + a.ref_id)}</b> },
+  { key: 'ref_type', head: 'Loại chứng từ' },
+  { key: 'ref_amount', head: 'Số tiền', align: 'right', render: (a) => a.ref_amount != null ? <b>{fmtVND(a.ref_amount)}</b> : '—' },
+  { key: 'requester', head: 'Người đề xuất', sortValue: requesterName, render: requesterName },
+  { key: 'created_at', head: 'Ngày đề xuất', render: (a) => fmtDate(a.created_at) },
+  { key: 'level', head: 'Cấp duyệt', render: (a) => <StatusBadge value={a.level} dot={false} /> },
+];
 
-export default function ApprovalsTab({ toast, canDecide }) {
+export default function ApprovalsTab({ toast, canDecide, user }) {
   const { data, loading, refreshing, error, reload } = useQuery(async () => {
-    const rows = await api('/api/approvals?limit=500');
+    const rows = await api(`/api/approvals?limit=${APPROVAL_LIMIT}`);
     return rows || [];
   }, []);
   const [confirm, setConfirm] = useState(null); // {approval, decision}
   const [note, setNote] = useState('');
-  const [page, setPage] = useState(1);
+  const [tab, setTab] = useState('pending');
 
   const m = useMutation(async (payload) => {
     await api('/api/approvals/' + payload.id + '/decide', {
@@ -32,8 +42,7 @@ export default function ApprovalsTab({ toast, canDecide }) {
   }
   const pending = (data || []).filter((x) => x.status === 'pending');
   const decided = (data || []).filter((x) => x.status !== 'pending');
-  const pageRows = pending.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const openDecision = (a, decision) => { setNote(''); setConfirm({ approval: a, decision }); };
+  const openDecision = (a, decision) => { m.setError(null); setNote(''); setConfirm({ approval: a, decision }); };
   const pendingValue = pending.reduce((s, a) => s + Number(a.ref_amount || 0), 0);
   // Tổng giá trị hiển thị dạng rút gọn để không trùng chuỗi với số tiền từng dòng trong bảng.
   const compactVND = (v) => (v >= 1e9 ? (v / 1e9).toFixed(1).replace('.', ',') + ' tỷ' : v >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' tr' : v.toLocaleString('vi-VN') + 'đ');
@@ -43,15 +52,15 @@ export default function ApprovalsTab({ toast, canDecide }) {
       <PageHeader
         title="Phê duyệt"
         eyebrow="Approval Workspace"
-        desc="Các đề xuất đang chờ quyết định. Người đề xuất không tự duyệt — hệ thống kiểm tra ở máy chủ."
+        desc={`Xem và quyết định phê duyệt trong ${data.length} chứng từ đã tải theo phạm vi của bạn.`}
         actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt phê duyệt">
         <div className="stat-box"><span>Chờ quyết định</span><b>{pending.length}</b><em>trên {data ? data.length : 0} chứng từ</em></div>
-        <div className="stat-box"><span>Giá trị chờ duyệt</span><b>{compactVND(pendingValue)}</b><em>tổng ref_amount</em></div>
-        <div className="stat-box"><span>Đã xử lý</span><b>{decided.length}</b><em>approved / rejected</em></div>
-        <div className="stat-box"><span>Quyền quyết định</span><b>{canDecide ? 'Có' : 'Chỉ xem'}</b><em>backend enforce</em></div>
+        <div className="stat-box"><span>Giá trị chờ duyệt</span><b>{compactVND(pendingValue)}</b><em>chứng từ đã tải</em></div>
+        <div className="stat-box"><span>Đã xử lý</span><b>{decided.length}</b><em>chứng từ đã tải</em></div>
+        <div className="stat-box"><span>Quyền quyết định</span><b>{canDecide ? 'Có' : 'Chỉ xem'}</b></div>
       </div>
 
       {error && data && (
@@ -62,17 +71,15 @@ export default function ApprovalsTab({ toast, canDecide }) {
         </div>
       )}
 
-      <SectionCard title="Đang chờ phê duyệt" desc="Xem mã chứng từ và số tiền trước khi duyệt hoặc từ chối.">
-        <DataTable caption="Danh sách phê duyệt đang chờ"
+      <SectionCard title="Chứng từ phê duyệt">
+        <Tabs items={[{ id: 'pending', label: 'Đang chờ', count: pending.length }, { id: 'history', label: 'Đã xử lý', count: decided.length }]}
+          value={tab} onChange={setTab} ariaLabel="Trạng thái phê duyệt" panelId="approval-list" />
+        <div id="approval-list" role="tabpanel" aria-label={tab === 'pending' ? 'Đang chờ' : 'Đã xử lý'} className="workspace-tab-panel">
+        {tab === 'pending' ? <DataTable caption="Danh sách phê duyệt đang chờ"
           columns={[
-            { key: 'ref_code', head: 'Mã chứng từ', render: (a) => <b>{a.ref_code || ('#' + a.ref_id)}</b> },
-            { key: 'ref_type', head: 'Loại chứng từ', render: (a) => a.ref_type },
-            { key: 'ref_amount', head: 'Số tiền', align: 'right', render: (a) => a.ref_amount != null ? <b>{fmtVND(a.ref_amount)}</b> : '—' },
-            { key: 'requester', head: 'Người đề xuất', render: (a) => a.requester_username || (a.requester != null ? 'Người dùng #' + a.requester : 'Hệ thống') },
-            { key: 'created_at', head: 'Ngày đề xuất', render: (a) => fmtDate(a.created_at) },
-            { key: 'level', head: 'Cấp duyệt', render: (a) => <StatusBadge value={a.level} dot={false} /> },
+            ...summaryColumns,
             ...(canDecide ? [{
-              key: 'act', head: 'Thao tác', render: (a) => (
+              key: 'act', head: 'Thao tác', render: (a) => user?.id != null && String(a.requester) === String(user.id) ? <span>Do bạn đề xuất</span> : (
                 <span className="btn-row">
                   <button type="button" className="btn small" disabled={m.busy} onClick={() => openDecision(a, 'approved')}><Icon name="check" size={13} />Duyệt</button>
                   <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => openDecision(a, 'rejected')}>Từ chối</button>
@@ -80,9 +87,15 @@ export default function ApprovalsTab({ toast, canDecide }) {
               ),
             }] : []),
           ]}
-          rows={pageRows} keyOf={(a) => a.id}
-          empty={{ title: 'Không có phê duyệt tồn', hint: 'Mọi đề xuất đã được xử lý.', icon: 'approvals' }} />
-        <Pager page={page} pageSize={PAGE_SIZE} total={pending.length} onPage={setPage} />
+          key="pending" rows={pending} keyOf={(a) => a.id} pageSize={PAGE_SIZE}
+          empty={{ title: 'Không có phê duyệt tồn', hint: 'Chưa có chứng từ chờ duyệt trong danh sách đã tải.', icon: 'approvals' }} />
+          : <DataTable caption="Lịch sử phê duyệt" key="history" rows={decided} pageSize={PAGE_SIZE}
+            columns={[
+              ...summaryColumns,
+              { key: 'status', head: 'Quyết định', render: (a) => <StatusBadge value={a.status} /> },
+              { key: 'decision_note', head: 'Lý do quyết định', render: (a) => a.decision_note || '—' },
+            ]} empty={{ title: 'Chưa có phê duyệt đã xử lý', icon: 'approvals' }} />}
+        </div>
       </SectionCard>
 
       <ConfirmDialog
@@ -96,7 +109,8 @@ export default function ApprovalsTab({ toast, canDecide }) {
               {confirm.approval.ref_amount != null ? ' — ' + fmtVND(confirm.approval.ref_amount) : ''}
               {confirm.approval.note ? ' · Lý do đề xuất: ' + confirm.approval.note : ''}
             </p>
-            <FormField label="Lý do quyết định">
+            <p>Người đề xuất: {requesterName(confirm.approval)} · {fmtDate(confirm.approval.created_at)}</p>
+            <FormField label="Lý do quyết định" error={m.error ? friendlyErr(m.error) : undefined}>
               <textarea id="decision-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Nhập lý do (không bắt buộc)" rows={3} />
             </FormField>
           </form>
@@ -108,7 +122,7 @@ export default function ApprovalsTab({ toast, canDecide }) {
           const a = confirm.approval;
           m.run({ id: a.id, decision: confirm.decision, ref_code: a.ref_code, decision_note: note.trim() || null })
             .then(() => setConfirm(null))
-            .catch((e) => toast(friendlyErr(e), 'err'));
+            .catch(() => {});
         }} />
     </>
   );

@@ -7,6 +7,7 @@ import { Icon } from './icons.jsx';
 
 // Phan tu co the focus trong popover (dung cho roving bang phim mui ten).
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const BUSY = ['retrying', 'reconnecting'];
 
 /** Thoi gian tuong doi tieng Viet; cap nhat lai moi 60s khi dang mo. */
 export function relTime(iso, now = Date.now()) {
@@ -89,7 +90,6 @@ export function NotificationRow({ n, onOpen, onRead, onRemove, compact, flash })
 export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
-const BUSY = ['retrying', 'reconnecting'];
 
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
@@ -190,9 +190,10 @@ const BUSY = ['retrying', 'reconnecting'];
           {BUSY.includes(state) && <div className="notif-banner warn"><Icon name="refresh" size={13} />Mất kết nối tạm thời, đang tự kết nối lại…</div>}
           {state === 'expired' && <div className="notif-banner warn"><Icon name="lock" size={13} />Phiên đã hết hiệu lực. Vui lòng đăng nhập lại.</div>}
           {state === 'offline' && <div className="notif-banner neutral"><Icon name="offline" size={13} />Ngoại tuyến — nội dung có thể cũ. Bấm tải lại khi có mạng.</div>}
-          {!items.length ? (
+          {notif?.loadError && <div className="notif-banner warn" role="status">Không tải được thông báo. <button type="button" className="btn small ghost" onClick={notif.reload}>Thử lại</button></div>}
+          {notif?.loading && !items.length ? <div className="popover-empty" role="status">Đang tải thông báo…</div> : !items.length && !notif?.loadError ? (
             <div className="popover-empty"><Icon name="bell" size={18} /><span>Không có thông báo</span></div>
-          ) : (
+          ) : items.length > 0 && (
             <ul className="notif-list">
               {items.slice(0, 6).map((n) => (
                 <NotificationRow key={n.id} n={n} onOpen={openItem}
