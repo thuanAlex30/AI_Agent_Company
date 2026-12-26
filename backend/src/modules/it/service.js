@@ -31,7 +31,9 @@ async function list(conn) {
 async function create(conn, { code, title, severity = 'p3', actor = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  if (!code || !title) throw new AppError('VALIDATION', 'Incident can code + title', 400);
+  if (typeof code !== 'string' || !code.trim() || typeof title !== 'string' || !title.trim()) {
+    throw new AppError('VALIDATION', 'Incident can code + title', 400);
+  }
   if (!['p1', 'p2', 'p3', 'p4'].includes(severity)) throw new AppError('VALIDATION', 'severity khong hop le', 400);
   const r = await c.run("INSERT INTO it_incidents(code,title,severity,status) VALUES(?,?,?,'open')", [code, title, severity]);
   const id = insertedId(r, 'it_incidents');
@@ -42,11 +44,19 @@ async function setStatus(conn, id, { status, mttr_min = null }, actor) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
   if (!Object.keys(IT_FLOW).includes(status)) throw new AppError('VALIDATION', 'status incident khong hop le', 400);
+  let mttr = null;
+  if (mttr_min != null) {
+    const validType = typeof mttr_min === 'number' || (typeof mttr_min === 'string' && /^\d+$/.test(mttr_min.trim()));
+    mttr = validType ? Number(mttr_min) : NaN;
+    if (!Number.isInteger(mttr) || mttr < 0 || mttr > 2147483647) {
+      throw new AppError('VALIDATION', 'mttr_min phai la so nguyen khong am', 400, { fields: ['mttr_min'] });
+    }
+  }
   const old = await c.get('SELECT * FROM it_incidents WHERE id=?', [id]);
   if (!old) throw new AppError('NOT_FOUND', 'Khong tim thay incident', 404);
   // P2-21: state machine — chuyen sai => 400, KHONG update lech.
   assertIncidentTransition(old.status, status);
-  await c.run('UPDATE it_incidents SET status=?, mttr_min=COALESCE(?,mttr_min) WHERE id=?', [status, mttr_min, id]);
+  await c.run('UPDATE it_incidents SET status=?, mttr_min=COALESCE(?,mttr_min) WHERE id=?', [status, mttr, id]);
   await writeAudit(c, actor || 'system', 'update', 'it_incidents', id, { status: old.status }, { status });
   return { id, status };
 }
@@ -65,7 +75,7 @@ async function health(conn) {
   return {
     open: Number(open?.c || 0),
     p1_open: Number(p1?.c || 0),
-    mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null,
+    mttr_min: mttr?.a != null ? Math.round(Number(mttr.a)) : null,
     uptime_estimate: null,
     note: 'Chua co du lieu uptime that (can monitoring). Chi so "mo" dem tu incident dang open/fixing, MTTR tu mttr_min.',
   };

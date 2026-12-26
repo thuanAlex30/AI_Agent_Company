@@ -1,12 +1,13 @@
 // setup.js — chay TRUOC moi test file.
 //
-// PostgreSQL-only: khong con file database, khong con guard duong dan .db,
-// khong con file lock. Ket noi qua DATABASE_URL hoac PG*
+// PostgreSQL-only: guard database test truoc khi migrate/seed.
+// Ket noi qua DATABASE_URL hoac PG* truyen tu moi truong test
 // (vd PG_HOST/PG_USER/PG_PASSWORD/PG_DB tro vao DB test rieng).
 //
 // Truoc moi suite: migrate (idempotent qua schema_migrations) + seed demo neu
 // chua co user 'admin' + seed storefront. Loi that => THROW (test fail that).
 const path = require('path');
+const { testDatabaseEnv } = require('../scripts/test-target.cjs');
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-32-ky-tu-cho-ci-du-dai';
@@ -20,6 +21,9 @@ let ready = null;
 function ensureDb() {
   if (!ready) {
     ready = (async () => {
+      const guarded = testDatabaseEnv(process.env);
+      // Pin URL precedence before db.js loads dotenv, including direct node --test.
+      process.env.DATABASE_URL = guarded.DATABASE_URL;
       const { migrate } = require('../src/db/migrate');
       await migrate();
       const { get } = require('../src/common/db');

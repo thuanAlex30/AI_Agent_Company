@@ -1,6 +1,6 @@
 const { AppError } = require('../../common/errors');
 const { writeAudit } = require('../../common/audit');
-const { insertedId } = require('../../common/db');
+const { asNumericId, insertedId } = require('../../common/db');
 
 // qa so huu: qa_checks
 async function list(conn) {
@@ -35,22 +35,29 @@ async function create(conn, { ref_type, ref_id, result, defect = null, repeat_of
   // P2-21: validate `ref_id` TON TAI theo `ref_type` — khong cho tao QA
   // troi (ref_id bat ky) lam cham ho so lieu kiem tra chat luong.
   const tbl = REF_TABLE[ref_type];
-  if (ref_id == null || ref_id === '' || !tbl) throw new AppError('VALIDATION', 'ref_id bat buoc', 400);
+  if (ref_id == null || ref_id === '') throw new AppError('VALIDATION', 'ref_id bat buoc', 400);
   // Cot so: chi so sanh khi gia tri THAT LA so (chuoi -> 404, khong nem loi).
   let lookup = ref_id;
   if (tbl.numeric) {
-    const n = Number(ref_id);
-    if (!Number.isInteger(n) || n <= 0) throw new AppError('NOT_FOUND', `Khong tim thay ${ref_type} ${ref_id}`, 404);
+    const n = asNumericId(ref_id);
+    if (!Number.isSafeInteger(n)) throw new AppError('NOT_FOUND', `Khong tim thay ${ref_type} ${ref_id}`, 404);
     lookup = n;
+  } else if (!(typeof ref_id === 'string' && ref_id.trim()) && !Number.isFinite(ref_id)) {
+    throw new AppError('VALIDATION', 'ref_id phai la ma SKU hop le', 400, { fields: ['ref_id'] });
   }
   const ref = await c.get(`SELECT ${tbl.idCol} FROM ${tbl.table} WHERE ${tbl.idCol}=?`, [lookup]);
   if (!ref) throw new AppError('NOT_FOUND', `Khong tim thay ${ref_type} ${ref_id}`, 404);
   // P2-21: `repeat_of` cung phai la QA check that.
+  let repeatId = null;
   if (repeat_of != null) {
-    const rep = await c.get('SELECT id FROM qa_checks WHERE id=?', [repeat_of]);
+    repeatId = asNumericId(repeat_of);
+    if (!Number.isSafeInteger(repeatId)) {
+      throw new AppError('VALIDATION', 'repeat_of phai la ID hop le', 400, { fields: ['repeat_of'] });
+    }
+    const rep = await c.get('SELECT id FROM qa_checks WHERE id=?', [repeatId]);
     if (!rep) throw new AppError('NOT_FOUND', 'Khong tim thay qa_check goc (repeat_of)', 404);
   }
-  const r = await c.run('INSERT INTO qa_checks(ref_type,ref_id,result,defect,repeat_of,checker) VALUES(?,?,?,?,?,?)', [ref_type, ref_id, result, defect, repeat_of, checker]);
+  const r = await c.run('INSERT INTO qa_checks(ref_type,ref_id,result,defect,repeat_of,checker) VALUES(?,?,?,?,?,?)', [ref_type, ref_id, result, defect, repeatId, checker]);
   const id = insertedId(r, 'qa_checks');
   await writeAudit(c, checker || 'system', 'create', 'qa_checks', id, null, { ref_type, ref_id, result });
   return { id };

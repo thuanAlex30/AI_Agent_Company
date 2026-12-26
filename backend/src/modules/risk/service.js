@@ -11,7 +11,7 @@ async function list(conn) {
 async function create(conn, { title, level = 'medium', owner = null, due_date = null, actor = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  if (!title) throw new AppError('VALIDATION', 'Risk can title', 400);
+  if (typeof title !== 'string' || !title.trim()) throw new AppError('VALIDATION', 'Risk can title', 400);
   if (!['low', 'medium', 'high', 'critical'].includes(level)) throw new AppError('VALIDATION', 'level khong hop le', 400);
   const r = await c.run("INSERT INTO risks(title,level,owner,status,due_date) VALUES(?,?,?,'open',?)", [title, level, owner, due_date]);
   const id = insertedId(r, 'risks');

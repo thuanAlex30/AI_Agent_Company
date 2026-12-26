@@ -28,6 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { testDatabaseEnv, unitTestEnv } = require('./test-target.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const TESTS_DIR = path.join(ROOT, 'tests');
@@ -36,7 +37,16 @@ const TESTS_DIR = path.join(ROOT, 'tests');
 // PHASE 0: tests/regression/ chua test hoi quy P0 (DO theo thiet ke — khoa loi
 // chua sua). De GATE 0 (`npm test` xanh) dat duoc, suite mac dinh BO QUA
 // regression; chay rieng bang `npm run test:regression` (cho phep do).
-const RUN_REGRESSION = process.argv.includes('--regression');
+const flags = process.argv.slice(2);
+const RUN_REGRESSION = flags.includes('--regression');
+const RUN_UNIT = flags.includes('--unit');
+const LIST_ONLY = flags.includes('--list');
+if (flags.some((flag) => !['--regression', '--unit', '--list'].includes(flag)) || (RUN_REGRESSION && RUN_UNIT)) {
+  console.error('[run-tests] Usage: node scripts/run-tests.cjs [--unit | --regression] [--list]');
+  process.exit(1);
+}
+// Previously added mock-only tests retain their existing filenames for compatibility.
+const LEGACY_UNIT_FILES = new Set(['order-contract-gate.test.js', 'erp-order-idempotency.test.js']);
 function collectTestFiles(dir) {
   const out = [];
   function walk(d) {
@@ -59,6 +69,7 @@ function collectTestFiles(dir) {
       if (entry.name.endsWith('.test.js')) {
         // Che do --regression: chi chay file trong tests/regression/.
         if (RUN_REGRESSION && !full.split(path.sep).includes('regression')) continue;
+        if (RUN_UNIT && !entry.name.endsWith('.unit.test.js') && !(d === TESTS_DIR && LEGACY_UNIT_FILES.has(entry.name))) continue;
         out.push(full);
       }
     }
@@ -78,6 +89,11 @@ if (!files.length) {
 // Luon hien danh sach file se chay (de log CI cho thay khong bo test).
 console.log(`[run-tests] node ${process.version} — ${files.length} file test:`);
 for (const f of files) console.log(`  - ${path.relative(ROOT, f).replace(/\\/g, '/')}`);
+if (LIST_ONLY) process.exit(0);
+
+let testEnv;
+try { testEnv = RUN_UNIT ? unitTestEnv(process.env) : testDatabaseEnv(process.env); }
+catch (e) { console.error('[run-tests] ' + e.message); process.exit(1); }
 
 // PRE-BOOTSTRAP:
 //   Moi file test chay trong process rieng va cung require tests/setup.js.
@@ -86,25 +102,29 @@ for (const f of files) console.log(`  - ${path.relative(ROOT, f).replace(/\\/g, 
 //   - Dung chinh tests/setup.js nen hanh vi giong het khi chay 1 file le.
 //   - Chi PostgreSQL (DATABASE_URL hoac PG*), khong con file database.
 //   - KHONG nuot loi: pre-bootstrap fail => exit != 0, khong chay suite.
-console.log('[run-tests] pre-bootstrap DB test (migrate/seed 1 lan truoc suite)...');
-const pre = spawnSync(process.execPath,
+if (!RUN_UNIT) {
+  console.log('[run-tests] pre-bootstrap DB test (migrate/seed 1 lan truoc suite)...');
+  const pre = spawnSync(process.execPath,
   ['-e', "require('./tests/setup.js').ensureDb().then(()=>process.exit(0)).catch((e)=>{console.error('[run-tests] pre-bootstrap FAIL:', (e && e.message) || e);process.exit(1)})"],
-  { stdio: 'inherit', cwd: ROOT, env: { ...process.env, NODE_ENV: 'test' } });
-if (pre.error) {
-  console.error(`[run-tests] khong chay duoc pre-bootstrap: ${pre.error.message}`);
-  process.exit(1);
+    { stdio: 'inherit', cwd: ROOT, env: testEnv });
+  if (pre.error) {
+    console.error(`[run-tests] khong chay duoc pre-bootstrap: ${pre.error.message}`);
+    process.exit(1);
+  }
+  if (pre.status !== 0) {
+    console.error('[run-tests] pre-bootstrap FAIL - dung suite, khong che exit code.');
+    process.exit(typeof pre.status === 'number' ? pre.status : 1);
+  }
+  console.log('[run-tests] pre-bootstrap OK');
+} else {
+  console.log('[run-tests] isolated unit mode: no DB bootstrap');
 }
-if (pre.status !== 0) {
-  console.error('[run-tests] pre-bootstrap FAIL — dung suite, khong che exit code.');
-  process.exit(typeof pre.status === 'number' ? pre.status : 1);
-}
-console.log('[run-tests] pre-bootstrap OK');
 
 const args = ['--test', '--test-concurrency=1', ...files];
 const res = spawnSync(process.execPath, args, {
   stdio: 'inherit',
   cwd: ROOT,
-  env: process.env,
+  env: testEnv,
 });
 
 if (res.error) {

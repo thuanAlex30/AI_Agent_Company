@@ -1,7 +1,9 @@
 const express = require('express');
 const { authenticate, requirePerm, filterEmployeeRow } = require('../common/auth');
-const { ok, fail } = require('../common/errors');
-const { all, tx, insertedId } = require('../common/db');
+const { AppError, ok, fail } = require('../common/errors');
+const { all, tx, insertedId, todayVN } = require('../common/db');
+const { reqStr, reqIntPos } = require('../common/validate');
+const { writeAudit } = require('../common/audit');
 const { scopeFilter, enforceDept, assertResourceScope, canReadAllDepts, requireScoped } = require('../common/scope');
 const hr = require('../modules/hr/service');
 
@@ -23,7 +25,6 @@ router.get('/employees', requireScoped('hr.read'), async (req, res) => {
 });
 router.post('/employees', requirePerm('employees.write'), async (req, res) => {
   try {
-    const { reqStr } = require('../common/validate');
     const code = reqStr(req.body, 'code', { max: 20 });
     const name = reqStr(req.body, 'name', { max: 200 });
     const dept = reqStr(req.body, 'dept_code');
@@ -32,7 +33,6 @@ router.post('/employees', requirePerm('employees.write'), async (req, res) => {
     enforceDept(req.user, dept, 'nhan su');
     // GOV-01: ghi du lieu + audit trong CUNG transaction -> khong the co
     // ban ghi nhung khong co audit (hoac nguoc lai).
-    const { writeAudit } = require('../common/audit');
     const out = await tx(async (c) => {
       const r = await c.run('INSERT INTO employees(code,name,dept_code,title,status) VALUES(?,?,?,?,?)', [code, name, dept, title, 'active']);
       const id = insertedId(r, 'employees');
@@ -45,7 +45,6 @@ router.post('/employees', requirePerm('employees.write'), async (req, res) => {
 
 router.post('/attendance/checkin', requirePerm('attendance.checkin'), async (req, res) => {
   try {
-    const { reqStr } = require('../common/validate');
     // P1-14: checkin phai trong transaction (audit cung tx) — INV-2.
     const out = await tx((conn) => hr.checkin(conn, req.user, reqStr(req.body, 'employee_code')));
     return ok(res, out);
@@ -53,7 +52,6 @@ router.post('/attendance/checkin', requirePerm('attendance.checkin'), async (req
 });
 router.post('/attendance/checkout', requirePerm('attendance.checkin'), async (req, res) => {
   try {
-    const { reqStr } = require('../common/validate');
     // P1-14: checkout phai trong transaction (audit cung tx) — INV-2.
     const out = await tx((conn) => hr.checkout(conn, req.user, reqStr(req.body, 'employee_code')));
     return ok(res, out);
@@ -72,7 +70,11 @@ router.get('/hr/today', requireScoped('hr.read'), async (req, res) => {
 });
 router.get('/hr/payroll-preview', requireScoped('hr.read'), async (req, res) => {
   try {
-    const rows = await hr.payrollPreview(null, req.user, req.query.month);
+    const { month } = req.query;
+    if (month != null && month !== '' && (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))) {
+      throw new AppError('VALIDATION', 'month phai co dang YYYY-MM', 400, { fields: ['month'] });
+    }
+    const rows = await hr.payrollPreview(null, req.user, month);
     const scoped = canReadAllDepts(req.user)
       ? rows
       : scopeFilter(req.user, rows, 'dept_code');
@@ -93,16 +95,13 @@ router.get('/recruitments', requireScoped('hr.read'), async (req, res) => {
 // Sua: them cot cost vao danh sach cot va truyen dung so tham so.
 router.post('/recruitments', requirePerm('employees.write'), async (req, res) => {
   try {
-    const { reqStr, reqIntPos } = require('../common/validate');
-    const { todayVN } = require('../common/db');
     const position = reqStr(req.body, 'position', { max: 200 });
     const dept = reqStr(req.body, 'dept_code');
-    const qty = reqIntPos(req.body, 'qty') || 1;
+    const qty = reqIntPos(req.body, 'qty', { optional: true }) ?? 1;
     const cost = reqIntPos(req.body, 'cost', { optional: true, allowZero: true }) || 0;
     // Phase 0.5: ngay mo tuy dung theo gio VN (khong lech 1 ngay 00:00-07:00).
     const opened = req.body.opened_date || todayVN();
     enforceDept(req.user, dept, 'tuyen dung');
-    const { writeAudit } = require('../common/audit');
     // GOV-01: ghi du lieu + audit trong CUNG transaction.
     const out = await tx(async (c) => {
       const r = await c.run(
@@ -118,14 +117,17 @@ router.post('/recruitments', requirePerm('employees.write'), async (req, res) =>
 });
 router.post('/trainings', requirePerm('employees.write'), async (req, res) => {
   try {
-    const { reqStr } = require('../common/validate');
-    const { reqIntPos } = require('../common/validate');
     const employee_id = reqIntPos(req.body, 'employee_id');
     const topic = reqStr(req.body, 'topic', { max: 200 });
-    const hours = req.body.hours || 1;
+    const rawHours = req.body.hours;
+    const hours = rawHours == null || rawHours === '' ? 1 :
+      typeof rawHours === 'number' || typeof rawHours === 'string' ? Number(rawHours) : NaN;
+    const storedHours = Math.fround(hours);
+    if (!(storedHours > 0) || !Number.isFinite(storedHours)) {
+      throw new AppError('VALIDATION', 'hours phai la so duong', 400, { fields: ['hours'] });
+    }
     // SEC-01: nhan vien trong phong ban khac -> 403
     await assertResourceScope(null, req.user, 'employees', employee_id);
-    const { writeAudit } = require('../common/audit');
     const out = await tx(async (c) => {
       const r = await c.run('INSERT INTO trainings(employee_id,topic,hours,status) VALUES(?,?,?,?)', [employee_id, topic, hours, 'planned']);
       const id = insertedId(r, 'trainings');

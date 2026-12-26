@@ -23,6 +23,7 @@
     "test": "node scripts/run-tests.cjs",
     "verify": "node scripts/verify.js",
     "test:pg": "node scripts/run-tests.cjs",
+    "test:unit": "node scripts/run-tests.cjs --unit",
     "test:regression": "node scripts/run-tests.cjs --regression",
     "lint": "eslint src scripts tests"
   },

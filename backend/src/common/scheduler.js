@@ -1,5 +1,5 @@
 // scheduler.js — NOI DUY NHAT duoc lap lich (verify enforce).
-// 4 cron Asia/Ho_Chi_Minh: 8h markOverdue+remindAll, */5 sop overdue, 2h backup, 8h05 brief.
+// Asia/Ho_Chi_Minh: 8h tai chinh, moi 5 phut SOP/AI, 8h05 brief, 3h30 don token, 2h backup tuy chon.
 const cron = require('node-cron');
 const { execFile } = require('child_process');
 const path = require('path');
@@ -12,7 +12,6 @@ const logger = require('./logger');
  * remindAll/backup chay 2 lan (nhac no 2 tin, backup ghi de nhau).
  *
  * - PostgreSQL: `pg_try_advisory_lock(key)` — chi 1 session giu duoc khoa.
- * - SQLite: file lock (create-exclusive) giong bootstrap-lock.
  *
  * Ham `run` chi thuc thi khi gianh duoc quyen; nho giai phong sau khi xong.
  */
@@ -183,7 +182,7 @@ function initScheduler() {
         await tx(async (conn) => {
           const m = await financeService.markOverdue(conn);
           const r = await financeService.remindAll(conn, 'scheduler');
-          logger.info('cron 8h07: markOverdue+remindAll', { ...m, ...r });
+          logger.info('cron 8h: markOverdue+remindAll', { ...m, ...r });
         });
       });
     } catch (e) { logger.error('cron 8h fail', { msg: e.message }); }
@@ -273,7 +272,7 @@ function initScheduler() {
 
   // AI ORCHESTRATOR TICK (event-driven, khong chi dua vao cron): xu ly su kien
   // dieu hanh + quet SLA. Cron chi la nhip; su kien duoc day tu nghiep vu.
-  // Da GOP vao cron 5 phut o tren de khong them cron moi (dung 5 cron VN).
+  // Da GOP vao cron 5 phut o tren de khong them cron moi (dung chung lich SOP).
 
   // Phase 2 (P1-12) + Phase 8 (C6): don refresh_tokens (dieu kien dung chieu).
   cron.schedule('30 3 * * *', async () => {

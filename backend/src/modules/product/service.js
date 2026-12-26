@@ -11,7 +11,7 @@ async function list(conn) {
 async function create(conn, { title, stage = 'idea', owner = null, actor = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  if (!title) throw new AppError('VALIDATION', 'Feature can title', 400);
+  if (typeof title !== 'string' || !title.trim()) throw new AppError('VALIDATION', 'Feature can title', 400);
   if (!['idea', 'spec', 'building', 'testing', 'released'].includes(stage)) throw new AppError('VALIDATION', 'stage khong hop le', 400);
   const r = await c.run('INSERT INTO product_features(title,stage,owner) VALUES(?,?,?)', [title, stage, owner]);
   const id = insertedId(r, 'product_features');

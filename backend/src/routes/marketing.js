@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
-const { tx, insertedId } = require('../common/db');
+const { tx } = require('../common/db');
 const { requireScoped, scopedList, setBusinessScope, enforceDept } = require('../common/scope');
 const mkt = require('../modules/marketing/service');
 
@@ -20,14 +20,14 @@ router.post('/campaigns', requireScoped('campaigns.write'), async (req, res) => 
   try {
     enforceDept(req.user, 'marketing', 'campaign');
     // Phase 3 + GOV-01: ghi resource_dept (marketing) + audit trong CUNG tx.
-    const { writeAudit } = require('../common/audit');
+    const { name, channel, cost, start_date, end_date } = req.body || {};
     const out = await tx(async (c) => {
-      const r = await c.run('INSERT INTO campaigns(name,channel,cost,start_date,end_date) VALUES(?,?,?,?,?)',
-        [req.body.name, req.body.channel, req.body.cost || 0, req.body.start_date || null, req.body.end_date || null]);
-      const id = insertedId(r, 'campaigns');
-      await setBusinessScope(c, 'campaigns', id, 'marketing');
-      await writeAudit(c, req.user.username, 'create', 'campaigns', id, null, { name: req.body.name, channel: req.body.channel });
-      return { id };
+      const campaign = await mkt.createCampaign(c, {
+        name, channel, cost, start_date: start_date || null, end_date: end_date || null,
+        actor: req.user.username,
+      });
+      await setBusinessScope(c, 'campaigns', campaign.id, 'marketing');
+      return campaign;
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }

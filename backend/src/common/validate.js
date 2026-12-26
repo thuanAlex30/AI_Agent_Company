@@ -1,7 +1,25 @@
 const { AppError } = require('./errors');
 
+// Dat ngay sau express.raw/json. Khong tra ve noi dung request nam trong loi parser.
+function normalizeBodyError(err, req, res, next) {
+  switch (err.type) {
+    case 'entity.parse.failed':
+      return next(new AppError('VALIDATION', 'JSON khong hop le', 400));
+    case 'entity.too.large':
+      return next(new AppError('VALIDATION', 'Noi dung yeu cau qua lon', 413));
+    case 'charset.unsupported':
+    case 'encoding.unsupported':
+      return next(new AppError('VALIDATION', 'Ma hoa noi dung khong duoc ho tro', 415));
+    default:
+      return next(err);
+  }
+}
+
 function reqStr(body, field, opts = {}) {
-  const v = body[field];
+  const v = body?.[field];
+  if (v != null && typeof v !== 'string' && typeof v !== 'number') {
+    throw new AppError('VALIDATION', `Truong ${field} khong hop le`, 400, { fields: [field] });
+  }
   if (v == null || String(v).trim() === '') {
     if (opts.optional) return undefined;
     throw new AppError('VALIDATION', `Thieu truong ${field}`, 400, { fields: [field] });
@@ -12,15 +30,17 @@ function reqStr(body, field, opts = {}) {
   return s;
 }
 function reqIntPos(body, field, opts = {}) {
-  const v = body[field];
+  const raw = body?.[field];
+  const v = typeof raw === 'string' ? raw.trim() : raw;
   if (v == null || v === '') {
     if (opts.optional) return undefined;
     throw new AppError('VALIDATION', `Thieu truong ${field}`, 400, { fields: [field] });
   }
-  const n = Number(v);
+  // Khong ep true, mang hoac chuoi so thuc thanh so nguyen.
+  const n = typeof v === 'string' && /^[0-9]+$/.test(v) ? Number(v) : v;
   // allowZero: cho phep 0 (vi du chi phi tuyen dung = 0).
   // So am van bi tu choi (chi phi/so luong khong the am).
-  if (!Number.isInteger(n) || n < 0 || (!opts.allowZero && n === 0)) {
+  if (!Number.isSafeInteger(n) || n < 0 || (!opts.allowZero && n === 0)) {
     throw new AppError('VALIDATION', `Truong ${field} phai la so nguyen duong (${opts.allowZero ? '>= 0' : '> 0'})`, 400, { fields: [field] });
   }
   return n;
@@ -36,4 +56,4 @@ async function employeeIdByCode(dbOrConn, employeeCode) {
   return row.id;
 }
 
-module.exports = { reqStr, reqIntPos, reqCode, employeeIdByCode };
+module.exports = { normalizeBodyError, reqStr, reqIntPos, reqCode, employeeIdByCode };

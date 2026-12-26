@@ -25,7 +25,6 @@ const { AsyncLocalStorage } = require('async_hooks');
 const txStore = new AsyncLocalStorage();
 
 let pool = null;
-let poolErrorHooked = false;
 
 /** Mo ta cau hinh dang dung, DA loai bo mat khau (dung de log khi loi). */
 function describeConfig(env = process.env) {
@@ -94,7 +93,9 @@ function createPool(env = process.env) {
   // Loi tren idle client (vd server restart) khong duoc lam crash process.
   p.on('error', (e) => {
     try {
-      require('./logger').error('pg pool error', { msg: String((e && e.message) || e).slice(0, 300) });
+      // Keep operational signal without logging raw connection errors/credentials.
+      const code = typeof e?.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(e.code) ? e.code : 'UNKNOWN';
+      require('../common/logger').error('pg pool error', { code });
     } catch { /* logger fail -> bo qua, khong crash */ }
   });
   return p;
@@ -104,8 +105,6 @@ function createPool(env = process.env) {
 function getPool() {
   if (!pool) {
     pool = createPool();
-    poolErrorHooked = true;
-    void poolErrorHooked;
   }
   return pool;
 }
