@@ -13,6 +13,7 @@
 const { AppError } = require('../common/errors');
 
 function dbOf(conn) {
+  if (conn && !conn.all && conn.query) return { get: conn.get.bind(conn), all: conn.query.bind(conn) };
   return conn && typeof conn.get === 'function' ? conn : require('../common/db');
 }
 
@@ -50,10 +51,10 @@ async function resolveShipping(conn, { method = null, subtotal = 0, deliveryType
   // Khach chua chon phuong thuc: KHONG tu cong phi (tuong thich nguoc voi client
   // cu va khong duoc tu quyet dinh them tien khach chua dong y). UI moi luon
   // gui shipping_method nen luong moi van co phi that.
-  if (!method) return { code: null, name: 'Chua chon phuong thuc giao', fee: 0, free_over: null, eta_text: null, free_applied: false };
+  if (!method) return { code: null, name: 'Chưa chọn phương thức giao', fee: null, free_over: null, eta_text: null, free_applied: false };
   const wantCode = String(method).trim();
   const m = await db.get('SELECT * FROM shipping_methods WHERE code=? AND is_active IS TRUE', [wantCode]);
-  if (!m) throw new AppError('VALIDATION', 'Phuong thuc giao hang khong hop le', 400, { fields: ['shipping_method'] });
+  if (!m || wantCode.toLowerCase() === 'pickup') throw new AppError('VALIDATION', 'Phuong thuc giao hang khong hop le', 400, { fields: ['shipping_method'] });
   const sub = Math.max(0, Number(subtotal) || 0);
   const freeOver = m.free_over == null ? null : Number(m.free_over);
   const fee = freeOver != null && sub >= freeOver ? 0 : Number(m.fee || 0);
@@ -67,7 +68,7 @@ async function resolveShipping(conn, { method = null, subtotal = 0, deliveryType
 /** Khuyen mai con hieu luc (theo ngay kinh doanh VN). */
 function isPromoActive(p, today) {
   if (p.is_active === false || p.is_active === 0) return false;
-  if (!p.discount_type || p.discount_value == null) return false; // banner thong tin, khong tinh tien
+  if (!['percent','amount'].includes(p.discount_type) || p.discount_value == null) return false; // banner thong tin, khong tinh tien
   const d = String(today || '');
   if (p.start_date && String(p.start_date).slice(0, 10) > d) return false;
   if (p.end_date && String(p.end_date).slice(0, 10) < d) return false;
@@ -94,7 +95,7 @@ async function eligibleSubtotal(conn, promo, lines) {
       [promo.id, ...skus]
     );
     allow = new Set(rows.map((r) => r.product_sku));
-  } else {
+  } else if (promo.applies_to === 'category') {
     // category: khuyen mai ap dung cho MOI san pham thuoc danh muc cua san pham trong gio
     const rows = await db.all(`SELECT sku, category FROM products WHERE sku IN (${ph})`, skus);
     const wanted = await db.all(
@@ -103,7 +104,7 @@ async function eligibleSubtotal(conn, promo, lines) {
         WHERE pp.promotion_id=?`,
       [promo.id]
     );
-    const cats = new Set(wanted.map((r) => r.category));
+    const cats = new Set(wanted.map((r) => r.category).filter(Boolean));
     for (const r of rows) if (cats.has(r.category)) allow.add(r.sku);
   }
   return lines.filter((l) => allow.has(l.sku)).reduce((s, l) => s + Number(l.price) * Number(l.qty), 0);
@@ -122,7 +123,8 @@ async function evaluatePromotion(conn, { code, lines = [], subtotal = 0, account
   const db = dbOf(conn);
   const c = upperCode(code);
   if (!c) return { ok: false, code: null, discount: 0, reason: 'Chua nhap ma giam gia', promo: null };
-  const promo = await db.get('SELECT * FROM promotions WHERE upper(code)=?', [c]);
+  // PostgreSQL DATE is a calendar day. Avoid pg converting midnight to a UTC instant.
+  const promo = await db.get('SELECT p.*, p.start_date::text AS start_date, p.end_date::text AS end_date FROM promotions p WHERE upper(code)=? ORDER BY id LIMIT 1', [c]);
   const { businessDayVN } = require('../common/db');
   if (!promo || !isPromoActive(promo, businessDayVN())) {
     return { ok: false, code: c, discount: 0, reason: 'Ma giam gia khong ton tai hoac da het han', promo: null };
@@ -136,11 +138,13 @@ async function evaluatePromotion(conn, { code, lines = [], subtotal = 0, account
     return { ok: false, code: c, discount: 0, promo, reason: 'Ma giam gia da het luot su dung' };
   }
   // Gioi han theo tung khach: dem luot dung THAT trong promotion_redemptions.
-  if (promo.per_customer_limit != null && (accountId != null || customerId != null)) {
+  if (promo.per_customer_limit != null) {
+    const account = accountId && await db.get('SELECT id FROM customer_accounts WHERE id=? AND (email_verified OR phone_verified)', [accountId]);
+    if (!account) return { ok:false, code:c, discount:0, promo, reason:'Hãy đăng nhập và xác minh email hoặc số điện thoại để dùng mã này.' };
     const used = await db.get(
       `SELECT COUNT(*) AS n FROM promotion_redemptions
-        WHERE promotion_id=? AND ((? IS NOT NULL AND account_id=?) OR (? IS NOT NULL AND customer_id=?))`,
-      [promo.id, accountId, accountId, customerId, customerId]
+        WHERE promotion_id=? AND account_id=?`,
+      [promo.id, accountId]
     );
     if (Number(used?.n || 0) >= Number(promo.per_customer_limit)) {
       return { ok: false, code: c, discount: 0, promo, reason: 'Ban da dung het luot cua ma nay' };
@@ -152,7 +156,9 @@ async function evaluatePromotion(conn, { code, lines = [], subtotal = 0, account
   }
   let discount = 0;
   if (String(promo.discount_type) === 'percent') {
-    discount = Math.floor((base * Number(promo.discount_value)) / 100);
+    if (!Number.isSafeInteger(base) || !Number.isSafeInteger(Number(promo.discount_value)))
+      throw new AppError('INVALID_PRICE','Giá trị ưu đãi không hợp lệ.',409);
+    discount = Number((BigInt(base) * BigInt(promo.discount_value)) / 100n);
   } else {
     discount = Number(promo.discount_value);
   }
@@ -168,7 +174,7 @@ async function listActivePromotions(conn = null, limit = 20) {
   const { businessDayVN } = require('../common/db');
   const today = businessDayVN();
   const rows = await db.all(
-    `SELECT code, title, description, start_date, end_date, discount_type, discount_value,
+    `SELECT code, title, description, start_date::text AS start_date, end_date::text AS end_date, discount_type, discount_value,
             min_order_amount, max_discount, usage_limit, used_count
        FROM promotions
       WHERE COALESCE(is_active, TRUE) IS TRUE
@@ -185,22 +191,62 @@ async function listActivePromotions(conn = null, limit = 20) {
  * Bao gia (quote) cho gio hang: nguon su that DUY NHAT cho gia hien thi o
  * trang gio/checkout. Khong tao don, khong tru kho.
  */
+async function availability(conn, products, basket = false) {
+  const db = dbOf(conn);
+  const result = new Map();
+  if (!products.length) return result;
+  const parts = await db.all('SELECT parent_sku,child_sku,qty FROM product_combos WHERE parent_sku=ANY(?::text[])', [products.filter(p=>p.is_combo).map(p=>p.sku)]);
+  const needs = new Map();
+  const recipes = new Map();
+  for (const p of products) {
+    const recipe = new Map();
+    for (const part of parts.filter(r=>r.parent_sku===p.sku)) {
+      recipe.set(part.child_sku, (recipe.get(part.child_sku)||0) + Number(part.qty));
+    }
+    if (!recipe.size && p.is_combo) {
+      if (basket) throw new AppError('OUT_OF_STOCK','Combo chưa có thành phần.',409);
+      result.set(p.sku,0);
+      continue;
+    }
+    if (!recipe.size) recipe.set(p.sku, 1);
+    recipes.set(p.sku, recipe);
+    for (const [sku,n] of recipe) needs.set(sku, (needs.get(sku)||0) + n * (basket ? p.qty : 1));
+  }
+  const sums = await db.all('SELECT product_sku, SUM(qty) AS qty FROM stock_moves WHERE product_sku=ANY(?::text[]) GROUP BY product_sku', [[...needs.keys()]]);
+  const stock = new Map(sums.map(r=>[r.product_sku,Number(r.qty)]));
+  for (const [sku,recipe] of recipes) {
+    let units = Infinity;
+    for (const [child,n] of recipe) {
+      const count = stock.get(child) || 0;
+      if (basket && (!(n>0) || count < needs.get(child))) throw new AppError('OUT_OF_STOCK','Không đủ hàng cho giỏ đã chọn.',409);
+      units = Math.min(units, n>0 ? Math.floor(count/n) : 0);
+    }
+    result.set(sku, units);
+  }
+  return result;
+}
+
 async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = null, deliveryType = 'delivery', accountId = null, customerId = null } = {}) {
   const db = dbOf(conn);
-  const { resolvePrice } = require('./price');
+  const { resolvePrices } = require('./price');
   if (!Array.isArray(lines) || !lines.length) throw new AppError('VALIDATION', 'Gio hang trong', 400);
   if (lines.length > 20) throw new AppError('VALIDATION', 'Gio hang qua nhieu san pham (toi da 20)', 400);
+  const skus = lines.map(i=>i?.sku);
+  if (new Set(skus).size !== skus.length || skus.some(s=>typeof s !== 'string' || !s.trim() || s.length>32 || s!==s.trim()))
+    throw new AppError('VALIDATION','Mã sản phẩm trùng hoặc không hợp lệ.',400);
+  const products = await db.all('SELECT * FROM products WHERE sku=ANY(?::text[]) AND COALESCE(is_published, TRUE) IS TRUE', [skus]);
+  const prices = await resolvePrices(products, 'web', conn);
   const out = [];
   let subtotal = 0;
   for (const it of lines) {
-    const sku = String((it && it.sku) || '').slice(0, 32);
-    const qty = Number(it && it.qty);
+    const sku = it.sku;
+    const qty = it?.qty;
     if (!sku || !Number.isInteger(qty) || qty <= 0 || qty > 100) {
       throw new AppError('VALIDATION', 'So luong moi san pham phai tu 1 den 100', 400);
     }
-    const p = await db.get('SELECT * FROM products WHERE sku=? AND COALESCE(is_published, TRUE) IS TRUE', [sku]);
+    const p = products.find(row=>row.sku===sku);
     if (!p) throw new AppError('NOT_FOUND', 'San pham da ngung ban', 404);
-    const pr = await resolvePrice(sku, p.price, 'web', conn);
+    const pr = prices.get(sku);
     const lineTotal = Number(pr.price) * qty;
     subtotal += lineTotal;
     out.push({
@@ -212,13 +258,23 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
   // `unit_price`/`line_total`, nen phai chuan hoa truoc khi dua vao bo tinh
   // khuyen mai (neu khong `price` = undefined => giam gia = 0 am tham).
   const promoLines = out.map((l) => ({ sku: l.sku, qty: l.qty, price: l.unit_price }));
+  const available = await availability(conn, out, true);
+  if (conn && promoCode) await db.get('SELECT id FROM promotions WHERE upper(code)=? ORDER BY id FOR UPDATE',[upperCode(promoCode)]);
   const promo = promoCode
     ? await evaluatePromotion(conn, { code: promoCode, lines: promoLines, subtotal, accountId, customerId })
     : { ok: false, code: null, discount: 0, reason: null, promo: null };
   const discount = Math.max(0, Number(promo.discount || 0));
   const ship = await resolveShipping(conn, { method: shippingMethod, subtotal, deliveryType });
   const total = Math.max(0, subtotal - discount) + Number(ship.fee || 0);
+  if (![subtotal,discount,ship.fee ?? 0,total,...out.map(l=>l.unit_price)].every(n=>Number.isSafeInteger(n)&&n>=0))
+    throw new AppError('INVALID_PRICE','Giá không hợp lệ.',409);
+  const complete = Boolean(ship.code && total>0 && (!promoCode || promo.ok));
+  const quote_id = require('crypto').createHash('sha256').update(JSON.stringify([
+    accountId, out.map(l=>[l.sku,l.qty,l.unit_price,available.get(l.sku)]), promo.code, promo.promo?.id, discount, deliveryType, ship.code, ship.fee, total
+  ])).digest('hex');
   return {
+    complete, quote_id,
+    ...(conn ? { orderLines:promoLines.map(l=>({...l,cost:Number(products.find(p=>p.sku===l.sku).cost)})), redemption:promo } : {}),
     items: out,
     subtotal,
     discount,
@@ -232,6 +288,6 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
 }
 
 module.exports = {
-  listShippingMethods, resolveShipping, evaluatePromotion,
+  availability, listShippingMethods, resolveShipping, evaluatePromotion,
   listActivePromotions, quoteCart, isPromoActive, eligibleSubtotal, upperCode,
 };

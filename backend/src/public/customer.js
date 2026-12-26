@@ -94,8 +94,8 @@ function sessionBody(s, csrf) {
 // --- Dang ky / dang nhap -----------------------------------------------------
 router.post('/register', authLimiter, iam.customerCsrf, async (req, res) => {
   try {
-    const out = await iam.register(req.body || {}, req);
-    return ok(res, out);
+    await iam.register(req.body || {}, req);
+    return ok(res, {message:'Đã nhận yêu cầu. Bạn có thể đăng nhập hoặc khôi phục mật khẩu nếu đã có tài khoản.'});
   } catch (e) { return fail(res, e); }
 });
 

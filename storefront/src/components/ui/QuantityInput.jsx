@@ -11,7 +11,7 @@ export default function QuantityInput({ value = 1, onChange, min = 1, max = 100,
   }
   return (
     <div className="ui-qty" role="group" aria-label={label}>
-      <button type="button" className="ui-qty-btn" onClick={() => set(value - 1)} disabled={disabled || value <= min} aria-label={`${label}: giảm số lượng`}>
+      <button type="button" className="ui-qty-btn" onClick={() => set(Math.min(max,value - 1))} disabled={disabled || value <= min} aria-label={`${label}: giảm số lượng`}>
         <Icon name="minus" size={16} />
       </button>
       <input

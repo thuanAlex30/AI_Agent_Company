@@ -77,10 +77,10 @@ async function buildTimeline(orderId, orderStatus, order = null) {
   const isClosed = (ful && closedFul.includes(ful)) || (!ful && ['cancelled', 'refunded'].includes(orderStatus));
   const isRefunded = pay === 'refunded' || (!pay && orderStatus === 'refunded');
 
-  if (isClosed) {
+  if (isClosed || isRefunded) {
     return {
       steps: steps.map((s) => ({ key: s, done: false })),
-      current: ful || orderStatus, cancelled: true,
+      current: isRefunded ? 'refunded' : ful || orderStatus, cancelled: true,
       payment_status: pay || undefined, complete: false,
     };
   }
@@ -92,7 +92,7 @@ async function buildTimeline(orderId, orderStatus, order = null) {
   const delivered = shipIdx >= 3 && (ful
     ? (ful === 'delivered' || (ship && ship.status === 'done'))
     : (['paid', 'partial', 'done'].includes(orderStatus) || (ship && ship.status === 'done')));
-  const paid = pay === 'paid' || isRefunded;
+  const paid = pay === 'paid';
   const complete = delivered && paid;
 
   return {
@@ -120,11 +120,7 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
     // PRIVACY: thong tin lien he KHONG duoc dat trong query string.
     // Query string bi luu o: browser history, access log cua nginx/CDN,
     // referer header gui sang ben thu 3, analytics. => uu tien header.
-    // `req.query.contact` chi con de khong pha client cu dang cache; se bo han
-    // o phien ban sau va da ghi trong docs.
-    const contact = normContact(
-      req.headers['x-contact'] || req.query.contact || ''
-    );
+    const contact = normContact(req.headers['x-contact'] || '');
     const token = String(req.headers['x-lookup-token'] || '').slice(0, 128);
     const order = await get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [code, code]);
     let authed = false;
@@ -169,24 +165,8 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Vary', 'X-Contact, X-Lookup-Token');
-    const debts = await all("SELECT * FROM debts WHERE order_id=? AND type='receivable'", [order.id]);
-    const amount = Number(order.amount);
-    const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);
-    // [L5] remain phai theo 2 truc trang thai, khong chi cong no:
-    //  - da huy / bi tu choi  => khong con phai thu (hien ly do)
-    //  - da hoan tien        => remain 0
-    const ful = String(order.fulfillment_status || '');
-    const pay = String(order.payment_status || '');
-    const closedStatus = ['cancelled', 'rejected'];
-    const isClosed = closedStatus.includes(ful) || (!ful && closedStatus.includes(String(order.status)));
-    const isRefunded = pay === 'refunded' || (!pay && String(order.status) === 'refunded');
-    // [L5] Tien da nhan nhung chua phan bo (dang cho duyet) => khong bao khach tra lai.
-    const heldRow = await get("SELECT COALESCE(SUM(amount),0) s FROM unallocated_payments WHERE order_id=? AND status IN ('held','refund_queued')", [order.id]);
-    const held = Number(heldRow?.s || 0);
-    let remain = Math.max(0, amount - paid - held);
-    let remainReason = null;
-    if (isClosed) { remain = 0; remainReason = 'Don da huy hoac bi tu choi'; }
-    else if (isRefunded) { remain = 0; remainReason = 'Don da duoc hoan tien'; }
+    const balance = await require('./order-balance').orderBalance(order);
+    const ful = order.fulfillment_status;
     const ships = await all('SELECT id, carrier, tracking_code, status, ship_fee FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [order.id]);
     const timeline = await buildTimeline(order.id, order.status, order);
     return ok(res, {
@@ -194,18 +174,15 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
       pay_method: order.pay_method || null,
       delivery_type: order.delivery_type || null,
       awaiting_approval: ful === 'pending_approval',
-      vietqr: (order.pay_method === 'bank' && ful !== 'pending_approval' && !isClosed && remain > 0)
-        ? vietQrFor(order.code, remain)
+      vietqr: (order.pay_method === 'bank' && ful !== 'pending_approval' && balance.remain > 0)
+        ? vietQrFor(order.code, balance.remain)
         : null,
       status: order.status,
       // PHASE 4: tra 2 truc moi de FE hien thi dung (khong chi 1 cot gop).
       fulfillment_status: order.fulfillment_status || null,
       payment_status: order.payment_status || null,
-      amount,
-      paid,
-      remain,
-      remain_reason: remainReason,
-      held_amount: held,
+      amount:Number(order.amount),
+      ...balance,
       order_date: order.order_date,
       shipment: ships[0] ? { carrier: ships[0].carrier, status: ships[0].status, ship_fee: Number(ships[0].ship_fee || 0) } : null,
       timeline,

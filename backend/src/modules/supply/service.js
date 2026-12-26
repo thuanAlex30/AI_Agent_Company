@@ -33,14 +33,20 @@ async function readOnhand(c, sku) {
 // Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
 async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = null, actor = null, idempotency_key = null, reversal_of = null }) {
   return withTx(async (c) => {
-    if (!sku || !type || !qty) throw new AppError('VALIDATION', 'moveStock can sku+type+qty', 400);
+    if (!sku || !type || !['number','string'].includes(typeof qty) || !Number.isSafeInteger(Number(qty)) || Number(qty) === 0) throw new AppError('VALIDATION', 'moveStock can sku+type+qty', 400);
     if (!['in', 'out', 'adjust'].includes(type)) throw new AppError('VALIDATION', 'type kho khong hop le', 400);
     if (type === 'in' && qty <= 0) throw new AppError('VALIDATION', 'in phai qty>0', 400);
     if (type === 'out' && qty >= 0) throw new AppError('VALIDATION', 'out phai qty<0', 400);
     if (type === 'adjust' && qty === 0) throw new AppError('VALIDATION', 'adjust phai qty!=0', 400);
     if (idempotency_key) {
       const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [idempotency_key]);
-      if (dup) return { id: dup.id, deduped: true };
+      if (dup) {
+        if (dup.product_sku !== sku || Number(dup.qty) !== Number(qty) || dup.type !== type ||
+            dup.ref_code !== ref_code || Number(dup.reversal_of) !== Number(reversal_of)) {
+          throw new AppError('CONFLICT', 'Idempotency-Key da dung cho bien dong kho khac', 409);
+        }
+        return { id: dup.id, deduped: true };
+      }
     }
     // PHASE 5 (A3): 1 move goc chi bi dao 1 lan (UNIQUE reversal_of).
     if (reversal_of) {
@@ -120,13 +126,14 @@ async function reverseStockForOrder(conn, { order_id, code, actor = null, actor_
     const rows = await c.query(
       `SELECT m.* FROM stock_moves m
        WHERE m.ref_code = ?
+         AND m.type='out' AND m.qty<0
          AND m.reversal_of IS NULL
          AND NOT EXISTS (SELECT 1 FROM stock_moves r WHERE r.reversal_of = m.id)
        ORDER BY m.id`,
       [code]
     );
     let n = 0;
-    for (const m of rows) {
+    for (const m of rows.sort((a,b) => String(a.product_sku).localeCompare(String(b.product_sku)))) {
       const revQty = -Number(m.qty);
       if (!revQty) continue;
       await moveStock(c, {
@@ -169,11 +176,11 @@ async function cancelShipmentsForOrder(conn, { order_id, actor = null, reason = 
 
 async function createShipment(conn, { order_id, carrier = null, created_by = null, actor = null, dept = null }) {
   return withTx(async (c) => {
-    const o = await c.get('SELECT * FROM orders WHERE id=?', [order_id]);
+    const o = await c.lock('SELECT * FROM orders WHERE id=?', [order_id]);
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
     // PHASE 4 (A4): chi tao van don cho don DA DUYET (chua duyet khong duoc giao).
     const ful = String(o.fulfillment_status || '');
-    if (ful && !['approved', 'in_progress'].includes(ful)) {
+    if (o.payment_status === 'refunded' || !['approved', 'in_progress'].includes(ful)) {
       throw new AppError('VALIDATION', `Don ${o.code} chua duyet (${ful}) — khong tao van don`, 400);
     }
     const ex = await c.get('SELECT * FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [order_id]);
@@ -188,11 +195,21 @@ async function createShipment(conn, { order_id, carrier = null, created_by = nul
   }, conn);
 }
 
-const SHIP_FLOW = { pending: ['shipping', 'cancelled'], shipping: ['done', 'failed', 'cancelled'], failed: ['shipping', 'cancelled'] };
+const SHIP_FLOW = { pending: ['shipping', 'cancelled'], shipping: ['done', 'failed'], failed: ['shipping', 'cancelled'] };
 
 async function setShipment(conn, id, { status, tracking_code = null, carrier = null }, actor) {
   return withTx(async (c) => {
-    const s = await c.get('SELECT * FROM shipments WHERE id=?', [id]);
+    // Lock the order first, as cancellation and refund do.
+    const peek = await c.get('SELECT order_id FROM shipments WHERE id=?', [id]);
+    if (!peek) throw new AppError('NOT_FOUND', 'Khong tim thay van don', 404);
+    if (peek.order_id != null) {
+      const parent = await c.lock('SELECT * FROM orders WHERE id=?', [peek.order_id]);
+      if (!parent || parent.payment_status === 'refunded' || !['approved','in_progress'].includes(parent.fulfillment_status)) {
+        throw new AppError('CONFLICT', 'Trang thai don khong cho phep giao hang', 409);
+      }
+    }
+    const s = await c.lock('SELECT * FROM shipments WHERE id=?', [id]);
+    if (s && Number(s.order_id) !== Number(peek.order_id)) throw new AppError('CONFLICT', 'Van don da doi don hang', 409);
     if (!s) throw new AppError('NOT_FOUND', 'Khong tim thay van don', 404);
     if (!(SHIP_FLOW[s.status] || []).includes(status)) throw new AppError('VALIDATION', `Chuyen ${s.status}->${status} khong hop le`, 400);
     const attempt = status === 'shipping' && s.status === 'failed' ? Number(s.attempt) + 1 : s.attempt;
@@ -211,7 +228,7 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
       if (orderRow) {
         await require('../../common/order-events').emitOrderEvent(c, orderRow, 'shipment_status',
           { shipment_id: id, shipment_status: status, from: s.status, tracking_code: tracking_code || s.tracking_code || null },
-          { suffix: `${id}:${status}` });
+          { suffix: `${id}:${attempt}:${status}` });
       }
     }
     return { id, status, order };
@@ -250,19 +267,25 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     // Kiem tra dedupe TRUOC khi ket luan 409: retry dung key cua lan dau (mang
     // dut giua chung) la hop le va phai tra lai ket qua cu.
     if (idempotency_key) {
-      // Key ghi kho co dang `po-<key>-<sku>-<index>` (nhieu SKU => nhieu dong).
-      // Vi vay phai tim theo TIEN TO, khong phai 1 key duy nhat — neu khong
-      // retry hop le se bi bao 409 oan.
-      const dup = await c.get(
-        'SELECT id FROM stock_moves WHERE idempotency_key LIKE ? LIMIT 1',
-        [`po-${idempotency_key}-%`]);
-      if (dup) return { id, status: po.status, deduped: true };
+      // Match the exact line keys and receipt, even when a key contains SQL wildcards.
+      if (!Array.isArray(items) || !items.length) throw new AppError('VALIDATION', 'receivePO can items', 400);
+      const keys = items.map((it, i) => `po-${idempotency_key}-${it?.sku}-${i + 1}`);
+      const prior = await c.query("SELECT idempotency_key, ref_code, product_sku, qty FROM stock_moves WHERE idempotency_key=ANY(?::text[]) OR (ref_code=? AND type='in')", [keys, po.code]);
+      if (prior.length) {
+        const moves = new Map(prior.map(row => [row.idempotency_key, row]));
+        if (po.status !== 'received' || prior.length !== items.length || !keys.every((key, i) => {
+          const row = moves.get(key);
+          return row && row.ref_code === po.code && row.product_sku === items[i].sku && Number(row.qty) === Number(items[i].qty);
+        })) throw new AppError('CONFLICT', 'Du lieu nhan PO khong trung khop', 409);
+        return { id, status: po.status, deduped: true };
+      }
     }
     // Khong phai retry => PO da nhan thi 409, vi im lang tra "thanh cong" se
     // khien nguoi dung tuong da nhan them hang.
     if (String(po.status) === 'received') {
       throw new AppError('CONFLICT', `PO ${po.code || id} da duoc nhan truoc do`, 409);
     }
+    if (['rejected', 'cancelled'].includes(po.status)) throw new AppError('CONFLICT', 'PO da dong', 409);
     if (po.status !== 'approved' && po.status !== 'sent') {
       const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1", [id]);
       if (!appr) throw new AppError('APPROVAL_REQUIRED', 'PO chua duyet (can approval approved)', 403);
@@ -275,7 +298,7 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       const q = Number(it.qty);
       if (!Number.isInteger(q) || q <= 0) throw new AppError('VALIDATION', `qty cua ${it.sku} phai > 0 (nhan so nguyen)`, 400);
     }
-    for (const [i, it] of (items || []).entries()) {
+    for (const [i, it] of [...items.entries()].sort((a,b) => String(a[1].sku).localeCompare(String(b[1].sku)))) {
       await moveStock(c, {
         sku: it.sku, type: 'in', qty: Math.abs(it.qty), ref_code: po.code,
         created_by: actor_id, actor,

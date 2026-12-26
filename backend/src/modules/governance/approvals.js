@@ -159,6 +159,10 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
   // decideApproval) => 2 yeu cau dong thoi khong tao duoc 2 approval trung.
   const row = (await lockDocument(c, ref_type, ref_id)) || await c.get(`SELECT * FROM ${tbl} WHERE id=?`, [ref_id]);
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
+  if (['cancelled','rejected','received','done'].includes(row.status) ||
+      (ref_type === 'order' && row.fulfillment_status !== 'pending_approval')) {
+    throw new AppError('CONFLICT', 'Chung tu khong con cho duyet', 409);
+  }
   // F-03: nguoi de xuat khong duoc de xuat buoc ma chinh ho (hoac dong nghiep cung
   // chung tu) se phai duyet — chi ghi nhan o day, chan o decideApproval.
 
@@ -285,13 +289,19 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     // F-03: khoa chung tu goc TRUOC khi kiem tra SoD (cung thu tu voi requestApproval),
     // roi khoa toan bo approval cua chung tu: khong approval nao chen vao giua
     // luc kiem tra va luc ghi.
-    await lockDocument(tc, ap0.ref_type, ap0.ref_id);
+    const document = await lockDocument(tc, ap0.ref_type, ap0.ref_id);
+    if (ESCALATE_TO_TABLE[ap0.ref_type] && !document) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
     const docApprovals = await lockDocumentApprovals(tc, ap0.ref_type, ap0.ref_id);
-    const ap = docApprovals.find((x) => Number(x.id) === Number(approvalId)) || ap0;
+    const ap = docApprovals.find((x) => Number(x.id) === Number(approvalId));
+    if (!ap) throw new AppError('CONFLICT', 'Approval da thay doi', 409);
 
     if (ap.status !== 'pending') throw new AppError('VALIDATION', 'Approval da quyet, cam chuyen tiep', 400);
     if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
 
+    if (document && (['cancelled','rejected','received','done'].includes(document.status) ||
+        (ap.ref_type === 'order' && document.fulfillment_status !== 'pending_approval'))) {
+      throw new AppError('CONFLICT', 'Chung tu khong con cho duyet', 409);
+    }
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && Number(ap.requester) === Number(decider)) {
       await auditSodDenied(ap, decider, decider_username, { rule: 'self_approval', decider });

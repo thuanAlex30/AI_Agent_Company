@@ -89,25 +89,26 @@ router.get('/notifications/status', async (req, res) => {
 router.post('/notifications/:id/read', async (req, res) => {
   try {
     const row = await ownedNotification(req.user, req.params.id);
-    const { run } = require('../common/db');
-    if (!row.read_at) await run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND read_at IS NULL', [row.id, req.user.id]);
-    const up = await run(
-      "UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND user_id=? AND status='pending'",
-      [row.id, req.user.id]
-    );
-    if (Number(up?.changes || 0)) {
-      const m = require('../common/notify-bridge').getMetrics();
-      m.acknowledged += 1;
-    }
-    return ok(res, { id: Number(row.id), read: true, acknowledged: Number(up?.changes || 0) > 0 });
+    const acknowledged = await require('../common/db').tx(async (c) => {
+      await c.run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND read_at IS NULL', [row.id, req.user.id]);
+      const up = await c.run("UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND user_id=? AND status='pending'", [row.id, req.user.id]);
+      return Number(up.changes || 0);
+    });
+    require('../common/notify-bridge').acknowledge(acknowledged);
+    return ok(res, { id: Number(row.id), read: true, acknowledged: acknowledged > 0 });
   } catch (e) { return fail(res, e); }
 });
 
 // POST /notifications/read-all
 router.post('/notifications/read-all', async (req, res) => {
   try {
-    const r = await run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL', [req.user.id]);
-    return ok(res, { marked: Number(r?.changes || 0) });
+    const result = await require('../common/db').tx(async (c) => {
+      const r = await c.run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL', [req.user.id]);
+      const ack = await c.run("UPDATE notification_outbox o SET status='sent', sent_at=CURRENT_TIMESTAMP FROM notifications n WHERE o.notification_id=n.id AND n.user_id=o.user_id AND o.user_id=? AND n.read_at IS NOT NULL AND o.status='pending'", [req.user.id]);
+      return { marked: Number(r.changes || 0), acknowledged: Number(ack.changes || 0) };
+    });
+    require('../common/notify-bridge').acknowledge(result.acknowledged);
+    return ok(res, result);
   } catch (e) { return fail(res, e); }
 });
 
@@ -184,72 +185,8 @@ router.get('/notifications/stream', async (req, res) => {
 
     streams.set(userId, current + 1);
     const sub = hub.createSubscriber({ userId, res });
-    // Mo lai theo Last-Event-ID: phat lai thong bao moi hon moc client da nhan.
-    //
-    // LOI CU (da sua):
-    //   1. Chi replay MOT lan `LIMIT 50` => client bo lo >50 event thi mat vinh vien.
-    //   2. `watch()` dat con tro = MAX(id) SAU replay => event commit trong khoang
-    //      [replay xong, MAX] bi bo qua (cua so mat event).
-    // CACH DUNG: replay theo batch toi khi het (co tran), ghi nho id lon nhat DA
-    // gui, roi dat con tro = id do. Moi event > id do do sweep (hoac lan replay
-    // sau) dam nhiem => khong con khoang trong.
-    const lastId = Number(req.headers['last-event-id'] || req.query.lastEventId || 0);
-    const replayedIds = [];
-    let replayedThrough = null;
-    if (Number.isInteger(lastId) && lastId > 0) {
-      replayedThrough = lastId;
-      const BATCH = 200;
-      const MAX_BATCHES = 25; // tran: phan con lai do sweep tiep tuc tu con tro nay
-      let more = true;
-      for (let i = 0; i < MAX_BATCHES && more; i++) {
-        const missed = await all(
-          'SELECT * FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT ?',
-          [userId, replayedThrough, BATCH],
-        );
-        for (const n of missed) {
-          hub.writeFrame(sub, { id: n.id, event: 'notification', data: notify.serialize(n) });
-          replayedThrough = Number(n.id);
-          replayedIds.push(Number(n.id));
-        }
-        more = missed.length === BATCH;
-        // Client da nhan batch nay: cho socket day du lieu truoc khi doc tiep.
-        if (more && !hub.writeRaw(res, ': replay\n\n')) break;
-      }
-    }
-    // Danh dau user dang mo stream + cac id da replay (de sweep khong gui lai).
-    // `replayedThrough` chi la con tro cho delivery truc tiep; dong outbox con
-    // 'pending' khong bi con tro chan (xem notify-bridge.sweep()).
-    await require('../common/notify-bridge').watch(userId, { replayedThrough, replayedIds });
-    const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
-    hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } });
-
-    // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
-    // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".
     let heartbeat = null;
     let cleanedUp = false;
-
-    const beat = () => {
-      if (cleanedUp) return;
-      // Kiem tra phien dinh ky: token het han / auth_version bi bump / user bi
-      // khoa => dong stream. Khong co buoc nay thi ket noi song mai mai va
-      // tiep tuc nhan thong bao sau khi quyen da bi thu hoi.
-      Promise.resolve()
-        .then(() => require('../common/auth').isSessionStillValid(userId, req.user && req.user.av))
-        .then((stillValid) => {
-          if (!stillValid) { try { res.end(); } catch { /* dong */ } cleanup(); return; }
-          if (!hub.writeRaw(res, ': ping\n\n')) { cleanup(); return; }
-          heartbeat = setTimeout(beat, 25000);
-          heartbeat.unref?.();
-        })
-        .catch(() => {
-          // Loi bat ngo: giu ket noi, thu lai o nhip sau.
-          heartbeat = setTimeout(beat, 25000);
-          heartbeat.unref?.();
-        });
-    };
-    heartbeat = setTimeout(beat, 25000);
-    heartbeat.unref?.();
-
     /**
      * Don dep IDEMPOTENT — day la diem tung gay loi P0.
      *
@@ -275,6 +212,7 @@ router.get('/notifications/stream', async (req, res) => {
 
     // res 'close' va 'error' la lifecycle THAT cua ket noi stream.
     res.on('close', cleanup);
+    res.on('finish', cleanup);
     res.on('error', cleanup);
     // Socket-level: bat truong hop proxy cat TCP ma res khong phat close.
     if (res.socket) res.socket.on('close', cleanup);
@@ -284,6 +222,76 @@ router.get('/notifications/stream', async (req, res) => {
     if (req.socket) req.socket.on('error', cleanup);
     // Client chu dong dong (EventSource.close) => chuan hoa qua res.close.
     req.on('aborted', cleanup);
+    const stop = () => { cleanup(); if (!res.destroyed) res.destroy(); };
+    // Mo lai theo Last-Event-ID: phat lai thong bao moi hon moc client da nhan.
+    //
+    // LOI CU (da sua):
+    //   1. Chi replay MOT lan `LIMIT 50` => client bo lo >50 event thi mat vinh vien.
+    //   2. `watch()` dat con tro = MAX(id) SAU replay => event commit trong khoang
+    //      [replay xong, MAX] bi bo qua (cua so mat event).
+    // CACH DUNG: replay theo batch toi khi het (co tran), ghi nho id lon nhat DA
+    // gui, roi dat con tro = id do. Moi event > id do do sweep (hoac lan replay
+    // sau) dam nhiem => khong con khoang trong.
+    const lastId = Number(req.headers['last-event-id'] || req.query.lastEventId || 0);
+    const replayedIds = [];
+    let replayedThrough = null;
+    if (Number.isInteger(lastId) && lastId > 0) {
+      replayedThrough = lastId;
+      const BATCH = 200;
+      const MAX_BATCHES = 25; // tran: phan con lai do sweep tiep tuc tu con tro nay
+      let more = true;
+      for (let i = 0; i < MAX_BATCHES && more; i++) {
+        const missed = await all(
+          'SELECT * FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT ?',
+          [userId, replayedThrough, BATCH],
+        );
+        if (cleanedUp) return;
+        for (const n of missed) {
+          if (!hub.writeFrame(sub, { id: n.id, event: 'notification', data: notify.serialize(n) })) return stop();
+          if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
+          replayedThrough = Number(n.id);
+          replayedIds.push(Number(n.id));
+        }
+        more = missed.length === BATCH;
+        // Client da nhan batch nay: cho socket day du lieu truoc khi doc tiep.
+        if (more && !hub.writeRaw(res, ': replay\n\n')) return stop();
+        if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
+      }
+    }
+    // Danh dau user dang mo stream + cac id da replay (de sweep khong gui lai).
+    // `replayedThrough` chi la con tro cho delivery truc tiep; dong outbox con
+    // 'pending' khong bi con tro chan (xem notify-bridge.sweep()).
+    await require('../common/notify-bridge').watch(userId, { replayedThrough, replayedIds });
+    const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
+    if (cleanedUp || !hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } })) return stop();
+
+    // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
+    // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".
+
+
+    const beat = () => {
+      if (cleanedUp) return;
+      // Kiem tra phien dinh ky: token het han / auth_version bi bump / user bi
+      // khoa => dong stream. Khong co buoc nay thi ket noi song mai mai va
+      // tiep tuc nhan thong bao sau khi quyen da bi thu hoi.
+      Promise.resolve()
+        .then(() => require('../common/auth').isSessionStillValid(userId, req.user && req.user.av))
+        .then((stillValid) => {
+          if (cleanedUp) return;
+          if (!stillValid) { try { res.end(); } catch { /* dong */ } cleanup(); return; }
+          if (!hub.writeRaw(res, ': ping\n\n')) { cleanup(); return; }
+          heartbeat = setTimeout(beat, 25000);
+          heartbeat.unref?.();
+        })
+        .catch(() => {
+          if (cleanedUp) return;
+          heartbeat = setTimeout(beat, 25000);
+          heartbeat.unref?.();
+        });
+    };
+    heartbeat = setTimeout(beat, 25000);
+    heartbeat.unref?.();
+
     return undefined;
   } catch (e) {
     if (res.headersSent) { try { res.end(); } catch { /* dong */ } return undefined; }

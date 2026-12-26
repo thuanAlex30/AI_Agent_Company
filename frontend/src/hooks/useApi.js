@@ -26,6 +26,9 @@ export function errText(e) {
   if (!e) return 'Đã xảy ra lỗi. Vui lòng thử lại.';
   const k = errKind(e);
   if (k === 'unauthorized') return ERR_VI.AUTH_EXPIRED;
+  if (e.status === 429) return e.retryAfter != null ? `Có quá nhiều yêu cầu. Thử lại sau ${e.retryAfter} giây.` : ERR_VI.RATE_LIMITED;
+  if (e.status >= 500) return ERR_VI.INTERNAL;
+  if (e.code === 'INVALID_RESPONSE') return 'Máy chủ trả về dữ liệu không hợp lệ.';
   const mapped = e.code && ERR_VI[e.code];
   if (mapped && !hasDiacritics(e.message)) return mapped;
   if (k === 'forbidden') return ERR_VI.FORBIDDEN;
@@ -64,6 +67,10 @@ export function useQuery(loader, deps = []) {
       setData(out ?? null);
     } catch (e) {
       if (!aliveRef.current || reqIdRef.current !== myId) return;
+      if ([401, 403].includes(e.status)) {
+        hasDataRef.current = false;
+        setData(null);
+      }
       setError(e);
     } finally {
       if (aliveRef.current && reqIdRef.current === myId) {

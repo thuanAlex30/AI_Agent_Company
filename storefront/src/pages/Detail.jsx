@@ -36,12 +36,11 @@ function Product({slug,toast}) {
 
   // Trang co sticky CTA (mobile) -> danh dau <html> de CSS day noi + nang FAB len
   // tranh CHONG CHAP nut chat voi CTA (WCAG 2.2 target-size).
-  const sticky = useStickyCta(Boolean(p && p.stock !== 'out_of_stock'));
+  const {target, bar, visible} = useStickyCta(Boolean(p && p.stock !== 'out_of_stock'));
 
   usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '');
 
   useEffect(() => {
-    setP(null); setErr(''); setQty(1); setRelated([]); setImgIdx(0);
     let live = true;
     getProduct(slug).then(value => {if (live) setP(value);}).catch(e => {
       if (live) setErr(e.status === 404 || e.code === 'NOT_FOUND' ? 'missing' : 'network');
@@ -73,7 +72,7 @@ function Product({slug,toast}) {
           heading="Chi tiết sản phẩm"
           title={err === "missing" ? "Không thấy sản phẩm này" : "Không tải được sản phẩm"}
           description={err === "missing" ? "Món đã ngừng bán hoặc đường dẫn không đúng." : "Kiểm tra kết nối rồi thử lại."}
-          onRetry={() => setReloadKey((k) => k + 1)}
+          onRetry={() => {setErr(''); setReloadKey(k => k + 1);}}
         />
       </div>
     );
@@ -97,10 +96,11 @@ function Product({slug,toast}) {
   const catLabel = p.is_combo ? 'Combo' : (CAT_LABEL[p.category] || 'Sản phẩm');
   const gallery = imageUrls(p).filter(url => !failed.includes(url));
   const hasGallery = gallery.length > 1;
-  const remaining = 100 - (cart.find(i => i.sku === p.sku)?.qty || 0);
+  const max = p.max_quantity ?? 100;
+  const remaining = Math.max(0,max - (cart.find(i => i.sku === p.sku)?.qty || 0));
   const count = Math.min(qty, Math.max(1, remaining));
   function add(immediate = false) {
-    if (!remaining) return toast.error('Mỗi món tối đa 100.');
+    if (!remaining) return toast.error('Món này chỉ còn tối đa ' + max + ' sản phẩm.');
     if (!addToCart(p.sku, count)) return toast.error('Giỏ đã đủ 20 món khác nhau.');
     if (immediate === true) navigate('/thanh-toan');
     else toast.success('Đã thêm ' + count + ' × ' + p.name);
@@ -151,11 +151,11 @@ function Product({slug,toast}) {
             <PriceTag price={p.price} originalPrice={p.original_price} size="lg" />
             <span className="pdp-unit">{p.unit ? `/${p.unit}` : ''}</span>
           </div>
-          <div ref={sticky.target}>
-            <p>{remaining ? count + ' món · ' + fmtVND(count * p.price) : 'Đã đủ 100 món trong giỏ.'}</p>
+          <div ref={target}>
+            <p>{remaining ? count + ' món · ' + fmtVND(count * p.price) : 'Đã đạt giới hạn của món này.'}</p>
             <div className="pdp-buy">
               <QuantityInput value={count} max={Math.max(1,remaining)} onChange={setQty} disabled={out || !remaining}/>
-              <Button disabled={out || !remaining} icon="cart" onClick={add}>{out ? 'Hết hàng' : !remaining ? 'Đã đủ 100' : 'Thêm vào giỏ'}</Button>
+              <Button disabled={out || !remaining} icon="cart" onClick={add}>{out ? 'Hết hàng' : !remaining ? 'Đã đạt giới hạn' : 'Thêm vào giỏ'}</Button>
               {!out && <Button variant="ghost" disabled={!remaining} onClick={() => add(true)}>Mua ngay</Button>}
             </div>
           </div>
@@ -205,11 +205,11 @@ function Product({slug,toast}) {
       ) : null}
 
       {/* Nut "Them vao gio" dinh day man hinh tren mobile */}
-      {sticky.visible && <div ref={sticky.bar} className="sticky-cta">
+      {visible && <div ref={bar} className="sticky-cta">
         <div className="sticky-cta-inner">
           <div className="sticky-cta-price"><strong>{count} × {fmtVND(p.price)}</strong></div>
           <Button full disabled={out || !remaining} icon="cart" onClick={add}>
-            {out ? 'Hết hàng' : !remaining ? 'Đã đủ 100' : 'Thêm vào giỏ'}
+            {out ? 'Hết hàng' : !remaining ? 'Đã đạt giới hạn' : 'Thêm vào giỏ'}
           </Button>
         </div>
       </div>}

@@ -62,9 +62,10 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
       truncated = Math.max(0, records.length - rows.length);
       for (const r of rows) {
         const bank_ref = String(r.bank_ref || r.ref || '').trim();
-        const amount = Number(String(r.amount || '').replace(/[^\d-]/g, ''));
+        const rawAmount = String(r.amount ?? '').trim();
+        const amount = /^-?\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
         const trans_date = String(r.trans_date || r.date || '').trim().slice(0, 10);
-        if (!bank_ref || !amount || !trans_date || !Number.isFinite(amount)) { invalid++; continue; }
+        if (!bank_ref || !amount || !trans_date || !Number.isSafeInteger(amount)) { invalid++; continue; }
         // SAVEPOINT: mot row loi khong lam abort cac row con lai trong cung tx.
         let res2;
         try {
@@ -112,10 +113,13 @@ router.post('/transactions/:id/match', requireScoped('payments.write'), async (r
     await assertBusinessScope(null, req.user, 'orders', orderId);
     const out = await tx(async (c) => {
       const { writeAudit } = require('../common/audit');
+      await c.lock('SELECT id FROM orders WHERE id=?',[orderId]);
       const t = typeof c.lock === 'function'
         ? await c.lock('SELECT * FROM transactions WHERE id=?', [req.params.id])
         : await c.get('SELECT * FROM transactions WHERE id=?', [req.params.id]);
       if (!t) throw new AppError('NOT_FOUND', 'Không tìm thấy giao dịch', 404);
+      if (Number(t.amount)<=0 || await c.get('SELECT id FROM unallocated_payments WHERE bank_ref=?',[t.bank_ref]))
+        throw new AppError('CONFLICT','Chỉ ghép khoản thu chưa được giữ hoặc phân bổ.',409);
       if (String(t.status) !== 'unmatched') throw new AppError('VALIDATION', 'Giao dịch đã được ghép', 400);
       const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
       if (!debt) throw new AppError('VALIDATION', 'Đơn đích chưa có công nợ phải thu', 400);
@@ -198,12 +202,15 @@ router.post('/payments', requireScoped('payments.write'), async (req, res) => {
     if (req.body.expense_id) {
       await assertBusinessScope(null, req.user, 'expenses', req.body.expense_id);
     }
+    const key = req.headers['idempotency-key'] || req.body.idempotency_key;
+    if (typeof key !== 'string' || !key.trim() || key.length>128 || !/^[1-9][0-9]*$/.test(String(req.body.amount)) || !['string','number'].includes(typeof req.body.amount))
+      throw new AppError('VALIDATION','Cần mã giao dịch và số tiền nguyên dương.',400);
     const out = await tx((conn) => financeService.recordPayment(conn, {
       debt_id: req.body.debt_id || null, expense_id: req.body.expense_id || null,
       order_id: req.body.order_id || null, amount: Number(req.body.amount),
       method: reqStr(req.body, 'method', { enum: ['cash', 'bank', 'ewallet'] }),
       actor: req.user.username, note: req.body.note || null,
-      idempotency_key: req.headers['idempotency-key'] || req.body.idempotency_key || null,
+      idempotency_key: key,
     }));
     return ok(res, out);
   } catch (e) { return fail(res, e); }
@@ -342,6 +349,7 @@ async function assertUnallocatedScope(conn, user, row) {
 // Danh dau da hoan tien cho khach (ke toan thuc hien chuyen khoan).
 router.post('/unallocated-payments/:id/mark-refunded', requireScoped('payments.write'), async (req, res) => {
   try {
+    const reference = reqStr(req.body,'refund_ref',{max:128});
     const out = await tx(async (c) => {
       const { writeAudit } = require('../common/audit');
       const u = typeof c.lock === 'function'
@@ -353,12 +361,19 @@ router.post('/unallocated-payments/:id/mark-refunded', requireScoped('payments.w
       if (!['held', 'refund_queued'].includes(String(u.status))) {
         throw new AppError('VALIDATION', `Khong the hoan tien khoan dang o trang thai ${u.status}`, 400);
       }
+      const debit = await c.lock('SELECT * FROM transactions WHERE bank_ref=?',[reference]);
+      if (!debit || debit.status !== 'unmatched' || Number(debit.amount) !== -Number(u.amount) ||
+          !String(debit.content || '').split(/[\s,;]+/).includes(u.bank_ref))
+        throw new AppError('CONFLICT','Cần giao dịch chi chưa ghép, đúng số tiền và có mã khoản gốc trong nội dung.',409);
+      await assertBusinessScope(c,req.user,'transactions',debit.id);
+      await c.run("UPDATE transactions SET status='matched',matched_order_id=? WHERE id=?",[u.order_id,debit.id]);
+      await writeAudit(c,req.user.username,'update','transactions',debit.id,{status:'unmatched'},{status:'matched',refund_of:u.id});
       const up = await c.run(
         "UPDATE unallocated_payments SET status='refunded', note=? WHERE id=? AND status IN ('held','refund_queued')",
-        [`Da hoan tien ${req.user.username}`, u.id]
+        [`Hoàn theo chứng từ ${reference} (${req.user.username})`, u.id]
       );
       if (Number(up?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Khoan tien vua bi xu ly boi giao dich khac', 409);
-      await writeAudit(c, req.user.username, 'update', 'unallocated_payments', u.id, { status: u.status }, { status: 'refunded' });
+      await writeAudit(c, req.user.username, 'update', 'unallocated_payments', u.id, { status: u.status }, { status: 'refunded', transaction_id:debit.id });
       return { id: u.id, status: 'refunded' };
     });
     return ok(res, out);
@@ -371,6 +386,7 @@ router.post('/unallocated-payments/:id/allocate', requireScoped('payments.write'
     const orderId = reqIntPos(req.body, 'order_id');
     await assertBusinessScope(null, req.user, 'orders', orderId);
     const out = await tx(async (c) => {
+      await c.lock('SELECT id FROM orders WHERE id=?',[orderId]);
       const { writeAudit } = require('../common/audit');
       const u = typeof c.lock === 'function'
         ? await c.lock('SELECT * FROM unallocated_payments WHERE id=?', [req.params.id])
@@ -388,15 +404,17 @@ router.post('/unallocated-payments/:id/allocate', requireScoped('payments.write'
         debt_id: debt.id, order_id: orderId, amount: amt, method: u.method,
         actor: req.user.username, note: `Phan bo tay ${u.bank_ref}`, idempotency_key: `manual-alloc-${u.id}`,
       });
+      const excess = Number(u.amount)-amt;
+      const status = excess ? 'refund_queued' : 'allocated';
       const up = await c.run(
-        "UPDATE unallocated_payments SET status='allocated', payment_id=?, allocated_at=? WHERE id=? AND status='held'",
-        [pay.id, new Date().toISOString().slice(0, 19).replace('T', ' '), u.id]
+        "UPDATE unallocated_payments SET status=?, amount=?, payment_id=?, allocated_at=CURRENT_TIMESTAMP WHERE id=? AND status='held' AND amount=?",
+        [status, excess || amt, pay.id, u.id, u.amount]
       );
       if (Number(up?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Khoan tien vua bi xu ly boi giao dich khac', 409);
       await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE bank_ref=?", [orderId, String(u.bank_ref)]);
       await writeAudit(c, req.user.username, 'update', 'unallocated_payments', u.id,
-        { status: 'held' }, { status: 'allocated', order_id: orderId, allocated: amt });
-      return { id: u.id, status: 'allocated', payment_id: pay.id, allocated: amt };
+        { status: 'held', amount:u.amount }, { status, order_id: orderId, allocated: amt, refund_queued:excess });
+      return { id: u.id, status, payment_id: pay.id, allocated: amt, refund_queued:excess };
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }

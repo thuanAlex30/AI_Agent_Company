@@ -3,6 +3,7 @@
 // - cache in-memory TTL 60s cho GET (products/services/banners/promotions)
 // - KHONG cache don hang / tra cuu (tra cuu di qua header X-Lookup-Token)
 // - giu nguyên hop dong /api/public/* — khong doi ten ham cho phia goi
+import {mut, sessionGeneration} from './customer.js';
 import { request, clearCache } from './http.js';
 
 export { clearCache as clearPubCache };
@@ -23,33 +24,20 @@ export const getProduct = (slug) => pub(`/api/public/products/${encodeURICompone
 export async function getProductsBySkus(skus = []) {
   const uniq = [...new Set((skus || []).filter(Boolean))].slice(0, 20);
   if (!uniq.length) return new Map();
-  const d = await getProducts('limit=50');
-  const map = new Map();
-  for (const p of (d.items || [])) map.set(p.sku, p);
-  // SKU chua co trong page 1 -> fetch rieng tung cai con thieu.
-  const missing = uniq.filter((s) => !map.has(s));
-  // CHI 404 (san pham khong ton tai/ngung ban) moi duoc coi la "khong co";
-  // loi mang / 5xx / rate-limit PHAI noi len cho caller, neu khong UI se
-  // hieu nham "mat ket noi" thanh "san pham da bi xoa" (va co the dat hang
-  // voi gia 0).
-  await Promise.all(missing.map(async (s) => {
-    try { const p = await getProduct(s); map.set(p.sku || s, p); }
-    catch (e) {
-      if (e && (e.code === 'NOT_FOUND' || e.status === 404)) return;
-      throw e;
-    }
-  }));
-  return map;
+  const query = new URLSearchParams();
+  for (const sku of uniq) query.append('sku',sku);
+  const data = await getProducts(query.toString());
+  if (!Array.isArray(data.items)) throw new Error('Danh sách sản phẩm không hợp lệ.');
+  return new Map(data.items.map(p=>[p.sku,p]));
 }
 export const getServices = () => pub('/api/public/services').then((d) => d.items || d);
 export const getBanners = () => pub('/api/public/banners').then((d) => d.items || d);
 export const getPromos = () => pub('/api/public/promotions').then((d) => d.items || d);
-export const postOrder = (body, key) =>
-  pub('/api/public/orders', {
-    method: 'POST',
-    headers: key ? { 'Idempotency-Key': key } : {},
-    body: JSON.stringify(body),
-  });
+export async function postOrder(body, key, reconcile = false) {
+  const result = await mut('/api/public/orders' + (reconcile ? '/reconcile' : ''), 'POST', body, {'Idempotency-Key':key});
+  clearCache();
+  return result;
+}
 export const postServiceReq = (body) =>
   pub('/api/public/service-requests', { method: 'POST', body: JSON.stringify(body) });
 
@@ -58,9 +46,9 @@ export const postServiceReq = (body) =>
 // (don gia, giam gia, phi ship, tong) deu do backend tinh tu PostgreSQL.
 const quotes = new Map();
 export function quoteCart(body) {
-  const key = JSON.stringify(body);
+  const key = JSON.stringify([sessionGeneration(), body]);
   if (!quotes.has(key)) {
-    quotes.set(key, request('/api/public/orders/quote', {method:'POST', body:key})
+    quotes.set(key, mut('/api/public/orders/quote','POST',body)
       .finally(() => quotes.delete(key)));
   }
   return quotes.get(key);

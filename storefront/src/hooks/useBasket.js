@@ -36,10 +36,11 @@ export function useBasket(delivery = 'delivery', method = '', ready = true) {
   const [response, setResponse] = useState({});
   const prices = useRef(new Map());
   useEffect(() => {
-    setResponse({});
+
     if (!key) return;
     let live = true;
     const timer = setTimeout(() => {
+      setResponse({});
       const request = JSON.parse(body);
       quoteCart(request).then(quote => {
         if (!live) return;
@@ -53,7 +54,7 @@ export function useBasket(delivery = 'delivery', method = '', ready = true) {
         prices.current = new Map(quote.items.map(l => [l.sku,l.unit_price]));
         setResponse({key, quote, lines, changed});
       }).catch(e => {
-        if (live) setResponse({key, message:e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
+        if (live) setResponse({key, message:e.code === 'OUT_OF_STOCK' ? e.message : e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
       });
     }, 200);
     return () => { live = false; clearTimeout(timer); };

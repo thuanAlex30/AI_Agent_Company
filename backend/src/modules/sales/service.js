@@ -24,7 +24,7 @@ const FULFILLMENT_FLOW = {
 
 const PAYMENT_FLOW = {
   unpaid:   ['partial', 'paid'],
-  partial:  ['paid'],
+  partial:  ['paid', 'refunded'],
   paid:     ['refunded'],
   refunded: [],
 };
@@ -204,7 +204,7 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
     for (const it of sorted) {
       const p = await c.get('SELECT * FROM products WHERE sku=?', [it.sku]);
       if (!p) throw new AppError('NOT_FOUND', `Khong tim thay SKU ${it.sku}`, 404);
-      if (!it.qty || it.qty <= 0) throw new AppError('VALIDATION', 'qty phai > 0', 400);
+      if (!['number','string'].includes(typeof it.qty) || !Number.isSafeInteger(Number(it.qty)) || Number(it.qty) <= 0) throw new AppError('VALIDATION', 'qty phai > 0', 400);
       // TX-02: ton kho phai duoc kiem tra + ghi trong cung transaction,
       // kem khoa dong hang theo SKU de tranh oversell khi 2 don cung chay
       // song song (ca 2 deu thay ton du truoc khi ghi).
@@ -218,16 +218,17 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
         throw new AppError('VALIDATION', `Combo ${it.sku} chua cau hinh thanh phan`, 400);
       }
       for (const nd of needs) {
-        const onhand = await readOnhand(c, nd.sku);
-        const already = Number(reserved.get(nd.sku) || 0);
-        if (Number(onhand) - already < nd.qty) {
-          throw new AppError('STOCK_SHORTAGE', `Kho khong du ${nd.sku} (ton ${onhand})`, 409);
-        }
-        reserved.set(nd.sku, already + nd.qty);
+        if (!Number.isSafeInteger(nd.qty) || nd.qty <= 0) throw new AppError('VALIDATION', 'So luong thanh phan khong hop le', 400);
+        reserved.set(nd.sku, (reserved.get(nd.sku) || 0) + nd.qty);
       }
       amount += Number(p.price) * Number(it.qty);
     }
-    if (amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
+    // Sort the actual components, since different combos can share SKUs.
+    for (const [sku, qty] of [...reserved].sort((a,b) => String(a[0]).localeCompare(String(b[0])))) {
+      const onhand = await readOnhand(c, sku);
+      if (onhand < qty) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
+    }
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new AppError('VALIDATION', 'amount phai > 0', 400);
     // cong duyet: contract chua signed hoac so tien >= nguong trong approval-matrix.json
     // [L2] KHONG hardcode 50tr: nguong la 1 nguon (docs/contract/approval-matrix.json
     // amount_routing.order) qua gov.levelForAmount.
@@ -332,14 +333,17 @@ async function allocateUnallocated(c, orderId, actor = 'system') {
   let n = 0;
   for (const u of rows) {
     const remain = Number(debt.amount) - Number((await c.get('SELECT paid FROM debts WHERE id=?', [debt.id])).paid);
-    if (remain <= 0) break;
+    if (remain <= 0) { await financeService.queueUnallocatedRefund(c, orderId, actor); break; }
     const amt = Math.min(Number(u.amount), remain);
     const pay = await financeService.recordPayment(c, {
       debt_id: debt.id, order_id: orderId, amount: amt, method: u.method,
       actor, note: `Phan bo ${u.bank_ref}`, idempotency_key: `alloc-${u.id}`,
     });
-    await c.run("UPDATE unallocated_payments SET status='allocated', payment_id=?, allocated_at=? WHERE id=? AND status='held'",
-      [pay.id, require('../../common/db').nowISO(), u.id]);
+    const excess = Number(u.amount) - amt;
+    const up = await c.run("UPDATE unallocated_payments SET status=?, amount=?, payment_id=?, allocated_at=? WHERE id=? AND status='held' AND amount=?",
+      [excess ? 'refund_queued' : 'allocated', excess || amt, pay.id, require('../../common/db').nowISO(), u.id, u.amount]);
+    if (Number(up.changes) !== 1) throw new AppError('CONFLICT', 'Khoan cho phan bo da thay doi', 409);
+    if (excess) await writeAudit(c, actor, 'update', 'unallocated_payments', u.id, { amount: u.amount }, { allocated: amt, refund_queued: excess });
     // I5 (khong double-count): giao dich ngan hang nguon phai duoc danh dau khop
     // voi don khi tien da phan bo, neu khong se bi coi la "tien khong co giao dich".
     // Neu chua co dong giao dich (tien ve qua duong khac/webhook cu) => tao ban ghi
@@ -367,7 +371,7 @@ async function setOrderPaid(conn, orderId, actor) {
     // PHASE 4 (A2): tinh lai TU PAYMENTS (nguon su that) va cap nhat truc
     // thanh toan DOC LAP voi giao hang. Don da tra du TRUOC khi giao van
     // phai giao duoc (truoc day bi chan boi ORDER_FLOW cua cot status cu).
-    const s = await c.get('SELECT COALESCE(SUM(amount),0) sum FROM payments WHERE order_id=?', [orderId]);
+    const s = await c.get('SELECT COALESCE(SUM(p.amount),0) sum FROM payments p JOIN debts d ON d.id=p.debt_id AND d.order_id=p.order_id WHERE p.order_id=? AND d.type=\'receivable\'', [orderId]);
     const paidSum = Number(s?.sum || 0);
     const oldPay = String(o.payment_status || 'unpaid');
     // Dong cu truoc backfill co the NULL => coi nhu 'unpaid'.
@@ -421,6 +425,7 @@ async function cancelOrder(conn, orderId, actor, actor_id = null) {
       throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
     }
     await financeService.markDebtCancelled(c, orderId, actor);
+    await financeService.queueUnallocatedRefund(c, orderId, actor);
     // [L6] Dong cac approval con PENDING cua don trong CUNG transaction.
     // Truoc day approval pending con treo => nguoi duyet van thay trong danh sach
     // va co the decide tren don da huy.
@@ -496,12 +501,16 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
     }
     // Van don pending/failed => huy (hang chua ra khoi cua hang).
     await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-refunded' });
-    const debts = await c.query('SELECT * FROM debts WHERE order_id=? AND type=\'receivable\'', [orderId]);
+    const debts = await c.query("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id FOR UPDATE", [orderId]);
+    const refundAmount = debts.reduce((total, d) => total + Number(d.paid), 0);
+    if (!Number.isSafeInteger(refundAmount) || refundAmount <= 0 || refundAmount > Number(o.amount)) {
+      throw new AppError('CONFLICT', 'So tien hoan can doi soat lai', 409);
+    }
     for (const d of debts) {
       if (Number(d.paid) > 0) {
         // G.2: ban ghi am chi la BUT TOAN NOI BO. Khong duoc goi la da hoan tien
         // khi chua co bang chung giao dich ngoai (bank_ref / phieu chi).
-        await financeService.recordPayment(c, { debt_id: d.id, order_id: orderId, amount: -Number(d.paid), method: 'cash', actor, note: `REFUND_LEDGER_ONLY ${o.code} — can bang chung settlement truoc khi xac nhan da hoan` });
+        await financeService.reverseReceivable(c, d, o, actor);
       }
     }
     // Neu tien khach dang o hang doi chua gan cong no (unallocated), phai xe
@@ -524,12 +533,9 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
     await c.run(
       `INSERT INTO refund_settlement_evidence(order_id,order_code,amount,provider_ref,created_by,note)
        VALUES(?,?,?,?,?,?)`,
-      [orderId, o.code, Number(o.amount), `LEDGER-REFUND-${orderId}-${Date.now()}`, actor || 'system',
+      [orderId, o.code, refundAmount, `LEDGER-REFUND-${orderId}-${Date.now()}`, actor || 'system',
        `But toan am ${o.code} — can doi chieu bank_ref/phieu chi truoc khi xac nhan da tra tien khach`]
-    ).catch(async (evidenceErr) => {
-      require('../../common/logger').warn('refund evidence unavailable', { msg: String((evidenceErr && evidenceErr.message) || evidenceErr).slice(0, 160) });
-      await c.run('UPDATE orders SET status=? WHERE id=?', ['refund_requested', orderId]);
-    });
+    );
     await financeService.markDebtCancelled(c, orderId, actor);
     await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
       { payment_status: oldPay, status: o.status }, { payment_status: 'refunded', status: legacy, settlement_evidence: 'ledger_only' });

@@ -117,12 +117,12 @@ export default function Account({ toast }) {
   }
 
   async function doLogout() {
-    await logoutCustomer();
+    try { await logoutCustomer(); } catch (e) { toast?.error(e.message); return; }
     toast && toast.success('Đã đăng xuất');
   }
 
   async function doLogoutAll() {
-    await logoutAllDevices();
+    try { await logoutAllDevices(); } catch (e) { toast?.error(e.message); return; }
     toast && toast.success('Đã đăng xuất khỏi mọi thiết bị');
   }
 

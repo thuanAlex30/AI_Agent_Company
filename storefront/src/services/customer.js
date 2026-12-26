@@ -24,7 +24,7 @@ const NO_REFRESH = [
   '/api/public/customer/reset-password',
 ];
 
-function csrfToken() {
+export function csrfToken() {
   try {
     const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + CSRF_COOKIE + '=([^;]+)'));
     return m ? decodeURIComponent(m[1]) : '';
@@ -38,22 +38,29 @@ export function setSessionExpiredHandler(fn) { onSessionExpired = typeof fn === 
 // Single-flight: promise cua lan refresh dang chay. Moi request 401 trong luc
 // do await CHUNG promise nay thay vi refresh rieng.
 let refreshing = null;
+let generation = 0;
+export function resetSession() { generation++; refreshing = null; }
+export const sessionGeneration = () => generation;
+function checkSession(start) {
+  if (start !== generation) throw Object.assign(new Error('Phiên đã thay đổi.'), {code:'SESSION_CHANGED'});
+}
 
 function doRefresh() {
   if (!refreshing) {
+    const start = generation;
     refreshing = raw('/api/public/customer/refresh', 'POST', {})
       .then((d) => (d && d.account ? d.account : null))
-      .catch((e) => { onSessionExpired(); throw e; })
-      .finally(() => { refreshing = null; });
+      .catch((e) => { if (generation === start && e.status === 401) onSessionExpired(); throw e; })
+      .finally(() => { if (generation === start) refreshing = null; });
   }
   return refreshing;
 }
 
-function raw(path, method, body) {
+function raw(path, method, body, headers = {}) {
   const token = csrfToken();
   return request(path, {
     method,
-    headers: token ? { 'X-CSRF-Token': token } : {},
+    headers: { ...headers, ...(token ? { 'X-CSRF-Token': token } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 }
@@ -63,26 +70,22 @@ function isAuthExpired(e) {
 }
 
 // Mutation can CSRF khi dang dung cookie phien + tu refresh 1 lan khi 401.
-async function mut(path, method, body) {
-  try {
-    return await raw(path, method, body);
-  } catch (e) {
+export async function mut(path, method, body, headers = {}) {
+  const start = generation;
+  const send = () => raw(path, method, body, headers);
+  let result;
+  try { result = await send(); }
+  catch (e) {
+    checkSession(start);
     if (!isAuthExpired(e) || NO_REFRESH.includes(path)) throw e;
-    await doRefresh();          // that bai => doRefresh da goi onSessionExpired
-    return raw(path, method, body);
-  }
-}
-
-// GET cung duoc refresh (vd /me khi access token het han nhung refresh con han).
-async function authGet(path) {
-  try {
-    return await request(path);
-  } catch (e) {
-    if (!isAuthExpired(e)) throw e;
     await doRefresh();
-    return request(path);
+    checkSession(start);
+    result = await send();
   }
+  checkSession(start);
+  return result;
 }
+const authGet = path => mut(path,'GET');
 
 export const customerApi = {
   me: () => authGet('/api/public/customer/me'),

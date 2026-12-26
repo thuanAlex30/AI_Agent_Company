@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { api, tryRefresh, readCsrf, writeCsrf } from './api.js';
 import { mockFetch, okBody } from './test/mockFetch.js';
 
@@ -6,6 +6,38 @@ import { mockFetch, okBody } from './test/mockFetch.js';
 // dong thoi, giu nguyen Idempotency-Key qua vong retry, gui CSRF header.
 
 describe('api client (ERP)', () => {
+  it('huỷ một người dùng chung GET vẫn giữ kết quả cho người còn lại', async () => {
+    const transport = mockFetch({ '/api/shared': () => ({ body: okBody(42) }) });
+    const controller = new AbortController();
+    const first = api('/api/shared', { signal: controller.signal });
+    const second = api('/api/shared');
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(second).resolves.toBe(42);
+    expect(transport).toHaveBeenCalledTimes(1);
+    await api('/api/shared');
+    expect(transport).toHaveBeenCalledTimes(2);
+  });
+
+  it('giữ mã 503 khi refresh gián đoạn', async () => {
+    mockFetch({
+      '/api/auth/refresh': () => ({ status: 503, body: {} }),
+      '/api/orders': () => ({ status: 401, body: {} }),
+    });
+    await expect(api('/api/orders')).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('phân biệt JSON hỏng và lỗi HTTP kèm Retry-After', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
+    const date = new Date(Date.now() + 60000).toUTCString();
+    try {
+    for (const [status, value, expected] of [[200, '', { code: 'INVALID_JSON' }], [429, '12', { retryAfter: 12 }], [503, date, { retryAfter: 60 }]]) {
+      globalThis.fetch = async () => new Response('<html>', { status, headers: { 'Retry-After': value } });
+      await expect(api('/api/down')).rejects.toMatchObject({ status, ...expected });
+    }
+    } finally { now.mockRestore(); }
+  });
+
   beforeEach(() => {
     document.cookie = 'csrf_token=; max-age=0; path=/';
   });

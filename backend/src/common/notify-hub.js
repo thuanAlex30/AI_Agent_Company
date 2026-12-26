@@ -76,7 +76,12 @@ function writeFrame(sub, { id, event, data }) {
     if (id != null) frame += `id: ${id}\n`;
     if (event) frame += `event: ${event}\n`;
     frame += `data: ${JSON.stringify(data == null ? {} : data)}\n\n`;
-    res.write(frame);
+    if (res.writableNeedDrain) {
+      res.destroy?.();
+      sub.alive = false;
+      return false;
+    }
+    res.write(frame); // false accepts this frame but pauses subsequent writes.
     return true;
   } catch {
     sub.alive = false;
@@ -133,9 +138,32 @@ function closeAll() {
 function writeRaw(res, text) {
   try {
     if (!res || res.writableEnded || res.destroyed || (res.socket && res.socket.destroyed)) return false;
+    if (res.writableNeedDrain) { res.destroy?.(); return false; }
     res.write(text);
     return true;
   } catch { return false; }
 }
 
-module.exports = { createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };
+// Replay can await drain. Live publishers never block other users behind a slow tab.
+function waitForDrain(res, timeoutMs = 10000) {
+  if (res.destroyed || res.writableEnded) return Promise.resolve(false);
+  if (!res.writableNeedDrain) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (ok) => {
+      clearTimeout(timer);
+      res.off('drain', drained);
+      res.off('close', closed);
+      res.off('error', closed);
+      resolve(ok);
+    };
+    const drained = () => finish(true);
+    const closed = () => finish(false);
+    const timer = setTimeout(() => { closed(); res.destroy?.(); }, timeoutMs);
+    timer.unref?.();
+    res.once('drain', drained);
+    res.once('close', closed);
+    res.once('error', closed);
+  });
+}
+
+module.exports = { waitForDrain, createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };

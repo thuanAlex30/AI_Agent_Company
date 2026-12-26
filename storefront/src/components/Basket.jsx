@@ -12,18 +12,20 @@ export function BasketLines({basket, onClose}) {
   return <ul className="basket-lines">{basket.rows.map(row => {
     const line = basket.lines?.get(row.sku);
     const out = row.missing || row.stock === 'out_of_stock';
+    const max = row.max_quantity ?? 100;
     return <li className="basket-row" key={row.sku}>
       <ProductMedia ratio="thumb" p={row}/>
       <div>{row.missing ? row.name : <Link onClick={onClose} to={'/san-pham/' + encodeURIComponent(row.slug || row.sku)}>{row.name}</Link>}
         <small>{row.missing ? 'Ngừng bán' : out ? 'Hết hàng' : line ? fmtVND(line.unit_price) : '—'}</small></div>
       <button type="button" className="icon-btn" aria-label={'Xóa ' + row.name} onClick={() => removeRow(row.sku,toast)}><Icon name="trash"/></button>
-      <QuantityInput label={'Số lượng ' + row.name} value={row.qty} disabled={out} onChange={v => setQty(row.sku,v)}/>
-      <strong>{line ? fmtVND(line.line_total) : '—'}{row.qty === 100 && <small>Đã đạt tối đa</small>}</strong>
+      <QuantityInput label={'Số lượng ' + row.name} value={row.qty} max={Math.max(1,max)} disabled={out} onChange={v => setQty(row.sku,v)}/>
+      <strong>{line ? fmtVND(line.line_total) : '—'}{!out && row.qty >= max && <small>{row.qty > max ? 'Chỉ còn ' + max : 'Đã đạt tối đa'}</small>}</strong>
     </li>;
   })}</ul>;
 }
 
 function couponReason(reason = '') {
+  if (reason?.startsWith('Hãy đăng nhập')) return reason;
   const minimum = /^Don toi thieu (\d+) d/.exec(reason);
   if (minimum) return 'Mã áp dụng cho đơn từ ' + fmtVND(minimum[1]) + '.';
   if (reason?.includes('het han')) return 'Mã không tồn tại hoặc đã hết hạn.';

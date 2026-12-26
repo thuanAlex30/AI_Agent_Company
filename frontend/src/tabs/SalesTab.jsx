@@ -104,7 +104,7 @@ export default function SalesTab({ toast }) {
       toast('Đã hủy ' + payload.code, 'ok');
     } else if (kind === 'refund') {
       await api('/api/orders/' + payload.id + '/refund', { method: 'POST' });
-      toast('Đã hoàn ' + payload.code, 'ok');
+      toast('Đã ghi bút toán hoàn cho ' + payload.code + '. Chờ chứng từ chi trả.', 'ok');
     }
     setConfirm(null);
     reload();
@@ -226,7 +226,7 @@ export default function SalesTab({ toast }) {
 
       <ConfirmDialog open={!!confirm} danger={confirm?.kind === 'cancel' || confirm?.kind === 'refund'}
         title={confirm?.kind === 'convert' ? 'Chuyển đổi khách tiềm năng?' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn hàng?' : confirm?.kind === 'cancel' ? 'Xác nhận hủy đơn?' : 'Xác nhận hoàn tiền?'}
-        body={confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'hoàn tiền cho đơn này?'}`}
+        body={confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'ghi bút toán hoàn và chờ đối soát chi trả?'}`}
         confirmLabel={confirm?.kind === 'convert' ? 'Chuyển đổi' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn' : confirm?.kind === 'cancel' ? 'Hủy đơn' : 'Hoàn đơn'}
         busy={m.busy} onCancel={() => setConfirm(null)}
         onConfirm={() => {

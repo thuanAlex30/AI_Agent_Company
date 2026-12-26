@@ -23,10 +23,11 @@ const RESET_MS = Number(process.env.AI_CIRCUIT_RESET_MS || 60000);
  */
 async function recordFailure(agentKey, reason) {
   return db.tx(async (c) => {
-    const row = await c.get('SELECT * FROM ai_agents WHERE key=?', [agentKey]);
+    const row = await c.get('SELECT * FROM ai_agents WHERE key=? FOR UPDATE', [agentKey]);
     if (!row) return { agent: agentKey, tracked: false };
+    if (row.status === 'disabled') return { agent: agentKey, circuit: row.circuit_state, disabled: true };
     const fails = Number(row.consecutive_failures || 0) + 1;
-    const open = fails >= FAIL_THRESHOLD;
+    const open = row.circuit_state === 'half_open' || fails >= FAIL_THRESHOLD;
     await c.run(
       "UPDATE ai_agents SET consecutive_failures=?, circuit_state=?, opened_at=?, status=?, updated_at=? WHERE key=?",
       [fails, open ? 'open' : row.circuit_state, open ? new Date().toISOString() : row.opened_at, open ? 'degraded' : row.status, new Date().toISOString(), agentKey]
@@ -40,12 +41,17 @@ async function recordFailure(agentKey, reason) {
 /** Thanh cong => dong circuit lai (chi khi da het thoi gian cho). */
 async function recordSuccess(agentKey) {
   return db.tx(async (c) => {
-    const row = await c.get('SELECT * FROM ai_agents WHERE key=?', [agentKey]);
+    const row = await c.get('SELECT * FROM ai_agents WHERE key=? FOR UPDATE', [agentKey]);
     if (!row) return { agent: agentKey, tracked: false };
     // Agent bi TAT boi quan tri: thanh cong khong duoc tu bat lai.
     if (row.status === 'disabled') {
       await c.run('UPDATE ai_agents SET last_heartbeat_at=?, updated_at=? WHERE key=?', [new Date().toISOString(), new Date().toISOString(), agentKey]);
       return { agent: agentKey, circuit: row.circuit_state, disabled: true };
+    }
+    if (row.circuit_state === 'closed') {
+      const now = new Date().toISOString();
+      await c.run('UPDATE ai_agents SET consecutive_failures=0, last_heartbeat_at=?, updated_at=? WHERE key=?', [now, now, agentKey]);
+      return { agent: agentKey, circuit: 'closed' };
     }
     const openedAt = row.opened_at ? new Date(row.opened_at).getTime() : 0;
     const cooled = !openedAt || Date.now() - openedAt >= RESET_MS;
@@ -74,7 +80,7 @@ async function canRun(agentKey) {
     if (Date.now() - openedAt < RESET_MS) return { allowed: false, reason: 'circuit open (cho phuc hoi)' };
     // Gianh quyen thu: chi 1 request doi duoc open -> half_open.
     const claimed = await db.run(
-      "UPDATE ai_agents SET circuit_state='half_open', updated_at=? WHERE key=? AND circuit_state='open' AND opened_at=?",
+      "UPDATE ai_agents SET circuit_state='half_open', updated_at=? WHERE key=? AND status<>'disabled' AND circuit_state='open' AND opened_at IS NOT DISTINCT FROM ?",
       [new Date().toISOString(), agentKey, row.opened_at]
     );
     if (!Number(claimed?.changes || 0)) return { allowed: false, reason: 'circuit half-open: request khac dang thu' };
@@ -99,7 +105,8 @@ async function interruptAgentTasks(c, agentKey, reason) {
   let n = 0;
   for (const t of rows) {
     try {
-      await c.run("UPDATE ai_tasks SET status='interrupted', updated_at=? WHERE id=? AND status=?", [new Date().toISOString(), t.id, t.status]);
+      const moved = await c.run("UPDATE ai_tasks SET status='interrupted', updated_at=? WHERE id=? AND status=? AND assignee_agent=?", [new Date().toISOString(), t.id, t.status, agentKey]);
+      if (!moved.changes) continue;
       await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,'failover','system',?)",
         [t.id, t.status, 'interrupted', String(reason).slice(0, 300)]);
       // F-02: 1 fallback dang mo cho 1 task (unique index o DB).

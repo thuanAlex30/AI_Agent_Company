@@ -30,125 +30,131 @@ function cookieSameSite() {
   return isProd ? 'none' : 'lax';
 }
 
-/**
- * Refresh dùng chung cho mọi request đang chờ.
- * `null` = chưa có refresh nào đang chạy.
- */
+// Only pending default GETs share a transport. Never retain completed responses.
+const pending = new Map();
+let generation = 0;
+let refreshSerial = 0;
 let refreshing = null;
 
-/** Refresh 1 lần; trả `true` nếu thành công (có access token mới). */
+export function resetSession() {
+  generation++;
+  pending.clear();
+  refreshing = null;
+}
+
+function retrySeconds(value) {
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value);
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : undefined;
+}
+
+async function request(path, opts, epoch, retry, multipart) {
+  const { timeoutMs = multipart ? 120000 : 30000, signal, ...init } = opts;
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => controller.abort(new DOMException('Quá thời gian chờ.', 'TimeoutError')), timeoutMs);
+  const serial = refreshSerial;
+  const csrf = readCsrf();
+  try {
+    const res = await fetch(path, {
+      ...init, signal: controller.signal, credentials: 'include',
+      headers: {
+        ...(!multipart && { 'Content-Type': 'application/json' }),
+        ...opts.headers, ...(csrf && { 'X-CSRF-Token': csrf }),
+      },
+    });
+    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      const renewed = retry && (serial !== refreshSerial || await tryRefresh());
+      controller.signal.throwIfAborted();
+      if (renewed && epoch === generation) return request(path, opts, epoch, false, multipart);
+      if (epoch === generation) {
+        resetSession();
+        window.dispatchEvent(new CustomEvent('auth:expired'));
+      }
+      throw Object.assign(new Error('Phiên đăng nhập đã hết.'), { status: 401, code: 'AUTH_EXPIRED' });
+    }
+    let body;
+    try { body = await res.json(); }
+    catch (cause) {
+      if (res.ok) throw Object.assign(new Error('Phản hồi JSON không hợp lệ.', { cause }), { code: 'INVALID_JSON', status: res.status });
+    }
+    controller.signal.throwIfAborted();
+    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+    if (!res.ok || body?.ok !== true) {
+      const err = Object.assign(new Error(body?.error?.message || 'HTTP ' + res.status), {
+        status: res.status, code: body?.error?.code || (res.ok ? 'INVALID_RESPONSE' : 'HTTP_ERROR'),
+        retryAfter: retrySeconds(res.headers?.get('Retry-After')),
+      });
+      if (err.code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new CustomEvent('auth:password-change-required'));
+      throw err;
+    }
+    if (init.method && init.method !== 'GET') pending.clear();
+    return body.data;
+  } catch (error) {
+    if (controller.signal.reason?.name === 'TimeoutError') {
+      throw Object.assign(new Error('Quá thời gian chờ phản hồi.'), { code: 'TIMEOUT' });
+    }
+    controller.signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
 export async function tryRefresh() {
   if (!refreshing) {
-    refreshing = fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(readCsrf() ? { 'X-CSRF-Token': readCsrf() } : {}),
-      },
-      body: '{}',
-    })
-      .then(async (r) => {
-        if (!r.ok) return false;
-        const body = await r.json().catch(() => ({}));
-        if (!body.ok) return false;
-        if (body.data && body.data.csrf_token) writeCsrf(body.data.csrf_token);
+    const epoch = generation;
+    refreshing = request('/api/auth/refresh', { method: 'POST', body: '{}' }, epoch, false)
+      .then(data => {
+        if (epoch !== generation) return false;
+        refreshSerial++;
+        if (data?.csrf_token) writeCsrf(data.csrf_token);
         return true;
       })
-      .catch(() => false)
-      .finally(() => { refreshing = null; });
+      .catch(error => {
+        if ([401, 403].includes(error.status)) return false;
+        throw error;
+      })
+      .finally(() => { if (epoch === generation) refreshing = null; });
   }
   return refreshing;
 }
 
-/**
- * Gọi API.
- * @param {string} path
- * @param {object} opts  { method, body, headers, ... }
- * @param {boolean} _retry  (nội bộ) cho phép retry 1 lần sau khi refresh.
- */
-export async function api(path, opts = {}, _retry = true) {
-  const csrf = readCsrf();
-  const res = await fetch(path, {
-    // `...opts` PHẢI đặt TRƯỚC để `headers`/`credentials` của ta merge đúng;
-    // nếu đặt sau thì `opts.headers` sẽ ghi đè mất header CSRF.
-    ...opts,
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(opts.headers || {}),
-      // CSRF phai LA GIA TRI COOKIE MOI NHAT: dat CUOI cung de caller khong
-      // the ghi de bang token cu sau khi refresh xoay vong.
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-    },
+export async function api(path, opts = {}) {
+  const { signal, requestScope = '', ...init } = opts;
+  signal?.throwIfAborted();
+  if (Object.keys(init).length || typeof path !== 'string') {
+    if (['/api/auth/login', '/api/auth/logout'].includes(path)) resetSession();
+    return request(path, { ...init, signal }, generation, true);
+  }
+  const key = JSON.stringify([requestScope, path, readCsrf()]);
+  let shared = pending.get(key);
+  if (!shared) {
+    shared = request(path, {}, generation, true).finally(() => {
+      if (pending.get(key) === shared) pending.delete(key);
+    });
+    if (pending.size < 64) pending.set(key, shared);
+  }
+  if (!signal) return shared;
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, { once: true });
+    shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
   });
-
-  // Access token het han -> refresh 1 lan roi retry (GIU NGUYEN Idempotency-Key).
-  if (res.status === 401 && _retry && !path.startsWith('/api/auth/')) {
-    const okRefresh = await tryRefresh();
-    if (okRefresh) return api(path, opts, false);
-    window.dispatchEvent(new CustomEvent('auth:expired'));
-    const err = new Error('Phi dang nhap da het, vui long dang nhap lai');
-    err.status = 401;
-    err.code = 'AUTH_EXPIRED';
-    throw err;
-  }
-
-  const body = await res.json().catch(() => ({}));
-  if (!body.ok) {
-    const err = new Error((body.error && body.error.message) || ('HTTP ' + res.status));
-    err.code = body.error && body.error.code;
-    err.status = res.status;
-    // IAM-02: mat khau tam chua doi => app phai chuyen sang man doi mat khau,
-    // khong phai hien 403 kho hieu o tung tab.
-    if (err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('auth:password-change-required'));
-    }
-    throw err;
-  }
-  return body.data;
 }
 
-/**
- * Upload file (multipart/form-data) — CSRF + refresh + retry giong `api`.
- * KHONG tu dat `Content-Type` (browser tu them boundary).
- */
-export async function apiUpload(path, formData, opts = {}, _retry = true) {
-  const csrf = readCsrf();
-  const res = await fetch(path, {
-    ...opts,
-    method: opts.method || 'POST',
-    credentials: 'include',
-    headers: {
-      ...(opts.headers || {}),
-      // CSRF tu cookie luon co gia tri cuoi cung (xem api()).
-      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-    },
-    body: formData,
-  });
-  if (res.status === 401 && _retry && !path.startsWith('/api/auth/')) {
-    if (await tryRefresh()) return apiUpload(path, formData, opts, false);
-    window.dispatchEvent(new CustomEvent('auth:expired'));
-    const err = new Error('Phi dang nhap da het, vui long dang nhap lai');
-    err.status = 401;
-    err.code = 'AUTH_EXPIRED';
-    throw err;
-  }
-  const body = await res.json().catch(() => ({}));
-  if (!body.ok) {
-    const err = new Error((body.error && body.error.message) || ('HTTP ' + res.status));
-    err.code = body.error && body.error.code;
-    err.status = res.status;
-    if (err.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('auth:password-change-required'));
-    }
-    throw err;
-  }
-  return body.data;
+export function apiUpload(path, formData, opts = {}) {
+  return request(path, { ...opts, method: opts.method || 'POST', body: formData }, generation, true, true);
 }
 
 export function fmtVND(n) {
-  return Number(n || 0).toLocaleString('vi-VN') + 'đ';
+  if (n == null || n === '' || !Number.isFinite(Number(n))) return '—';
+  return Number(n).toLocaleString('vi-VN') + 'đ';
 }
 
 export function timeLeft(due) {

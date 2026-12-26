@@ -11,7 +11,7 @@ async function loadFinance() {
   return { debts: val(0, []), txs: val(1, []), held: val(2, []), errors: settled.map((s) => (s.status === 'rejected' ? s.reason : null)) };
 }
 
-const remainOf = (d) => Number(d.amount || 0) - Number(d.paid || 0);
+const remainOf = (d) => d.status === 'cancelled' ? 0 : Number(d.amount || 0) - Number(d.paid || 0);
 const sum = (rows, f) => rows.reduce((s, r) => s + Number(f(r) || 0), 0);
 
 export default function FinanceTab({ toast }) {
@@ -24,6 +24,7 @@ export default function FinanceTab({ toast }) {
   const [uploading, setUploading] = useState(false);
   const [confirm, setConfirm] = useState(null);
   const [payKey, setPayKey] = useState(() => uuid());
+  const [refundRefs,setRefundRefs] = useState({});
   const [manualOrder, setManualOrder] = useState({}); // txId -> orderId text
 
   const m = useMutation(async (kind, payload) => {
@@ -43,12 +44,13 @@ export default function FinanceTab({ toast }) {
       await api('/api/transactions/' + payload.txId + '/match', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
       toast('Đã ghép giao dịch vào đơn ' + payload.orderId, 'ok');
     } else if (kind === 'allocate-held') {
-      await api('/api/unallocated-payments/' + payload.id + '/allocate', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
-      toast('Đã phân bổ khoản tiền chờ', 'ok');
+      const result = await api('/api/unallocated-payments/' + payload.id + '/allocate', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
+      toast(result.refund_queued ? 'Chờ hoàn phần dư ' + fmtVND(result.refund_queued) : 'Đã phân bổ khoản tiền chờ', 'ok');
     } else if (kind === 'refund-held') {
-      await api('/api/unallocated-payments/' + payload.id + '/mark-refunded', { method: 'POST', body: '{}' });
+      await api('/api/unallocated-payments/' + payload.id + '/mark-refunded', { method: 'POST', body: JSON.stringify({refund_ref:payload.reference}) });
       toast('Đã đánh dấu hoàn khoản tiền chờ', 'ok');
     }
+    setKpi(null);
     setConfirm(null);
     reload();
   });
@@ -104,7 +106,8 @@ export default function FinanceTab({ toast }) {
         )}
       />
 
-      {/* Ledger summary luôn có từ dữ liệu thật của trang */}
+      {data?.errors?.some(Boolean) && <ErrorState error={data.errors.find(Boolean)} onRetry={reload}/>}
+      {!data?.errors?.some(Boolean) && (
       <div className="stat-strip" aria-label="Tóm tắt sổ công nợ">
         <div className="stat-box"><span>Phải thu còn lại</span><b>{fmtVND(arTotal)}</b><em>{recv.length} khoản</em></div>
         <div className="stat-box"><span>Phải trả còn lại</span><b>{fmtVND(apTotal)}</b><em>{paya.length} khoản</em></div>
@@ -113,6 +116,7 @@ export default function FinanceTab({ toast }) {
         {kpi && <div className="stat-box"><span>DSO</span><b>{kpi.dso != null ? kpi.dso + ' ngày' : '—'}</b><em>từ /api/finance/kpis</em></div>}
       </div>
 
+      )}
       {kpi && (
         <div className="kpis">
           <div className="kpi"><div className="kpi-top"><span className="kpi-label">Công nợ phải thu (AR)</span><span className="kpi-icon"><Icon name="finance" size={15} /></span></div><div className="kpi-value">{fmtVND(kpi.ar)}</div></div>
@@ -162,7 +166,7 @@ export default function FinanceTab({ toast }) {
         </form>
       </SectionCard>
 
-      <SectionCard title="Tiền chờ phân bổ" desc="Tiền đã nhận qua ngân hàng nhưng chưa gắn được vào đơn — phân bổ tay hoặc hoàn lại.">
+      <SectionCard title="Tiền chờ phân bổ" desc="Để xác nhận hoàn, nhập mã giao dịch chi có cùng số tiền và ghi mã khoản gốc trong nội dung sao kê.">
         <DataTable caption="Khoản tiền chờ phân bổ"
           columns={[
             { key: 'bank_ref', head: 'Mã ngân hàng', render: (h) => <code>{h.bank_ref}</code> },
@@ -170,22 +174,18 @@ export default function FinanceTab({ toast }) {
             { key: 'status', head: 'Trạng thái', render: (h) => <StatusBadge value={h.status} /> },
             { key: 'act', head: 'Thao tác', render: (h) => (
               <span className="btn-row">
-                <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
-                <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'refund-held', payload: { id: h.id, bankRef: h.bank_ref } })}>Đánh dấu đã hoàn</button>
+                {h.status === 'held' && <>
+                  <input type="number" min="1" className="input" placeholder="Mã đơn đích" aria-label={'Mã đơn cho ' + h.bank_ref} value={manualOrder[h.id] || ''} onChange={e=>setManualOrder({...manualOrder,[h.id]:e.target.value})}/>
+                  <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
+                </>}
+                <input className="input" aria-label={'Mã giao dịch chi hoàn ' + h.bank_ref} placeholder="Mã giao dịch chi hoàn" value={refundRefs[h.id] || ''} maxLength={128} onChange={e=>setRefundRefs({...refundRefs,[h.id]:e.target.value})}/>
+                <button type="button" className="btn small ghost" disabled={m.busy || !refundRefs[h.id]?.trim()} onClick={() => setConfirm({kind:'refund-held',payload:{id:h.id,bankRef:h.bank_ref,reference:refundRefs[h.id].trim()}})}>Đối chiếu hoàn tiền</button>
               </span>
             ) },
           ]}
-          rows={heldList.slice(0, 20)} keyOf={(h) => h.id}
+          rows={heldList} keyOf={(h) => h.id}
           empty={{ title: 'Không có tiền chờ phân bổ' }} />
-        {heldList.length > 0 && (
-          <div className="row" style={{ marginTop: 12 }}>
-            {heldList.slice(0, 5).map((h) => (
-              <FormField key={h.id} label={`Mã đơn cho ${h.bank_ref}`} htmlFor={`held-order-${h.id}`}>
-                <input id={`held-order-${h.id}`} className="input" type="number" min="1" value={manualOrder[h.id] || ''} onChange={(e) => setManualOrder((s) => ({ ...s, [h.id]: e.target.value }))} placeholder="Mã đơn đích" />
-              </FormField>
-            ))}
-          </div>
-        )}
+
       </SectionCard>
 
       <div className="split-2">
@@ -203,14 +203,14 @@ export default function FinanceTab({ toast }) {
               { key: 'bank_ref', head: 'Mã ngân hàng', render: (x) => <code>{x.bank_ref}</code> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (x) => fmtVND(x.amount) },
               { key: 'content', head: 'Nội dung' },
-              { key: 'act', head: 'Thao tác', render: (x) => (
+              { key: 'act', head: 'Thao tác', render: (x) => Number(x.amount) < 0 ? 'Khoản chi' : (
                 <span className="btn-row">
                   <input aria-label={`Mã đơn cho giao dịch ${x.bank_ref}`} className="input" style={{ width: 110, minHeight: 32 }} type="number" min="1" placeholder="Mã đơn" value={manualOrder['tx' + x.id] || ''} onChange={(e) => setManualOrder((s) => ({ ...s, ['tx' + x.id]: e.target.value }))} />
                   <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder['tx' + x.id]} onClick={() => setConfirm({ kind: 'match', payload: { txId: x.id, orderId: manualOrder['tx' + x.id], bankRef: x.bank_ref } })}>Ghép</button>
                 </span>
               ) },
             ]}
-            rows={unmatched.slice(0, 20)} keyOf={(x) => x.id || x.bank_ref}
+            rows={unmatched} keyOf={(x) => x.id || x.bank_ref}
             empty={{ title: 'Không có giao dịch chưa đối soát', hint: 'Mọi giao dịch đã được đối soát.' }} />
         </SectionCard>
       </div>
@@ -222,7 +222,7 @@ export default function FinanceTab({ toast }) {
           : confirm?.kind === 'remind' ? `Nhắc khoản nợ #${confirm.payload.id} (còn lại ${fmtVND(remainOf(confirm.payload))})?`
           : confirm?.kind === 'match' ? `Ghép giao dịch ${confirm.payload.bankRef} vào đơn #${confirm.payload.orderId}?`
           : confirm?.kind === 'allocate-held' ? `Phân bổ khoản chờ ${confirm.payload.bankRef} vào đơn #${confirm.payload.orderId}?`
-          : confirm?.kind === 'refund-held' ? `Đánh dấu đã hoàn khoản chờ ${confirm.payload.bankRef}?`
+          : confirm?.kind === 'refund-held' ? `Ghép khoản ${confirm.payload.bankRef} với giao dịch chi ${confirm.payload.reference}?`
           : ''}
         confirmLabel={confirm?.kind === 'payment' ? 'Ghi thanh toán' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ' : 'Xác nhận'}
         busy={m.busy} onCancel={() => setConfirm(null)}

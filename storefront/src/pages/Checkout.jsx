@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { postOrder, getShippingMethods } from '../services/api.js';
-import { fmtVND, uuid, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
+import { getShippingMethods } from '../services/api.js';
+import { fmtVND, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
 import { getCart, getCoupon, clearCart } from '../store/cart.js';
+import {checkout, pendingOrder} from '../services/checkout.js';
 import { useAuth } from '../store/auth.js';
 import Stepper from '../components/ui/Stepper.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -29,12 +30,17 @@ const PAY_METHODS = [
   { value: 'ewallet', label: 'Ví điện tử', desc: 'Nhân viên hỗ trợ hướng dẫn qua chat' },
 ];
 
-export default function Checkout({ toast }) {
+export default function Checkout(props) {
+  const auth = useAuth();
+  return <CheckoutForm key={auth.account?.id ?? auth.status} {...props}/>;
+}
+
+function CheckoutForm({ toast }) {
   const nav = useNavigate();
   const auth = useAuth();
   const form = useRef(null);
   const [step, setStep] = useState(0);
-  const [f, setF] = useState({ name: '', phone: '', email: '', address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
+  const [f, setF] = useState({ name: auth.account?.name || '', phone: auth.account?.phone || '', email: auth.account?.email || '', address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
@@ -45,10 +51,11 @@ export default function Checkout({ toast }) {
   const [shipState, setShipState] = useState('loading');
   const [addresses, setAddresses] = useState([]);
 
-  // Idempotency-Key: sinh 1 key/lan dat, GIU LAI khi that bai de gui lai cung key (tranh don trung)
-  // idemSig: chu ky payload cua lan thu hien tai (doi payload => doi key).
-  const idemKey = useRef(uuid());
-  const idemSig = useRef('');
+  const account = auth.account?.id ?? null;
+  const [pending, setPending] = useState(() => pendingOrder(account));
+  const [previousTotal, setPreviousTotal] = useState(null);
+  const mounted = useRef(false);
+  useEffect(()=>{ mounted.current = true; return ()=>{ mounted.current = false; }; },[]);
   const submitLock = useRef(false);
 
   usePageMeta('Thanh toán', 'Xác nhận thông tin nhận hàng, phương thức thanh toán và đặt đơn.');
@@ -56,7 +63,6 @@ export default function Checkout({ toast }) {
   // Phuong thuc giao hang lay tu DB (quan tri cau hinh), khong hardcode o FE.
   useEffect(() => {
     let alive = true;
-    setShipState('loading');
     getShippingMethods()
       .then((items) => {
         if (!alive) return;
@@ -72,14 +78,7 @@ export default function Checkout({ toast }) {
   // Khach da dang nhap: dien san ho so + dia chi da luu (van sua duoc).
   useEffect(() => {
     let live = true;
-    setAddresses([]);
     if (auth.status !== 'authed' || !auth.account) return;
-    setF((cur) => ({
-      ...cur,
-      name: cur.name || auth.account.name || '',
-      phone: cur.phone || auth.account.phone || '',
-      email: cur.email || auth.account.email || '',
-    }));
     import('../services/customer.js').then(({ customerApi }) => customerApi.addresses())
       .then(d => { if (live) setAddresses(d.items || []); }).catch(() => {});
     return () => {live = false;};
@@ -88,7 +87,7 @@ export default function Checkout({ toast }) {
   const pickup = f.delivery_type === 'pickup';
   const basket = useBasket(f.delivery_type, shippingMethod, pickup || shipState === 'ready');
   const {rows, quote, items, code, valid, loading, error} = basket;
-  const canSubmit = valid && (pickup || (quote?.shipping?.code === shippingMethod && quote?.shipping?.fee != null));
+  const canSubmit = valid && quote?.complete && quote?.quote_id && (pickup || (quote?.shipping?.code === shippingMethod && quote?.shipping?.fee != null));
   const [expanded, setExpanded] = useState(false);
   const lastStep = useRef(0);
   useLayoutEffect(() => {
@@ -155,14 +154,8 @@ export default function Checkout({ toast }) {
     }
     if (!validateStep(0) || !validateStep(1)) { setStep(0); return; }
 
-    submitLock.current = true;
-    setBusy(true);
-    setSubmitErr('');
-    // Key gan voi MOT LAN THU voi dung payload nay: retry y nguyen (mang/timeout,
-    // bam lai) dung lai key => server dedupe. Nhung neu nguoi dung da sua gio
-    // hang/dia chi/ma giam gia thi payload doi => key MOI, neu khong server se
-    // tra 409 (dung key khac payload) va khach khong dat duoc don.
     const payload = {
+      expected_account: account, quote_id: quote.quote_id,
       ...f,
       name: f.name.trim(),
       phone: normalizePhoneVN(f.phone),
@@ -173,31 +166,55 @@ export default function Checkout({ toast }) {
       // Nhan tai cua hang: khong gui phuong thuc giao (server luon tinh phi = 0).
       shipping_method: f.delivery_type === 'pickup' ? undefined : (shippingMethod || undefined),
     };
-    const payloadSig = JSON.stringify(payload);
-    if (idemSig.current !== payloadSig) {
-      idemKey.current = uuid();
-      idemSig.current = payloadSig;
-    }
-    try {
-      // Dung LAI cung key neu gui lai -> server dedupe, khong tao don trung
-      const d = await postOrder(payload, idemKey.current);
-      if (items === getCart() && code === getCoupon()) clearCart();
-      // Lookup token CHI giu trong sessionStorage — KHONG dua vao URL (spec §8)
-      // va KHONG log ra console.
-      try {
-        if (d.lookup_token) sessionStorage.setItem('bizops-lookup:' + d.code, d.lookup_token);
+    await finish(payload);
+  }
 
-      } catch {}
+  async function finish(payload) {
+    if (!payload && submitLock.current) return;
+    submitLock.current = true;
+    setBusy(true);
+    setSubmitErr('');
+    try {
+      const d = await checkout(account,payload,()=>JSON.stringify([getCart(),getCoupon()]));
+      if (!mounted.current) return;
+      setPending(false);
+      if (d.closed) {
+        basket.retry();
+        toast?.info('Lần đặt trước chưa tạo đơn. Hãy kiểm tra lại trước khi đặt.');
+        return;
+      }
+      if (d.unchanged && items === getCart() && code === getCoupon()) clearCart();
       nav('/xac-nhan?code=' + encodeURIComponent(d.code), {replace:true});
     } catch (ex) {
-      setSubmitErr(friendlyOrderError(ex));
-      if (toast) toast.error('Đặt hàng chưa thành công — bạn có thể bấm lại, đơn sẽ không bị trùng.');
+      if (!mounted.current) return;
+      setPending(pendingOrder(account));
+      if (ex.code === 'QUOTE_CHANGED') {
+        setPreviousTotal(quote.total);
+        basket.retry();
+        setSubmitErr('Báo giá đã thay đổi. Hãy kiểm tra và xác nhận lại.');
+      } else {
+        const message = ['OTHER_TAB','CART_CHANGED'].includes(ex.code) ? ex.message
+          : ex.name === 'SecurityError' || ex.name === 'QuotaExceededError'
+            ? 'Không lưu được phiên đặt hàng. Hãy kiểm tra quyền lưu trữ của trình duyệt.'
+            : friendlyOrderError(ex);
+        setSubmitErr(message);
+        toast?.error(message);
+      }
     } finally {
       submitLock.current = false;
       setBusy(false);
     }
   }
 
+  if (pending && auth.status !== 'unknown') return (
+    <section className="cf-page cafe-scope" aria-live="polite">
+      <h1>Kiểm tra lần đặt hàng trước</h1>
+      <p>Chưa xác định được kết quả. Kiểm tra để tìm đơn đã tạo trước khi đặt tiếp.</p>
+      {submitErr && <p role="alert">{submitErr}</p>}
+      <Button loading={busy} disabled={busy} onClick={()=>finish(null)}>Kiểm tra đơn hàng</Button>
+      <Link to="/gio" className="ui-btn btn-ghost">Về giỏ hàng</Link>
+    </section>
+  );
   if (loading) {
     return (
       <div className="cf-page cafe-scope">
@@ -308,7 +325,7 @@ export default function Checkout({ toast }) {
               {shipState !== 'ready' ?
                 <div role="status">{shipState === 'loading' ? 'Đang tải hình thức giao…' : <>
                   {shipState === 'empty' ? 'Chưa có hình thức giao hàng. Bạn có thể nhận tại quán.' : 'Không tải được hình thức giao.'}
-                  <button type="button" className="ui-btn btn-ghost" onClick={() => retryShipping(n => n + 1)}>Thử lại</button>
+                  <button type="button" className="ui-btn btn-ghost" onClick={() => {setShipState('loading'); retryShipping(n => n + 1);}}>Thử lại</button>
                 </>}</div> :
               <Field label="Phương thức giao">
                 <Select value={shippingMethod} onChange={(e) => setShippingMethod(e.target.value)}>
@@ -390,6 +407,7 @@ export default function Checkout({ toast }) {
                 </div>
               ) : null}
 
+              {previousTotal != null && quote && <p role="status">Tổng trước {fmtVND(previousTotal)} · Tổng mới {fmtVND(quote.total)}</p>}
               {basket.changed && <p role="alert">Giá món đã thay đổi. Vui lòng kiểm tra lại tổng tiền trước khi đặt.</p>}
               {!canSubmit && <button type="button" className="ui-btn btn-ghost" onClick={() => document.querySelector('.checkout-summary')?.scrollIntoView()}>Kiểm tra lại báo giá</button>}
               <div className="ck-actions">

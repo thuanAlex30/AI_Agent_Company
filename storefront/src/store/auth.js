@@ -4,7 +4,7 @@
 // boc toan bo cay (giu bundle nho). Token nam trong cookie httpOnly; o day chi
 // giu `account` (du lieu hien thi) va `status`.
 import { useSyncExternalStore } from 'react';
-import { customerApi, setSessionExpiredHandler } from '../services/customer.js';
+import { customerApi, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
 
 // status: 'unknown' (chua biet) | 'guest' | 'authed'
 let state = { status: 'unknown', account: null };
@@ -28,7 +28,22 @@ function snapshot() { return state; }
  * bo trang thai da dang nhap NGAY, de UI khong hien "dang nhap" trong khi
  * moi API deu 401. `booted` duoc reset de lan kiem tra sau hoi lai server.
  */
+const syncKey = 'bizops-auth-change';
+function transition(next) {
+  resetSession();
+  booted = null;
+  set(next);
+  try { localStorage.setItem(syncKey,crypto.randomUUID()); } catch {}
+}
+if (typeof window !== 'undefined') window.addEventListener('storage', event => {
+  if (event.key !== syncKey) return;
+  resetSession();
+  booted = null;
+  set({status:'unknown',account:null});
+  bootAuth();
+});
 function sessionExpired() {
+  resetSession();
   booted = null;
   if (state.status !== 'guest' || state.account) set({ status: 'guest', account: null });
 }
@@ -37,13 +52,14 @@ setSessionExpiredHandler(sessionExpired);
 /** Kiem tra phien hien tai 1 lan (goi tu App boot hoac trang can biet). */
 export function bootAuth() {
   if (booted) return booted;
+  const start = sessionGeneration();
   booted = (async () => {
     try {
       const d = await customerApi.me();
-      set({ status: 'authed', account: d.account });
+      if (start === sessionGeneration()) set({ status: 'authed', account: d.account });
     } catch {
       // Khong co phien (hoac het han): coi la khach vang lai, KHONG chan duyet web.
-      set({ status: 'guest', account: null });
+      if (start === sessionGeneration()) set({ status: 'guest', account: null });
     }
   })();
   return booted;
@@ -55,8 +71,7 @@ export function useAuth() {
 
 export async function loginCustomer(email, password) {
   const d = await customerApi.login(email, password);
-  booted = null;
-  set({ status: 'authed', account: d.account });
+  transition({ status: 'authed', account: d.account });
   return d.account;
 }
 
@@ -65,24 +80,22 @@ export function registerCustomer(body) {
 }
 
 export async function logoutCustomer() {
-  try { await customerApi.logout(); } catch { /* du phien da het han, van xoa trang thai */ }
-  booted = null;
-  set({ status: 'guest', account: null });
+  await customerApi.logout();
+  transition({ status: 'guest', account: null });
 }
 
 /** Dang xuat khoi MOI thiet bi: backend thu hoi het phien cua tai khoan. */
 export async function logoutAllDevices() {
-  try { await customerApi.logoutAll(); } catch { /* idem */ }
-  booted = null;
-  set({ status: 'guest', account: null });
+  await customerApi.logoutAll();
+  transition({ status: 'guest', account: null });
 }
 
 export function updateAccount(account) {
+  if (account && account.id !== state.account?.id) return;
   set({ account, status: account ? 'authed' : 'guest' });
 }
 
 /** Quen trang thai cu (vd sau khi doi mat khau => moi phien bi thu hoi). */
 export function invalidateAuth() {
-  booted = null;
-  set({ status: 'guest', account: null });
+  transition({ status: 'guest', account: null });
 }

@@ -20,6 +20,7 @@
 
 const crypto = require('crypto');
 const logger = require('../logger');
+const budget = require('./budget');
 const embeddings = require('./embeddings');
 
 // ---------------------------------------------------------------------------
@@ -351,7 +352,10 @@ async function chat(opts = {}) {
   const input = clampInput(messages || []);
   const req = { model, messages: input, max_tokens: maxTokens, temperature };
   if (json) req.json = true;
-  const key = requestKey(req);
+  if (signal?.aborted) return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'timeout' } };
+  // Cancellation and schema validation belong to one caller only.
+  const key = signal || responseSchema ? crypto.randomUUID() : task + ':' + requestKey(req);
+  const ledger = { requestKey: crypto.randomUUID(), model, task, messages: input, maxTokens };
 
   const cachedValue = cacheGet(key);
   if (cachedValue) {
@@ -371,15 +375,12 @@ async function chat(opts = {}) {
   // QUAN TRONG: promise duoc tao va dang ky vao `inflight` NGAY (khong await o
   // giua), nen 2 caller cung prompt van chi goi provider 1 lan (pv16). Moi thu
   // ben trong (reserve -> goi -> settle) chay 1 lan cho ca nhom dedupe.
-  const budget = require('./budget');
   const p = (async () => {
     let reserved = null;
     try {
-      reserved = await budget.reserve({ requestKey: key, model, task, inputTokens: 0, maxTokens });
+      reserved = await budget.reserve({ ...ledger, inputTokens: budget.usageOf(null, input, maxTokens).input });
+      ledger.day = reserved.day;
       if (!reserved.ok) {
-        // Reservation bi tu choi van da ghi vao ledger => tra lai de khong an
-        // han muc con lai cua ngay (chi xoa dong MOI tao, khong xoa usage that).
-        if (reserved.inserted) { try { await budget.release({ requestKey: key }); } catch (e) { logger.warn('budget release fail', { msg: String((e && e.message) || e).slice(0, 160) }); } }
         record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_exceeded' });
         return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_exceeded', used: reserved.used, limit: reserved.limit } };
       }
@@ -393,8 +394,8 @@ async function chat(opts = {}) {
     // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
     // tong thuc te, khong phai tong gia dinh luc reserve.
     try {
-      if (out.ok) await budget.settle({ requestKey: key, model, task, usage: out.usage, messages: input, maxTokens });
-      else await budget.release({ requestKey: key });
+      if (out.ok || out.billable) await budget.settle({ ...ledger, usage: out.usage });
+      else if (reserved.inserted) await budget.release(ledger);
     } catch (e) {
       logger.warn('budget settle fail', { msg: String((e && e.message) || e).slice(0, 160) });
     }
@@ -425,19 +426,32 @@ async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
         const body = { model, messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens };
         if (req.json) body.response_format = { type: 'json_object' };
         const r = await postJson('/chat/completions', body, { timeoutMs, signal });
-        const text = String(r?.choices?.[0]?.message?.content || '');
+        const text = r?.choices?.[0]?.message?.content;
         const usage = r?.usage || null;
         const latencyMs = Date.now() - t0;
         let data = text;
-        if (responseSchema) data = responseSchema.parse(text); // nem neu sai schema
+        try {
+          if (typeof text !== 'string' || !text.trim() || r?.choices?.[0]?.finish_reason === 'length') throw new Error();
+          if (responseSchema) data = responseSchema.parse(text);
+          else if (req.json) JSON.parse(text);
+        } catch {
+          circuitFailure();
+          record({ task, model, usage, latencyMs, errorKind: 'invalid_response', retries: attempt - 1 });
+          return { ok: false, billable: true, usage, latencyMs, retries: attempt - 1, error: { kind: 'invalid_response' } };
+        }
         circuitSuccess();
         record({ task, model, usage, latencyMs, retries: attempt - 1 });
         return { ok: true, data, text, model: r?.model || model, usage, latencyMs, retries: attempt - 1 };
       } catch (e) {
+        if (signal?.aborted) {
+          lastKind = 'timeout';
+          if (circuit.state === 'half_open') circuitFailure();
+          break;
+        }
         lastKind = classifyError(e);
         lastCode = String((e && e.code) || (e && e.status) || '');
         if (CIRCUIT_COUNTED.has(lastKind)) circuitFailure(); else circuitSuccess();
-        const retryable = RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
+        const retryable = circuit.state === 'closed' && RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
         if (!retryable) break;
         await sleep(backoffMs(attempt, e && e.retryAfter));
       }
@@ -459,6 +473,33 @@ async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
  * deu duoc ghi nhan la that bai, va slot dong thoi luon duoc tra lai.
  */
 async function* streamChat(opts = {}) {
+  if (!API_KEY()) throw Object.assign(new Error('provider chua cau hinh'), { code: 'NOT_CONFIGURED' });
+  if (opts.signal?.aborted) throw Object.assign(new Error('aborted'), { code: 'ABORT_ERR' });
+  const task = opts.task || 'cskh';
+  const messages = clampInput(opts.messages || []);
+  const maxTokens = opts.maxTokens ?? budgetFor(task);
+  const ledger = { requestKey: crypto.randomUUID(), model: modelFor(task), task, messages, maxTokens };
+  let reservation;
+  try {
+    reservation = await budget.reserve({ ...ledger, inputTokens: budget.usageOf(null, messages, maxTokens).input });
+  } catch {
+    throw Object.assign(new Error('AI budget unavailable'), { code: 'BUDGET_UNAVAILABLE' });
+  }
+  if (!reservation.ok) throw Object.assign(new Error('AI budget exceeded'), { code: 'BUDGET_EXCEEDED' });
+  ledger.day = reservation.day;
+  try {
+    yield* streamReserved({ ...opts, task, maxTokens }, ledger);
+  } finally {
+    try {
+      if (ledger.billable) await budget.settle(ledger);
+      else if (reservation.inserted) await budget.release(ledger);
+    } catch {
+      logger.warn('stream budget settle fail', { task });
+    }
+  }
+}
+
+async function* streamReserved(opts, ledger) {
   const { task = 'cskh', messages, maxTokens = budgetFor(task), temperature = 0, timeoutMs = TIMEOUT_MS(), signal = null } = opts;
   if (!API_KEY()) throw Object.assign(new Error('provider chua cau hinh'), { code: 'NOT_CONFIGURED' });
   if (!circuitAllows()) {
@@ -506,6 +547,7 @@ async function* streamChat(opts = {}) {
       circuitFailure();
       throw e;
     }
+    ledger.billable = true;
     const decoder = new TextDecoder();
     let buf = '';
     try {
@@ -559,6 +601,12 @@ async function* streamChat(opts = {}) {
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
+    ledger.usage = usage;
+    if (!finished && !errorKind) {
+      errorKind = 'cancelled';
+      ctrl.abort();
+      if (circuit.state === 'half_open') circuitFailure();
+    }
     // Chi success khi stream ket thuc hop le (da gap [DONE]).
     if (finished && !errorKind) circuitSuccess();
     release();

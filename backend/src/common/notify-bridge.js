@@ -104,7 +104,8 @@ async function deliverIds(userId, ids) {
     // Rang buoc user_id: khong bao gio day du lieu cua user khac.
     const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [nid, uid]);
     if (!n) continue;
-    hub.publish(uid, 'notification', require('./notify').serialize(n));
+    if (seen.has(nid)) continue; // Another sweep may have dispatched during the read.
+    if (!hub.publish(uid, 'notification', require('./notify').serialize(n))) break;
     metrics.dispatched += 1;
     seen.add(nid);
     // I.2: transport accepted the payload, NOT client receipt. Keep the outbox
@@ -226,7 +227,7 @@ async function watch(userId, { replayedThrough = null, replayedIds = [] } = {}) 
     lastDelivered.set(uid, Number(replayedThrough));
   } else {
     const row = await db.get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [uid]);
-    lastDelivered.set(uid, Number(row ? row.m : 0));
+    if (deliveredOn.get(uid) === seen) lastDelivered.set(uid, Math.max(lastDelivered.get(uid) || 0, Number(row ? row.m : 0)));
   }
   return lastDelivered.get(uid);
 }
@@ -374,4 +375,6 @@ async function outboxHealth() {
 /** Metric van hanh: chi so dem, khong chua noi dung thong bao. */
 function getMetrics() { return { ...metrics }; }
 
-module.exports = { CHANNEL, signal, sweep, deliverIds, watch, unwatch, onNotice, begin, stop, status, getMetrics, outboxHealth, payloadFor };
+function acknowledge(count) { metrics.acknowledged += Number(count || 0); }
+
+module.exports = { acknowledge, CHANNEL, signal, sweep, deliverIds, watch, unwatch, onNotice, begin, stop, status, getMetrics, outboxHealth, payloadFor };

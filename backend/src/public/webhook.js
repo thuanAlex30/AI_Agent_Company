@@ -61,10 +61,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     // 2. verify HMAC tren BYTE THO (khong phai JSON.stringify sau parse)
     const sig = req.headers['x-signature'] || req.headers['x-webhook-signature'] || '';
     if (!hmacOk(secret, tsRaw, rawBuf, sig)) {
-      let bankRefGuess = null;
-      try { bankRefGuess = JSON.parse(rawBuf.toString('utf8'))?.bank_ref || null; }
-      catch (parseErr) { bankRefGuess = null; logger.warn('webhook bad-signature body not JSON', { msg: String((parseErr && parseErr.message) || parseErr).slice(0, 120) }); }
-      await logRejected({ bankRef: bankRefGuess, payloadHash: crypto.createHash('sha256').update(rawBuf).digest('hex'), note: 'bad-signature' });
+      await logRejected({ bankRef: null, payloadHash: crypto.createHash('sha256').update(rawBuf).digest('hex'), note: 'bad-signature' });
       throw new AppError('AUTH', 'Chu ky webhook khong hop le', 401);
     }
     // 3. Chi parse SAU khi xac thuc
@@ -72,19 +69,20 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     try { payload = JSON.parse(rawBuf.toString('utf8')); }
     catch { throw new AppError('VALIDATION', 'Webhook body khong phai JSON', 400); }
     const { bank_ref, order_code, amount, provider } = payload || {};
-    if (!bank_ref || !order_code || amount == null) throw new AppError('VALIDATION', 'Webhook can bank_ref + order_code + amount', 400);
+    if (typeof bank_ref !== 'string' || !bank_ref.trim() || bank_ref !== bank_ref.trim() || bank_ref.length > 128 ||
+        typeof order_code !== 'string' || !order_code.trim() || order_code.length > 64 || amount == null) throw new AppError('VALIDATION', 'Webhook can bank_ref + order_code + amount', 400);
     // Kiem tra TINH HOP LE cua so lieu truoc khi cham vao nghiep vu:
     //  - amount phai la so duong huu han (khong tin chuoi tu provider).
     //  - currency (neu provider gui) phai la VND.
     //  - tai khoan nhan (neu cau hinh VIETQR_ACCOUNT_NO) phai khop: webhook cua
     //    merchant khac khong duoc cong tien vao don cua minh.
     const amountNum = Number(amount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) throw new AppError('VALIDATION', 'amount khong hop le', 400);
+    if (!['number','string'].includes(typeof amount) || !Number.isSafeInteger(amountNum) || amountNum <= 0) throw new AppError('VALIDATION', 'amount khong hop le', 400);
     if (payload.currency != null && String(payload.currency).toUpperCase() !== 'VND') {
       throw new AppError('VALIDATION', 'currency khong ho tro', 400);
     }
     const expectedAccount = String(process.env.VIETQR_ACCOUNT_NO || '').trim();
-    if (expectedAccount && payload.account_no != null && String(payload.account_no).trim() !== expectedAccount) {
+    if (expectedAccount && String(payload.account_no ?? '').trim() !== expectedAccount) {
       logger.warn('webhook account-mismatch', { bank_ref: String(bank_ref) });
       throw new AppError('AUTH', 'Webhook khong thuoc tai khoan nhan da cau hinh', 401);
     }
@@ -99,13 +97,23 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
       // that: no chi giu cho va duoc ghi de khi xac thuc thanh cong.
       const gate = await c.get(
         `INSERT INTO pay_webhook_logs(provider,bank_ref,payload_hash,signature_ok,processed_at,note)
-         VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO UPDATE SET payload_hash=EXCLUDED.payload_hash
-         RETURNING id, processed_at`,
+         VALUES(?,?,?,?,?,?) ON CONFLICT(bank_ref) DO UPDATE SET payload_hash=CASE WHEN pay_webhook_logs.processed_at IS NULL THEN EXCLUDED.payload_hash ELSE pay_webhook_logs.payload_hash END
+         RETURNING id, processed_at, payload_hash`,
         [String(provider || 'vietqr').slice(0, 20), String(bank_ref), payloadHash, false, null, 'in-flight']
       );
-      if (gate && gate.processed_at) return { deduped: true };
+      if (gate && gate.processed_at) {
+        if (gate.payload_hash !== payloadHash) throw new AppError('CONFLICT', 'bank_ref da su dung voi noi dung khac', 409);
+        return { deduped: true };
+      }
       const order = await c.lock('SELECT * FROM orders WHERE code=? OR lookup_code=?', [String(order_code), String(order_code)]);
       if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don cho webhook', 404);
+      const checkImported = async () => {
+        // An imported bank transaction may already have been reconciled independently.
+        const imported = await c.lock('SELECT amount, status, matched_order_id FROM transactions WHERE bank_ref=?', [String(bank_ref)]);
+        if (imported && (Number(imported.amount) !== amountNum || imported.status !== 'unmatched' || imported.matched_order_id != null)) {
+          throw new AppError('CONFLICT', 'Giao dich da doi soat hoac sai so tien', 409);
+        }
+      };
       const method0 = ['cash', 'bank', 'ewallet'].includes(payload.method) ? payload.method : 'bank';
       // PHASE 4 (A1): don CHUA duyet => tien vao "chua phan bo", KHONG ghi cong no
       // va KHONG dat debts.status='done'. Se phan bo khi don duoc duyet
@@ -120,8 +128,10 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
           "INSERT INTO unallocated_payments(bank_ref,order_id,amount,method,status,note) VALUES(?,?,?,?,'held',?) ON CONFLICT(bank_ref) DO NOTHING",
           [String(bank_ref), order.id, Number(amount), method0, `Webhook cho don ${order.code} (${ful})`]
         );
+        if (['rejected','cancelled'].includes(ful)) await require('../modules/finance/service').queueUnallocatedRefund(c, order.id, 'webhook');
         // Ghi giao dich ngan hang nguon (unmatched) de tien khong bi "vo chu":
         // allocateUnallocated se danh dau matched khi don duoc duyet (I5).
+        await checkImported();
         await c.insertIdempotent('transactions',
           { trans_date: todayVN(), amount: Number(amount), content: `Webhook ${String(bank_ref)} ${order.code}`, bank_ref: String(bank_ref), matched_order_id: null, status: 'unmatched' },
           'bank_ref');
@@ -130,7 +140,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         await writeAudit(c, 'webhook', 'create', 'unallocated_payments', order.id, null, { bank_ref, order: order.code, amount });
         return { order_code: order.code, status: 'unallocated', order_status: ful };
       }
-      const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [order.id]);
+      const debt = await c.lock("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [order.id]);
       // [L3] Tien den khi KHONG the phan bo (khong con no / no da dong / don da
       // hoan) KHONG phai loi cua ngan hang => khong nem 4xx. Ghi vao
       // unallocated_payments de ke toan xu ly, log webhook, tra 2xx.
@@ -161,6 +171,8 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
             [String(bank_ref), order.id, excess, method0, `Tien du/thua cua don ${order.code}: nhan ${amount}, phan bo ${allocAmount}, du ${excess}`]
           );
         }
+        if (orderRefunded) await require('../modules/finance/service').queueUnallocatedRefund(c, order.id, 'webhook');
+        await checkImported();
         await c.insertIdempotent('transactions',
           { trans_date: todayVN(), amount: Number(amount), content: `Webhook ${String(bank_ref)} ${order.code}`, bank_ref: String(bank_ref), matched_order_id: allocAmount > 0 ? order.id : null, status: allocAmount > 0 ? 'matched' : 'unmatched' },
           'bank_ref');
@@ -187,6 +199,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         method, actor: 'webhook', note: `Webhook ${bank_ref}`, idempotency_key: `webhook-${bank_ref}`,
       });
       // PHASE 1 (Gate 1): dung insertIdempotent cho transactions — khong nuot loi.
+      await checkImported();
       await c.insertIdempotent('transactions',
         { trans_date: todayVN(), amount: Number(amount), content: `Webhook ${String(bank_ref)} ${order.code}`, bank_ref: String(bank_ref), matched_order_id: order.id, status: 'matched' },
         'bank_ref');

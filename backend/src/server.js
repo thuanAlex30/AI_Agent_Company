@@ -79,15 +79,18 @@ function probeTcp(host, port, timeoutMs) {
   });
 }
 
+let shuttingDown = false;
 app.get('/api/ready', async (req, res) => {
+  res.set('Cache-Control','no-store');
+  if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
   const { get } = require('./common/db');
   const checks = { db: false };
   try {
-    await get('SELECT 1 AS ok');
+    await get('SELECT attempt_key FROM checkout_closed_attempts LIMIT 0');
     checks.db = true;
   } catch (e) {
     checks.db = false;
-    try { require('./common/logger').error('readiness db fail', { msg: String((e && e.message) || e).slice(0, 300) }); } catch (logErr) { void logErr; }
+    try { require('./common/logger').error('readiness db fail', { code: e.code || 'DB_UNAVAILABLE' }); } catch (logErr) { void logErr; }
   }
   // Phase 6 (OPS-04): agent_svc la dependency "soft" — offline => degraded
   // (van 200 de khong restart loop backend). Chi bao boolean, khong bao loi.
@@ -100,7 +103,7 @@ app.get('/api/ready', async (req, res) => {
   }
   // DB la dependency BAT BUOC — backend khong the chay khong co DB.
   // Agent la dependency "soft" (degraded) — van ready de khong restart loop.
-  const ready = checks.db;
+  const ready = checks.db && !shuttingDown;
   // V19.3: public readiness CHI thong tin tien trinh + dependency boolean.
   // Khong expose queue depth, executor username/user id, DB error hay alerts:
   // nhung thong tin nay chi co tai /api/ai/control-tower (requirePerm ai.agents.read).
@@ -159,7 +162,6 @@ if (require.main === module) {
   //  3. Dong pool PostgreSQL
   //  4. Thoat 0 (hoac 1 neu qua han)
   const GRACE_MS = Number(process.env.SHUTDOWN_GRACE_MS || 15000);
-  let shuttingDown = false;
   const shutdown = (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;

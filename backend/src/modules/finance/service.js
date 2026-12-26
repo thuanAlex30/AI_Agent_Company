@@ -110,10 +110,28 @@ function due7() {
   return businessDayVN(7);
 }
 
-async function recordPayment(conn, { debt_id = null, expense_id = null, order_id = null, amount, method, actor = null, note = null, idempotency_key = null }) {
+function recordPayment(conn, input) {
+  if (Number(input.amount) < 0) throw new AppError('VALIDATION','Khoản âm phải đi qua quy trình hoàn đơn.',400);
+  return postPayment(conn,input);
+}
+
+async function reverseReceivable(conn, debt, order, actor) {
+  const amount = Number(debt.paid);
+  if (!conn || !actor || debt.type !== 'receivable' || Number(debt.order_id) !== Number(order.id) ||
+      !Number.isSafeInteger(amount) || amount <= 0 || !['paid','partial'].includes(order.payment_status))
+    throw new AppError('CONFLICT','Không thể đảo khoản thu này.',409);
+  const net = await conn.get('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE debt_id=? AND order_id=?',[debt.id,order.id]);
+  if (Number(net.paid) !== amount) throw new AppError('CONFLICT','Số dư không khớp sổ thanh toán.',409);
+  return postPayment(conn,{debt_id:debt.id,order_id:order.id,amount:-amount,method:'cash',actor,
+    note:'REFUND_LEDGER_ONLY '+order.code, idempotency_key:'refund-ledger-'+order.id+'-'+debt.id});
+}
+
+async function postPayment(conn, { debt_id = null, expense_id = null, order_id = null, amount, method, actor = null, note = null, idempotency_key = null }) {
   return withTx(async (c) => {
   if ((debt_id && expense_id) || (!debt_id && !expense_id)) throw new AppError('VALIDATION', 'Payment phai gan dung 1 trong debt_id/expense_id', 400);
-  if (!amount || amount === 0) throw new AppError('VALIDATION', 'amount khac 0', 400);
+  if (!['number','string'].includes(typeof amount) || !Number.isSafeInteger(Number(amount)) || Number(amount) === 0) throw new AppError('VALIDATION', 'amount khac 0', 400);
+  amount = Number(amount);
+  if (expense_id && order_id != null) throw new AppError('VALIDATION', 'Chi phi khong gan don ban hang', 400);
   if (!['cash', 'bank', 'ewallet'].includes(method)) throw new AppError('VALIDATION', 'method khong hop le', 400);
     if (debt_id) {
       // THU TU KHOA CO DINH: ORDER -> DEBT -> PAYMENT.
@@ -133,7 +151,7 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
           `order_id ${reqOrderId} khong khop cong no ${debt_id} (thuoc don ${debtOrderId == null ? 'khong co' : debtOrderId})`, 400);
       }
       // 2) Khoa ORDER theo order_id lay TU DEBT (khong lay tu client).
-      if (debtOrderId != null) await c.lock('SELECT id FROM orders WHERE id=?', [debtOrderId]);
+      const order = debtOrderId == null ? null : await c.lock('SELECT id, payment_status, fulfillment_status FROM orders WHERE id=?', [debtOrderId]);
       // 3) Khoa DEBT bang FOR UPDATE.
       // TX-03: hai payment song song cung 1 debt phai cho nhau -> khong lost-update.
       const d = await lockDebt(c, debt_id);
@@ -159,7 +177,10 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
       }
       // PHASE 6 (A8): khong thu tien tren cong no da huy; cong no da tra du
       // chi nhan duoc buct hoan tien (amount am). Truoc day thu duoc ca 2.
-      if (String(d.status) === 'cancelled' && Number(amount) > 0) {
+      if (amount > 0 && d.type === 'receivable' && authOrderId != null && (!order || order.payment_status === 'refunded' || ['rejected','cancelled','draft','pending_approval'].includes(order.fulfillment_status))) {
+        throw new AppError('VALIDATION', 'Don hang khong the nhan thanh toan', 400);
+      }
+      if (String(d.status) === 'cancelled') {
         throw new AppError('VALIDATION', 'Cong no da huy — khong thu tien', 400);
       }
       if (String(d.status) === 'done' && Number(amount) > 0) {
@@ -203,7 +224,7 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
     // CHI cong no PHAI THU (receivable) cua don ban hang moi duoc day trang thai
     // thanh toan cua don. Cong no PHAI TRA (payable) cua nha cung cap khong duoc
     // lam don khach hang chuyen sang paid.
-    if (String(d.type) === 'receivable' && authOrderId != null) {
+    if (amount > 0 && String(d.type) === 'receivable' && authOrderId != null) {
       const salesService = require('../sales/service');
       await salesService.setOrderPaid(c, authOrderId, actor);
     }
@@ -213,7 +234,17 @@ async function recordPayment(conn, { debt_id = null, expense_id = null, order_id
   const e = await lockExpense(c, expense_id);
   if (!e) throw new AppError('NOT_FOUND', 'Khong tim thay chi phi', 404);
   if (amount < 0) throw new AppError('VALIDATION', 'Chi phi khong hoan tien am', 400);
-  constGateExpense(await c.get('SELECT * FROM approvals WHERE ref_type=\'expense\' AND ref_id=? AND status=\'approved\' ORDER BY id DESC LIMIT 1', [expense_id]), e);
+  if (idempotency_key) {
+    const prior = await c.get('SELECT * FROM payments WHERE idempotency_key=?', [idempotency_key]);
+    if (prior) {
+      if (Number(prior.expense_id) !== Number(expense_id) || prior.debt_id != null || prior.order_id != null ||
+          Number(prior.amount) !== amount || prior.method !== method) {
+        throw new AppError('CONFLICT', 'Idempotency-Key da dung cho giao dich khac', 409);
+      }
+      return { id: prior.id, deduped: true };
+    }
+  }
+  constGateExpense(await c.get('SELECT * FROM approvals WHERE ref_type=\'expense\' AND ref_id=? ORDER BY id DESC LIMIT 1', [expense_id]), e);
   const newPaid = Number(e.paid) + Number(amount);
   if (newPaid > Number(e.amount)) throw new AppError('VALIDATION', 'Vuot tong chi phi', 400);
   // PHASE 1C (C1): insert idempotent 1 cau lenh cho expense leg.
@@ -254,7 +285,7 @@ async function lockExpense(c, expenseId) {
 }
 
 function constGateExpense(appr, e) {
-  if (!appr) throw new AppError('APPROVAL_REQUIRED', 'Chi phi chua duyet (can approval approved)', 403);
+  if (appr?.status !== 'approved' || ['rejected','cancelled'].includes(e.status)) throw new AppError('APPROVAL_REQUIRED', 'Chi phi chua duyet (can approval approved)', 403);
 }
 
 function scoreTx(txRow, debt, orderCode, custCode) {
@@ -274,9 +305,10 @@ function scoreTx(txRow, debt, orderCode, custCode) {
 }
 
 async function runReconciliation(conn) {
+  if (!conn) return withTx(runReconciliation);
   const db = require('../../common/db');
   const c = dbConn(conn, db);
-  const txs = await c.query("SELECT * FROM transactions WHERE status='unmatched' ORDER BY id");
+  const txs = await c.query("SELECT t.* FROM transactions t WHERE t.status='unmatched' AND NOT EXISTS (SELECT 1 FROM unallocated_payments u WHERE u.bank_ref=t.bank_ref) ORDER BY t.id");
   const debts = await c.query("SELECT d.*, o.code AS order_code, cu.code AS cust_code FROM debts d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN customers cu ON cu.id=d.customer_id WHERE d.type='receivable' AND d.status IN ('open','overdue')");
   let matched = 0;
   const details = [];
@@ -286,6 +318,10 @@ async function runReconciliation(conn) {
     // danh dau unmatched + ly do, khong sap ca lan chay.
     try {
       const step = async (sp) => {
+        if (!t.bank_ref || !Number.isSafeInteger(Number(t.amount)) || Number(t.amount) <= 0) {
+          unmatched.push({ bank_ref: t.bank_ref, reason: 'invalid-credit' });
+          return;
+        }
         let best = null, bestScore = 0, tie = false;
         for (const d of debts) {
           if (Number(d.paid) >= Number(d.amount)) continue;
@@ -298,7 +334,8 @@ async function runReconciliation(conn) {
           return;
         }
         await recordPayment(sp, { debt_id: best.id, order_id: best.order_id, amount: Number(t.amount), method: 'bank', actor: 'reconcile', note: `Auto-match ${t.bank_ref}`, idempotency_key: `recon-${t.bank_ref}` });
-        await sp.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE id=?", [best.order_id, t.id]);
+        const claimed = await sp.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE id=? AND status='unmatched' AND amount=? AND bank_ref=? AND NOT EXISTS (SELECT 1 FROM unallocated_payments u WHERE u.bank_ref=transactions.bank_ref)", [best.order_id, t.id, t.amount, t.bank_ref]);
+        if (Number(claimed.changes) !== 1) throw new AppError('CONFLICT', 'Giao dich da thay doi', 409);
         await writeAudit(sp, 'reconcile', 'update', 'transactions', t.id, { status: 'unmatched' }, { status: 'matched' });
         // Cap nhat paid trong bo nho de giao dich tiep theo khong khop qua remain.
         best.paid = Number(best.paid) + Number(t.amount);
@@ -306,7 +343,7 @@ async function runReconciliation(conn) {
         details.push({ bank_ref: t.bank_ref, debt_id: best.id, score: bestScore });
       };
       if (typeof c.savepoint === 'function') await c.savepoint(step);
-      else await step(c);
+      else await db.tx(step);
     } catch (oneErr) {
       unmatched.push({ bank_ref: t.bank_ref, reason: String((oneErr && oneErr.code) || (oneErr && oneErr.message) || oneErr).slice(0, 120) });
       try { require('../../common/logger').warn('reconcile skip tx', { bank_ref: t.bank_ref, msg: String((oneErr && oneErr.message) || oneErr).slice(0, 200) }); } catch (logErr) { void logErr; }
@@ -492,4 +529,4 @@ async function cashflow(conn, user = null) {
   return [...agg.values()].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 30);
 }
 
-module.exports = { createReceivable, createPayable, markDebtCancelled, queueUnallocatedRefund, recordPayment, runReconciliation, classifyDebts, buildReminderMessage, remindDebt, remindAll, markOverdue, financeKpis, cashflow };
+module.exports = { reverseReceivable, createReceivable, createPayable, markDebtCancelled, queueUnallocatedRefund, recordPayment, runReconciliation, classifyDebts, buildReminderMessage, remindDebt, remindAll, markOverdue, financeKpis, cashflow };

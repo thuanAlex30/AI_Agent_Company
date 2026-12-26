@@ -44,4 +44,18 @@ async function resolvePrice(sku, basePrice, channel = 'web', conn = null) {
   return pickPrice(basePrice, rows, channel);
 }
 
-module.exports = { resolvePrice, pickPrice, toMinutes, nowMinutesVN };
+async function resolvePrices(products, channel = 'web', conn = null) {
+  if (!products.length) return new Map();
+  const sql = 'SELECT * FROM product_prices WHERE sku = ANY(?::text[]) ORDER BY priority DESC, id DESC';
+  const params = [products.map(p => p.sku)];
+  const rules = conn ? await conn.query(sql, params) : await all(sql, params);
+  const groups = new Map();
+  for (const r of rules) {
+    if (!groups.has(r.sku)) groups.set(r.sku, []);
+    groups.get(r.sku).push(r);
+  }
+  const now = nowMinutesVN();
+  return new Map(products.map(p => [p.sku, pickPrice(p.price, groups.get(p.sku), channel, now)]));
+}
+
+module.exports = { resolvePrices, resolvePrice, pickPrice, toMinutes, nowMinutesVN };

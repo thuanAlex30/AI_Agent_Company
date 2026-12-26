@@ -11,7 +11,7 @@ const MAX_GET_RETRY = 2;
 const BACKOFF_MS = [500, 1500];
 
 const cache = new Map();
-const CACHE_TTL = 60000;
+const CACHE_TTL = 10000;
 const inflight = new Map();
 // V19.3: moi lan invalidate tang generation. GET cu (bat dau truoc mutation)
 // khong duoc phep ghi vao cache cua generation moi.
@@ -73,12 +73,25 @@ function err(code, status, msg, extra) {
  * @param {string} path
  * @param {{method?:string, body?:any, headers?:object, signal?:AbortSignal, cache?:boolean}} opts
  */
+function consume(run, signal) {
+  if (!signal) return run;
+  return new Promise((resolve,reject) => {
+    const abort = () => reject(err('ABORTED',0));
+    signal.addEventListener('abort',abort,{once:true});
+    run.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
+    if (signal.aborted) abort();
+  });
+}
+
 export async function request(path, opts = {}) {
+  if (opts.signal?.aborted) throw err('ABORTED',0);
   const method = (opts.method || 'GET').toUpperCase();
   const timeoutMs = Number(opts.timeoutMs || DEFAULT_TIMEOUT_MS);
   const isGet = method === 'GET';
   // Chi cache khi nam trong allowlist VA caller khong tat cache.
   const useCache = isCacheable(method, path, opts.headers) && opts.cache !== false;
+  const consumer = useCache ? opts.signal : null;
+  if (consumer) opts = {...opts, signal:undefined};
   const cacheKey = method + ' ' + path;
 
   // 1. Cache in-memory (stale-while-revalidate don gian)
@@ -89,7 +102,7 @@ export async function request(path, opts = {}) {
   // 2. Gop request trung lap (tranh N+1) — chi trong generation hien tai.
   if (useCache && inflight.has(cacheKey)) {
     const f = inflight.get(cacheKey);
-    if (f.gen === cacheGeneration) return f.run;
+    if (f.gen === cacheGeneration) return consume(f.run,consumer);
   }
 
   const startedGen = cacheGeneration;
@@ -120,8 +133,15 @@ export async function request(path, opts = {}) {
           ...(opts.body !== undefined ? { body: opts.body } : {}),
         });
 
-        const retryAfter = Number(res.headers.get('Retry-After') || 0);
-        const body = await res.json().catch(() => ({}));
+        const header = res.headers.get('Retry-After');
+        const retryAfter = /^\d+$/.test(header) ? Number(header) : Math.max(0, Math.ceil((Date.parse(header)-Date.now())/1000));
+        let body;
+        try { body = await res.json(); }
+        catch (e) {
+          if (controller.signal.aborted) throw e;
+          if (res.ok) throw err('INVALID_RESPONSE',res.status,'Phản hồi không hợp lệ.');
+        }
+        if (res.ok && (!body || typeof body !== 'object')) throw err('INVALID_RESPONSE',res.status);
 
         if (res.status === 429) {
           throw err('RATE_LIMIT', 429, body?.error?.message, { retryAfter: retryAfter || null });
@@ -133,7 +153,8 @@ export async function request(path, opts = {}) {
 
         const data = body?.data !== undefined ? body.data : body;
         // Chi ghi cache neu generation chua doi trong luc request chay.
-        if (useCache && startedGen === cacheGeneration) {
+        if (useCache && startedGen === cacheGeneration && inflight.get(cacheKey)?.run === run) {
+          if (cache.size >= 100) cache.delete(cache.keys().next().value);
           cache.set(cacheKey, { at: Date.now(), gen: startedGen, data });
         }
         return data;
@@ -144,7 +165,8 @@ export async function request(path, opts = {}) {
         if (opts.signal && opts.signal.aborted) throw err('ABORTED', 0, 'Da huy');
         if (e.name === 'AbortError') throw err('ABORTED', 0, 'Da huy');
         if (e.code === 'RATE_LIMIT' || (e.status >= 400 && e.status < 500)) throw e;
-        lastErr = err('NETWORK', 0, 'Không kết nối được máy chủ');
+        if (e.code === 'INVALID_RESPONSE') throw e;
+        lastErr = e.status >= 500 ? e : err('NETWORK', 0, 'Không kết nối được máy chủ');
         if (attempt < retries) {
           // Backoff co the bi huy: khong tiep tuc retry sau khi nguoi dung huy.
           const waitMs = BACKOFF_MS[attempt] || BACKOFF_MS[BACKOFF_MS.length - 1];
@@ -168,13 +190,14 @@ export async function request(path, opts = {}) {
   })();
 
   if (useCache) {
+    if (inflight.size >= 100) inflight.delete(inflight.keys().next().value);
     inflight.set(cacheKey, { run, gen: startedGen });
     run.finally(() => {
       const cur = inflight.get(cacheKey);
       if (cur && cur.run === run) inflight.delete(cacheKey);
     }).catch(() => {});
   }
-  return run;
+  return consume(run,consumer);
 }
 
 export function clearCache() {

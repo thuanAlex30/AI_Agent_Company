@@ -8,11 +8,19 @@ export const MAX_LINES = 20;
 function read(key) {
   try { return localStorage.getItem(key) || ''; } catch { return ''; }
 }
+function validSku(sku) {
+  return typeof sku === 'string' && sku.length > 0 && sku.length <= 32 && sku.trim() === sku && Array.from(sku).every(c=>c.charCodeAt(0)>=32);
+}
 function parse(raw) {
   try {
     const rows = JSON.parse(raw);
-    return rows.filter(i => i?.sku && Number(i.qty) > 0).slice(0, MAX_LINES)
-      .map(i => ({sku: i.sku, qty: Math.min(MAX_QTY, Math.max(1, Math.floor(i.qty)))}));
+    const merged = new Map();
+    for (const i of rows) {
+      if (!validSku(i?.sku) || !Number.isSafeInteger(i.qty) || i.qty < 1) continue;
+      if (merged.has(i.sku) || merged.size < MAX_LINES)
+        merged.set(i.sku, Math.min(MAX_QTY,(merged.get(i.sku)||0)+i.qty));
+    }
+    return Array.from(merged, ([sku,qty])=>({sku,qty}));
   } catch { return []; }
 }
 let cart = parse(read(KEY));
@@ -52,7 +60,7 @@ export function setCoupon(code) {
   persist(COUPON, coupon);
 }
 export function addToCart(sku, qty = 1, index = cart.length) {
-  if (!sku || sku.length > 32 || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return false;
+  if (!validSku(sku) || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return false;
   const previous = cart.find(i => i.sku === sku);
   if (previous) return setQty(sku, previous.qty + qty);
   if (cart.length >= MAX_LINES) return false;

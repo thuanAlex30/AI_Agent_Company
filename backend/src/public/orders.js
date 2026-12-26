@@ -7,7 +7,7 @@ const { ok, fail, AppError } = require('../common/errors');
 const { tx, insertedId, findByIdOrCode } = require('../common/db');
 const { reqStr } = require('../common/validate');
 const { publicOrderLimiter } = require('./limiters');
-const { resolvePrice } = require('./price');
+const { optionalCustomer, customerCsrf } = require('./customer-iam');
 const pricing = require('./pricing-engine');
 // [L1] Moi ban ghi tao tu nguon ngoai ERP phai gan scope TRONG cung transaction.
 const { setBusinessScope, resolveResourceDept } = require('../common/scope');
@@ -80,18 +80,7 @@ async function dedupeOrderResponse(c, dup, idemHash, owner = {}) {
   // co the trung giua 2 khach. Chi tra loi khi dung chu so huu cua don.
   const acc = owner.customerAccountId == null ? null : Number(owner.customerAccountId);
   const dupAcc = dup.customer_account_id == null ? null : Number(dup.customer_account_id);
-  let sameOwner;
-  if (dupAcc != null || acc != null) {
-    sameOwner = dupAcc != null && acc != null && dupAcc === acc;
-  } else {
-    const cu = await c.get('SELECT phone, email FROM customers WHERE id=?', [dup.customer_id]);
-    const ph = String(owner.phone || '').trim();
-    const em = String(owner.email || '').trim().toLowerCase();
-    sameOwner = Boolean(cu) && (
-      (ph && String(cu.phone || '') === ph)
-      || (em && String(cu.email || '').toLowerCase() === em));
-  }
-  if (!sameOwner) {
+  if (acc !== dupAcc || !owner.proven) {
     throw new AppError('CONFLICT', 'Idempotency-Key da dung cho mot don khac (payload khac)', 409);
   }
   const { toSqlDateTime } = require('../common/db');
@@ -114,29 +103,16 @@ async function dedupeOrderResponse(c, dup, idemHash, owner = {}) {
     id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status,
     fulfillment_status: dup.fulfillment_status || null, payment_status: dup.payment_status || null,
     awaiting_approval: awaiting, pay_method: dup.pay_method || null, delivery_type: dup.delivery_type || null,
-    vietqr: (dup.pay_method === 'bank' && !awaiting) ? vietQrFor(dup.code, dup.amount) : null,
+    vietqr: null,
     lookup_token: rawTok, deduped: true,
   };
 }
 
-async function findOrCreateCustomer(c, { name, phone, email, address }) {
+async function createRecipient(c, { name, phone, email, address }) {
   const ph = String(phone || '').trim();
   const em = String(email || '').trim().toLowerCase();
-  let cust = null;
-  if (ph) cust = await c.get('SELECT * FROM customers WHERE phone=?', [ph]);
-  if (!cust && em) cust = await c.get('SELECT * FROM customers WHERE lower(email)=?', [em]);
+  // A recipient is a snapshot, never proof of an existing CRM identity.
   const hash = contactHash(ph, em);
-  if (cust) {
-    await c.run('UPDATE customers SET contact_hash=?, email=COALESCE(email,?), address=COALESCE(address,?) WHERE id=?', [hash, email || null, address || null, cust.id]);
-    // [L1] KH cu co the chua co dong scope (du lieu truoc migration) — bo sung
-    // trong cung tx, khong ghi de phong ban da gan.
-    const had = await c.get('SELECT 1 AS x FROM resource_dept WHERE table_name=? AND record_id=?', ['customers', cust.id]);
-    if (!had) {
-      const dept = await resolveResourceDept(c, 'customers', { ownerEmployeeId: cust.owner_employee_id });
-      await setBusinessScope(c, 'customers', cust.id, dept, cust.owner_employee_id);
-    }
-    return (await c.get('SELECT * FROM customers WHERE id=?', [cust.id]));
-  }
   // PHASE 6 (A11): ma khach khong dua vao dong ho (truoc day lap sau ~16,7 phut).
   const code = require('../common/codes').newBusinessCode('KHW', 6);
   const r = await c.run(
@@ -156,6 +132,7 @@ router.post('/orders/quote', publicOrderLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     const out = await pricing.quoteCart(null, {
+      accountId: (await optionalCustomer(req))?.id ?? null,
       lines: Array.isArray(body.items) ? body.items : [],
       promoCode: body.promo_code || null,
       shippingMethod: body.shipping_method || null,
@@ -179,6 +156,7 @@ router.post('/coupons/validate', publicOrderLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     const q = await pricing.quoteCart(null, {
+      accountId: (await optionalCustomer(req))?.id ?? null,
       lines: Array.isArray(body.items) ? body.items : [],
       promoCode: body.promo_code || body.code || null,
       shippingMethod: body.shipping_method || null,
@@ -188,10 +166,42 @@ router.post('/coupons/validate', publicOrderLimiter, async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-// POST /api/public/orders — checkout
-router.post('/orders', publicOrderLimiter, async (req, res) => {
+const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+async function attemptIdentity(req, reconcile = false) {
+  const { proof, ...payload } = req.body || {};
+  const fingerprint = reconcile ? payload.fingerprint : digest(JSON.stringify(payload));
+  const key = req.headers['idempotency-key'];
+  if (typeof proof !== 'string' || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(proof) || !/^[a-f0-9]{64}$/.test(fingerprint) || key !== digest(proof + fingerprint))
+    throw new AppError('VALIDATION','Phiên đặt hàng không hợp lệ.',400);
+  const account = await optionalCustomer(req);
+  const customerAccountId = account?.id ?? null;
+  if (payload.expected_account !== customerAccountId || (!account && (req.cookies?.cust_access || req.headers.authorization)))
+    throw new AppError('UNAUTHORIZED','Vui lòng kiểm tra phiên đăng nhập.',401);
+  return { idemKey:key, idemHash:digest(JSON.stringify([proof,fingerprint,customerAccountId])), customerAccountId, proven:true };
+}
+
+async function lockAttempt(c,key) {
+  await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))',[key]);
+  return c.get('SELECT * FROM orders WHERE idempotency_key=? FOR UPDATE',[key]);
+}
+
+router.post('/orders/reconcile', publicOrderLimiter, customerCsrf, async (req,res) => {
   try {
-    const body = req.body || {};    const name = sanitize(reqStr(body, 'name', { max: 120 }));
+    const owner = await attemptIdentity(req,true);
+    const result = await tx(async c => {
+      const dup = await lockAttempt(c,owner.idemKey);
+      if (dup) return dedupeOrderResponse(c,dup,owner.idemHash,owner);
+      await c.query('INSERT INTO checkout_closed_attempts(attempt_key) VALUES (?) ON CONFLICT DO NOTHING',[owner.idemKey]);
+      return { closed:true };
+    });
+    return ok(res,result);
+  } catch (e) { return fail(res,e); }
+});
+
+router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const name = sanitize(reqStr(body, 'name', { max: 120 }));
     const phone = normalizePhoneVN(body.phone || '');
     const email = String(body.email || '').trim().toLowerCase();
     if (!isPhoneVN(phone) && !isEmail(email)) throw new AppError('VALIDATION', 'B\u1ea1n c\u1ea7n nh\u1eadp s\u1ed1 \u0111i\u1ec7n tho\u1ea1i Vi\u1ec7t Nam (0xxxxxxxxx) ho\u1eb7c email h\u1ee3p l\u1ec7', 400);
@@ -205,71 +215,32 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
     const rawDelivery = String(body.delivery_type || (address ? 'delivery' : 'pickup')).trim().toLowerCase();
     const deliveryType = ['delivery', 'pickup'].includes(rawDelivery) ? rawDelivery : null;
     if (!deliveryType) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn giao h\u00e0ng ho\u1eb7c nh\u1eadn t\u1ea1i qu\u00e1n', 400);
-    // [U6] Tuong thich nguoc: payload cu khong gui delivery_type (address ngan nhu 'HCM') van dat duoc;
-    // client moi gui delivery_type='delivery' => bat buoc dia chi day du >=10 ky tu.
-    if (body.delivery_type !== undefined && deliveryType === 'delivery' && address.length < 10) throw new AppError('VALIDATION', 'Vui l\u00f2ng nh\u1eadp \u0111\u1ecba ch\u1ec9 giao h\u00e0ng \u0111\u1ea7y \u0111\u1ee7 (s\u1ed1 nh\u00e0, \u0111\u01b0\u1eddng, qu\u1eadn/huy\u1ec7n)', 400);
-    if (body.delivery_type !== undefined && deliveryType === 'delivery' && !address) throw new AppError('VALIDATION', 'Vui l\u00f2ng nh\u1eadp \u0111\u1ecba ch\u1ec9 giao h\u00e0ng \u0111\u1ea7y \u0111\u1ee7 (s\u1ed1 nh\u00e0, \u0111\u01b0\u1eddng, qu\u1eadn/huy\u1ec7n)', 400);
+    if (deliveryType === 'delivery' && address.length < 10) throw new AppError('VALIDATION', 'Vui l\u00f2ng nh\u1eadp \u0111\u1ecba ch\u1ec9 giao h\u00e0ng \u0111\u1ea7y \u0111\u1ee7 (s\u1ed1 nh\u00e0, \u0111\u01b0\u1eddng, qu\u1eadn/huy\u1ec7n)', 400);
     const items = body.items;
     if (!Array.isArray(items) || !items.length || items.length > 20) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn t\u1eeb 1 \u0111\u1ebfn 20 m\u00f3n', 400);
     const promoCode = body.promo_code ? pricing.upperCode(body.promo_code) : null;
     const shippingMethod = body.shipping_method ? String(body.shipping_method).trim().slice(0, 32) : null;
-    // Khach da dang nhap (tuy chon): don duoc gan vao tai khoan de hien lich su.
-    // Token sai/het han => coi nhu khach vang lai (khong chan viec dat hang),
-    // nhung KHONG bao gio tin du lieu tai khoan tu body. optionalCustomer kiem
-    // tra ca aud/iss/auth_version/trang thai tai khoan trong DB.
-    const custOpt = await require('./customer-iam').optionalCustomer(req);
-    const customerAccountId = custOpt ? custOpt.id : null;
-    const idemKey = String(req.headers['idempotency-key'] || body.idempotency_key || '').slice(0, 64) || null;
-    // [L17] Key phai gan voi PAYLOAD: cung key nhung doi mon/doi so tien khong
-    // duoc tra ve don cu. Hash duoc luu cung don va so sanh khi dedupe.
-    // Payload hash gom ca ma giam gia + phuong thuc giao + tai khoan: 2 don
-    // khac nhau ve quyen loi KHONG duoc coi la trung.
-    const idemHash = idemKey ? crypto.createHash('sha256')
-      .update(JSON.stringify({ name, phone, email, address, note, payMethod, deliveryType, items, promoCode, shippingMethod, customerAccountId }))
-      .digest('hex') : null;
-
-    const owner = { customerAccountId, phone: normalizePhoneVN(phone), email: String(email || '').trim().toLowerCase() };
-    const out = await tx(async (c) => {
-      if (idemKey) {
-        const dup = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
-        if (dup) return dedupeOrderResponse(c, dup, idemHash, owner);
+    if (deliveryType === 'delivery' && (!shippingMethod || shippingMethod.toLowerCase()==='pickup'))
+      throw new AppError('VALIDATION','Hãy chọn phương thức giao hàng.',400);
+    const owner = await attemptIdentity(req);
+    const { customerAccountId, idemKey, idemHash } = owner;
+    const out = await tx(async c => {
+      const dup = await lockAttempt(c,idemKey);
+      if (dup) return dedupeOrderResponse(c,dup,idemHash,owner);
+      if (await c.get('SELECT 1 FROM checkout_closed_attempts WHERE attempt_key=?',[idemKey]))
+        throw new AppError('ATTEMPT_CLOSED','Phiên đặt hàng đã đóng.',409);
+      let quote;
+      try {
+        quote = await pricing.quoteCart(c,{ lines:items, promoCode, shippingMethod, deliveryType, accountId:customerAccountId });
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        throw new AppError('QUOTE_CHANGED',e.message,409);
       }
-      const cust = await findOrCreateCustomer(c, { name, phone, email, address });
-      // Resolve giá + explode combo
-      // P1-10: KHONG kiem tra ton thu cong o day — nguon kiem tra ton DUY NHAT
-      // la supplyService.moveStock (co lock + kiem tra ton) chay trong cung tx.
-      // Kiem tra thu cong co the LECH voi moveStock (race) => oversell.
-      let amount = 0;
-      const lines = []; // {sku, qty, price, cost}
-      for (const it of items) {
-        const sku = String(it.sku || '').slice(0, 32);
-        const qty = Number(it.qty);
-        if (!sku || !Number.isInteger(qty) || qty <= 0 || qty > 100) throw new AppError('VALIDATION', 'S\u1ed1 l\u01b0\u1ee3ng m\u1ed7i m\u00f3n ph\u1ea3i t\u1eeb 1 \u0111\u1ebfn 100', 400);
-        const p = await c.get('SELECT * FROM products WHERE sku=? AND COALESCE(is_published, TRUE) IS TRUE', [sku]);
-        if (!p) throw new AppError('NOT_FOUND', 'M\u00f3n b\u1ea1n ch\u1ecdn \u0111\u00e3 ng\u1eebng b\u00e1n. Vui l\u00f2ng ch\u1ecdn m\u00f3n kh\u00e1c.', 404);
-        const pr = await resolvePrice(sku, p.price, 'web', c);
-        amount += Number(pr.price) * qty;
-        lines.push({ sku, qty, price: Number(pr.price), cost: Number(p.cost), rule_id: pr.rule_id });
-      }
-      if (amount <= 0) throw new AppError('VALIDATION', 'T\u1ed5ng ti\u1ec1n \u0111\u01a1n h\u00e0ng c\u1ea7n l\u1edbn h\u01a1n 0', 400);
-      const subtotal = amount;
-      // Giam gia + phi ship: TINH LAI O SERVER trong chinh transaction nay.
-      // Ma khach gui chi la GOI Y; ket qua lay tu PostgreSQL.
-      // KHOA dong khuyen mai truoc khi dem luot dung: neu khong, 2 khach dat
-      // cung luc voi luot cuoi cung deu thay "con luot" (usage_limit /
-      // per_customer_limit bi vuot), va UPDATE used_count se vi pham CHECK.
-      // FOR UPDATE chi tren dung 1 dong => chi tuan tu hoa cac don cung ma.
-      if (promoCode) await c.get('SELECT id FROM promotions WHERE upper(code)=? FOR UPDATE', [pricing.upperCode(promoCode)]);
-      const promo = promoCode
-        ? await pricing.evaluatePromotion(c, { code: promoCode, lines, subtotal, accountId: customerAccountId, customerId: cust.id })
-        : { ok: false, code: null, discount: 0, promo: null, reason: null };
-      // Khach da nhap ma => ma sai phai bao loi ro rang, khong im lang bo qua
-      // (khach se tuong da duoc giam).
-      if (promoCode && !promo.ok) throw new AppError('VALIDATION', promo.reason || 'Ma giam gia khong hop le', 400, { fields: ['promo_code'] });
-      const discount = Math.max(0, Number(promo.discount || 0));
-      const ship = await pricing.resolveShipping(c, { method: shippingMethod, subtotal, deliveryType });
-      const shipFee = Number(ship.fee || 0);
-      amount = Math.max(0, subtotal - discount) + shipFee;
+      if (!quote.complete || quote.quote_id !== body.quote_id)
+        throw new AppError('QUOTE_CHANGED','Báo giá đã thay đổi. Vui lòng kiểm tra lại.',409);
+      const { orderLines:lines, subtotal, total:amount, discount, shipping:ship, redemption:promo } = quote;
+      const shipFee = ship.fee;
+      const cust = await createRecipient(c,{name,phone,email,address});
       // PHASE 4 (A1): don >= nguong phai duyet truoc khi tru kho.
       // [L2] Nguong doc tu approval-matrix.json (gov.needsApproval), khong hardcode.
       // Nguong xet tren TONG PHAI TRA (sau giam gia, da gom ship).
@@ -357,12 +328,12 @@ router.post('/orders', publicOrderLimiter, async (req, res) => {
         shipping: { code: ship.code, name: ship.name, fee: shipFee },
         awaiting_approval: needsApproval, pay_method: payMethod, delivery_type: deliveryType,
         vietqr: (payMethod === 'bank' && !needsApproval) ? vietQrFor(code, amount) : null,
-        lookup_token: rawTok, ticket: tck.code, customer_id: cust.id,
+        lookup_token: rawTok, ticket: tck.code,
       };
     });
     // REALTIME: event da commit => xu ly ngay (khong cho cron 5 phut).
     // setImmediate + withLeader + catch => khong lam cham/hong response dat don.
-    require('../common/scheduler').kickAiRealtime('storefront_order');
+    if (!out.deduped) require('../common/scheduler').kickAiRealtime('storefront_order');
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
@@ -401,24 +372,7 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
       if (svc.is_published === false || svc.is_published === 0) {
         throw new AppError('NOT_FOUND', 'Khong tim thay dich vu', 404);
       }
-      let cust = await c.get('SELECT * FROM customers WHERE phone=?', [phone]);
-      if (!cust) {
-        // PHASE 6 (A11): ma khach khong dua vao dong ho (truoc day lap sau ~16,7 phut).
-  const code = require('../common/codes').newBusinessCode('KHW', 6);
-        const r = await c.run('INSERT INTO customers(code,name,phone,email,type,contact_hash) VALUES(?,?,?,?,?,?)', [code, name, phone, email, 'retail', contactHash(phone, email)]);
-        const id = insertedId(r, 'customers');
-        // [L1] Gan scope cho KH moi (cung transaction).
-        const cd = await resolveResourceDept(c, 'customers', {});
-        await setBusinessScope(c, 'customers', id, cd);
-        cust = await c.get('SELECT * FROM customers WHERE id=?', [id]);
-      } else {
-        // [L1] KH cu thieu scope (du lieu cu) => bo sung, khong ghi de.
-        const had = await c.get('SELECT 1 AS x FROM resource_dept WHERE table_name=? AND record_id=?', ['customers', cust.id]);
-        if (!had) {
-          const cd = await resolveResourceDept(c, 'customers', { ownerEmployeeId: cust.owner_employee_id });
-          await setBusinessScope(c, 'customers', cust.id, cd, cust.owner_employee_id);
-        }
-      }
+      const cust = await createRecipient(c, { name, phone, email });
       // PHASE 6 (A11): ma yeu cau dich vu khong dua vao dong ho.
       const reqCode = require('../common/codes').newBusinessCode('SRV', 8);
       const r = await c.run(

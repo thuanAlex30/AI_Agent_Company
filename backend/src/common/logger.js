@@ -66,17 +66,26 @@ function maskValue(v) {
   return s.slice(0, 3) + '***' + s.slice(-2);
 }
 
+const PRIVATE_KEY = /^(?:proof|fingerprint|password_hash|.*password|.*token|.*secret|otp(?:_hash)?|authorization|cookie|set_cookie|api_key|x_api_key|cust_access|cust_refresh|cust_csrf)$/i;
+function redactText(text) {
+  return text.replace(/\bBearer\s+[^\s,;]+/gi,'Bearer ***')
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,'***')
+    .replace(PHONE_RE,'***PHONE***').replace(EMAIL_RE,'***EMAIL***');
+}
 function redactMeta(meta) {
+  if (typeof meta === 'string') return redactText(meta);
+  if (Array.isArray(meta)) return meta.map(redactMeta);
   if (!meta || typeof meta !== 'object') return meta;
   const out = {};
   for (const [k, v] of Object.entries(meta)) {
+    if (PRIVATE_KEY.test(k.replace(/-/g,'_'))) { out[k] = '***'; continue; }
     if (PII_KEYS.test(k)) { out[k] = maskValue(v); continue; }
     if (typeof v === 'string') {
       // Che PII long trong chuoi (thong bao loi, query, ...).
-      out[k] = v.replace(PHONE_RE, '***PHONE***').replace(EMAIL_RE, '***EMAIL***');
+      out[k] = redactText(v);
       continue;
     }
-    if (v && typeof v === 'object' && !Array.isArray(v)) { out[k] = redactMeta(v); continue; }
+    if (v && typeof v === 'object') { out[k] = redactMeta(v); continue; }
     out[k] = v;
   }
   return out;
@@ -93,7 +102,7 @@ function line(level, msg, meta) {
     ? Object.assign({}, safeMeta, { request_id: rid || null })
     : Object.assign({ request_id: rid || null }, safeMeta || {});
   // Message cung phai duoc che (co the chua SDT/email tu template string).
-  const safeMsg = String(msg).replace(PHONE_RE, '***PHONE***').replace(EMAIL_RE, '***EMAIL***');
+  const safeMsg = redactText(String(msg));
   return `[${ts}] [${level}] ${ridPart} ${safeMsg}` + (Object.keys(m).length ? ' ' + JSON.stringify(m) : '');
 }
 function append(lineStr) {

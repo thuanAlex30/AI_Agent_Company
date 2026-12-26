@@ -66,16 +66,16 @@ async function main() {
     // "invalid input syntax for type boolean". Keyword TRUE/FALSE chay duoc tren
     // CA 2 dialect (SQLite tu dich sang 1/0) => dung TRUE/FALSE.
     await c.run(
-      `UPDATE products SET slug='ca-phe-sua', description='Ca phe sua dam da pha may, thom beo', images_json='["/img/cf-sua-01.jpg"]', badge='ban-chay', sort_order=1, is_published=TRUE, category='cafe', is_combo=FALSE WHERE sku='CF-SUA-01'`
+      `UPDATE products SET slug='ca-phe-sua', description='Ca phe sua dam da pha may, thom beo', images_json='["/media/cafe/photo-1509042239860-f550ce710b93.jpg"]', badge='ban-chay', sort_order=1, is_published=TRUE, category='cafe', is_combo=FALSE WHERE sku='CF-SUA-01'`
     );
     await c.run(
-      `UPDATE products SET slug='tra-dao', description='Tra dao tuoi mat lanh', images_json='["/img/tra-dao-01.jpg"]', badge='moi', sort_order=2, is_published=TRUE, category='tra', is_combo=FALSE WHERE sku='TRA-DAO-01'`
+      `UPDATE products SET slug='tra-dao', description='Tra dao tuoi mat lanh', images_json='["/media/cafe/photo-1576092768241-dec231879fc3.jpg"]', badge='moi', sort_order=2, is_published=TRUE, category='tra', is_combo=FALSE WHERE sku='TRA-DAO-01'`
     );
     await c.run(
-      `UPDATE products SET slug='banh-ngot', description='Banh ngot moi moi ngay', images_json='["/img/banh-01.jpg"]', badge=NULL, sort_order=3, is_published=TRUE, category='banh', is_combo=FALSE WHERE sku='BANH-01'`
+      `UPDATE products SET slug='banh-ngot', description='Banh ngot moi moi ngay', images_json='["/media/cafe/photo-1565958011703-44f9829ba187.jpg"]', badge=NULL, sort_order=3, is_published=TRUE, category='banh', is_combo=FALSE WHERE sku='BANH-01'`
     );
     await c.run(
-      `INSERT INTO products(sku,name,price,cost,unit,stock_alert,slug,description,images_json,badge,sort_order,is_published,category,is_combo) VALUES('COMBO-SANG','Combo sang (ca phe + banh)',55000,30000,'combo',10,'combo-sang','Combo sang tiet kiem: 1 ca phe sua + 1 banh ngot','["/img/combo-sang.jpg"]','flash-sale',0,TRUE,'combo',TRUE) ON CONFLICT(sku) DO NOTHING`
+      `INSERT INTO products(sku,name,price,cost,unit,stock_alert,slug,description,images_json,badge,sort_order,is_published,category,is_combo) VALUES('COMBO-SANG','Combo sang (ca phe + banh)',55000,30000,'combo',10,'combo-sang','Combo sang tiet kiem: 1 ca phe sua + 1 banh ngot','["/media/cafe/photo-1512621776951-a57141f2eefd.jpg"]','flash-sale',0,TRUE,'combo',TRUE) ON CONFLICT(sku) DO NOTHING`
     );
     await c.run(
       `UPDATE products SET slug='combo-sang', is_combo=TRUE, is_published=TRUE, badge='flash-sale', sort_order=0 WHERE sku='COMBO-SANG'`
@@ -138,10 +138,10 @@ async function main() {
     // 5. banners + promotions (dung businessDayVN thay cho date('now', ...))
     // (is_active: BOOLEAN tren PG => TRUE/FALSE)
     await c.run(
-      `INSERT INTO banners(slug,title,image_url,link,sort_order,is_active) VALUES('hero-combo-sang','Combo sang sieu tiet kiem','/img/hero-combo.jpg','/san-pham/combo-sang',0,TRUE) ON CONFLICT(slug) DO NOTHING`
+      `INSERT INTO banners(slug,title,image_url,link,sort_order,is_active) VALUES('hero-combo-sang','Combo sang sieu tiet kiem','/media/cafe/photo-1512621776951-a57141f2eefd.jpg','/san-pham/combo-sang',0,TRUE) ON CONFLICT(slug) DO NOTHING`
     );
     await c.run(
-      `INSERT INTO banners(slug,title,image_url,link,sort_order,is_active) VALUES('hero-teabreak','Teabreak van phong tron goi','/img/hero-teabreak.jpg','/dich-vu/DV-TEABREAK',1,TRUE) ON CONFLICT(slug) DO NOTHING`
+      `INSERT INTO banners(slug,title,image_url,link,sort_order,is_active) VALUES('hero-teabreak','Teabreak van phong tron goi','/media/cafe/photo-1546069901-ba9599a7e63c.jpg','/dich-vu/DV-TEABREAK',1,TRUE) ON CONFLICT(slug) DO NOTHING`
     );
     await c.run(
       `INSERT INTO promotions(code,title,description,start_date,end_date,is_active) VALUES('KM-SANG','Giam 5k combo truoc 9h','Ap dung kenh web 7h-9h hang ngay',?,?,TRUE) ON CONFLICT(code) DO UPDATE SET start_date=excluded.start_date, end_date=excluded.end_date, is_active=TRUE`,

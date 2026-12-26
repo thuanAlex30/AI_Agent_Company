@@ -2,7 +2,7 @@ const express = require('express');
 const { ok, fail, AppError } = require('../common/errors');
 const { all, get, norm, findByIdOrCode } = require('../common/db');
 const { publicLimiter } = require('./limiters');
-const { resolvePrice } = require('./price');
+const { resolvePrice, resolvePrices } = require('./price');
 
 const router = express.Router();
 // SEC-03/PAY-01 FIX v7: limiter GAN THEO ROUTE (khong router.use) — tranh dem lan route khac cung mount /api/public
@@ -16,76 +16,63 @@ function pubProduct(row, stock, priceInfo) {
     category: row.category || 'cafe', is_combo: !!row.is_combo,
     description: row.description || null,
     images: (() => { try { return JSON.parse(row.images_json || '[]'); } catch { return []; } })(),
+    max_quantity: Math.max(0,Math.min(100,Math.floor(stock))),
     stock: stock > 0 ? 'in_stock' : 'out_of_stock',
     sort_order: row.sort_order || 0,
   };
 }
 
-async function onhand(sku) {
-  const r = await get('SELECT COALESCE(SUM(qty),0) s FROM stock_moves WHERE product_sku=?', [sku]);
-  return Number(r?.s || 0);
-}
-
-// combo stock = min(floor(child_stock / qty)) — tru kho theo thanh phan
-async function comboStock(parentSku) {
-  const parts = await all('SELECT * FROM product_combos WHERE parent_sku=?', [parentSku]);
-  if (!parts.length) return null;
-  let m = Infinity;
-  for (const p of parts) {
-    const s = await onhand(p.child_sku);
-    m = Math.min(m, Math.floor(s / Number(p.qty)));
-  }
-  return m === Infinity ? 0 : m;
-}
-
-async function stockOf(row) {
-  if (row.is_combo) {
-    const cs = await comboStock(row.sku);
-    if (cs != null) return cs;
-  }
-  return onhand(row.sku);
-}
+const { availability } = require('./pricing-engine');
 
 // GET /api/public/products?page&limit&search&category&sort
 router.get('/products', __lim, async (req, res) => {
   try {
     const requested = Number(req.query.page);
     const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
-    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
-    const category = (req.query.category || '').trim();
-    const sort = (req.query.sort || 'sort').trim();
-    const search = (req.query.search || '').trim();
-    const channel = (req.query.channel || 'web').trim();
-
-    let rows = await all("SELECT * FROM products WHERE COALESCE(is_published, TRUE) IS TRUE ORDER BY sort_order, name");
-    if (category) rows = rows.filter(r => (r.category || 'cafe') === category || (category === 'combo' && r.is_combo));
-    if (search) {
-      const qn = norm(search);
-      const qw = qn.split(' ').filter(Boolean);
-      rows = rows.filter(r => {
-        const hay = norm(`${r.name} ${r.sku} ${r.slug || ''} ${r.description || ''}`);
-        return qw.every(w => hay.includes(w));
-      });
-    }
-    const prices = new Map();
+    const limit = Math.min(50, Math.max(1, Math.trunc(Number(req.query.limit)) || 20));
+    const category = String(req.query.category || '').trim();
+    const sort = String(req.query.sort || 'sort').trim();
+    const search = norm(String(req.query.search || '').slice(0,150));
+    const channel = 'web';
     const band = /^(\d{1,10})-(\d{0,10})$/.exec(String(req.query.price || ''));
     const priceSort = sort === 'price_asc' || sort === 'price_desc';
-    if (band || priceSort) {
-      for (const row of rows) prices.set(row.sku, await resolvePrice(row.sku, row.price, channel));
+    const params = [];
+    let where = 'COALESCE(is_published, TRUE) IS TRUE';
+    if (req.query.sku != null) {
+      const skus = [].concat(req.query.sku);
+      if (skus.length > 20 || skus.some(v=>typeof v !== 'string' || v.length>32 || !v.trim()))
+        throw new AppError('VALIDATION','Danh sách mã sản phẩm không hợp lệ.',400);
+      where += ' AND sku=ANY(?::text[])';
+      params.push(skus);
+    }
+    if (category) {
+      where += " AND (COALESCE(NULLIF(category,''),'cafe')=? OR (?='combo' AND is_combo))";
+      params.push(category,category);
+    }
+    for (const word of search.split(' ').filter(Boolean)) {
+      where += " AND regexp_replace(translate(normalize(lower(concat_ws(' ',name,sku,slug,description)),NFD),'đ','d'),'[\u0300-\u036f]','','g') LIKE ?";
+      params.push('%'+word+'%');
+    }
+    let prices;
+    const offset = Math.min(Number.MAX_SAFE_INTEGER,(page-1)*limit);
+    const byPrice = band || priceSort;
+    const order = sort === 'new' ? 'sort_order DESC,name DESC,sku DESC' : 'sort_order,name,sku';
+    const query = 'SELECT * FROM products WHERE '+where+' ORDER BY '+order;
+    let rows = byPrice ? await all(query,params) : await all(query+' LIMIT ? OFFSET ?',[...params,limit,offset]);
+    if (byPrice) {
+      prices = await resolvePrices(rows, channel);
       const price = row => Number(prices.get(row.sku).price);
       if (band) rows = rows.filter(row => price(row) >= Number(band[1]) && (!band[2] || price(row) < Number(band[2])));
       if (priceSort) rows.sort((a,b) => (price(a) - price(b)) * (sort === 'price_asc' ? 1 : -1));
     }
-    if (sort === 'new') rows.reverse();
 
-    const total = rows.length;
-    const items = [];
-    for (const r of rows.slice((page - 1) * limit, page * limit)) {
-      const st = await stockOf(r);
-      const pr = prices.get(r.sku) || await resolvePrice(r.sku, r.price, channel);
-      items.push(pubProduct(r, st, pr));
-    }
-    res.set('Cache-Control', 'public, max-age=60');
+
+    const total = byPrice ? rows.length : Number((await get('SELECT COUNT(*) AS n FROM products WHERE '+where,params)).n);
+    const visible = byPrice ? rows.slice(offset,offset+limit) : rows;
+    prices ||= await resolvePrices(visible, channel);
+    const stock = await availability(null, visible);
+    const items = visible.map(r => pubProduct(r, stock.get(r.sku), prices.get(r.sku)));
+    res.set('Cache-Control', 'public, max-age=10');
     return ok(res, { items, meta: { page, limit, total } });
   } catch (e) { return fail(res, e); }
 });
@@ -93,13 +80,13 @@ router.get('/products', __lim, async (req, res) => {
 router.get('/products/:slug', __lim, async (req, res) => {
   try {
     const slug = String(req.params.slug || '').slice(0, 64);
-    const channel = (req.query.channel || 'web').trim();
+    const channel = 'web';
     const row = await get(
       'SELECT * FROM products WHERE (slug=? OR sku=?) AND COALESCE(is_published, TRUE) IS TRUE',
       [slug, slug]
     );
     if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay san pham', 404);
-    const st = await stockOf(row);
+    const st = (await availability(null, [row])).get(row.sku);
     const pr = await resolvePrice(row.sku, row.price, channel);
     const out = pubProduct(row, st, pr);
     if (row.is_combo) {
@@ -109,7 +96,7 @@ router.get('/products/:slug', __lim, async (req, res) => {
       );
       out.combo_items = parts;
     }
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'public, max-age=10');
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
@@ -117,7 +104,7 @@ router.get('/products/:slug', __lim, async (req, res) => {
 router.get('/services', __lim, async (req, res) => {
   try {
     const rows = await all('SELECT id, code, name, type, price, unit, description, sort_order FROM services WHERE COALESCE(is_published, TRUE) IS TRUE ORDER BY sort_order, id');
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'public, max-age=10');
     return ok(res, { items: rows });
   } catch (e) { return fail(res, e); }
 });
@@ -135,7 +122,7 @@ router.get('/services/:id', __lim, async (req, res) => {
     if (row.is_published === false || row.is_published === 0) {
       throw new AppError('NOT_FOUND', 'Khong tim thay dich vu', 404);
     }
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'public, max-age=10');
     return ok(res, row);
   } catch (e) { return fail(res, e); }
 });
@@ -143,7 +130,7 @@ router.get('/services/:id', __lim, async (req, res) => {
 router.get('/banners', __lim, async (req, res) => {
   try {
     const rows = await all('SELECT slug, title, image_url, link, sort_order FROM banners WHERE COALESCE(is_active, TRUE) IS TRUE ORDER BY sort_order, id');
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'public, max-age=10');
     return ok(res, { items: rows });
   } catch (e) { return fail(res, e); }
 });
@@ -153,7 +140,7 @@ router.get('/promotions', __lim, async (req, res) => {
     const { businessDayVN } = require('../common/db');
     const today = businessDayVN();
     const rows = await all('SELECT code, title, description, start_date, end_date FROM promotions WHERE COALESCE(is_active, TRUE) IS TRUE AND (start_date IS NULL OR start_date <= ?) AND (end_date IS NULL OR end_date >= ?) ORDER BY id DESC', [today, today]);
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'public, max-age=10');
     return ok(res, { items: rows });
   } catch (e) { return fail(res, e); }
 });

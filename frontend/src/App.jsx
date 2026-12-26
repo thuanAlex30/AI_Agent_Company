@@ -247,7 +247,7 @@ export default function App() {
   // Realtime Notification Center: 1 ket noi SSE / tab, chi khi da dang nhap.
   // onNotify chi hien toast ngan, KHONG reload trang / khong mat du lieu form.
   const notif = useNotifications({
-    enabled: !!user,
+    enabled: !!user && !mustChange,
     // V19.3: identity that dinh danh nguoi dung. Thay doi identity => xoa sach
     // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
     identity: user ? String(user.id ?? user.username ?? '') : '',
@@ -341,6 +341,10 @@ export default function App() {
       setMustChange(false);
       setTab(null);
       setSearch('');
+      setToasts([]);
+      setPaletteOpen(false);
+      setHelpOpen(false);
+      setNavOpen(false);
       toast('Phiên đăng nhập đã hết, vui lòng đăng nhập lại', 'err');
     }
     window.addEventListener('auth:expired', onExpired);
@@ -416,11 +420,13 @@ export default function App() {
     setTab(null);
     setSearch('');
     setNavOpen(false);
+    setPaletteOpen(false);
+    setHelpOpen(false);
     setToasts([]);
   }
 
   function goto(id) {
-    setTab(id);
+    setTab(resolveTab(id, perms, user?.role));
     setNavOpen(false);
     setSearch('');
   }

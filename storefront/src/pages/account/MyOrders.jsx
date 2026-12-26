@@ -159,6 +159,7 @@ export default function MyOrders() {
         <Button variant="ghost" disabled={!offset} onClick={() => setOffset(offset-20)}>Trang trước</Button>
         <Button disabled={offset + data.items.length >= data.meta.total} onClick={() => setOffset(offset+20)}>Trang sau</Button>
       </nav>}
+      <LinkOrderCard onLinked={() => {setOffset(0); setTick(t=>t+1);}} />
     </div>
   );
 }
@@ -198,6 +199,7 @@ export function MyOrderDetail() {
           {o.ship_fee ? <div><dt>Phí vận chuyển{o.shipping_method ? ' (' + o.shipping_method + ')' : ''}</dt><dd>{fmtVND(o.ship_fee)}</dd></div> : null}
           <div className="is-strong"><dt>Tổng đơn</dt><dd>{fmtVND(o.amount)}</dd></div>
           <div><dt>Đã thanh toán</dt><dd>{fmtVND(o.paid)}</dd></div>
+          {o.held_amount > 0 && <div><dt>Đã nhận chờ đối soát</dt><dd>{fmtVND(o.held_amount)}</dd></div>}
           <div><dt>Còn lại</dt><dd className={o.remain > 0 ? 'is-due' : ''}>{fmtVND(o.remain)}</dd></div>
         </dl>
 

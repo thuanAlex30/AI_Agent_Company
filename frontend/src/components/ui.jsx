@@ -51,7 +51,7 @@ const TONE = {
   info: 'info', low: 'info', easy: 'info', spec: 'info', unpaid: 'info', current: 'info', held: 'warn', refund_queued: 'warn',
 };
 const LABEL_VI = {
-  overdue: 'Quá hạn', cancelled: 'Đã hủy', canceled: 'Đã hủy', refunded: 'Đã hoàn tiền',
+  overdue: 'Quá hạn', cancelled: 'Đã hủy', canceled: 'Đã hủy', refunded: 'Đã ghi nhận hoàn',
   open: 'Đang mở', unpaid: 'Chưa thanh toán', draft: 'Bản nháp', partial: 'Thanh toán một phần',
   pending: 'Đang chờ', approved: 'Đã duyệt', rejected: 'Đã từ chối', done: 'Hoàn thành',
   paid: 'Đã thanh toán', delivered: 'Đã giao', shipping: 'Đang giao', in_progress: 'Đang thực hiện',
@@ -160,7 +160,7 @@ function sortValue(row, col) {
   return String(v).toLowerCase();
 }
 
-export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize, highlightKey }) {
+export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize = 50, highlightKey }) {
   const query = useSearch();
   const [sort, setSort] = useState(null); // { key, dir: 'asc' | 'desc' }
   const [hidden, setHidden] = useState(() => new Set());
@@ -192,7 +192,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
     // Mo bang ban phim (trigger dang focus) => dua focus vao muc dau tien de
     // Tab/Shift+Tab khong bi nhay ra ngoai popover. Mo bang chuot thi giu nguyen.
     if (document.activeElement === colsBtnRef.current) {
-      colsRef.current?.querySelector('input, button')?.focus();
+      colsRef.current?.querySelector('input:not(:disabled), button:not([aria-expanded])')?.focus();
     }
     function onDoc(e) { if (colsRef.current && !colsRef.current.contains(e.target)) setColsOpen(false); }
     function onKey(e) {
@@ -245,7 +245,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
       {(columns.length > 2) && (
         <div className="tbl-tools">
           <span className="tbl-count" aria-live="polite">
-            {query.trim() ? <>{sorted.length} / {all.length} dòng khớp “{query.trim()}”</> : <>{all.length} dòng{pageInfo ? ' · ' + pageInfo : ''}</>}
+            {searchable && query.trim() ? <>{sorted.length} / {all.length} dòng khớp “{query.trim()}”</> : <>{all.length} dòng{pageInfo ? ' · ' + pageInfo : ''}</>}
           </span>
           <div className="pop-wrap" ref={colsRef}>
             <button ref={colsBtnRef} type="button" className="btn small ghost" aria-haspopup="true" aria-expanded={colsOpen} aria-controls={colsPopId} onClick={() => setColsOpen((v) => !v)}>
@@ -256,7 +256,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
                 <div className="popover-head">Hiển thị cột</div>
                 {columns.map((c) => (
                   <label key={c.key} className="popover-check">
-                    <input type="checkbox" checked={!hidden.has(c.key)} onChange={() => setHidden((h) => { const n = new Set(h); if (n.has(c.key)) n.delete(c.key); else n.add(c.key); return n; })} />
+                    <input type="checkbox" disabled={visibleCols.length === 1 && !hidden.has(c.key)} checked={!hidden.has(c.key)} onChange={() => setHidden((h) => { const n = new Set(h); if (n.has(c.key)) n.delete(c.key); else n.add(c.key); return n; })} />
                     <span>{c.head || c.key}</span>
                   </label>
                 ))}
@@ -265,7 +265,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
           </div>
         </div>
       )}
-      <div className="tbl-wrap">
+      <div className="tbl-wrap" tabIndex={0} role="region" aria-label={caption || "Bảng dữ liệu"}>
         <table className={'tbl' + (sticky ? ' tbl-sticky' : '')}>
           {caption && <caption>{caption}</caption>}
           <thead>
@@ -291,13 +291,24 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
           </thead>
           <tbody>
             {paged.map((r, i) => {
-              const k = rowKeyOf(r, i);
+              const k = rowKeyOf(r, (safePage - 1) * (pageSize || 0) + i);
               const isSelected = selected != null && String(k) === String(selected);
               const isFlash = flash != null && String(k) === flash;
               return (
                 <tr
                   key={k}
-                  onClick={onRowClick ? () => { setSelected(k); onRowClick(r); } : undefined}
+                  tabIndex={onRowClick ? 0 : undefined}
+                  onKeyDown={onRowClick ? (e) => {
+                    if (e.target === e.currentTarget && ['Enter', ' '].includes(e.key)) {
+                      e.preventDefault();
+                      e.currentTarget.click();
+                    }
+                  } : undefined}
+                  onClick={onRowClick ? (e) => {
+                    if (e.target.closest('a, button, label, input, select, textarea, [role="button"]')) return;
+                    setSelected(k);
+                    onRowClick(r);
+                  } : undefined}
                   className={[onRowClick ? 'clickable' : '', isSelected ? 'selected' : '', isFlash ? 'updated' : ''].filter(Boolean).join(' ') || undefined}
                   aria-selected={onRowClick ? isSelected : undefined}
                 >
@@ -328,7 +339,7 @@ export function Pager({ page, pageSize, total, onPage }) {
   if (pages <= 1) return null;
   return (
     <div className="pager">
-      <span className="pager-info">Trang {page} / {pages} · {total} dòng</span>
+      <span className="pager-info" aria-live="polite">Trang {page} / {pages} · {total} dòng</span>
       <div className="pager-btns">
         <button type="button" className="btn small ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>Trang trước</button>
         <button type="button" className="btn small ghost" disabled={page >= pages} onClick={() => onPage(page + 1)}>Trang sau</button>
@@ -549,7 +560,7 @@ export function KpiHero({ label, value, delta, hint, tone = 'brand', icon = 'cha
       </div>
       <div className="kpi-hero-value">
         {/* Chỉ đếm khi caller truyền `count` (số thật); mặc định render nguyên `value`. */}
-        {count == null ? value : <CountUp value={count} format={format || ((v) => Math.round(v).toLocaleString('vi-VN'))} />}
+          {count == null ? (value ?? 'Chưa có dữ liệu') : <CountUp value={count} format={format || ((v) => Math.round(v).toLocaleString('vi-VN'))} />}
       </div>
       <div className="kpi-hero-foot">
         {delta != null && <span className={'delta ' + (Number(delta) >= 0 ? 'up' : 'down')}><Icon name={Number(delta) >= 0 ? 'arrowUp' : 'arrowDown'} size={12} />{Math.abs(Number(delta))}%</span>}
@@ -567,7 +578,7 @@ export function KpiCard({ label, value, hint, tone = 'neutral', icon }) {
         <span className="kpi-label">{label}</span>
         {icon && <span className="kpi-icon"><Icon name={icon} size={15} /></span>}
       </div>
-      <div className="kpi-value">{value}</div>
+      <div className="kpi-value">{value ?? 'Chưa có dữ liệu'}</div>
       {hint && <div className="kpi-hint">{hint}</div>}
     </article>
   );

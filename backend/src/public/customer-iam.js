@@ -122,21 +122,17 @@ async function register({ email, password, name, phone = null, marketing_opt_in 
   let out;
   try {
     out = await tx(async (c) => {
-      // Lien ket / tao ban ghi khach (customers) de don hang dung chung du lieu KH.
-      let cust = ph ? await c.get('SELECT * FROM customers WHERE phone=?', [ph]) : null;
-      if (!cust) cust = await c.get('SELECT * FROM customers WHERE lower(email)=?', [em]);
-      if (!cust) {
-        const code = require('../common/codes').newBusinessCode('KHW', 6);
-        const r = await c.run(
-          'INSERT INTO customers(code,name,phone,email,type) VALUES(?,?,?,?,?)',
-          [code, nm, ph || null, em, 'retail']
-        );
-        const cid = insertedId(r, 'customers');
-        const { setBusinessScope, resolveResourceDept } = require('../common/scope');
-        const dept = await resolveResourceDept(c, 'customers', {});
-        await setBusinessScope(c, 'customers', cid, dept);
-        cust = await c.get('SELECT * FROM customers WHERE id=?', [cid]);
-      }
+      // Registration must not claim another person's CRM record by contact alone.
+      const code = require('../common/codes').newBusinessCode('KHW', 6);
+      const r = await c.run(
+        'INSERT INTO customers(code,name,phone,email,type) VALUES(?,?,?,?,?)',
+        [code, nm, ph || null, em, 'retail']
+      );
+      const cid = insertedId(r, 'customers');
+      const { setBusinessScope, resolveResourceDept } = require('../common/scope');
+      const dept = await resolveResourceDept(c, 'customers', {});
+      await setBusinessScope(c, 'customers', cid, dept);
+      const cust = { id: cid };
       const ra = await c.run(
         `INSERT INTO customer_accounts(customer_id,email,phone,name,password_hash,status,marketing_opt_in)
          VALUES(?,?,?,?,?, 'active', ?)`,
@@ -716,8 +712,7 @@ async function getOrder(accountId, code) {
     [o.id]
   );
   const ship = await get('SELECT carrier, tracking_code, status, ship_fee FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [o.id]);
-  const debts = await all("SELECT amount, paid, status FROM debts WHERE order_id=? AND type='receivable'", [o.id]);
-  const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);
+  const balance = await require('./order-balance').orderBalance(o);
   return {
     id: Number(o.id), code: o.code, amount: Number(o.amount),
     status: o.status, fulfillment_status: o.fulfillment_status || null, payment_status: o.payment_status || null,
@@ -727,7 +722,7 @@ async function getOrder(accountId, code) {
     discount: Number(o.discount_amount || 0), ship_fee: Number(o.ship_fee || 0),
     promo_code: o.promo_code || null, shipping_method: o.shipping_method || null,
     note: o.customer_note || null,
-    paid, remain: Math.max(0, Number(o.amount) - paid),
+    ...balance,
     items: items.map((i) => ({ sku: i.product_sku, name: i.name || i.product_sku, slug: i.slug || null, qty: Number(i.qty), price: Number(i.price) })),
     shipment: ship ? { carrier: ship.carrier, tracking_code: ship.tracking_code, status: ship.status, ship_fee: Number(ship.ship_fee || 0) } : null,
   };
@@ -796,15 +791,6 @@ async function requestOrderLinkOtp(accountId, { code } = {}, req = null) {
   const o = await loadOrderForLink(code, { accountId });
   if (Number(o.customer_account_id) === Number(accountId)) return { linked: true, already: true, code: o.code };
 
-  // Rate limit theo (don, tai khoan): dem OTP trong 60 phut gan day.
-  const recent = await get(
-    "SELECT COUNT(*) AS n FROM order_link_otps WHERE order_id=? AND account_id=? AND created_at > (CURRENT_TIMESTAMP - INTERVAL '60 minutes')",
-    [o.id, accountId]
-  );
-  if (Number(recent?.n || 0) >= LINK_OTP_MAX_PER_HOUR) {
-    throw new AppError('RATE_LIMITED', 'Ban da yeu cau ma xac minh qua nhieu lan. Vui long thu lai sau.', 429);
-  }
-
   const cust = await get('SELECT phone, email FROM customers WHERE id=?', [o.customer_id]);
   const mp = require('../common/message-provider');
   const emailCfg = mp.emailConfig();
@@ -817,13 +803,22 @@ async function requestOrderLinkOtp(accountId, { code } = {}, req = null) {
   }
 
   const otp = newOtp();
-  const r = await run(
-    'INSERT INTO order_link_otps(order_id,account_id,channel,otp_hash,max_attempts,expires_at,requested_ip) VALUES(?,?,?,?,?,?,?)',
-    [o.id, accountId, channel, otpHash(o.id, accountId, otp), LINK_OTP_MAX_ATTEMPTS,
-      toSqlDateTime(new Date(Date.now() + LINK_OTP_TTL_MINUTES * 60000)),
-      req ? String(req.ip || '').slice(0, 64) : null]
-  );
-  const otpId = insertedId(r, 'order_link_otps');
+  const otpId = await tx(async c => {
+    const order = await c.lock('SELECT customer_account_id FROM orders WHERE id=?',[o.id]);
+    if (!order || order.customer_account_id != null) throw new AppError('NOT_FOUND','Không tìm thấy đơn.',404);
+    const recent = await c.get(
+      "SELECT COUNT(*) AS n FROM order_link_otps WHERE order_id=? AND created_at > CURRENT_TIMESTAMP - INTERVAL '60 minutes'", [o.id]);
+    if (Number(recent.n) >= LINK_OTP_MAX_PER_HOUR)
+      throw new AppError('RATE_LIMITED','Bạn đã yêu cầu quá nhiều mã. Vui lòng thử lại sau.',429);
+    await c.run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE order_id=? AND account_id=? AND used_at IS NULL',[o.id,accountId]);
+    const r = await c.run(
+      'INSERT INTO order_link_otps(order_id,account_id,channel,otp_hash,max_attempts,expires_at,requested_ip) VALUES(?,?,?,?,?,?,?)',
+      [o.id, accountId, channel, otpHash(o.id, accountId, otp), LINK_OTP_MAX_ATTEMPTS,
+        toSqlDateTime(new Date(Date.now() + LINK_OTP_TTL_MINUTES * 60000)),
+        req ? String(req.ip || '').slice(0, 64) : null]
+    );
+    return insertedId(r, 'order_link_otps');
+  });
   const text = `Ma xac minh lien ket don hang cua ban la ${otp}. Ma het han sau ${LINK_OTP_TTL_MINUTES} phut. Khong chia se ma nay voi bat ky ai.`;
   const delivered = channel === 'email'
     ? await mp.sendEmail({ to: cust.email, subject: 'Ma xac minh lien ket don hang', text })
@@ -832,7 +827,7 @@ async function requestOrderLinkOtp(accountId, { code } = {}, req = null) {
     // delivery='unknown' (timeout) => tin CO THE da toi: giu OTP de khong chan oan
     // nguoi dung, nhung KHONG bao la da gui.
     if (delivered.delivery !== 'unknown') {
-      await run('DELETE FROM order_link_otps WHERE id=? AND used_at IS NULL', [otpId]);
+      await run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [otpId]);
     }
     return {
       requested: false, delivered: false, channel, reason: delivered.reason || 'provider_failed',
@@ -867,8 +862,8 @@ async function linkOrder(accountId, { code, lookup_token = null, otp = null } = 
     const row = await get('SELECT id, expires_at FROM order_lookup_tokens WHERE order_id=? AND token_hash=?', [o.id, h]);
     if (row && !Time.isExpired(row.expires_at)) { verified = true; via = 'lookup_token'; }
   }
-  const otpRaw = String(otp || '').replace(/\D/g, '').slice(0, 6);
-  if (!verified && otpRaw.length === 6) {
+  const otpRaw = String(otp || '').trim();
+  if (!verified && /^\d{6}$/.test(otpRaw)) {
     // Chi xet OTP MOI NHAT con hieu luc cua (don, tai khoan) nay.
     const row = await get(
       `SELECT * FROM order_link_otps
@@ -907,9 +902,15 @@ async function linkOrder(accountId, { code, lookup_token = null, otp = null } = 
     // Tieu thu OTP CUNG transaction voi viec gan quyen so huu: neu buoc sau that bai
     // (don da thuoc nguoi khac, hoac loi DB) thi OTP duoc hoan lai, nguoi dung that
     // khong bi dot mat ma chi vi mot lan lien ket that bai.
+    const current = await c2.lock('SELECT customer_account_id FROM orders WHERE id=?',[o.id]);
+    if (!current || (current.customer_account_id != null && Number(current.customer_account_id)!==Number(accountId))) throw NOT_FOUND;
     if (otpRowId != null) {
-      const consumed = await c2.run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [otpRowId]);
+      const consumed = await c2.run('UPDATE order_link_otps SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP AND attempts <= max_attempts', [otpRowId]);
       if (Number(consumed?.changes || 0) !== 1) throw NOT_FOUND;
+    }
+    if (via === 'lookup_token') {
+      const token = await c2.lock('SELECT expires_at FROM order_lookup_tokens WHERE order_id=? AND token_hash=?',[o.id,hashToken(String(lookup_token).trim())]);
+      if (!token || Time.isExpired(token.expires_at)) throw NOT_FOUND;
     }
     const upd = await c2.run('UPDATE orders SET customer_account_id=? WHERE id=? AND (customer_account_id IS NULL OR customer_account_id=?)',
       [accountId, o.id, accountId]);

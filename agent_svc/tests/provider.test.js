@@ -8,6 +8,12 @@ const assert = require('node:assert/strict');
 require('./setup');
 
 const provider = require('../src/ai/provider');
+// Provider fixtures must never write synthetic usage into the configured PostgreSQL ledger.
+const budget = require('../src/ai/budget');
+test.beforeEach((t) => {
+  t.mock.method(budget, 'reserve', async () => ({ ok: true, unlimited: true }));
+  t.mock.method(budget, 'settle', async () => true);
+});
 
 /** fetch gia: `impl(url, init)` tra {ok, status, headers, text()}. */
 function mockFetch(impl) {

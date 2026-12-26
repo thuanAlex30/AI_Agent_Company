@@ -25,15 +25,18 @@ const GLOBAL_CONTROL = new Set(['owner', 'ceo']);
 async function resolveExecutorAgent(conn, user, opts = {}) {
   const requested = opts.requestedAgent ? String(opts.requestedAgent).trim().slice(0, 40) : null;
   const registry = require('./registry');
-  const taskId = opts.taskId ? Number(opts.taskId) : null;
+  const taskId = opts.taskId == null ? null : Number(opts.taskId);
 
   // 1. Co task: agent phai dung la agent duoc giao task do.
-  if (taskId) {
-    if (!Number.isInteger(taskId) || taskId <= 0) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
+  if (taskId !== null) {
+    if (!Number.isSafeInteger(taskId) || !/^[1-9]\d*$/.test(String(opts.taskId))) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
     const task = await conn.get(
       'SELECT id, code, status, dept_code, assignee_agent, assignee_user, autonomy_level FROM ai_tasks WHERE id=?', [taskId]
     );
     if (!task) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
+    if (!['assigned', 'accepted', 'in_progress'].includes(task.status)) {
+      throw new AppError('FORBIDDEN', 'Task khong o trang thai cho phep thuc thi', 403);
+    }
     if (task.assignee_user && Number(task.assignee_user) !== Number(user.id)) {
       throw new AppError('FORBIDDEN', 'Task dang giao cho nguoi khac', 403);
     }
@@ -44,7 +47,8 @@ async function resolveExecutorAgent(conn, user, opts = {}) {
     }
     const agent = registry.getAgent(agentKey);
     // Nguoi goi khong thuoc pham vi phong ban cua agent (va khong phai cap dieu hanh) => chan.
-    if (!GLOBAL_CONTROL.has(String(user.role)) && task.dept_code && !canAccessDept(user, task.dept_code)) {
+    if (!GLOBAL_CONTROL.has(String(user.role)) &&
+        (!task.dept_code || !canAccessDept(user, task.dept_code) || !canAccessDept(user, agent.dept))) {
       throw new AppError('FORBIDDEN', `Task thuoc phong ban ngoai pham vi (${task.dept_code})`, 403);
     }
     if (agent.dept && task.dept_code && agent.dept !== task.dept_code && agentKey !== registry.ORCHESTRATOR.key) {
@@ -57,7 +61,7 @@ async function resolveExecutorAgent(conn, user, opts = {}) {
   if (!requested) throw new AppError('VALIDATION', 'Can agent_key hoac task_id', 400);
   const agent = registry.getAgent(requested);
   const row = await conn.get('SELECT key, department, status FROM ai_agents WHERE key=?', [requested]);
-  if (row && String(row.status || 'online') === 'disabled') {
+  if (!row || !row.department || row.department !== agent.dept || row.status === 'disabled') {
     throw new AppError('FORBIDDEN', `Agent ${requested} dang tat`, 403);
   }
   const dept = (row && row.department) || agent.dept || null;

@@ -503,6 +503,14 @@ label.field input, label.field select { margin-top: 1px; }
    4. DATA DISPLAY
    ========================================================================= */
 /* table */
+.tbl-block { min-width: 0; max-width: 100%; }
+.tbl-count { overflow-wrap: anywhere; }
+.tbl tr.clickable:focus-visible { outline-offset: -2px; background: var(--surface-3); }
+@media (max-width: 600px) {
+  .tbl-block .pager-btns { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tbl-block .btn, .tbl-block .th-btn { min-height: 44px; }
+  .tbl-block .popover-cols { max-width: calc(100vw - 3rem); max-height: 55vh; overflow-y: auto; }
+}
 .tbl-wrap {
   overflow: auto; max-height: 100%;
   border: 1px solid var(--line); border-radius: var(--r-md);
