@@ -78,7 +78,7 @@ function ThemeToggle({ theme, onToggle }) {
 }
 
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', searchRef, onSearch, onOpenPalette, onOpenHelp, theme, onThemeToggle, notif, onNavigate }) {
+export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', searchRef, onSearch, onOpenPalette, onOpenHelp, theme, onThemeToggle, onThemeSystem, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef(null);
   const accountBtnRef = useRef(null);
@@ -184,6 +184,9 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
                 </span>
               </div>
               {scopePill && <div className="popover-account-scope" aria-label="Phạm vi dữ liệu">{scopePill}</div>}
+              {onThemeSystem && <button type="button" className="popover-item" onClick={() => {
+                onThemeSystem(); setAccountOpen(false); accountBtnRef.current?.focus();
+              }}><Icon name="spark" size={15} />Theo giao diện hệ thống</button>}
               <button type="button" className="popover-item" onClick={onLogout}>
                 <Icon name="logout" size={15} />Đăng xuất
               </button>

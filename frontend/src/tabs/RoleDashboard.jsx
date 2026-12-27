@@ -110,8 +110,8 @@ const KIND_PRIORITY = { kpi: 1, appr: 2, alerts: 3, dept: 4, inc: 4, risks: 5, l
 const rankOf = (kind) => KIND_PRIORITY[kind] ?? 9;
 
 // Nạp song song; 403 -> null (ẩn khối), lỗi khác -> giữ để hiện ErrorState.
-export async function loadRoleDashboard(blocks) {
-  const settled = await Promise.allSettled(blocks.map(([, , url]) => api(url)));
+export async function loadRoleDashboard(blocks, signal) {
+  const settled = await Promise.allSettled(blocks.map(([, , url]) => api(url, { signal })));
   const out = {};
   let firstErr = null;
   settled.forEach((s, i) => {
@@ -277,11 +277,11 @@ function AiWorkQueue({ ai, takeover, takingId, canTakeover }) {
 export default function RoleDashboard({ user, toast, permissions = [], scope, onNavigate }) {
   const role = user?.role;
   const blocks = useMemo(() => blocksFor(role), [role]);
-  const { data, loading, refreshing, error, reload } = useQuery(() => loadRoleDashboard(blocks), [blocks]);
+  const { data, loading, refreshing, error, reload } = useQuery(({ signal }) => loadRoleDashboard(blocks, signal), [blocks]);
   // P1-02: viec AI giao cho toi / AI dang lam thay toi / cho toi tiep quan.
   // 403 (khong co quyen xem AI) => an khoi, khong lam sap dashboard.
-  const ai = useQuery(async () => {
-    try { return await api('/api/ai/me'); } catch (e) { if (e && e.status === 403) return null; throw e; }
+  const ai = useQuery(async ({ signal }) => {
+    try { return await api('/api/ai/me', { signal }); } catch (e) { if (e && e.status === 403) return null; throw e; }
   }, []);
   const [takingId, setTakingId] = useState(null);
 
@@ -518,9 +518,9 @@ export default function RoleDashboard({ user, toast, permissions = [], scope, on
             >
               {list.length ? (
                 <BarList
-                  items={list.slice(0, 10).map((a) => ({
+                  items={list.filter(a => a.stock != null || a.qty != null).slice(0, 10).map((a) => ({
                     label: `${a.sku || a.code || '—'} · ${a.name || ''}`,
-                    value: Number(a.stock ?? a.qty ?? 0),
+                    value: Number(a.stock ?? a.qty),
                   }))}
                 />
               ) : <EmptyState title="Không có cảnh báo" icon="check" />}
@@ -566,7 +566,7 @@ export default function RoleDashboard({ user, toast, permissions = [], scope, on
               {rows.length ? (
                 <DataTable detailTitle={title} pageSize={12}
                   caption={title}
-                  keyOf={(r, i) => String(r.id ?? r.code ?? r.sku ?? i)}
+                  keyOf={r => r.id ?? r.code ?? r.sku}
                   columns={listColumns(rows)}
                   rows={rows}
                   empty={<EmptyState title="Chưa có dữ liệu" />}

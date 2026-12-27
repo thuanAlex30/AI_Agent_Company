@@ -50,6 +50,15 @@ function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actio
       const text = normText([item.label, item.alias, item.group, item.kind].filter(Boolean).join(' '));
       return terms.every((term) => text.includes(term));
     });
+    function rank(item) {
+      const label = normText(item.label);
+      const needle = normText(query);
+      if (label === needle) return 0;
+      if (label.startsWith(needle)) return 1;
+      if (label.includes(needle)) return 2;
+      return recent.includes(item) ? 3 : 4;
+    }
+    matches.sort((a, b) => rank(a) - rank(b));
     if (onFilter) matches.push({
       id: 'act:filter',
       kind: 'Trang hiện tại',

@@ -81,12 +81,13 @@ function playChime() {
  * @param {string} [opts.identity] id nguoi dung dang xac thuc — thay doi => xoa state cu
  * @param {(n: object) => void} [opts.onNotify]  goi khi co thong bao moi
  */
-export function useNotifications({ enabled = true, identity = '', onNotify, onError } = {}) {
+export function useNotifications({ enabled = true, identity = '', onNotify, onError, onReconnect } = {}) {
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
   const [state, setState] = useState('idle'); // idle | connecting | live | retrying | offline
   const [prefs, setPrefs] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [lastSynced, setLastSynced] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [prefsError, setPrefsError] = useState(null);
   // id thong bao vua den (dung de lam noi dong trong danh sach, khong reload).
@@ -113,6 +114,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
 
   // items/unread qua ref: listener dong bo tab duoc dang ky 1 lan, doc state
   // qua closure se thay gia tri cu.
+  const reconnectRef = useRef(onReconnect);
+  useEffect(() => { reconnectRef.current = onReconnect; });
   const itemsRef = useRef(items);
   const unreadRef = useRef(unread);
   useEffect(() => { itemsRef.current = items; }, [items]);
@@ -150,6 +153,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         api('/api/notifications/unread-count', { requestScope: identityRef.current }),
     ]);
       if (epochRef.current !== epoch || id !== loadId.current) return; // response cua identity cu => bo
+      setLastSynced(Date.now());
       const list = Array.isArray(rows) ? rows : [];
       // HOP NHAT, khong thay the: thong bao vua den qua SSE co the chua vao 30
       // dong dau cua API (hoac API cham hon). Thay the se lam CHUNG bien mat
@@ -165,7 +169,14 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       if (seenRef.current.size > MAX_SEEN) seenRef.current = new Set([...seenRef.current].slice(-MAX_KEEP));
       if (revision.current === initialRevision && Number.isFinite(count?.unread)) setUnread(count.unread);
     } catch (error) {
-      if (epochRef.current === epoch && id === loadId.current) setLoadError(error);
+      if (epochRef.current !== epoch || id !== loadId.current) return;
+      if (error.status === 401 || error.status === 403 || error.code === 'AUTH_EXPIRED') {
+        setItems([]);
+        setUnread(0);
+        setLastSynced(null);
+        setLastEvent(null);
+      }
+      setLoadError(error);
     } finally {
       if (epochRef.current === epoch && id === loadId.current) setLoading(false);
     }
@@ -210,7 +221,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         const d = JSON.parse(ev.data || '{}');
         if (Number.isFinite(d.unread)) { revision.current++; setUnread(d.unread); }
       } catch { /* bo qua */ }
-      if (refreshHistory) reload();
+      if (refreshHistory) { reload(); reconnectRef.current?.(); }
     });
 
     es.addEventListener('notification', (ev) => {
@@ -248,6 +259,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       cursorRef.current = 0;
       clearTimeout(timerRef.current);
       syncRef.current?.close();
+      syncRef.current = null;
       setPrefs([]);
       setLastEvent(null);
       resetSession();
@@ -256,6 +268,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       // Du lieu dang hien co the da bi thu hoi quyen doc => xoa ngay, khong de
       // thong bao cua phien cu tren man hinh. reload() se nap lai neu con phien.
       setItems([]);
+      setLastSynced(null);
       setUnread(0);
     });
 
@@ -286,6 +299,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     identityRef.current = identity;
     epochRef.current += 1; // vo hieu hoa moi response cua identity cu
     setItems([]);
+    setLastSynced(null);
     setUnread(0);
     setLastEvent(null);
     setPrefs([]);
@@ -317,7 +331,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     // eslint-disable-next-line react-hooks/set-state-in-effect
     reload();
     loadPrefs();
-    connect(); // ket noi ngay: EventSource la he thong ngoai.
+    if (navigator.onLine === false) offline(); else connect();
     // Dong bo da doc giua cac tab: ap dung trang thai tu tab khac, KHONG goi lai API.
     const unsub = syncRef.current.subscribe((msg) => {
       if (!msg || !msg.type || syncRef.current !== sync) return;
@@ -339,10 +353,28 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         reload();
       }
     });
+    function offline() {
+      if (identityRef.current !== identity || syncRef.current !== sync) return;
+      clearTimeout(timerRef.current);
+      esRef.current?.close();
+      esRef.current = null;
+      retryRef.current = Math.max(1, retryRef.current);
+      setState('offline');
+    }
+    function online() {
+      if (identityRef.current !== identity || syncRef.current !== sync || esRef.current) return;
+      clearTimeout(timerRef.current);
+      setState('reconnecting');
+      connectRef.current();
+    }
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
     // Dong ket noi khi unmount / logout (multi-tab: moi tab 1 ket noi rieng).
     return () => {
       clearTimeout(timerRef.current);
       epochRef.current++;
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', online);
       unsub();
       sync.close();
       if (esRef.current) { try { esRef.current.close(); } catch { /* da dong */ } esRef.current = null; }
@@ -423,9 +455,9 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   const shownState = enabled ? state : 'idle';
 
   return useMemo(() => ({
-    items, unread, state: shownState, prefs, lastEvent, loading, loadError, prefsError,
+    items, unread, state: shownState, prefs, lastEvent, lastSynced, loading, loadError, prefsError,
     markRead, markAllRead, remove, savePref, reload, loadPrefs,
-  }), [items, unread, shownState, prefs, lastEvent, loading, loadError, prefsError, markRead, markAllRead, remove, savePref, reload, loadPrefs]);
+  }), [items, unread, shownState, prefs, lastEvent, lastSynced, loading, loadError, prefsError, markRead, markAllRead, remove, savePref, reload, loadPrefs]);
 }
 
 export default useNotifications;

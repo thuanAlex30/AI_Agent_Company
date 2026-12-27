@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
@@ -14,15 +14,22 @@ const fmtDiff = (row) => {
   return parts.join(' · ') || '—';
 };
 
-async function loadLegal() {
-  const settled = await Promise.allSettled([api('/api/risks'), api('/api/audit?limit=500')]);
-  const val = (i, fb) => (settled[i].status === 'fulfilled' ? (settled[i].value ?? fb) : fb);
-  const errors = settled.map((s) => s.status === 'rejected' ? s.reason : null);
-  return { risks: val(0, []), audit: val(1, []), risksOk: settled[0].status === 'fulfilled', auditOk: settled[1].status === 'fulfilled', riskError: errors[0], auditError: errors[1] };
+async function loadLegal({ signal, previous } = {}) {
+  const sections = await readSections({
+    risks: api('/api/risks', { signal }),
+    audit: api('/api/audit?limit=500', { signal }),
+  }, previous);
+  return {
+    ...sections,
+    risks: sections.risks ?? [],
+    audit: sections.audit ?? [],
+    risksOk: !!sections.risks, auditOk: !!sections.audit,
+    riskError: sections.errors[0], auditError: sections.errors[1],
+  };
 }
 
 export default function LegalTab({ toast }) {
-  const { data, loading, refreshing, error, reload } = useQuery(loadLegal, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadLegal, []);
   const [rkTitle, setRkTitle] = useState('');
   const [rkLevel, setRkLevel] = useState('medium');
 
@@ -42,6 +49,7 @@ export default function LegalTab({ toast }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Pháp chế & Kiểm soát"
         eyebrow="Legal & Compliance"
         desc="Rủi ro và nhật ký kiểm tra (chỉ đọc). Phê duyệt nằm ở tab Phê duyệt riêng."
@@ -65,7 +73,7 @@ export default function LegalTab({ toast }) {
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Tạo rủi ro</button>
             </form>
             <DataTable detailTitle="Chi tiết rủi ro" columns={[{ key: 'title', head: 'Tiêu đề' }, { key: 'level', head: 'Mức độ', render: (r) => <StatusBadge value={r.level} /> }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
-              rows={risks} pageSize={20} keyOf={(r, i) => (r.id ?? '') + i} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
+              rows={risks} pageSize={20} keyOf={r => r.id ?? r.code ?? r.title} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
           </SectionCard>
         )}
 
@@ -79,7 +87,7 @@ export default function LegalTab({ toast }) {
               { key: 'record_id', head: 'Bản ghi', align: 'right' },
               { key: 'diff', head: 'Thay đổi', render: (r) => <details style={{ minWidth: 140, maxWidth: 340 }}><summary style={{ cursor: 'pointer' }}>Xem thay đổi</summary><div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{fmtDiff(r)}</div></details> },
             ]}
-              rows={audit || []} pageSize={PAGE_SIZE} pageInfo="Tối đa 500 bản ghi từ API" keyOf={(r, i) => (r.id ?? i)} empty={{ title: 'Chưa có nhật ký kiểm tra', icon: 'clock' }} />
+              rows={audit || []} pageSize={PAGE_SIZE} pageInfo="Tối đa 500 bản ghi từ API" keyOf={r => r.id} empty={{ title: 'Chưa có nhật ký kiểm tra', icon: 'clock' }} />
 
           </SectionCard>
         )}

@@ -1,20 +1,72 @@
 import { useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
-import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
-async function loadOps() {
-  const settled = await Promise.allSettled([api('/api/products'), api('/api/shipments'), api('/api/purchase-orders')]);
-  const val = (i) => (settled[i].status === 'fulfilled' ? (settled[i].value || []) : []);
-  return { stock: val(0), ships: val(1), pos: val(2), errors: settled.map((s) => s.reason || null) };
+async function loadOps({ signal, previous } = {}) {
+  const sections = await readSections({
+    stock: api('/api/products', { signal }),
+    ships: api('/api/shipments', { signal }),
+    pos: api('/api/purchase-orders', { signal }),
+  }, previous);
+  return {
+    ...sections,
+    stock: sections.stock ?? [],
+    ships: sections.ships ?? [],
+    pos: sections.pos ?? [],
+  };
 }
 
 const isLow = (product) => product.stock != null && product.stock_alert != null && Number(product.stock) <= Number(product.stock_alert);
 
+function emptyLine() {
+  return { key: uuid(), sku: '', qty: '' };
+}
+
+function ReceiptDialog({ order, stock, available, busy, onCancel, onReceive }) {
+  const [lines, setLines] = useState(() => [emptyLine()]);
+  const [idem, setIdem] = useState(uuid);
+  const selected = new Set(lines.map(line => line.sku));
+  const valid = selected.size === lines.length && lines.every(({ sku, qty }) =>
+    stock.some(product => product.sku === sku) && /^[0-9]+$/.test(qty) &&
+    Number.isSafeInteger(Number(qty)) && Number(qty) > 0);
+  function change(next) {
+    setLines(next);
+    setIdem(uuid());
+  }
+  function update(key, field, value) {
+    change(lines.map(line => line.key === key ? { ...line, [field]: value } : line));
+  }
+  return (
+    <ConfirmDialog open title={'Nhập hàng · ' + order.code} confirmLabel="Xác nhận nhập hàng"
+      busy={busy} disabled={!available || !valid} onCancel={onCancel}
+      onConfirm={() => onReceive({ ...order, idem, items: lines.map(({ sku, qty }) => ({ sku, qty: Number(qty) })) })}
+      body={<div className="stack">
+        <p>Kiểm tra toàn bộ hàng thực nhận. Xác nhận sẽ tăng tồn kho, đóng đơn mua và ghi công nợ {fmtVND(order.amount)}.</p>
+        {!available && <p role="alert">Dữ liệu đơn mua hoặc tồn kho đã thay đổi. Hãy đóng và tải lại.</p>}
+        {lines.map(({ key, sku, qty }, i) => (
+          <div className="row" key={key}>
+            <FormField label={'Sản phẩm ' + (i + 1)}>
+              <select className="input" value={sku} disabled={busy} onChange={e => update(key, 'sku', e.target.value)}>
+                <option value="">Chọn SKU</option>
+                {stock.map(p => <option key={p.sku} value={p.sku} disabled={p.sku !== sku && selected.has(p.sku)}>{p.sku} · {p.name}</option>)}
+              </select>
+            </FormField>
+            <FormField label={'Số lượng nhận ' + (i + 1)}>
+              <input className="input" type="number" min="1" step="1" value={qty} disabled={busy} onChange={e => update(key, 'qty', e.target.value)} />
+            </FormField>
+            {lines.length > 1 && <button type="button" className="btn small ghost" disabled={busy} onClick={() => change(lines.filter(line => line.key !== key))}>Bỏ dòng {i + 1}</button>}
+          </div>
+        ))}
+        {lines.length < stock.length && <button type="button" className="btn small ghost" disabled={busy || !valid} onClick={() => change([...lines, emptyLine()])}>Thêm sản phẩm</button>}
+      </div>} />
+  );
+}
+
 export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
-  const { data, loading, refreshing, error, reload } = useQuery(loadOps, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadOps, []);
   const [sku, setSku] = useState('');
   const [qty, setQty] = useState('');
   const [poCode, setPoCode] = useState('');
@@ -40,7 +92,9 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
       await api('/api/shipments/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.next }) });
       toast('Vận đơn → ' + payload.next, 'ok');
     } else if (kind === 'receive') {
-      await api('/api/purchase-orders/' + payload.id + '/receive', { method: 'POST', body: JSON.stringify({ items: [] }) });
+      await api('/api/purchase-orders/' + payload.id + '/receive', {
+        method: 'POST', headers: { 'Idempotency-Key': payload.idem }, body: JSON.stringify({ items: payload.items }),
+      });
       toast('Đã ghi nhận nhập hàng cho ' + payload.code, 'ok');
     }
     setConfirm(null);
@@ -58,6 +112,16 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
   const { ships, pos, errors } = data;
   const [stockError, shipmentError, purchaseError] = errors;
   const low = stock.filter(isLow);
+  const canReceive = p => canWritePo && !error && !stockError && !purchaseError && stock.length > 0
+    && ['approved', 'sent'].includes(p.status);
+  const shippingChanged = confirm?.kind === 'ship' && (!canWriteShipment || !!error || !!shipmentError ||
+    !ships.some(s => s.id === confirm.payload.id && s.status === confirm.payload.status));
+  function submit(kind, payload) {
+    m.run(kind, payload).catch(e => {
+      toast(friendlyErr(e), 'err');
+      if (kind === 'ship' || kind === 'receive') reload();
+    });
+  }
   const validStock = sku.trim() && Number.isSafeInteger(Number(qty)) && Number(qty) > 0;
   function openStock(kind) {
     setConfirm({ kind, payload: { sku: sku.trim(), qty: Number(qty), idem: uuid() } });
@@ -66,6 +130,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Kho & Vận hành"
         eyebrow="Operations Control"
         desc="Theo dõi tồn kho, nhập xuất, vận đơn và đơn mua hàng."
@@ -92,7 +157,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
 
       <div className="split-main-side">
         <SectionCard title="Tồn kho hiện tại">
-          {stockError ? <ErrorState error={stockError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết tồn kho" caption="Tồn kho hiện tại"
+          {stockError && !stock.length ? <ErrorState error={stockError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết tồn kho" caption="Tồn kho hiện tại"
             columns={[
               { key: 'sku', head: 'SKU', render: (p) => <code>{p.sku}</code> },
               { key: 'name', head: 'Tên' },
@@ -130,39 +195,43 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
       </div>
 
       <div className="split-2">
-        <SectionCard title="Vận đơn" desc="Chỉ chuyển pending → shipping → done theo state machine backend.">
-          {shipmentError ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết giao hàng"
+        <SectionCard title="Vận đơn" desc="Bắt đầu giao khi đang chờ và xác nhận hoàn tất khi đã giao hàng.">
+          {shipmentError && !ships.length ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết giao hàng"
             columns={[
               { key: 'id', head: 'ID', align: 'right' },
               { key: 'order_id', head: 'Đơn' },
               { key: 'status', head: 'Trạng thái', render: (s) => <StatusBadge value={s.status} /> },
               { key: 'act', head: '', render: (s) => {
                 const next = s.status === 'pending' ? 'shipping' : s.status === 'shipping' ? 'done' : null;
-                return next && canWriteShipment ? <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>{next === 'shipping' ? 'Bắt đầu giao' : 'Hoàn tất giao'}</button> : '—';
+                return next && canWriteShipment ? <button type="button" className="btn small ghost" disabled={m.busy || !!error || !!shipmentError} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>{next === 'shipping' ? 'Bắt đầu giao' : 'Hoàn tất giao'}</button> : '—';
               } },
             ]}
             rows={ships} keyOf={(s) => s.id} pageSize={10}
             empty={{ title: 'Chưa có vận đơn' }} />}
         </SectionCard>
 
-        <SectionCard title="Đơn mua hàng" desc="Nhập hàng tăng tồn kho theo items backend trả về.">
-          {purchaseError ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết đơn mua"
+        <SectionCard title="Đơn mua hàng" desc="Chỉ nhận hàng cho đơn đã duyệt hoặc đã gửi. Cần tải được danh sách sản phẩm.">
+          {purchaseError && !pos.length ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết đơn mua"
             columns={[
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (p) => fmtVND(p.amount) },
               { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
-              { key: 'act', head: '', render: (p) => canWritePo ? <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> : '—' },
+              { key: 'act', head: '', render: (p) => canWritePo ? <button type="button" className="btn small ghost" disabled={m.busy || !canReceive(p)} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> : '—' },
             ]}
             rows={pos} keyOf={(p) => p.id} pageSize={10}
             empty={{ title: 'Chưa có đơn mua' }} />}
         </SectionCard>
       </div>
 
-      <ConfirmDialog open={!!confirm}
-        title={confirm?.kind === 'in' ? 'Xác nhận nhập kho?' : confirm?.kind === 'out' ? 'Xác nhận xuất kho?' : confirm?.kind === 'ship' ? 'Chuyển trạng thái vận đơn?' : confirm?.kind === 'po' ? 'Xác nhận tạo PO?' : 'Xác nhận receive PO?'}
-        body={confirm?.kind === 'in' || confirm?.kind === 'out' ? `${confirm?.kind === 'in' ? 'Nhập' : 'Xuất'} ${confirm?.payload.qty} × ${confirm?.payload.sku}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm?.payload.id} → ${confirm?.payload.next}?` : confirm?.kind === 'po' ? `Tạo PO ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt || 0)}?` : `Receive PO ${confirm?.payload.code}? Tồn kho sẽ tăng theo items backend trả về.`}
-        confirmLabel="Xác nhận" busy={m.busy} onCancel={() => setConfirm(null)}
-        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => toast(friendlyErr(e), 'err'))} />
+      {confirm?.kind === 'receive' ? (
+        <ReceiptDialog order={confirm.payload} stock={stock} busy={m.busy}
+          available={pos.some(p => p.id === confirm.payload.id && p.amount === confirm.payload.amount && canReceive(p))}
+          onCancel={() => setConfirm(null)} onReceive={payload => submit('receive', payload)} />
+      ) : <ConfirmDialog open={!!confirm}
+        title={confirm?.kind === 'in' ? 'Xác nhận nhập kho?' : confirm?.kind === 'out' ? 'Xác nhận xuất kho?' : confirm?.kind === 'ship' ? 'Chuyển trạng thái vận đơn?' : 'Xác nhận tạo đơn mua?'}
+        body={confirm?.kind === 'in' || confirm?.kind === 'out' ? `${confirm?.kind === 'in' ? 'Nhập' : 'Xuất'} ${confirm?.payload.qty} × ${confirm?.payload.sku}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm?.payload.id} → ${confirm?.payload.next}?` : `Tạo đơn mua ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt || 0)}?`}
+        confirmLabel="Xác nhận" busy={m.busy} disabled={shippingChanged} onCancel={() => setConfirm(null)}
+        onConfirm={() => submit(confirm.kind, confirm.payload)} />}
     </>
   );
 }

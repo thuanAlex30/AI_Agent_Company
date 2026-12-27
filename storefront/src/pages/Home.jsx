@@ -81,7 +81,7 @@ export default function Home({toast}) {
         {[{key:'',label:'Tất cả'},...CAFE_CATS].map(c => <button key={c.key} aria-pressed={category === c.key}
           onClick={() => {if (c.key !== category) {setShown(null); setParams(c.key ? {category:c.key} : {});}}}>{c.label}</button>)}
       </div>
-      <ProductResults key={category} toast={toast} query={new URLSearchParams(category ? {category} : {})} preview onLoaded={setShown}/>
+      <ProductResults toast={toast} query={new URLSearchParams(category ? {category} : {})} preview onLoaded={setShown}/>
       {shown && !category && <Combo exclude={shown}/>}
       <Offers compact toast={toast}/>
     </section>

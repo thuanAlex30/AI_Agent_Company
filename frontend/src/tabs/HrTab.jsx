@@ -5,7 +5,7 @@ import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard
 import { Icon } from '../components/icons.jsx';
 
 export default function HrTab({ toast }) {
-  const { data: emps, loading, error, reload } = useQuery(async () => api('/api/employees'), []);
+  const { data: emps, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/employees', { signal }), []);
   const [code, setCode] = useState('');
   const [today, setToday] = useState(null);
   const [month, setMonth] = useState('');
@@ -39,7 +39,7 @@ export default function HrTab({ toast }) {
   }
 
   if (loading) return (<><PageHeader title="Nhân sự" desc="Đang tải danh sách nhân sự…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Nhân sự" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !emps) return (<><PageHeader title="Nhân sự" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const list = emps || [];
   const presentToday = (today || []).filter((r) => r.status === 'present' || r.status === 'late').length;
@@ -48,11 +48,13 @@ export default function HrTab({ toast }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Nhân sự"
         eyebrow="People Operations"
         desc="Quản lý hồ sơ, chấm công và xem lương dự kiến theo tháng."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
+      {error && <ErrorState error={error} onRetry={reload} />}
 
       <div className="stat-strip" aria-label="Tóm tắt nhân sự">
         <div className="stat-box"><span>Nhân sự</span><b>{list.length}</b><em>trong danh sách đã tải</em></div>
@@ -86,7 +88,7 @@ export default function HrTab({ toast }) {
             {today && (
               <div style={{ marginTop: 12 }}>
                 <DataTable detailTitle="Chấm công hôm nay" columns={[{ key: 'employee_code', head: 'Mã' }, { key: 'name', head: 'Tên' }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
-                  rows={today} pageSize={30} keyOf={(r, i) => (r.employee_code || '') + i} empty={{ title: 'Hôm nay chưa có chấm công' }} sticky={false} />
+                  rows={today} pageSize={30} keyOf={r => r.id ?? r.employee_code} empty={{ title: 'Hôm nay chưa có chấm công' }} sticky={false} />
               </div>
             )}
           </SectionCard>
@@ -96,7 +98,7 @@ export default function HrTab({ toast }) {
               <FormField label="Tháng" hint="YYYY-MM, để trống = tháng hiện tại"><input className="input" type="month" disabled={m.busy} value={month} onChange={(e) => { setMonth(e.target.value); setPay(null); }} /></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Xem</button>
             </form>
-            {pay && <DataTable detailTitle="Lương dự kiến" columns={[{ key: 'employee_code', head: 'Mã', render: (p) => p.employee_code || p.code }, { key: 'present_days', head: 'Ngày công', align: 'right', render: (p) => p.present_days ?? p.days ?? '' }, { key: 'payroll_preview', head: 'Lương dự kiến', align: 'right', render: (p) => p.payroll_preview == null ? '—' : fmtVND(p.payroll_preview) }]} rows={pay} pageSize={30} keyOf={(p, i) => (p.employee_code || p.code || '') + i} empty={{ title: 'Chưa có bảng lương tháng này' }} sticky={false} />}
+            {pay && <DataTable detailTitle="Lương dự kiến" columns={[{ key: 'employee_code', head: 'Mã', render: (p) => p.employee_code || p.code }, { key: 'present_days', head: 'Ngày công', align: 'right', render: (p) => p.present_days ?? p.days ?? '' }, { key: 'payroll_preview', head: 'Lương dự kiến', align: 'right', render: (p) => p.payroll_preview == null ? '—' : fmtVND(p.payroll_preview) }]} rows={pay} pageSize={30} keyOf={p => p.employee_code || p.code} empty={{ title: 'Chưa có bảng lương tháng này' }} sticky={false} />}
           </SectionCard>
         </div>
       </div>

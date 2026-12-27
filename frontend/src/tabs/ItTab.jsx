@@ -4,13 +4,13 @@ import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
-async function loadIt() {
-  const [health, rows] = await Promise.all([api('/api/it/health'), api('/api/it-incidents')]);
+async function loadIt({ signal } = {}) {
+  const [health, rows] = await Promise.all([api('/api/it/health', { signal }), api('/api/it-incidents', { signal })]);
   return { health, rows: rows || [] };
 }
 
 export default function ItTab({ toast }) {
-  const { data, loading, error, reload } = useQuery(loadIt, []);
+  const { data, loading, error, reload, lastUpdated, stale } = useQuery(loadIt, []);
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
   const [sev, setSev] = useState('p3');
@@ -25,18 +25,20 @@ export default function ItTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Công nghệ" desc="Đang kiểm tra sức khỏe hệ thống…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Công nghệ" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !data) return (<><PageHeader title="Công nghệ" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   const { health, rows } = data;
   const openRows = rows.filter((r) => r.status !== 'resolved' && r.status !== 'closed');
 
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Công nghệ"
         eyebrow="IT Service Management"
         desc="Sức khỏe hệ thống và sự cố IT từ API thật."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
+      {error && <ErrorState error={error} onRetry={reload} />}
 
       <div className="kpis" role="list" aria-label="Chỉ số vận hành IT">
         <KpiCard label="Incident mở" value={health?.open ?? '—'} hint="status chưa resolved" icon="it" tone={Number(health?.open) > 0 ? 'warn' : 'ok'} />
@@ -52,7 +54,7 @@ export default function ItTab({ toast }) {
             columns={[
               { key: 'code', head: 'Mã', render: (r) => <code>{r.code}</code> },
               { key: 'title', head: 'Tiêu đề' },
-              { key: 'severity', head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} /> },
+              { key: 'severity', filterValue: r => r.severity, head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} /> },
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
               { key: 'act', head: '', render: (r) => (
                 <span className="btn-row">

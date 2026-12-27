@@ -1,4 +1,5 @@
 const { AppError } = require('../../common/errors');
+const { reqIntPos, reqStr, optionalDate } = require('../../common/validate');
 const { writeAudit } = require('../../common/audit');
 const { insertedId } = require('../../common/db');
 const { setBusinessScope, resolveResourceDept } = require('../../common/scope');
@@ -33,15 +34,18 @@ async function readOnhand(c, sku) {
 // Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
 async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = null, actor = null, idempotency_key = null, reversal_of = null }) {
   return withTx(async (c) => {
-    if (!sku || !type || !['number','string'].includes(typeof qty) || !Number.isSafeInteger(Number(qty)) || Number(qty) === 0) throw new AppError('VALIDATION', 'moveStock can sku+type+qty', 400);
+    sku = reqStr({ sku }, 'sku');
+    if (typeof qty === 'string' && /^-?[0-9]+$/.test(qty.trim())) qty = Number(qty);
+    if (!Number.isSafeInteger(qty) || qty === 0) {
+      throw new AppError('VALIDATION', 'Số lượng kho phải là số nguyên khác 0', 400, { fields: ['qty'] });
+    }
     if (!['in', 'out', 'adjust'].includes(type)) throw new AppError('VALIDATION', 'type kho khong hop le', 400);
     if (type === 'in' && qty <= 0) throw new AppError('VALIDATION', 'in phai qty>0', 400);
     if (type === 'out' && qty >= 0) throw new AppError('VALIDATION', 'out phai qty<0', 400);
-    if (type === 'adjust' && qty === 0) throw new AppError('VALIDATION', 'adjust phai qty!=0', 400);
     if (idempotency_key) {
       const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [idempotency_key]);
       if (dup) {
-        if (dup.product_sku !== sku || Number(dup.qty) !== Number(qty) || dup.type !== type ||
+        if (dup.product_sku !== sku || Number(dup.qty) !== qty || dup.type !== type ||
             dup.ref_code !== ref_code || Number(dup.reversal_of) !== Number(reversal_of)) {
           throw new AppError('CONFLICT', 'Idempotency-Key da dung cho bien dong kho khac', 409);
         }
@@ -56,9 +60,9 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
     // PHASE 5 (A6): moi move AM ('out' va 'adjust' am) deu phai giu onhand >= 0.
     // Truoc day chi 'out' duoc kiem tra => adjust am co the day ton kho xuong am.
     // Khoa dong SKU cho ca 'in'/'adjust' de ton kho doc/ghi atomic.
-    if (type === 'out' || (type === 'adjust' && Number(qty) < 0)) {
+    if (type === 'out' || (type === 'adjust' && qty < 0)) {
       const onhand = await readOnhand(c, sku);
-      if (Number(onhand) + Number(qty) < 0) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
+      if (onhand + qty < 0) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
     } else {
       // khoa dong san pham de dong bo voi cac giao dich tru kho cung SKU.
       if (typeof c.lock === 'function') await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
@@ -237,10 +241,19 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
 
 async function createPO(conn, { code, supplier_id = null, amount, need_date = null, created_by = null, actor = null, idempotency_key = null }) {
   return withTx(async (c) => {
-    if (!code || !amount || amount <= 0) throw new AppError('VALIDATION', 'PO can code + amount>0', 400);
+    code = reqStr({ code }, 'code');
+    amount = reqIntPos({ amount }, 'amount');
+    supplier_id = reqIntPos({ supplier_id }, 'supplier_id', { optional: true }) ?? null;
+    need_date = optionalDate({ need_date }, 'need_date');
     if (idempotency_key) {
-      const dup = await c.get('SELECT * FROM purchase_orders WHERE idempotency_key=?', [idempotency_key]);
-      if (dup) return { id: dup.id, deduped: true };
+      const dup = await c.get('SELECT id, code, supplier_id, amount, need_date::text AS need_date, created_by FROM purchase_orders WHERE idempotency_key=?', [idempotency_key]);
+      if (dup) {
+        if (dup.code !== code || Number(dup.amount) !== amount || Number(dup.supplier_id) !== Number(supplier_id)
+            || dup.need_date !== need_date || String(dup.created_by) !== String(created_by)) {
+          throw new AppError('CONFLICT', 'Khóa yêu cầu đã được dùng cho đơn mua khác', 409);
+        }
+        return { id: dup.id, deduped: true };
+      }
     }
     const r = await c.run(
       "INSERT INTO purchase_orders(code,supplier_id,amount,status,need_date,created_by,idempotency_key) VALUES(?, ?,?, 'draft',?,?,?)",
@@ -264,18 +277,22 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     // A7: PO da nhan roi thi KHONG duoc nhan lai (truoc day chi kiem approval row
     // nen goi lan 2 van qua => ton kho + cong no nhan doi).
     //
+    if (!Array.isArray(items) || !items.length) {
+      throw new AppError('VALIDATION', 'Cần danh sách hàng nhận (items)', 400, { fields: ['items'] });
+    }
+    // Validate every line before looking up a retry or writing inventory.
+    const lines = items.map(item => ({ sku: reqStr(item, 'sku'), qty: reqIntPos(item, 'qty') }));
     // Kiem tra dedupe TRUOC khi ket luan 409: retry dung key cua lan dau (mang
     // dut giua chung) la hop le va phai tra lai ket qua cu.
     if (idempotency_key) {
       // Match the exact line keys and receipt, even when a key contains SQL wildcards.
-      if (!Array.isArray(items) || !items.length) throw new AppError('VALIDATION', 'receivePO can items', 400);
-      const keys = items.map((it, i) => `po-${idempotency_key}-${it?.sku}-${i + 1}`);
+      const keys = lines.map((it, i) => `po-${idempotency_key}-${it.sku}-${i + 1}`);
       const prior = await c.query("SELECT idempotency_key, ref_code, product_sku, qty FROM stock_moves WHERE idempotency_key=ANY(?::text[]) OR (ref_code=? AND type='in')", [keys, po.code]);
       if (prior.length) {
         const moves = new Map(prior.map(row => [row.idempotency_key, row]));
-        if (po.status !== 'received' || prior.length !== items.length || !keys.every((key, i) => {
+        if (po.status !== 'received' || prior.length !== lines.length || !keys.every((key, i) => {
           const row = moves.get(key);
-          return row && row.ref_code === po.code && row.product_sku === items[i].sku && Number(row.qty) === Number(items[i].qty);
+          return row && row.ref_code === po.code && row.product_sku === lines[i].sku && Number(row.qty) === lines[i].qty;
         })) throw new AppError('CONFLICT', 'Du lieu nhan PO khong trung khop', 409);
         return { id, status: po.status, deduped: true };
       }
@@ -290,17 +307,9 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1", [id]);
       if (!appr) throw new AppError('APPROVAL_REQUIRED', 'PO chua duyet (can approval approved)', 403);
     }
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new AppError('VALIDATION', 'receivePO can items (khong rong)', 400);
-    }
-    for (const it of items) {
-      if (!it || !it.sku) throw new AppError('VALIDATION', 'items can sku', 400);
-      const q = Number(it.qty);
-      if (!Number.isInteger(q) || q <= 0) throw new AppError('VALIDATION', `qty cua ${it.sku} phai > 0 (nhan so nguyen)`, 400);
-    }
-    for (const [i, it] of [...items.entries()].sort((a,b) => String(a[1].sku).localeCompare(String(b[1].sku)))) {
+    for (const [i, it] of [...lines.entries()].sort((a, b) => a[1].sku.localeCompare(b[1].sku))) {
       await moveStock(c, {
-        sku: it.sku, type: 'in', qty: Math.abs(it.qty), ref_code: po.code,
+        sku: it.sku, type: 'in', qty: it.qty, ref_code: po.code,
         created_by: actor_id, actor,
         // A7: khoa idempotency theo PO => khong the ghi 2 lan cung 1 dong.
         idempotency_key: `po-${idempotency_key || po.code}-${it.sku}-${i + 1}`,
@@ -318,7 +327,7 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       order_id: null, amount: Number(po.amount), created_by: actor_id, actor,
       // [L12] Truyen idempotency_key => createPayable dedupe theo PO, khong tao
       // cong no thu 2 khi PO duoc nhan lai (retry sau loi mang / rollback mot phan).
-      idempotency_key: idempotency_key ? `payable-po-${idempotency_key}` : `payable-po-${id}`,
+      idempotency_key: `payable-po-${id}`,
       note: `Payable ${po.code} [payable-po-${id}]`,
     });
     return { id, status: 'received' };

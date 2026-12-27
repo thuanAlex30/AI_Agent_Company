@@ -56,10 +56,10 @@ function doRefresh() {
   return refreshing;
 }
 
-function raw(path, method, body, headers = {}) {
+function raw(path, method, body, headers = {}, signal) {
   const token = csrfToken();
   return request(path, {
-    method,
+    method, signal,
     headers: { ...headers, ...(token ? { 'X-CSRF-Token': token } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
@@ -70,9 +70,9 @@ function isAuthExpired(e) {
 }
 
 // Mutation can CSRF khi dang dung cookie phien + tu refresh 1 lan khi 401.
-export async function mut(path, method, body, headers = {}) {
+export async function mut(path, method, body, headers = {}, signal) {
   const start = generation;
-  const send = () => raw(path, method, body, headers);
+  const send = () => raw(path, method, body, headers, signal);
   let result;
   try { result = await send(); }
   catch (e) {
@@ -85,7 +85,7 @@ export async function mut(path, method, body, headers = {}) {
   checkSession(start);
   return result;
 }
-const authGet = path => mut(path,'GET');
+const authGet = (path, signal) => mut(path,'GET',undefined,{},signal);
 
 export const customerApi = {
   me: () => authGet('/api/public/customer/me'),
@@ -102,8 +102,8 @@ export const customerApi = {
   addAddress: (body) => mut('/api/public/customer/addresses', 'POST', body),
   updateAddress: (id, body) => mut(`/api/public/customer/addresses/${encodeURIComponent(id)}`, 'PATCH', body),
   deleteAddress: (id) => mut(`/api/public/customer/addresses/${encodeURIComponent(id)}`, 'DELETE'),
-  orders: (q = '') => authGet('/api/public/customer/orders' + (q ? `?${q}` : '')),
-  order: (code) => authGet(`/api/public/customer/orders/${encodeURIComponent(code)}`),
+  orders: (q = '', signal) => authGet('/api/public/customer/orders' + (q ? `?${q}` : ''), signal),
+  order: (code, signal) => authGet(`/api/public/customer/orders/${encodeURIComponent(code)}`, signal),
   linkOrder: (body) => mut('/api/public/customer/orders/link', 'POST', body),
   requestLinkOtp: (code) => mut('/api/public/customer/orders/link/request-otp', 'POST', { code }),
   requestVerification: (target_type) => mut('/api/public/customer/verification/request', 'POST', { target_type }),

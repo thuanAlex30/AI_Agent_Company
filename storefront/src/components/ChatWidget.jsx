@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../store/auth.js';
 import { postChat } from '../services/api.js';
 import Modal from './ui/Modal.jsx';
 import Icon from './ui/Icon.jsx';
@@ -25,18 +26,42 @@ const ANSWERS = {
   'AI Agent làm gì?': 'Agent hiện tại là rule engine + RAG (trích tài liệu kèm nguồn) + 12 skill theo phòng ban + brief sáng. Em là bản demo hỗ trợ tra cứu, không phải hệ multi-agent tự hành.',
 };
 
-const LS_KEY = 'bizops-chat-v1';
 const MAX_LEN = 500;
-
-function loadHist(key) {
-  try {
-    const v = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(v) ? v.filter(m => typeof m?.text === 'string' && (!m.go || QUICK.some(q => q.go === m.go))).slice(-30) : [];
-  } catch { return []; }
+function Answer({text}) {
+  const [copied, setCopied] = useState(null);
+  async function copy(code, i) {
+    try { await navigator.clipboard.writeText(code); setCopied(i); }
+    catch { setCopied(-1); }
+  }
+  return text.split('```').map((part,i) => {
+    if (!(i % 2)) return part;
+    const code = part.replace(/^[\w+#.-]*\r?\n/, '').trimEnd();
+    return <div key={i}><pre tabIndex={0}><code>{code}</code></pre>
+      <Button size="sm" variant="ghost" onClick={() => copy(code,i)}>{copied === i ? 'Đã sao chép' : copied === -1 ? 'Chọn và sao chép thủ công' : 'Sao chép mã'}</Button>
+    </div>;
+  });
 }
 
-export default function ChatWidget({cafe, quiet, path}) {
-  const key = cafe ? 'bizops-cafe-chat' : LS_KEY;
+export default function ChatWidget(props) {
+  const auth = useAuth();
+  return <ChatSession key={auth.account?.id ?? auth.status} {...props}/>;
+}
+
+function ChatSession({cafe, quiet, path}) {
+  const input = useRef(null);
+  const active = useRef(null);
+  const composing = useRef(false);
+  const [online, setOnline] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine !== false);
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      active.current?.abort();
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const track = () => setScrolled(window.scrollY > innerHeight);
@@ -51,8 +76,7 @@ export default function ChatWidget({cafe, quiet, path}) {
     setOpen(false);
   }
   const [msgs, setMsgs] = useState(() => {
-    const h = loadHist(key).filter(m => !m.typing);
-    return h.length ? h : [{ me: false, text: cafe ? 'Bạn muốn tìm món, xem ưu đãi hay tra cứu đơn hàng?' : 'Em chào anh/chị! Em là trợ lý demo của BizOps AI (ERP + AI Agent). Mình hỏi về tính năng, quy trình mẫu hoặc mở demo F&B nhé.' }];
+    return [{ me: false, text: cafe ? 'Bạn muốn tìm món, xem ưu đãi hay tra cứu đơn hàng?' : 'Em chào anh/chị! Em là trợ lý demo của BizOps AI (ERP + AI Agent). Mình hỏi về tính năng, quy trình mẫu hoặc mở demo F&B nhé.' }];
   });
   const [inp, setInp] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,7 +102,8 @@ export default function ChatWidget({cafe, quiet, path}) {
         const r = node.getBoundingClientRect();
         return r.width && r.right > rect.left && r.left < rect.right && r.top < rect.bottom && r.bottom > rect.top;
       });
-      el.style.visibility = overlap ? 'hidden' : '';
+      const visibility = overlap ? 'hidden' : '';
+      if (el.style.visibility !== visibility) el.style.visibility = visibility;
     };
     let frame;
     const queue = () => {cancelAnimationFrame(frame); frame = requestAnimationFrame(update);};
@@ -102,10 +127,9 @@ export default function ChatWidget({cafe, quiet, path}) {
   const nav = useNavigate();
 
   useEffect(() => {
-    try { localStorage.setItem(key, JSON.stringify(msgs.filter(m => !m.typing).slice(-30))); } catch {}
     if (!open) follow.current = true;
     if (logRef.current && follow.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [msgs, open, key]);
+  }, [msgs, open]);
 
   // Nut "Mo chat CSKH" tu trang Ho tro
   useEffect(() => {
@@ -116,7 +140,7 @@ export default function ChatWidget({cafe, quiet, path}) {
 
   async function send(text, go) {
     const q = (text ?? inp).trim();
-    if (!q || pending.current) return;
+    if (!q || pending.current || composing.current || (!online && !go && !ANSWERS[q])) return;
     showLatest();
     setInp('');
     setMsgs((m) => [...m, { me: true, text: q }]);
@@ -135,18 +159,21 @@ export default function ChatWidget({cafe, quiet, path}) {
     const typingId = ++typingSeq.current;
     setMsgs((m) => [...m, { me: false, text: '…', typing: typingId }]);
     try {
-      const d = await postChat({ message: q.slice(0, MAX_LEN) });
+      active.current = new AbortController();
+      const d = await postChat({ message: q.slice(0, MAX_LEN) }, active.current.signal);
+      if (active.current.signal.aborted) return;
       setMsgs((m) => m.filter((x) => x.typing !== typingId).concat([
         { me: false, text: typeof d?.reply === 'string' && d.reply.trim() ? d.reply : 'Chưa nhận được phản hồi. Vui lòng thử lại.' },
       ]));
     } catch (ex) {
+      if (active.current?.signal.aborted) return;
       // 429 / 5xx / mat mang -> thong bao ro rang cho khach
       const msg = ex && ex.code === 'RATE_LIMIT'
         ? 'Bạn hỏi hơi nhanh, em cần nghỉ chút. Thử lại sau ít phút nhé.'
         : (ex && ex.status >= 500)
           ? 'Hệ thống đang bận, em chưa trả lời được. Bạn thử lại sau nhé.'
           : 'Mạng bận, mình thử lại nhé.';
-      setMsgs((m) => m.filter((x) => x.typing !== typingId).concat([{ me: false, text: msg }]));
+      setMsgs((m) => m.filter((x) => x.typing !== typingId).concat([{ me: false, text: msg, retry: q }]));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -165,6 +192,7 @@ export default function ChatWidget({cafe, quiet, path}) {
       </div>}
 
       <Modal open={open} variant="chat" onClose={() => setOpen(false)} title={cafe ? 'Hỗ trợ đặt món' : 'Trợ lý BizOps AI'}>
+          <small className="chat-session" role="status">{online ? 'Tin nhắn chỉ được giữ trong phiên này.' : 'Ngoại tuyến · Bạn vẫn có thể soạn tin.'}</small>
           <div className="chatlog" role="log" aria-label="Tin nhắn hỗ trợ" tabIndex={0} ref={logRef} aria-live="polite"
             onScroll={e => {
               const el = e.currentTarget;
@@ -175,7 +203,10 @@ export default function ChatWidget({cafe, quiet, path}) {
               <div key={i} className={m.me ? 'msg me' : 'msg' + (m.typing ? ' typing' : '')}>
                 {m.typing ? (
                   <span className="dots"><span>.</span><span>.</span><span>.</span></span>
-                ) : m.text}
+                ) : m.me ? m.text : <Answer text={m.text}/>}
+                {m.retry && <Button variant="ghost" size="sm" disabled={busy || Boolean(inp)} onClick={() => {
+                  setInp(m.retry); input.current?.focus();
+                }}>Soạn lại</Button>}
                 {m.go ? (
                   <div>
                     <Button size="sm" onClick={() => { setOpen(false); nav(m.go); }}>Mở ngay →</Button>
@@ -194,13 +225,16 @@ export default function ChatWidget({cafe, quiet, path}) {
 
           <form className="chatform" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <input
-              aria-label="Nhắn tin"
+              aria-label="Nhắn tin" ref={input} enterKeyHint="send"
+              onCompositionStart={() => { composing.current = true; }}
+              onCompositionEnd={() => { composing.current = false; }}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.stopPropagation(); }}
               value={inp}
               onChange={(e) => setInp(e.target.value)}
               placeholder="Nhắn tin…"
               maxLength={MAX_LEN}
             />
-            <Button size="sm" type="submit" loading={busy} disabled={busy}>Gửi</Button>
+            <Button size="sm" type="submit" loading={busy} disabled={busy || !online || !inp.trim()}>Gửi</Button>
           </form>
       </Modal>
     </>

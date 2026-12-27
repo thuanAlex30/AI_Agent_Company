@@ -13,14 +13,14 @@ const summaryColumns = [
   { key: 'ref_code', head: 'Mã chứng từ', render: (a) => <b>{a.ref_code || ('#' + a.ref_id)}</b> },
   { key: 'ref_type', head: 'Loại chứng từ' },
   { key: 'ref_amount', head: 'Số tiền', align: 'right', render: (a) => a.ref_amount != null ? <b>{fmtVND(a.ref_amount)}</b> : '—' },
-  { key: 'requester', head: 'Người đề xuất', sortValue: requesterName, render: requesterName },
+  { key: 'requester', searchValue: requesterName, head: 'Người đề xuất', sortValue: requesterName, render: requesterName },
   { key: 'created_at', head: 'Ngày đề xuất', render: (a) => fmtDate(a.created_at) },
   { key: 'level', head: 'Cấp duyệt', render: (a) => <StatusBadge value={a.level} dot={false} /> },
 ];
 
 export default function ApprovalsTab({ toast, canDecide, user }) {
-  const { data, loading, refreshing, error, reload } = useQuery(async () => {
-    const rows = await api(`/api/approvals?limit=${APPROVAL_LIMIT}`);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(async ({ signal }) => {
+    const rows = await api(`/api/approvals?limit=${APPROVAL_LIMIT}`, { signal });
     return rows || [];
   }, []);
   const [confirm, setConfirm] = useState(null); // {approval, decision}
@@ -42,6 +42,8 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   }
   const pending = (data || []).filter((x) => x.status === 'pending');
   const decided = (data || []).filter((x) => x.status !== 'pending');
+  const current = confirm && pending.find(a => a.id === confirm.approval.id);
+  const outdated = !!confirm && (!current || ['ref_id', 'ref_amount', 'level', 'requester', 'ref_code'].some(k => current[k] !== confirm.approval[k]));
   const openDecision = (a, decision) => { m.setError(null); setNote(''); setConfirm({ approval: a, decision }); };
   const pendingValue = pending.reduce((s, a) => s + Number(a.ref_amount || 0), 0);
   // Tổng giá trị hiển thị dạng rút gọn để không trùng chuỗi với số tiền từng dòng trong bảng.
@@ -50,6 +52,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Phê duyệt"
         desc={`Xem và quyết định phê duyệt trong ${data.length} chứng từ đã tải theo phạm vi của bạn.`}
         actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
@@ -99,10 +102,12 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
 
       <ConfirmDialog
         open={!!confirm}
+        disabled={outdated || refreshing || !!error}
         danger={confirm?.decision === 'rejected'}
         title={confirm?.decision === 'approved' ? 'Xác nhận duyệt chứng từ?' : 'Xác nhận từ chối chứng từ?'}
         body={confirm ? (
           <>
+            {outdated && <p role="alert">Chứng từ đã thay đổi. Đóng hộp thoại và kiểm tra lại trước khi quyết định.</p>}
             <dl className="decision-details">
               <div><dt>Chứng từ</dt><dd>{confirm.approval.ref_code || ('#' + confirm.approval.ref_id)}</dd></div>
               {confirm.approval.ref_amount != null && <div><dt>Số tiền</dt><dd>{fmtVND(confirm.approval.ref_amount)}</dd></div>}
@@ -119,6 +124,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         busy={m.busy}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
+          if (outdated || refreshing || error) return;
           const a = confirm.approval;
           m.run({ id: a.id, decision: confirm.decision, ref_code: a.ref_code, decision_note: note.trim() || null })
             .then(() => setConfirm(null))

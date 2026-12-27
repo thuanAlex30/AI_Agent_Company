@@ -41,3 +41,7 @@ graphify-out/
 # Repo phu / vendor (khong commit)
 _external/
 
+# Local tool output
+/.npm-cache/
+/rtk-codex-*.db
+/rtk-codex-*.db-*

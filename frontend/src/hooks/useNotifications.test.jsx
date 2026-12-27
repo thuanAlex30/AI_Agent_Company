@@ -50,6 +50,7 @@ function Harness({ enabled = true, onNotify, identity = '' }) {
     <div>
       <span data-testid="unread">{notif.unread}</span>
       <span data-testid="state">{notif.state}</span>
+      <span data-testid="synced">{notif.lastSynced}</span>
       <span data-testid="count">{notif.items.length}</span>
       <span data-testid="ids">{notif.items.map((n) => n.id).join(',')}</span>
       <input aria-label="ghi chu" value={text} onChange={(e) => setText(e.target.value)} />
@@ -380,4 +381,21 @@ describe('useNotifications — du lieu nguoi dung', () => {
     expect(txt('ids')).not.toContain('111');
     expect(txt('ids')).toContain('999');
   });
+});
+
+it('keeps the last sync during an outage and removes history when read access is revoked', async () => {
+  fetchMock = mockFetch(allRoutes([N(101)], 1));
+  render(<Harness />);
+  await waitFor(() => expect(txt('count')).toBe('1'));
+  const stamp = txt('synced');
+  expect(Number(stamp)).toBeGreaterThan(0);
+  for (const status of [503, 403]) {
+    fetchMock = mockFetch(allRoutes([], 0, {
+      '/api/notifications?limit=30': () => ({ status, body: { ok: false, error: { code: status === 403 ? 'FORBIDDEN' : 'INTERNAL' } } }),
+    }));
+    await act(async () => { screen.getByText('tai-lai').click(); });
+    expect(txt('count')).toBe(status === 403 ? '0' : '1');
+    expect(txt('unread')).toBe(status === 403 ? '0' : '1');
+    expect(txt('synced')).toBe(status === 403 ? '' : stamp);
+  }
 });

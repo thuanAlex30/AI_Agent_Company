@@ -9,6 +9,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import { ConfirmDialog, LoadingState, EmptyState } from './components/ui.jsx';
 import { SearchContext } from './hooks/useSearch.js';
+import { RefreshContext } from './hooks/useApi.js';
 import { useNotifications } from './hooks/useNotifications.js';
 import { createUnconfirmedRequests } from './hooks/useUnconfirmedRequest.js';
 
@@ -187,6 +188,29 @@ export function orderGroupsForRole(groups, role) {
   }));
 }
 
+// Only event contracts published by common/notify and ai/realtime invalidate a view.
+export function affectsWorkspace(tab, event) {
+  const type = event?.event_type;
+  if (!type) return false;
+  const targets = {
+    'approval.created': ['approvals', 'ceo', 'role'],
+    'approval.approved': ['approvals', 'ceo', 'role', 'sales', 'finance'],
+    'approval.rejected': ['approvals', 'ceo', 'role', 'sales', 'finance'],
+    'ticket.created': ['cskh', 'ceo', 'role'],
+    'stock.low': ['ops', 'ceo', 'role'],
+    'debt.due_soon': ['finance', 'ceo', 'role'],
+    'debt.overdue': ['finance', 'ceo', 'role', 'ai'],
+    'ai.task.assigned': ['ai', 'role'],
+    'ai.fallback.open': ['ai', 'role'],
+    'ai.recovered': ['ai', 'role'],
+  };
+  if (['order.created', 'order.paid', 'order.approved', 'order.rejected'].includes(type))
+    return ['sales', 'finance', 'ops', 'ceo', 'role'].includes(tab);
+  if (['shipment.completed', 'shipment.failed', 'shipment.status_changed'].includes(type))
+    return ['sales', 'ops', 'ceo', 'role'].includes(tab);
+  return Object.hasOwn(targets, type) && targets[type].includes(tab);
+}
+
 const THEME_KEY = 'bizops.theme';
 const DARK_MODE_QUERY = '(prefers-color-scheme: dark)';
 
@@ -229,7 +253,11 @@ function useWorkspaceTheme() {
     try { localStorage.setItem(THEME_KEY, next); } catch { /* Preference still applies for this session. */ }
   }
 
-  return [theme, toggleTheme];
+  function followSystem() {
+    setPreference(null);
+    try { localStorage.removeItem(THEME_KEY); } catch { /* Applies in this tab. */ }
+  }
+  return [theme, toggleTheme, preference, followSystem];
 }
 
 export default function App() {
@@ -249,7 +277,16 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('bizops.sidebar.collapsed') === '1'; } catch { return false; }
   });
-  const [reloadKey, setReloadKey] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const refreshTimer = useRef();
+  const workspaceId = JSON.stringify([user?.id ?? user?.username, user?.role, tab, perms, scope]);
+  useEffect(() => () => clearTimeout(refreshTimer.current), [workspaceId]);
+  function invalidateWorkspace(event) {
+    if (!event || affectsWorkspace(tab, event)) {
+      clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => setRevision({background: true}), 450);
+    }
+  }
   // IAM-02: mat khau tam chua doi => backend chan moi module nghiep vu (403
   // PASSWORD_CHANGE_REQUIRED). UI phai hien man doi mat khau thay vi dashboard
   // toan loi 403.
@@ -262,7 +299,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [recentModules, setRecentModules] = useState([]);
-  const [theme, toggleTheme] = useWorkspaceTheme();
+  const [theme, toggleTheme, preference, followSystem] = useWorkspaceTheme();
   const searchRef = useRef(null);
   const paletteOpenerRef = useRef(null);
   // Nut da mo sidebar di dong: dong xong phai tra focus ve do.
@@ -305,13 +342,16 @@ export default function App() {
   }
 
   // Realtime Notification Center: 1 ket noi SSE / tab, chi khi da dang nhap.
-  // onNotify chi hien toast ngan, KHONG reload trang / khong mat du lieu form.
   const notif = useNotifications({
     enabled: !!user && !mustChange,
     // V19.3: identity that dinh danh nguoi dung. Thay doi identity => xoa sach
     // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
     identity: user ? String(user.id ?? user.username ?? '') : '',
-    onNotify: (n) => toast(String(n.title || 'Thông báo mới'), n.priority === 'urgent' || n.priority === 'high' ? 'err' : 'ok'),
+    onNotify: n => {
+      toast(String(n.title || 'Thông báo mới'), n.priority === 'urgent' || n.priority === 'high' ? 'err' : 'ok');
+      invalidateWorkspace(n);
+    },
+    onReconnect: () => invalidateWorkspace(),
     onError: (message) => toast(message, 'err'),
   });
 
@@ -678,6 +718,7 @@ export default function App() {
           onOpenHelp={() => setHelpOpen(true)}
           theme={theme}
           onThemeToggle={toggleTheme}
+          onThemeSystem={preference ? followSystem : undefined}
           notif={notif}
           onNavigate={navigateNotification}
           scopePill={scope && (
@@ -695,14 +736,16 @@ export default function App() {
         <main id="main" className="erp-content" tabIndex={-1}>
           {routeNotice && <div className="alert warn workspace-route-notice" role="status">{routeNotice}</div>}
           {View ? (
-            <div className="workspace" key={tab + ':' + reloadKey}>
-              <ErrorBoundary resetKey={tab + ':' + reloadKey}>
+            <div className="workspace" key={workspaceId}>
+              <ErrorBoundary resetKey={workspaceId}>
+                <RefreshContext.Provider value={revision}>
                 <SearchContext.Provider value={search}>
                   <Suspense fallback={<LoadingState label="Đang tải module…" />}>
                     <View toast={toast} canDecide={canDecide} search={search} user={user} permissions={perms} scope={scope}
                       notif={notif} onNavigate={goto} onNotificationNavigate={navigateNotification} unconfirmedRequests={unconfirmedRequests} />
                   </Suspense>
                 </SearchContext.Provider>
+                </RefreshContext.Provider>
               </ErrorBoundary>
             </div>
           ) : (
@@ -732,8 +775,12 @@ export default function App() {
           requestAnimationFrame(() => searchRef.current?.focus());
         } : undefined}
         actions={[
-          View && { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => setReloadKey((k) => k + 1) },
+          View && { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => {
+                if (tab === 'notifications') { notif.reload(); notif.loadPrefs(); }
+                else setRevision({background: false});
+              } },
           View && search && { id: 'act:clearsearch', kind: 'Hành động', label: 'Xóa từ khóa tìm nhanh', icon: 'close', run: () => setSearch('') },
+          preference && { id: 'act:system-theme', kind: 'Giao diện', label: 'Theo giao diện hệ thống', alias: 'system theme', icon: 'spark', run: followSystem },
           { id: 'act:theme', kind: 'Giao diện', label: theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối', alias: 'theme appearance dark light', icon: 'spark', run: toggleTheme },
           { id: 'act:help', kind: 'Hành động', label: 'Xem phím tắt & trợ giúp', icon: 'info', run: () => setHelpOpen(true) },
           perms.includes('approvals.read') && { id: 'act:approvals', kind: 'Hành động', label: 'Mở hàng chờ phê duyệt', icon: 'approvals', run: () => goto('approvals') },

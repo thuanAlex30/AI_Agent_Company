@@ -2,7 +2,8 @@ const express = require('express');
 const { authenticate, requirePerm, actorId } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
 const { all, get, tx, insertedId } = require('../common/db');
-const { reqStr, reqIntPos, reqCode } = require('../common/validate');
+const { reqStr, reqIntPos, reqCode, optionalDate } = require('../common/validate');
+const { writeAudit } = require('../common/audit');
 const notify = require('../common/notify');
 const {
   requireScoped, scopedList, assertBusinessScope, enforceDept,
@@ -34,7 +35,6 @@ router.post('/products', requirePerm('products.write'), async (req, res) => {
       // Dinh danh cua ban ghi la `sku` => dung `sku` lam record_id cho audit.
       const r = await c.run('INSERT INTO products(sku,name,price,cost) VALUES(?,?,?,?)', [sku, name, price, cost]);
       if (!r.changes) throw new AppError('VALIDATION', 'Khong tao duoc san pham', 400);
-      const { writeAudit } = require('../common/audit');
       await writeAudit(c, req.user.username, 'create', 'products', sku, null, { sku, name, price, cost });
       return { id: sku, sku };
     });
@@ -42,34 +42,22 @@ router.post('/products', requirePerm('products.write'), async (req, res) => {
   } catch (e) { return fail(res, e); }
 });
 
-router.post('/stock/in', requireScoped('stock.write'), async (req, res) => {
-  try {
-    enforceDept(req.user, 'supply', 'stock');
-    // P1-14: mutation trong tx (audit cung tx — INV-2).
-    const out = await tx((conn) => supplyService.moveStock(conn, {
-      sku: reqCode(req.body, 'sku'), type: 'in', qty: reqIntPos(req.body, 'qty'),
-      ref_code: req.body.ref_code || null,
-      // Phase 1 (P0-1): created_by = ID (so) cho cot BIGINT; actor = username cho audit.
-      created_by: actorId(req.user), actor: req.user.username,
-      idempotency_key: req.headers['idempotency-key'] || null,
-    }));
-    return ok(res, out);
-  } catch (e) { return fail(res, e); }
-});
-router.post('/stock/out', requireScoped('stock.write'), async (req, res) => {
-  try {
-    enforceDept(req.user, 'supply', 'stock');
-    const qty = reqIntPos(req.body, 'qty');
-    // P1-14: mutation trong tx (audit cung tx — INV-2).
-    const out = await tx((conn) => supplyService.moveStock(conn, {
-      sku: reqCode(req.body, 'sku'), type: 'out', qty: -qty,
-      ref_code: req.body.ref_code || null,
-      created_by: actorId(req.user), actor: req.user.username,
-      idempotency_key: req.headers['idempotency-key'] || null,
-    }));
-    return ok(res, out);
-  } catch (e) { return fail(res, e); }
-});
+function stockHandler(type) {
+  return async (req, res) => {
+    try {
+      enforceDept(req.user, 'supply', 'stock');
+      const qty = reqIntPos(req.body, 'qty');
+      return ok(res, await supplyService.moveStock(null, {
+        sku: reqCode(req.body, 'sku'), type, qty: type === 'out' ? -qty : qty,
+        ref_code: reqStr(req.body, 'ref_code', { optional: true }) ?? null,
+        created_by: actorId(req.user), actor: req.user.username,
+        idempotency_key: req.headers['idempotency-key'] || null,
+      }));
+    } catch (e) { return fail(res, e); }
+  };
+}
+router.post('/stock/in', requireScoped('stock.write'), stockHandler('in'));
+router.post('/stock/out', requireScoped('stock.write'), stockHandler('out'));
 
 // Phase 3: ops/alerts — ton kho thuoc phong ban supply/ops => loc theo scope.
 // `products` khong co `id` => khong JOIN resource_dept truc tiep; tach phan ton
@@ -78,14 +66,14 @@ router.get('/ops/alerts', requireScoped('ops.alerts.read'), async (req, res) => 
   try {
     const moves = await scopedList(null, req.user, 'stock_moves',
       'SELECT s.product_sku AS sku, s.qty AS qty FROM stock_moves s');
-    const stock = {};
+    const stock = new Map();
     for (const m of moves) {
       const k = m.sku;
-      stock[k] = Number(stock[k] || 0) + Number(m.qty || 0);
+      stock.set(k, (stock.get(k) ?? 0) + Number(m.qty));
     }
     const products = await all('SELECT sku, name, stock_alert FROM products ORDER BY sku');
     const rows = products
-      .map((p) => ({ sku: p.sku, name: p.name, stock_alert: p.stock_alert, stock: Number(stock[p.sku] || 0) }))
+      .map((p) => ({ sku: p.sku, name: p.name, stock_alert: p.stock_alert, stock: stock.get(p.sku) ?? 0 }))
       .filter((r) => r.stock <= Number(r.stock_alert));
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
@@ -103,11 +91,10 @@ router.post('/suppliers', requireScoped('po.write'), async (req, res) => {
     enforceDept(req.user, 'supply', 'supplier');
     const code = reqCode(req.body, 'code');
     const name = reqStr(req.body, 'name', { max: 200 });
-    const { writeAudit } = require('../common/audit');
     // Phase 3: ghi resource_dept (supplier thuoc phong ban supply) + audit trong
     // CUNG transaction (GOV-01).
     const out = await tx(async (c) => {
-      const r = await c.run('INSERT INTO suppliers(code,name,phone) VALUES(?,?,?)', [code, name, req.body.phone || null]);
+      const r = await c.run('INSERT INTO suppliers(code,name,phone) VALUES(?,?,?)', [code, name, reqStr(req.body, 'phone', { optional: true }) ?? null]);
       const id = insertedId(r, 'suppliers');
       await setBusinessScope(c, 'suppliers', id, 'supply');
       await writeAudit(c, req.user.username, 'create', 'suppliers', id, null, { code, name });
@@ -127,10 +114,11 @@ router.get('/purchase-orders', requireScoped('purchase_orders.read'), async (req
 router.post('/purchase-orders', requireScoped('po.write'), async (req, res) => {
   try {
     enforceDept(req.user, 'supply', 'purchase order');
-    if (req.body.supplier_id) await assertBusinessScope(null, req.user, 'suppliers', req.body.supplier_id);
+    const supplier_id = reqIntPos(req.body, 'supplier_id', { optional: true }) ?? null;
+    if (supplier_id) await assertBusinessScope(null, req.user, 'suppliers', supplier_id);
     return ok(res, await supplyService.createPO(null, {
-      code: reqCode(req.body, 'code'), supplier_id: req.body.supplier_id || null,
-      amount: reqIntPos(req.body, 'amount'), need_date: req.body.need_date || null,
+      code: reqCode(req.body, 'code'), supplier_id,
+      amount: reqIntPos(req.body, 'amount'), need_date: optionalDate(req.body, 'need_date'),
       created_by: actorId(req.user), actor: req.user.username,
       idempotency_key: req.headers['idempotency-key'] || null,
     }));
@@ -139,8 +127,12 @@ router.post('/purchase-orders', requireScoped('po.write'), async (req, res) => {
 router.post('/purchase-orders/:id/receive', requireScoped('po.write'), async (req, res) => {
   try {
     // Phase 3 (P0-4): khong nhan PO cua phong ban khac.
-    await assertBusinessScope(null, req.user, 'purchase_orders', req.params.id);
-    return ok(res, await supplyService.receivePO(null, req.params.id, { items: req.body.items || [], actor: req.user.username, actor_id: actorId(req.user) }));
+    const id = reqIntPos(req.params, 'id');
+    await assertBusinessScope(null, req.user, 'purchase_orders', id);
+    return ok(res, await supplyService.receivePO(null, id, {
+      items: req.body?.items, actor: req.user.username, actor_id: actorId(req.user),
+      idempotency_key: req.headers['idempotency-key'] || null,
+    }));
   } catch (e) { return fail(res, e); }
 });
 
@@ -154,25 +146,27 @@ router.get('/shipments', requireScoped('shipments.read'), async (req, res) => {
 router.post('/shipments', requireScoped('shipments.write'), async (req, res) => {
   try {
     // Phase 3 (P0-4): van don thuoc don => don phai trong scope.
-    await assertBusinessScope(null, req.user, 'orders', reqIntPos(req.body, 'order_id'));
-    return ok(res, await supplyService.createShipment(null, { order_id: reqIntPos(req.body, 'order_id'), carrier: req.body.carrier || null, created_by: actorId(req.user), actor: req.user.username }));
+    const order_id = reqIntPos(req.body, 'order_id');
+    await assertBusinessScope(null, req.user, 'orders', order_id);
+    return ok(res, await supplyService.createShipment(null, { order_id, carrier: reqStr(req.body, 'carrier', { optional: true }) ?? null, created_by: actorId(req.user), actor: req.user.username }));
   } catch (e) { return fail(res, e); }
 });
 router.patch('/shipments/:id', requireScoped('shipments.write'), async (req, res) => {
   try {
     // Phase 3 (P0-4): IDOR — doi URL id van don cua phong ban khac.
-    await assertBusinessScope(null, req.user, 'shipments', req.params.id);
-    const shipBefore = await get('SELECT * FROM shipments WHERE id=?', [req.params.id]);
-    const out = await supplyService.setShipment(null, req.params.id, {
+    const id = reqIntPos(req.params, 'id');
+    await assertBusinessScope(null, req.user, 'shipments', id);
+    const shipBefore = await get('SELECT * FROM shipments WHERE id=?', [id]);
+    const out = await supplyService.setShipment(null, id, {
       status: reqStr(req.body, 'status', { enum: ['shipping', 'done', 'failed', 'cancelled'] }),
-      tracking_code: req.body.tracking_code || null, carrier: req.body.carrier || null,
+      tracking_code: reqStr(req.body, 'tracking_code', { optional: true }) ?? null, carrier: reqStr(req.body, 'carrier', { optional: true }) ?? null,
     }, req.user.username);
     // REALTIME: bao trang thai van don cho kho trong scope (loi thong bao khong
     // lam hong nghiep vu da commit).
     if (shipBefore && out) {
       try {
         await tx(async (c) => notify.onShipmentUpdated(c, {
-          shipment: shipBefore, status: String(req.body.status || out.status || ''), actorUsername: req.user.username,
+          shipment: shipBefore, status: out.status, actorUsername: req.user.username,
         }));
         await notify.flushOutbox();
       } catch (notifyErr) {
@@ -193,7 +187,7 @@ router.get('/qa-checks', requireScoped('qa.checks.read'), async (req, res) => {
 router.post('/qa-checks', requireScoped('qa.write'), async (req, res) => {
   try {
     const refType = reqStr(req.body, 'ref_type', { enum: ['order', 'shipment', 'product'] });
-    const refId = req.body.ref_id;
+    const refId = refType === 'product' ? reqStr(req.body, 'ref_id') : reqIntPos(req.body, 'ref_id');
     // P2-21 / DATA-08: phai validate `ref_id` TON TAI theo `ref_type` (route
     // truoc day INSERT thang, bo qua validate cua service `qaService.create`):
     //   - `ref_type='product'` -> `ref_id` la SKU (TEXT), kiem tra bang `sku`
@@ -209,8 +203,8 @@ router.post('/qa-checks', requireScoped('qa.write'), async (req, res) => {
       const r = await qaService.create(c, {
         ref_type: refType, ref_id: refId,
         result: reqStr(req.body, 'result', { enum: ['pass', 'fail'] }),
-        defect: req.body.defect || null,
-        checker: req.user.username,
+        defect: reqStr(req.body, 'defect', { optional: true }) ?? null,
+        checker: actorId(req.user), actor: req.user.username,
       });
       await setBusinessScope(c, 'qa_checks', r.id, 'qa');
       return r;
@@ -231,13 +225,16 @@ router.post('/sop-tasks', requireScoped('sop.write'), async (req, res) => {
     const dept = reqStr(req.body, 'dept_code');
     // Phase 3: chi tao SOP trong phong ban trong scope.
     enforceDept(req.user, dept, 'SOP');
-    const { writeAudit } = require('../common/audit');
+    const title = reqStr(req.body, 'title', { max: 300 });
+    const owner = reqIntPos(req.body, 'owner', { optional: true }) ?? null;
+    const dueDate = optionalDate(req.body, 'due_date');
     // GOV-01: ghi du lieu + audit trong CUNG transaction.
     const out = await tx(async (c) => {
       const r = await c.run('INSERT INTO sop_tasks(dept_code,title,owner,due_date,status) VALUES(?,?,?,?,\'todo\')',
-        [dept, reqStr(req.body, 'title', { max: 300 }), req.body.owner || null, req.body.due_date || null]);
+        [dept, title, owner, dueDate]);
       const id = insertedId(r, 'sop_tasks');
-      await writeAudit(c, req.user.username, 'create', 'sop_tasks', id, null, { dept, title: req.body.title });
+      await setBusinessScope(c, 'sop_tasks', id, dept);
+      await writeAudit(c, req.user.username, 'create', 'sop_tasks', id, null, { dept, title });
       return { id };
     });
     return ok(res, out);

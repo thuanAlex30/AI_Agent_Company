@@ -37,6 +37,8 @@ export default function SupportChat({ onTicket }) {
   const log = useRef(null);
   const input = useRef(null);
   const lock = useRef(false);
+  const request = useRef(null);
+  useEffect(() => () => request.current?.abort(), []);
   const busy = messages.at(-1)?.pending;
   useEffect(() => {
     const sync = () => setOnline(navigator.onLine !== false);
@@ -60,16 +62,20 @@ export default function SupportChat({ onTicket }) {
     setDraft('');
     setMessages(prev => [...prev, { question, pending: true }]);
     input.current.focus();
+    const controller = new AbortController();
+    request.current = controller;
     let response;
     try {
-      const data = await api('/api/cskh/chat', { method: 'POST', body: JSON.stringify({ message: question }) });
+      const data = await api('/api/cskh/chat', { method: 'POST', signal: controller.signal, body: JSON.stringify({ message: question }) });
       if (data?.createTicket) onTicket();
       response = typeof data?.reply === 'string' && data.reply.trim()
         ? { question, reply: data.reply }
         : { question, error: 'Chưa nhận được nội dung phản hồi.' };
     } catch (error) {
+      if (controller.signal.aborted) return;
       response = { question, error: friendlyErr(error) };
     } finally {
+      request.current = null;
       lock.current = false;
     }
     setMessages(prev => [...prev.slice(0, -1), response]);
@@ -98,7 +104,7 @@ export default function SupportChat({ onTicket }) {
       <textarea className="input" aria-label="Tin nhắn chat CSKH" placeholder="Nhập tin nhắn…" rows={2} ref={input}
         value={draft} onChange={e => setDraft(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             e.currentTarget.form.requestSubmit();
           }

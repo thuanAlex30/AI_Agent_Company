@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { getShippingMethods } from '../services/api.js';
 import { fmtVND, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
 import { getCart, getCoupon, clearCart } from '../store/cart.js';
-import {checkout, pendingOrder} from '../services/checkout.js';
+import {checkout, pendingOrder, storageKey} from '../services/checkout.js';
 import { useAuth } from '../store/auth.js';
 import Stepper from '../components/ui/Stepper.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -78,6 +78,15 @@ function CheckoutForm({ toast }) {
   const mounted = useRef(false);
   useEffect(()=>{ mounted.current = true; return ()=>{ mounted.current = false; }; },[]);
   const submitLock = useRef(false);
+  useEffect(() => {
+    const sync = event => {
+      if (!submitLock.current && (event.key === storageKey(account) || event.key === null)) {
+        setPending(pendingOrder(account));
+      }
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [account]);
 
   usePageMeta('Thanh toán', 'Xác nhận thông tin nhận hàng, phương thức thanh toán và đặt đơn.');
 

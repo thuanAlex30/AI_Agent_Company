@@ -5,7 +5,7 @@ import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, Se
 import { Icon } from '../components/icons.jsx';
 
 export default function QaTab({ toast }) {
-  const { data, loading, error, reload } = useQuery(async () => api('/api/qa-checks'), []);
+  const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/qa-checks', { signal }), []);
   const [type, setType] = useState('order');
   const [ref, setRef] = useState('');
   const [res, setRes] = useState('pass');
@@ -16,7 +16,7 @@ export default function QaTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Chất lượng" desc="Đang tải lịch sử kiểm tra…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Chất lượng" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !data) return (<><PageHeader title="Chất lượng" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const rows = data || [];
   const t = rows.length, f = rows.filter((r) => r.result === 'fail').length;
@@ -26,11 +26,13 @@ export default function QaTab({ toast }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Chất lượng"
         eyebrow="Quality Management"
         desc="Ghi nhận pass/fail theo ref_type backend hỗ trợ (order | shipment | product). Không chuyển state tùy ý ngoài result."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
+      {error && <ErrorState error={error} onRetry={reload} />}
 
       <div className="kpis" role="list" aria-label="Chỉ số chất lượng">
         <KpiCard label="Pass rate" value={passPct + '%'} hint="tính trên dữ liệu thật" icon="qa" tone={passPct >= 95 ? 'ok' : passPct >= 80 ? 'warn' : 'err'} />
@@ -40,19 +42,19 @@ export default function QaTab({ toast }) {
       </div>
 
       <div className="split-main-side">
-        <SectionCard title="Lịch sử kiểm tra" desc="Mới nhất ở trên theo thứ tự API trả về.">
+        <SectionCard title="Lịch sử kiểm tra" desc="Lọc theo kết quả để xem các lần kiểm tra chưa đạt.">
           <DataTable detailTitle="Chi tiết kiểm tra"
             columns={[
               { key: 'ref', head: 'Ref', render: (r) => <code>{r.ref_type}#{r.ref_id}</code> },
-              { key: 'result', head: 'Kết quả', render: (r) => <StatusBadge value={r.result} /> },
+              { key: 'result', filterValue: r => r.result, head: 'Kết quả', render: (r) => <StatusBadge value={r.result} /> },
               { key: 'defect', head: 'Lỗi phát hiện', render: (r) => r.defect || '—' },
               { key: 'repeat_of', head: 'Lặp lại của', align: 'right', render: (r) => r.repeat_of ?? '—' },
             ]}
-            rows={rows} pageSize={20} keyOf={(r, i) => (r.id ?? '') + i}
+            rows={rows} pageSize={20} keyOf={r => r.id ?? r.code ?? r.title}
             empty={{ title: 'Chưa có kiểm tra QA', hint: 'Ghi lượt kiểm tra đầu tiên bằng form bên cạnh.', icon: 'qa' }} />
         </SectionCard>
 
-        <SectionCard title="Ghi kiểm tra" desc="POST /api/qa-checks. Fail bắt buộc nhập defect.">
+        <SectionCard title="Ghi kiểm tra" desc="Nếu không đạt, ghi rõ lỗi phát hiện được.">
           <form onSubmit={(e) => { e.preventDefault(); if (!ref) { toast('Nhập ref_id', 'err'); return; } if (res === 'fail' && !defect.trim()) { toast('Fail cần nhập defect', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
             <FormField label="Loại ref"><select className="input" value={type} onChange={(e) => setType(e.target.value)}><option value="order">order</option><option value="shipment">shipment</option><option value="product">product</option></select></FormField>
             <FormField label="Ref ID"><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} type="number" min="1" placeholder="ref_id" /></FormField>

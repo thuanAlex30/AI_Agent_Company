@@ -43,12 +43,13 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
   return (
     <div className="page-stack">
       <PageHeader
+        updatedAt={notif?.lastSynced} stale={!!notif?.loadError}
         title="Thông báo"
         desc="Theo dõi thay đổi nghiệp vụ, xem thông báo chưa đọc và tùy chỉnh cách nhận."
         meta={(
           <span className="page-meta-line">
             <Icon name="bell" size={13} />
-            {notif?.loading && !items.length ? 'Đang tải' : unread ? unread + ' chưa đọc' : '0 chưa đọc'}
+            {notif?.loading && !items.length ? 'Đang tải' : notif?.loadError && !notif.lastSynced ? 'Chưa tải được' : unread ? unread + ' chưa đọc' : '0 chưa đọc'}
             {notif && notif.state === 'live' && <span className="badge mini ok"><i className="badge-dot" />Đã kết nối</span>}
             {notif && notif.state === 'connecting' && <span className="badge mini neutral"><i className="badge-dot" />Đang kết nối…</span>}
             {(notif && (notif.state === 'reconnecting' || notif.state === 'retrying')) && <span className="badge mini warn"><i className="badge-dot" />Đang kết nối lại</span>}

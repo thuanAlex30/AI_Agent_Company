@@ -1,22 +1,30 @@
 import { useState } from 'react';
 import { api, fmtVND, timeLeft, uuid, apiUpload } from '../api.js';
-import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // Finance: công nợ, thanh toán, đối soát, sao kê. Toàn bộ logic nghiệp vụ giữ nguyên.
-async function loadFinance() {
-  const settled = await Promise.allSettled([api('/api/debts'), api('/api/transactions'), api('/api/unallocated-payments')]);
-  const val = (i, fb) => (settled[i].status === 'fulfilled' ? (settled[i].value ?? fb) : fb);
-  return { debts: val(0, []), txs: val(1, []), held: val(2, []), errors: settled.map((s) => (s.status === 'rejected' ? s.reason : null)) };
+async function loadFinance({ signal, previous } = {}) {
+  const sections = await readSections({
+    debts: api('/api/debts', { signal }),
+    txs: api('/api/transactions', { signal }),
+    held: api('/api/unallocated-payments', { signal }),
+  }, previous);
+  return {
+    ...sections,
+    debts: sections.debts ?? [],
+    txs: sections.txs ?? [],
+    held: sections.held ?? [],
+  };
 }
 
 const remainOf = (d) => d.status === 'cancelled' ? 0 : Number(d.amount || 0) - Number(d.paid || 0);
 const sum = (rows, f) => rows.reduce((s, r) => s + Number(f(r) || 0), 0);
 
 export default function FinanceTab({ toast, unconfirmedRequests }) {
-  const { data, loading, refreshing, error, reload } = useQuery(loadFinance, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadFinance, []);
   const [kpi, setKpi] = useState(null);
   const [debtId, setDebtId] = useState('');
   const [amt, setAmt] = useState('');
@@ -88,6 +96,10 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
   const paya = debts.filter((x) => x.type === 'payable');
   const unmatched = txs.filter((x) => x.status === 'unmatched');
   const heldList = (held || []).filter((h) => ['held', 'refund_queued'].includes(String(h.status)));
+  const blocked = confirm && (refreshing || !!error ||
+    (confirm.kind === 'match' && (data.errors[1] || !unmatched.some(x => x.id === confirm.payload.txId))) ||
+    (['allocate-held', 'refund-held'].includes(confirm.kind) && (data.errors[2] || !heldList.some(x => x.id === confirm.payload.id))) ||
+    (['payment', 'remind', 'remind-all'].includes(confirm.kind) && data.errors[0] && !payment.pending));
   const arTotal = sum(recv, remainOf);
   const apTotal = sum(paya, remainOf);
 
@@ -99,13 +111,14 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Tài chính"
         eyebrow="Finance Workspace"
         desc="Công nợ, thanh toán, đối soát và nhập sao kê. Thanh toán là nghiệp vụ ghi sổ — luôn xác nhận trước khi gửi."
         actions={(
           <span className="btn-row">
-            <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('remind-all').catch((e) => toast(friendlyErr(e), 'err'))}>Nhắc tất cả</button>
-            <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('reconcile').catch((e) => toast(friendlyErr(e), 'err'))}>Chạy đối soát</button>
+            <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'remind-all'})}>Nhắc tất cả</button>
+            <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'reconcile'})}>Chạy đối soát</button>
             <button type="button" className="btn small ghost" onClick={loadKpi}>Chỉ số</button>
             <button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>
           </span>
@@ -113,6 +126,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {stale && <p className="alert warn" role="status">Một số khoản chưa cập nhật. Hãy tải lại trước khi ghi sổ.</p>}
       {!data?.errors?.some(Boolean) && (
       <div className="stat-strip" aria-label="Tóm tắt sổ công nợ">
         <div className="stat-box"><span>Phải thu còn lại</span><b>{fmtVND(arTotal)}</b><em>{recv.length} khoản</em></div>
@@ -225,10 +239,13 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
         </SectionCard>
       </div>
 
-      <ConfirmDialog open={!!confirm}
+      <ConfirmDialog open={!!confirm} disabled={Boolean(blocked)}
         title={confirm?.kind === 'payment' ? 'Xác nhận ghi khoản thanh toán?' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ?' : confirm?.kind === 'match' ? 'Xác nhận ghép giao dịch?' : confirm?.kind === 'allocate-held' ? 'Xác nhận phân bổ tiền chờ?' : confirm?.kind === 'refund-held' ? 'Xác nhận đã hoàn tiền chờ?' : 'Xác nhận?'}
         body={
-          confirm?.kind === 'payment' ? `Khoản nợ #${confirm.payload.debtId} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method === 'cash' ? 'tiền mặt' : confirm.payload.method === 'bank' ? 'ngân hàng' : 'ví điện tử'}?`
+          blocked ? 'Đang cập nhật hoặc dữ liệu đã thay đổi. Hãy kiểm tra lại trước khi xác nhận.'
+          : confirm?.kind === 'reconcile' ? 'Đối chiếu các giao dịch chưa khớp với đơn hàng theo quy tắc hiện tại?'
+          : confirm?.kind === 'remind-all' ? 'Gửi nhắc nợ cho tất cả khoản đủ điều kiện trong phạm vi của bạn?'
+          : confirm?.kind === 'payment' ? `Khoản nợ #${confirm.payload.debtId} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method === 'cash' ? 'tiền mặt' : confirm.payload.method === 'bank' ? 'ngân hàng' : 'ví điện tử'}?`
           : confirm?.kind === 'remind' ? `Nhắc khoản nợ #${confirm.payload.id} (còn lại ${fmtVND(remainOf(confirm.payload))})?`
           : confirm?.kind === 'match' ? `Ghép giao dịch ${confirm.payload.bankRef} vào đơn #${confirm.payload.orderId}?`
           : confirm?.kind === 'allocate-held' ? `Phân bổ khoản chờ ${confirm.payload.bankRef} vào đơn #${confirm.payload.orderId}?`

@@ -66,5 +66,5 @@ export const lookupOrder = (code, contact, signal) =>
   });
 export const lookupByToken = (code, token, signal) =>
   pub(`/api/public/orders/${encodeURIComponent(code.trim())}`, { signal, headers: { 'X-Lookup-Token': (token || '').trim() } });
-export const postChat = (body) =>
-  pub('/api/public/chat', { method: 'POST', body: JSON.stringify(body) });
+export const postChat = (body, signal) =>
+  pub('/api/public/chat', { signal, method: 'POST', body: JSON.stringify(body) });

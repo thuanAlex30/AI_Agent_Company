@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import OpsTab from './OpsTab.jsx';
 import ProductTab from './ProductTab.jsx';
 import CeoTab from './CeoTab.jsx';
 import HrTab from './HrTab.jsx';
@@ -127,4 +128,39 @@ describe('Tab: loading / error / empty / CRUD', () => {
     // Header cua tab render (khong crash khi danh sach rong)
     expect(screen.getAllByText('Nhân sự').length).toBeGreaterThan(0);
   });
+});
+
+it('nhận đơn mua đã duyệt bằng SKU và số lượng thực nhận, ngăn nhập trùng', async () => {
+  const requests = [];
+  mockFetch({
+    '/api/products': () => ({ body: okBody([{ sku: 'CF1', name: 'Cà phê' }, { sku: 'T1', name: 'Trà' }]) }),
+    '/api/shipments': () => ({ body: okBody([]) }),
+    '/api/purchase-orders': () => ({ body: okBody([
+      { id: 12, code: 'P12', amount: 120000, status: requests.length ? 'received' : 'approved' },
+      { id: 15, code: 'P15', amount: 160000, status: 'draft' },
+    ]) }),
+    '/api/purchase-orders/12/receive': ({ init }) => {
+      requests.push(init);
+      return { body: okBody({ id: 12, status: 'received' }) };
+    },
+  });
+  render(<OpsTab toast={noop} permissions={['po.write']} />);
+  const buttons = await screen.findAllByRole('button', { name: 'Nhập hàng' });
+  expect(buttons[1]).toBeDisabled();
+  await userEvent.click(buttons[0]);
+  const submit = screen.getByRole('button', { name: 'Xác nhận nhập hàng' });
+  expect(submit).toBeDisabled();
+  await userEvent.selectOptions(screen.getByLabelText('Sản phẩm 1'), 'CF1');
+  fireEvent.change(screen.getByLabelText('Số lượng nhận 1'), { target: { value: '1.5' } });
+  expect(submit).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Số lượng nhận 1'), { target: { value: '3' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Thêm sản phẩm' }));
+  expect(screen.getByLabelText('Sản phẩm 2').options[1]).toBeDisabled();
+  await userEvent.selectOptions(screen.getByLabelText('Sản phẩm 2'), 'T1');
+  fireEvent.change(screen.getByLabelText('Số lượng nhận 2'), { target: { value: '2' } });
+  await userEvent.click(submit);
+  await waitFor(() => expect(buttons[0]).toBeDisabled());
+  expect(requests).toHaveLength(1);
+  expect(requests[0].headers['Idempotency-Key']).toBeTruthy();
+  expect(JSON.parse(requests[0].body)).toEqual({ items: [{ sku: 'CF1', qty: 3 }, { sku: 'T1', qty: 2 }] });
 });

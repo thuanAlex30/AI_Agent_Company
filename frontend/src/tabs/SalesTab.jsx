@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
-import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { normText } from '../hooks/useSearch.js';
 import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline, useMutation } from '../components/ui.jsx';
@@ -8,10 +8,20 @@ import { Icon } from '../components/icons.jsx';
 
 const paymentOf = o => o.payment_status || (['paid', 'partial', 'refunded', 'unpaid'].includes(o.status) ? o.status : null);
 
-async function loadSales() {
-  const settled = await Promise.allSettled([api('/api/leads'), api('/api/orders'), api('/api/customers'), api('/api/products')]);
-  const val = (i, fb) => (settled[i].status === 'fulfilled' ? (settled[i].value ?? fb) : fb);
-  return { leads: val(0, []), orders: val(1, []), customers: val(2, []), products: val(3, []), settled };
+async function loadSales({ signal, previous } = {}) {
+  const sections = await readSections({
+    leads: api('/api/leads', { signal }),
+    orders: api('/api/orders', { signal }),
+    customers: api('/api/customers', { signal }),
+    products: api('/api/products', { signal }),
+  }, previous);
+  return {
+    ...sections,
+    leads: sections.leads ?? [],
+    orders: sections.orders ?? [],
+    customers: sections.customers ?? [],
+    products: sections.products ?? [],
+  };
 }
 
 /**
@@ -19,7 +29,7 @@ async function loadSales() {
  * (events -> plan -> tasks -> actions). Khong bia: chi hien du lieu backend tra.
  */
 function OrderAiPanel({ order, onClose }) {
-  const { data, loading, error, reload } = useQuery(() => api('/api/orders/' + order.id + '/ai'), [order.id]);
+  const { data, loading, error, reload } = useQuery(({ signal }) => api('/api/orders/' + order.id + '/ai', { signal }), [order.id]);
   const items = useMemo(() => {
     if (!data) return [];
     const out = [];
@@ -104,7 +114,7 @@ const orderLine = (sku = null) => ({ key: uuid(), sku, qty: 1 });
 export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
   const canWriteOrders = !permissions || permissions.includes('orders.write');
   const canWriteLeads = !permissions || permissions.includes('leads.write');
-  const { data, loading, refreshing, error, reload } = useQuery(loadSales, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadSales, []);
   const [ln, setLn] = useState('');
   const [lp, setLp] = useState('');
   const [cust, setCust] = useState(null); // {id,label}
@@ -150,7 +160,8 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
   if (error && !data) return (<><PageHeader title="Kinh doanh" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const { leads, orders, customers, products } = data;
-  const [leadError, orderError, customerError, productError] = data.settled.map(s => s.status === 'rejected' ? s.reason : null);
+  const [leadError, orderError, customerError, productError] = data.errors;
+  const ordersWritable = canWriteOrders && !orderError && !error;
   const custOptions = customers.map((c) => ({ value: String(c.id), label: `${c.name}${c.code ? ' (' + c.code + ')' : ''}${c.phone ? ' · ' + c.phone : ''}` }));
   const prodOptions = products.map((p) => ({ value: p.sku, label: `${p.name ? p.name + ' — ' : ''}${p.sku}` }));
 
@@ -164,12 +175,18 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
     return (pay === 'paid' || pay === 'partial') && !['cancelled', 'rejected'].includes(o.fulfillment_status || '');
   };
 
+  const orderChanged = ['cancel', 'refund'].includes(confirm?.kind) && (!ordersWritable ||
+    !orders.some(o => o.id === confirm.payload.id && o.amount === confirm.payload.amount &&
+      o.payment_status === confirm.payload.payment_status && o.fulfillment_status === confirm.payload.fulfillment_status &&
+      (confirm.kind === 'cancel' ? canCancel(o) : canRefund(o))));
+
   const openLeads = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
   const orderValue = orders.reduce((s, o) => s + Number(o.amount || 0), 0);
 
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Kinh doanh"
         eyebrow="Sales & CRM"
         desc="Khách tiềm năng → đơn hàng. Tạo đơn trừ kho và sinh công nợ tại máy chủ."
@@ -206,7 +223,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
               m.setError(null);
               setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: uuid() } });
             }}>
-              <fieldset className="workspace-fieldset" disabled={!!order.pending || m.busy || !!customerError || !!productError}>
+              <fieldset className="workspace-fieldset" disabled={!!order.pending || m.busy || !ordersWritable || !!customerError || !!productError}>
               <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" value={cust?.id} onPick={(o) => setCust(o && { id: o.value, label: o.label })} />
               <div className="stack" style={{ gap: 10 }}>
                 {shownLines.map((line, i) => (
@@ -246,8 +263,8 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                 { key: 'act', head: '', render: (o) => (
                   <span className="btn-row">
                     <button type="button" className="btn small ghost" onClick={() => setAiOrder(aiOrder && aiOrder.id === o.id ? null : o)} title="Agent đã làm gì cho đơn này">AI</button>
-                    {canWriteOrders && <><button type="button" className="btn small ghost" disabled={m.busy || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
-                    <button type="button" className="btn small ghost" disabled={m.busy || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button></>}
+                    {canWriteOrders && <><button type="button" className="btn small ghost" disabled={m.busy || !ordersWritable || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
+                    <button type="button" className="btn small ghost" disabled={m.busy || !ordersWritable || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button></>}
                   </span>
                 ) },
               ]}
@@ -270,7 +287,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                 { key: 'name', head: 'Tên', render: (l) => <b>{l.name}</b> },
                 { key: 'phone', head: 'SĐT' },
                 { key: 'stage', head: 'Giai đoạn', render: (l) => <StatusBadge value={l.stage} /> },
-                { key: 'act', head: '', render: (l) => (canWriteLeads && l.stage !== 'won' && l.stage !== 'lost')
+                { key: 'act', head: '', render: (l) => (canWriteLeads && !leadError && l.stage !== 'won' && l.stage !== 'lost')
                   ? <button type="button" className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
               ]}
               rows={leads} pageSize={30} keyOf={(l) => l.id}
@@ -281,9 +298,9 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
 
       <ConfirmDialog open={!!confirm} danger={confirm?.kind === 'cancel' || confirm?.kind === 'refund'}
         title={confirm?.kind === 'convert' ? 'Chuyển đổi khách tiềm năng?' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn hàng?' : confirm?.kind === 'cancel' ? 'Xác nhận hủy đơn?' : 'Xác nhận hoàn tiền?'}
-        body={confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'ghi bút toán hoàn và chờ đối soát chi trả?'}`}
+        body={orderChanged ? 'Dữ liệu đơn đã thay đổi hoặc chưa cập nhật được. Hãy tải lại trước khi tiếp tục.' : confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'ghi bút toán hoàn và chờ đối soát chi trả?'}`}
         confirmLabel={confirm?.kind === 'convert' ? 'Chuyển đổi' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn' : confirm?.kind === 'cancel' ? 'Hủy đơn' : 'Hoàn đơn'}
-        busy={m.busy} onCancel={() => setConfirm(null)}
+        busy={m.busy} disabled={orderChanged} onCancel={() => setConfirm(null)}
         onConfirm={() => {
           if (confirm.kind === 'order') {
             m.run('order', confirm.payload).catch((e2) => toast(friendlyErr(e2), 'err'));

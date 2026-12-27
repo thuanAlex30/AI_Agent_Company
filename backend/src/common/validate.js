@@ -45,6 +45,17 @@ function reqIntPos(body, field, opts = {}) {
   }
   return n;
 }
+function optionalDate(body, field) {
+  const value = reqStr(body, field, { optional: true });
+  if (!value) return null;
+  const date = new Date(value + 'T00:00:00Z');
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) || value.startsWith('0000-') ||
+      !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new AppError('VALIDATION', 'Ngày không hợp lệ (YYYY-MM-DD)', 400, { fields: [field] });
+  }
+  return value;
+}
+
 function reqCode(body, field = 'code') {
   const s = reqStr(body, field, { max: 32 });
   if (!/^[A-Za-z0-9_-]+$/.test(s)) throw new AppError('VALIDATION', `Ma ${field} chi gom chu/so/-/ _`, 400, { fields: [field] });
@@ -56,4 +67,4 @@ async function employeeIdByCode(dbOrConn, employeeCode) {
   return row.id;
 }
 
-module.exports = { normalizeBodyError, reqStr, reqIntPos, reqCode, employeeIdByCode };
+module.exports = { normalizeBodyError, reqStr, reqIntPos, reqCode, optionalDate, employeeIdByCode };

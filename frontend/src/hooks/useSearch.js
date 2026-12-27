@@ -19,20 +19,25 @@ export function normText(v) {
     .toLowerCase();
 }
 
-/** Một dòng khớp nếu BẤT KỲ giá trị nguyên thuỷ nào chứa từ khóa (đối tượng -> JSON). */
-export function rowMatches(row, query) {
-  const q = normText(query).trim();
-  if (!q) return true;
-  if (row == null) return false;
-  if (typeof row !== 'object') return normText(row).includes(q);
-  return Object.values(row).some((v) => {
-    if (v == null) return false;
-    if (typeof v === 'object') return normText(JSON.stringify(v)).includes(q);
-    return normText(v).includes(q);
+// Search only explicitly presented scalar values. Never stringify a row.
+const defaults = ['code', 'sku', 'name', 'customer', 'title', 'status'].map(key => ({ key }));
+const internalField = /(^|_)(password|passwd|secret|credential|token|csrf|metadata|authorization|idempotency|api_key|internal|hash)(_|$)/i;
+
+function matches(row, q, columns) {
+  if (!row) return false;
+  return columns.some(col => {
+    if (col.searchable === false || internalField.test(col.key) || ['act', 'actions'].includes(col.key)) return false;
+    const value = col.searchValue ? col.searchValue(row) : row[col.key];
+    return ['string', 'number', 'boolean'].includes(typeof value) && normText(value).includes(q);
   });
 }
 
-export function filterRows(rows, query) {
-  if (!query || !query.trim()) return rows;
-  return (rows || []).filter((r) => rowMatches(r, query));
+export function rowMatches(row, query, columns = defaults) {
+  const q = normText(query).trim();
+  return !q || matches(row, q, columns);
+}
+
+export function filterRows(rows, query, columns = defaults) {
+  const q = normText(query).trim();
+  return q ? (rows || []).filter(r => matches(r, q, columns)) : rows;
 }

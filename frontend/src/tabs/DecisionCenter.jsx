@@ -9,10 +9,10 @@ const KIND_TONE = { fact: 'ok', strong_inference: 'ok', weak_inference: 'warn', 
 const CONF_TONE = { verified: 'ok', strong: 'ok', weak: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 
 export default function DecisionCenter({ toast, onChanged, canDecide = false }) {
-  const { data, loading, error, reload } = useQuery(() => api('/api/ai/decisions?needs_approval=1'), []);
+  const { data, loading, error, reload } = useQuery(({ signal }) => api('/api/ai/decisions?needs_approval=1', { signal }), []);
   const [open, setOpen] = useState(null);
   const [confirm, setConfirm] = useState(null);
-  const detail = useQuery(() => (open ? api(`/api/ai/decisions/${open}`) : Promise.resolve(null)), [open]);
+  const detail = useQuery(({ signal }) => (open ? api(`/api/ai/decisions/${open}`, { signal }) : Promise.resolve(null)), [open]);
   const m = useMutation(async (id, decision) => {
     await api(`/api/ai/decisions/${id}/decide`, { method: 'POST', body: JSON.stringify({ decision }) });
     toast(decision === 'accepted' ? 'Đã chấp nhận quyết định' : 'Đã từ chối quyết định', 'ok');
@@ -51,8 +51,8 @@ export default function DecisionCenter({ toast, onChanged, canDecide = false }) 
         )}
       </SectionCard>
       {open && (
-        <SectionCard title={`Chi tiết quyết định #${open}`} desc="Bằng chứng, nguyên nhân, phương án — tất cả từ DB.">
-          {(detail.loading || detail.refreshing) && <LoadingState />}
+        <SectionCard title={`Chi tiết quyết định #${open}`} desc="Bằng chứng, nguyên nhân và phương án liên quan." actions={<button type="button" className="btn small ghost" onClick={() => setOpen(null)}>Đóng</button>}>
+          {detail.loading && <LoadingState />}
           {detail.error && <ErrorState error={detail.error} onRetry={detail.reload} />}
           {detail.data && String(detail.data.decision?.id) === String(open) && (
             <>
@@ -62,7 +62,7 @@ export default function DecisionCenter({ toast, onChanged, canDecide = false }) 
                 empty="Chưa ghi finding nào cho quyết định này."
                 columns={[
                   { key: 'dept_code', head: 'Phòng' },
-                  { key: 'finding', head: 'Finding' },
+                  { key: 'finding', head: 'Phát hiện' },
                   { key: 'kind', head: 'Loại', render: (r) => <StatusBadge value={r.kind} tone={KIND_TONE[r.kind] || 'neutral'} /> },
                   { key: 'source_system', head: 'Nguồn' },
                 ]}

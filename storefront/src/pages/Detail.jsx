@@ -57,10 +57,10 @@ function Product({slug,toast}) {
   // San pham tuong tu: lay tu catalog THAT (cung danh muc truoc), khong bia du lieu.
   useEffect(() => {
     if (!p) return undefined;
-    let alive = true;
-    getProducts('limit=50')
+    const controller = new AbortController();
+    getProducts('limit=50', {signal: controller.signal})
       .then((d) => {
-        if (!alive) return;
+        if (controller.signal.aborted) return;
         const others = (d.items || []).filter((x) => x.sku !== p.sku);
         const same = others.filter((x) => (x.is_combo ? 'combo' : x.category) === (p.is_combo ? 'combo' : p.category));
         const sameSku = new Set(same.map((x) => x.sku));
@@ -68,7 +68,7 @@ function Product({slug,toast}) {
         setRelated([...same, ...rest].slice(0, 4));
       })
       .catch(() => { /* goi y la phu: loi khong duoc lam hong trang chi tiet */ });
-    return () => { alive = false; };
+    return () => controller.abort();
   }, [p]);
 
   if (err) {
@@ -140,6 +140,14 @@ function Product({slug,toast}) {
                   aria-pressed={i === imageIndex}
                   aria-label={`Xem ảnh ${i + 1}`}
                   onClick={() => setSelectedImage(src)}
+                  onKeyDown={e => {
+                    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+                    e.preventDefault();
+                    const next = e.key === 'Home' ? 0 : e.key === 'End' ? gallery.length - 1 :
+                      (i + (e.key === 'ArrowRight' ? 1 : -1) + gallery.length) % gallery.length;
+                    setSelectedImage(gallery[next]);
+                    e.currentTarget.parentElement.children[next]?.focus();
+                  }}
                 >
                   <ProductMedia p={p} urls={[src]} ratio="thumb" onFailure={markImageFailed} decorative/>
                 </button>

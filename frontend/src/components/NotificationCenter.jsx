@@ -110,7 +110,7 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
     if (!open) return undefined;
     function onDoc(e) { if (wrapRef.current && !wrapRef.current.contains(e.target)) close(false); }
     function onKey(e) {
-      if (e.key !== 'Escape') return;
+      if (e.defaultPrevented || e.isComposing || e.key !== 'Escape') return;
       e.preventDefault();
       close(true);
     }
@@ -193,6 +193,8 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
               <button type="button" className="btn small ghost" onClick={() => notif.markAllRead()}>Đọc tất cả</button>
             )}
           </div>
+          {state === 'connecting' && <div className="notif-banner neutral" role="status">Đang kết nối thông báo…</div>}
+          {state === 'live' && <div className="notif-banner neutral">Đã kết nối kênh thông báo</div>}
           {BUSY.includes(state) && <div className="notif-banner warn"><Icon name="refresh" size={13} />Mất kết nối tạm thời, đang tự kết nối lại…</div>}
           {state === 'expired' && <div className="notif-banner warn"><Icon name="lock" size={13} />Phiên đã hết hiệu lực. Vui lòng đăng nhập lại.</div>}
           {state === 'offline' && <div className="notif-banner neutral"><Icon name="offline" size={13} />Ngoại tuyến — nội dung có thể cũ. Bấm tải lại khi có mạng.</div>}

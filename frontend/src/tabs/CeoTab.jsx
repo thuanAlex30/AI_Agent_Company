@@ -1,28 +1,27 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { api, fmtVND } from '../api.js';
-import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline } from '../components/ui.jsx';
+import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
+import { DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { focusForRole } from '../roleFocus.js';
 import DeptOverview, { DEPT_METRICS } from './DeptOverview.jsx';
 
 // [U1] Mỗi khối gọi API riêng bằng Promise.allSettled; khối 403 bị ẩn thay vì làm sập cả tab.
-async function loadCeo() {
-  const settled = await Promise.allSettled([
-    api('/api/sales/kpi'),
-    api('/api/finance/kpis'),
-    api('/api/approvals?limit=200'),
-    api('/api/ops/alerts'),
-    api('/api/departments/overview'),
-  ]);
-  const val = (i, fallback) => (settled[i].status === 'fulfilled' ? (settled[i].value ?? fallback) : null);
+async function loadCeo({ signal, previous } = {}) {
+  const sections = await readSections({
+    kpi: api('/api/sales/kpi', { signal }),
+    fin: api('/api/finance/kpis', { signal }),
+    appr: api('/api/approvals?limit=200', { signal }),
+    alerts: api('/api/ops/alerts', { signal }),
+    overview: api('/api/departments/overview', { signal }),
+  }, previous);
   return {
-    kpi: val(0, {}),
-    fin: val(1, {}),
-    appr: val(2, []),
-    alerts: val(3, []),
-    overview: val(4, null),
-    errors: settled.map((s) => (s.status === 'rejected' ? s.reason : null)),
+    ...sections,
+    kpi: sections.kpi ?? null,
+    fin: sections.fin ?? null,
+    appr: sections.appr ?? null,
+    alerts: sections.alerts ?? null,
+    overview: sections.overview ?? null,
   };
 }
 
@@ -39,7 +38,7 @@ const todayVN = () => new Date().toLocaleDateString('vi-VN', { weekday: 'long', 
 
 export default function CeoTab({ toast, user }) {
   const { data, loading, refreshing, error, reload } = useQuery(loadCeo, []);
-  const [range, setRange] = useState('30d');
+
 
   const activity = useMemo(() => {
     if (!data) return [];
@@ -118,8 +117,8 @@ export default function CeoTab({ toast, user }) {
         <div className="exec-kpi-grid" role="group" aria-label="Chỉ số kinh doanh và tài chính">
           <KpiHero
             label="Doanh thu 30 ngày"
-            value={kpi ? fmtVND(kpi.revenue30d) : '—'}
-            count={kpi && Number.isFinite(Number(kpi.revenue30d)) ? Number(kpi.revenue30d) : null}
+            value={kpi?.revenue30d != null ? fmtVND(kpi.revenue30d) : '—'}
+            count={kpi?.revenue30d != null && Number.isFinite(Number(kpi.revenue30d)) ? Number(kpi.revenue30d) : null}
             format={(v) => fmtVND(Math.round(v))}
             hint="Chỉ tính đơn đã duyệt"
             icon="chart"
@@ -127,7 +126,7 @@ export default function CeoTab({ toast, user }) {
           <div className="exec-kpi-side">
             <KpiCard label="Đơn 30 ngày" value={kpi?.orders30d ?? '—'} hint="Số đơn đã duyệt" icon="sales" />
             <KpiCard label="Tỉ lệ thắng" value={kpi?.win_rate != null ? kpi.win_rate + '%' : '—'} hint="Đơn thắng trên tổng số đơn thắng và thua" icon="spark" />
-            {fin && <KpiCard label="Công nợ phải thu (AR)" value={fmtVND(fin.ar)} hint="Khoản phải thu còn mở" tone={Number(fin.ar) > 0 ? 'warn' : 'neutral'} icon="finance" />}
+            {fin && <KpiCard label="Công nợ phải thu (AR)" value={fin.ar == null ? '—' : fmtVND(fin.ar)} hint="Khoản phải thu còn mở" tone={Number(fin.ar) > 0 ? 'warn' : 'neutral'} icon="finance" />}
             {fin && <KpiCard label="DSO" value={fin.dso != null ? fin.dso + ' ngày' : '—'} hint="Số ngày thu tiền bình quân" icon="clock" />}
           </div>
         </div>
@@ -164,15 +163,13 @@ export default function CeoTab({ toast, user }) {
           {overview && overview.sales && !overview.sales.hidden && (
             <SectionCard title="Hiệu quả kinh doanh" desc="Doanh thu, đơn, tỉ lệ thắng và giữ chân khách hàng trong 30 ngày.">
               <div className="split-2">
-                <BarList
-                  items={[
-                    { label: 'Doanh thu 30d', value: Number(overview.sales.revenue30d) || 0 },
-                    { label: 'Đơn 30d', value: Number(overview.sales.orders30d) || 0 },
-                  ]}
-                  valueFmt={(v) => v.toLocaleString('vi-VN')} />
                 <div className="stack">
-                  <div className="stat-box"><span>Tỉ lệ thắng</span><b>{overview.sales.win_rate ?? 0}%</b><em>Won / (won + lost)</em></div>
-                  <div className="stat-box"><span>Giữ chân khách</span><b>{overview.sales.retention ?? 0}%</b><em>Khách quay lại mua ≥ 2 đơn</em></div>
+                  <div className="stat-box"><span>Doanh thu 30 ngày</span><b>{overview.sales.revenue30d == null ? '—' : fmtVND(overview.sales.revenue30d)}</b></div>
+                  <div className="stat-box"><span>Số đơn 30 ngày</span><b>{overview.sales.orders30d ?? '—'}</b></div>
+                </div>
+                <div className="stack">
+                  <div className="stat-box"><span>Tỉ lệ thắng</span><b>{overview.sales.win_rate == null ? '—' : overview.sales.win_rate + '%'}</b><em>Tỷ lệ chuyển đổi trong các cơ hội đã chốt</em></div>
+                  <div className="stat-box"><span>Giữ chân khách</span><b>{overview.sales.retention == null ? '—' : overview.sales.retention + '%'}</b><em>Khách quay lại mua ≥ 2 đơn</em></div>
                 </div>
               </div>
             </SectionCard>

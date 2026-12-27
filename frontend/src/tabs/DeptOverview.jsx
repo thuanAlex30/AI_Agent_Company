@@ -85,11 +85,11 @@ export default function DeptOverview({ overview }) {
   const constellation = buildConstellation(overview);
 
   return (
-    <SectionCard title="Toàn cảnh phòng ban" desc="Số liệu tổng hợp từ /api/departments/overview, đã lọc theo phạm vi dữ liệu của bạn.">
+    <SectionCard title="Toàn cảnh phòng ban" desc="Các chỉ số chính của từng phòng ban trong phạm vi bạn được xem.">
       {/* Trực quan 3D: tương quan khối lượng đang mở giữa các phòng ban.
           Chỉ hiện khi có ≥3 phòng ban có chỉ số đếm được — dưới ngưỡng đó
           thì card số liệu bên dưới đã đủ rõ, 3D không thêm thông tin. */}
-      {constellation.length >= 3 && (
+      {constellation.filter(item => !item.hidden).length >= 3 && (
         <div style={{ marginBottom: 'var(--s-4)' }}>
           <DeptConstellation items={constellation} height={280} />
         </div>

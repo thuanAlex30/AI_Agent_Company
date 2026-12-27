@@ -7,10 +7,10 @@ import { Icon } from '../components/icons.jsx';
 import IntelligenceCenter from './IntelligenceCenter.jsx';
 import DecisionCenter from './DecisionCenter.jsx';
 
-async function loadTower() {
+async function loadTower({ signal } = {}) {
   const [tower, model] = await Promise.all([
-    api('/api/ai/control-tower'),
-    api('/api/ai/model-status').catch(() => null),
+    api('/api/ai/control-tower', { signal }),
+    api('/api/ai/model-status', { signal }).catch(() => null),
   ]);
   return { ...tower, model_status: model };
 }
@@ -27,13 +27,23 @@ const ACTIONS = {
 };
 
 /** Trang thai that tu DB: khong hien "online" neu chua dang ky. */
-function AgentGrid({ agents = [], tasks = [] }) {
+function measuredAgents(agents, stamp, stale) {
+  return (agents || []).map(agent => {
+    if (agent.status !== 'online') return agent;
+    const age = Date.parse(stamp) - Date.parse(agent.last_heartbeat_at);
+    // Only present an online sample if it is within two monitoring intervals.
+    return !stale && age >= 0 && age <= 90000 ? agent : { ...agent, status: 'unknown' };
+  });
+}
+
+function AgentGrid({ agents = [], tasks = [], executions = [] }) {
   const [selected, setSelected] = useState(null);
   const [status, setStatus] = useState('');
   const query = normText(useSearch()).trim();
   const visible = agents.filter(a => (!status || a.status === status) &&
     normText([a.key, a.name, a.dept, a.modelTier].join(' ')).includes(query));
   const agent = agents.find(a => a.key === selected);
+  const history = agent ? executions.filter(a => a.agent_key === agent.key) : [];
   const related = agent ? tasks.filter(t => t.assignee_agent === agent.key) : [];
   if (!agents.length) return <EmptyState title="Chưa có agent nào được đăng ký" />;
   return <>
@@ -68,15 +78,19 @@ function AgentGrid({ agents = [], tasks = [] }) {
       </dl>
       <h3>Nhiệm vụ gần đây</h3>
       {related.length ? <Timeline items={related.map(t => ({
-        key: t.id, title: [t.code, t.objective].filter(Boolean).join(' · '), meta: t.status,
+        key: t.id, title: [t.code, t.objective].filter(Boolean).join(' · '), meta: [t.status, t.updated_at || t.created_at].filter(Boolean).join(' · '),
         tone: t.status === 'failed' ? 'danger' : t.status === 'completed' ? 'ok' : 'info',
       }))} /> : <p className="muted">Chưa có nhiệm vụ liên quan trong dữ liệu đã tải.</p>}
+      {history.length > 0 && <><h3>Lần thực thi gần đây</h3><Timeline items={history.map(a => ({
+        key: a.id, title: a.tool, meta: [a.status, a.created_at].filter(Boolean).join(' · '),
+        tone: a.status === 'executed' ? 'ok' : 'warn',
+      }))} /></>}
     </Drawer>}
   </>;
 }
 
 export default function AiControlTower({ toast, permissions = [] }) {
-  const { data, loading, refreshing, error, reload } = useQuery(loadTower, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadTower, [], { pollMs: 45000 });
   const [tab, setTab] = useState('overview');
   const [confirmation, setConfirmation] = useState(null);
   const permits = (action) => permissions.includes(ACTIONS[action].permission);
@@ -107,6 +121,8 @@ export default function AiControlTower({ toast, permissions = [] }) {
   const tasks = data.tasks || {};
   const actions = data.actions || {};
   const fallback = data.fallback || [];
+  const agents = list => measuredAgents(list, data.generated_at, stale);
+  const openCount = Array.isArray(data.fallback) ? fallback.filter(f => f.status === 'open').length : null;
   // V15.2: pham vi du lieu do BACKEND quyet dinh. Frontend chi HIEN THI dung
   // pham vi do (khong tu mo rong, khong tu loc lai theo quyen doan tu ten role).
   const healthScope = h.scope || null;
@@ -119,6 +135,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="AI Control Tower"
         desc="Theo dõi tình trạng AI, quyết định cần duyệt và công việc cần người tiếp quản."
         meta={scopeText(healthScope)}
@@ -138,7 +155,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       {error && <ErrorState error={error} onRetry={reload} />}
       <div className="kpis" role="group" aria-label="Chỉ số AI vận hành">
-        <KpiCard label="Trạng thái AI" value={{ healthy: 'Ổn định', degraded: 'Suy giảm' }[h.status] || h.status || 'Chưa xác định'} icon="spark" tone={h.status === 'healthy' ? 'ok' : h.status ? 'warn' : 'neutral'} />
+        <KpiCard label="Trạng thái AI" value={stale ? 'Dữ liệu cũ' : { healthy: 'Ổn định', degraded: 'Suy giảm' }[h.status] || h.status || 'Chưa xác định'} icon="spark" tone={stale ? 'warn' : h.status === 'healthy' ? 'ok' : h.status ? 'warn' : 'neutral'} />
         <KpiCard label="Mô hình" value={model?.model ? String(model.model).split('/').pop() : '—'} hint={model ? (model.available ? 'Sẵn sàng' : 'Không sẵn sàng') : 'Chưa tải được trạng thái'} icon="spark" tone={model ? model.available ? 'ok' : 'warn' : 'neutral'} />
         <KpiCard label="Sự kiện chờ" value={h.events?.pending ?? '—'} icon="refresh" tone={Number(h.events?.dead) > 0 ? 'err' : 'neutral'} />
         <KpiCard label="Nhiệm vụ quá hạn" value={tasks.overdue ?? '—'} icon="clock" tone={Number(tasks.overdue) > 0 ? 'err' : 'neutral'} />
@@ -168,8 +185,14 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       <div id="ai-tower-panel" role="tabpanel" aria-labelledby={`ai-tower-panel-tab-${tab}`} className="page-stack workspace-tab-panel">
       {tab === 'overview' && (
-        <>
-          <SectionCard title="Vấn đề đang phát sinh" desc="Kế hoạch AI đã tạo từ dữ liệu thật (ai_plans).">
+        <div className="tower-overview">
+          <nav className="tower-priorities" aria-label="Điều hành công việc">
+            <button type="button" onClick={() => setTab('fallback')}><span>Cần tiếp quản</span><strong>{openCount ?? '—'}</strong></button>
+            <button type="button" onClick={() => setTab('tasks')}><span>Nhiệm vụ quá hạn</span><strong>{tasks.overdue ?? '—'}</strong></button>
+            {permissions.includes('ai.tasks.read') && <button type="button" onClick={() => setTab('decisions')}><span>Chờ quyết định</span><strong>{data.decision_center?.needs_approval ?? '—'}</strong></button>}
+            <button type="button" onClick={() => setTab('workforce')}><span>Hàng đợi gần đây</span><strong>{data.ai_workforce?.queue_depth ?? '—'}</strong></button>
+          </nav>
+          <SectionCard title="Kế hoạch đang theo dõi" desc="Chọn kế hoạch để xem mục tiêu, phòng ban và tiến độ.">
             <DataTable detailTitle="Chi tiết kế hoạch"
               rows={data.plans || []}
               keyOf={(r) => r.id}
@@ -183,9 +206,9 @@ export default function AiControlTower({ toast, permissions = [] }) {
               ]}
             />
           </SectionCard>
-          <SectionCard title="Sức khỏe AI" desc="Circuit breaker và hàng đợi sự kiện.">
+          <SectionCard title="Sức khỏe AI" desc="Trạng thái liên lạc và cơ chế ngắt khi có lỗi.">
             <DataTable detailTitle="Tình trạng tác nhân"
-              rows={h.agents || []}
+              rows={agents(h.agents)}
               keyOf={(r) => r.key}
               empty="Chưa có agent được đăng ký."
               columns={[
@@ -197,7 +220,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
               ]}
             />
           </SectionCard>
-        </>
+        </div>
       )}
 
       {tab === 'intelligence' && <IntelligenceCenter />}
@@ -234,10 +257,10 @@ export default function AiControlTower({ toast, permissions = [] }) {
             <div className="kpis" role="list" aria-label="Chỉ số lực lượng AI">
               <KpiCard label="Agent" value={data.ai_workforce?.agents_total ?? '—'} hint="trong phạm vi của bạn" icon="team" tone="neutral" />
               <KpiCard label="Hàng đợi" value={data.ai_workforce?.queue_depth ?? '—'} hint="task chờ nhận" icon="refresh" tone="neutral" />
-              <KpiCard label="Cần người" value={data.ai_workforce?.escalation_open ?? '—'} hint="fallback đang mở" icon="alert" tone={data.ai_workforce?.escalation_open == null ? 'neutral' : data.ai_workforce.escalation_open ? 'warn' : 'ok'} />
+              <KpiCard label="Cần người" value={openCount ?? '—'} hint="fallback đang mở" icon="alert" tone={openCount == null ? 'neutral' : openCount ? 'warn' : 'ok'} />
             </div>
             <DataTable detailTitle="Chi tiết tác nhân"
-              rows={data.ai_workforce?.agents || []}
+              rows={agents(data.ai_workforce?.agents)}
               keyOf={(r) => r.key}
               empty="Chưa có agent nào."
               columns={[
@@ -293,12 +316,12 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       {tab === 'agents' && (
         <SectionCard title="Tác nhân và bộ điều phối" desc="Chọn tác nhân để xem trạng thái và các nhiệm vụ gần đây trong phạm vi của bạn.">
-          <AgentGrid agents={data.agents || []} tasks={tasks.recent || []} />
+          <AgentGrid agents={agents(data.agents)} tasks={tasks.recent || []} executions={actions.recent || []} />
         </SectionCard>
       )}
 
       {tab === 'tasks' && (
-        <SectionCard title="Nhiệm vụ AI Workforce" desc="AI giao việc cho agent hoặc nhân sự; SLA theo dõi tự động.">
+        <SectionCard title="Nhiệm vụ AI Workforce" desc="Lọc theo trạng thái và hạn xử lý trong tối đa 50 nhiệm vụ gần nhất.">
           <DataTable detailTitle="Chi tiết nhiệm vụ"
             rows={tasks.recent || []}
             keyOf={(r) => r.id}
@@ -310,7 +333,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
               { key: 'assignee_agent', head: 'Giao cho', render: (r) => r.assignee_agent || (r.assignee_user ? `user#${r.assignee_user}` : '—') },
               { key: 'priority', head: 'Ưu tiên', render: (r) => <StatusBadge value={r.priority} /> },
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
-              { key: 'sla_due_at', head: 'SLA', render: (r) => (r.sla_due_at ? String(r.sla_due_at).slice(0, 16).replace('T', ' ') : '—') },
+              { key: 'sla_due_at', head: 'Hạn xử lý', filterValue: t => !t.sla_due_at || ['completed', 'cancelled', 'failed'].includes(t.status) ? 'Không áp dụng' : Date.parse(t.sla_due_at) < Date.parse(data.generated_at) ? 'Quá hạn' : 'Trong hạn', render: (r) => (r.sla_due_at ? String(r.sla_due_at).slice(0, 16).replace('T', ' ') : '—') },
             ]}
           />
         </SectionCard>
@@ -318,7 +341,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       {tab === 'actions' && (
         <>
-          <SectionCard title="Hành động AI đã thực thi" desc="Mỗi hành động có policy decision + kết quả xác minh (ai_actions).">
+          <SectionCard title="Hành động AI đã thực thi" desc="Kết quả thực thi và mức tự chủ của từng tác nhân.">
             <DataTable detailTitle="Hành động đã thực thi"
               rows={actions.recent || []}
               keyOf={(r) => r.id}

@@ -1,3 +1,4 @@
+import useOrderWatch, {ongoing, retryWindow} from '../../hooks/useOrderWatch.js';
 // pages/account/MyOrders.jsx — lich su don + chi tiet don cua CHINH khach dang nhap.
 // Khong co du lieu ca nhan nao trong URL: quyen so huu kiem tra o backend
 // (WHERE customer_account_id = tai khoan trong token).
@@ -138,15 +139,17 @@ function OrderHistory() {
   const refresh = () => setTick(t => t + 1);
   useEffect(() => {
     let live = true;
-    customerApi.orders(`limit=${PAGE_SIZE}&offset=${offset}`).then(data => {
+    const controller = new AbortController();
+    customerApi.orders(`limit=${PAGE_SIZE}&offset=${offset}`, controller.signal).then(data => {
       if (!live) return;
       if (!data.items.length && offset) setOffset(0);
-      else setResult({offset, tick, data});
+      else setResult({offset, tick, data, updated: Date.now()});
     }).catch(e => {
-      if (live) setResult(previous => ({offset, tick, data: previous.offset === offset && ![401, 403, 404].includes(e.status) ? previous.data : undefined, error: refreshError(e)}));
+      if (live) setResult(previous => ({offset, tick, data: previous.offset === offset && ![401, 403, 404].includes(e.status) ? previous.data : undefined, error: refreshError(e), updated: previous.updated, failed: retryWindow(previous.failed,e)}));
     });
-    return () => {live = false;};
+    return () => {live = false; controller.abort();};
   }, [offset, tick]);
+  const watch = useOrderWatch({enabled: data?.items?.some(ongoing), busy, updated: result.updated, failed: result.failed, refresh});
 
   return (
     <div className="cf-page cafe-scope purchase-account-page">
@@ -160,6 +163,7 @@ function OrderHistory() {
         </div>
         <Button variant="ghost" icon="refresh" loading={busy && Boolean(data)} disabled={busy} onClick={refresh}>Cập nhật đơn hàng</Button>
       </header>
+      {data && <p className="purchase-note" role="status">{watch.label}</p>}
       {error && (data ? <p className="alert err" role="alert">Chưa cập nhật được đơn hàng. Đang hiển thị lần tải trước. {error}</p>
         : <ErrorState title="Không tải được đơn hàng" description={error} onRetry={refresh}/>)}
       {busy && <div role="status"><span className="sr-only">Đang tải đơn hàng…</span>{!data && <Skeleton h={90}/>}</div>}
@@ -206,12 +210,14 @@ function OrderDetail({code}) {
 
   useEffect(() => {
     let live = true;
-    customerApi.order(code).then(data => { if (live) setResult({tick, data}); })
+    const controller = new AbortController();
+    customerApi.order(code, controller.signal).then(data => { if (live) setResult({tick, data, updated: Date.now()}); })
       .catch(e => {
-        if (live) setResult(previous => ({tick, data: [401, 403, 404].includes(e.status) ? undefined : previous.data, error: refreshError(e)}));
+        if (live) setResult(previous => ({tick, data: [401, 403, 404].includes(e.status) ? undefined : previous.data, error: refreshError(e), updated: previous.updated, failed: retryWindow(previous.failed,e)}));
       });
-    return () => {live = false;};
+    return () => {live = false; controller.abort();};
   }, [code, tick]);
+  const watch = useOrderWatch({enabled: ongoing(o), busy, updated: result.updated, failed: result.failed, refresh});
 
   const pickup = o?.delivery_type === 'pickup';
 
@@ -223,6 +229,7 @@ function OrderDetail({code}) {
         {o && <Button variant="ghost" icon="refresh" loading={busy} onClick={refresh}>Cập nhật trạng thái</Button>}
       </header>
       {busy && <div role="status"><span className="sr-only">Đang tải chi tiết đơn hàng…</span>{!o && <Skeleton h={140}/>}</div>}
+      {o && <p className="purchase-note" role="status">{watch.label}</p>}
       {error && (o ? <p className="alert err" role="alert">Chưa cập nhật được trạng thái. Đang hiển thị lần tải trước. {error}</p>
         : <ErrorState title="Không tải được đơn hàng" description={error} onRetry={refresh}/>)}
       {o && <article className="order-sheet" aria-labelledby="account-order-code" aria-busy={busy}>

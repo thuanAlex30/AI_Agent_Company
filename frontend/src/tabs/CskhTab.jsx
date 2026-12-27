@@ -7,14 +7,14 @@ import { Icon } from '../components/icons.jsx';
 
 const CATS = ['easy', 'technical', 'legal', 'complaint', 'policy_inquiry'];
 
-async function loadCskh() {
-  const [tickets, csat] = await Promise.allSettled([api('/api/cskh/tickets'), api('/api/cskh/csat')]);
+async function loadCskh({ signal } = {}) {
+  const [tickets, csat] = await Promise.allSettled([api('/api/cskh/tickets', { signal }), api('/api/cskh/csat', { signal })]);
   if (tickets.status === 'rejected') throw tickets.reason;
   return { tickets: tickets.value || [], csat: csat.status === 'fulfilled' ? csat.value : null, csatError: csat.reason };
 }
 
 export default function CskhTab({ toast, permissions }) {
-  const { data, loading, refreshing, error, reload } = useQuery(loadCskh, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadCskh, []);
   const [content, setContent] = useState('');
   const [cat, setCat] = useState('easy');
   const [pri, setPri] = useState('normal');
@@ -23,7 +23,7 @@ export default function CskhTab({ toast, permissions }) {
   const [ticket, setTicket] = useState('');
   const [stars, setStars] = useState('');
   const [slaOpen, setSlaOpen] = useState(false);
-  const sla = useQuery(() => slaOpen ? api('/api/cskh/sla') : Promise.resolve(null), [slaOpen]);
+  const sla = useQuery(({ signal }) => slaOpen ? api('/api/cskh/sla', { signal }) : Promise.resolve(null), [slaOpen]);
   const canWrite = !permissions || permissions.includes('tickets.write');
   const canChat = !permissions || permissions.includes('chat.write');
   const canReadSla = !permissions || permissions.includes('cskh.sla.read');
@@ -55,6 +55,7 @@ export default function CskhTab({ toast, permissions }) {
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Chăm sóc khách hàng"
         eyebrow="Customer Experience Center"
         desc="Chat hỗ trợ, ticket theo SLA giờ lịch (urgent 2h / high 4h / normal 24h / low 72h) và CSAT."
@@ -76,7 +77,7 @@ export default function CskhTab({ toast, permissions }) {
 
       {slaOpen && canReadSla && <div id="cskh-sla-list"><SectionCard title="Yêu cầu quá hạn SLA">
         {sla.error && <ErrorState error={sla.error} onRetry={sla.reload} />}
-        {sla.loading || sla.refreshing ? <LoadingState /> : sla.data && <DataTable detailTitle="Yêu cầu quá hạn" caption="Yêu cầu quá hạn SLA" rows={sla.data}
+        {sla.loading ? <LoadingState /> : sla.data && <DataTable detailTitle="Yêu cầu quá hạn" caption="Yêu cầu quá hạn SLA" rows={sla.data}
           columns={[{ key: 'code', head: 'Mã yêu cầu' }, { key: 'priority', head: 'Ưu tiên', render: (row) => <StatusBadge value={row.priority} /> }, { key: 'sla_due', head: 'Hạn xử lý', render: (row) => `${row.sla_due} · ${timeLeft(row.sla_due)}` }]}
           empty="Không có yêu cầu quá hạn" />}
       </SectionCard></div>}

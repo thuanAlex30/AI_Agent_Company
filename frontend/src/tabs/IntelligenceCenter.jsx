@@ -19,11 +19,11 @@ const CONF_TONE = { verified: 'ok', strong: 'ok', weak: 'warn', hypothesis: 'war
 
 // Intelligence Center nạp riêng khi mở tab (reasoning chạy trên dữ liệu thật,
 // nên không gộp vào lần tải đầu tiên của Control Tower).
-const loadIntelligence = (issue) => api(`/api/ai/intelligence?issue=${encodeURIComponent(issue || 'revenue_drop')}`);
+const loadIntelligence = (issue, signal) => api(`/api/ai/intelligence?issue=${encodeURIComponent(issue || 'revenue_drop')}`, { signal });
 
 export default function IntelligenceCenter() {
   const [issue, setIssue] = useState('revenue_drop');
-  const { data, loading, error, reload } = useQuery(() => loadIntelligence(issue), [issue]);
+  const { data, loading, refreshing, error, reload } = useQuery(({ signal }) => loadIntelligence(issue, signal), [issue]);
   const rca = data?.rca || null;
   return (
     <>
@@ -35,7 +35,7 @@ export default function IntelligenceCenter() {
             <select className="input" value={issue} onChange={(e) => setIssue(e.target.value)} aria-label="Chọn vấn đề">
               {ISSUES.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}
             </select>
-            <button type="button" className="btn small ghost" onClick={() => reload()}>Phân tích lại</button>
+            <button type="button" className="btn small ghost" disabled={loading || refreshing} onClick={() => reload()}>{refreshing ? 'Đang cập nhật…' : 'Phân tích lại'}</button>
           </span>
         )}
       >
@@ -55,7 +55,7 @@ export default function IntelligenceCenter() {
       </SectionCard>
 
       <SectionCard title="Nguyên nhân khả năng nhất" desc="Xếp theo loại bằng chứng (fact mạnh nhất) rồi độ tin cậy.">
-        <DataTable
+        <DataTable detailTitle="Chi tiết phân tích"
           rows={rca?.likely_causes || []}
           keyOf={(r) => `${r.dept}-${r.cause}`}
           empty="Chưa đủ bằng chứng để xếp hạng nguyên nhân."
@@ -70,7 +70,7 @@ export default function IntelligenceCenter() {
       </SectionCard>
 
       <SectionCard title="Mâu thuẫn dữ liệu" desc="Hai phòng ban cho số khác nhau: giữ cả hai phía để người kiểm tra.">
-        <DataTable
+        <DataTable detailTitle="Chi tiết phân tích"
           rows={rca?.conflicts || []}
           keyOf={(r) => r.group}
           empty="Không có mâu thuẫn."
@@ -83,7 +83,7 @@ export default function IntelligenceCenter() {
       </SectionCard>
 
       <SectionCard title="Cần điều tra tiếp" desc="Thông tin còn thiếu và việc nên kiểm tra trước khi kết luận.">
-        <DataTable
+        <DataTable detailTitle="Chi tiết phân tích"
           rows={[...(rca?.missing_information || []).map((x) => ({ kind: 'thiếu dữ liệu', text: x })), ...(rca?.recommended_investigation || []).map((x) => ({ kind: 'điều tra', text: x }))]}
           keyOf={(r) => `${r.kind}-${r.text}`}
           empty="Không có."

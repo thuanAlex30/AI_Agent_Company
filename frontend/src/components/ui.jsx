@@ -13,7 +13,7 @@ import '../styles/records.css';
 /* ---------- Page header (executive editorial) ----------
    `exec` bật kiểu trình bày điều hành: eyebrow có đường gold mảnh, tiêu đề
    nhịp chặt hơn. Các tab nghiệp vụ thường có thể dùng mặc định (không exec). */
-export function PageHeader({ title, desc, actions, eyebrow, meta, exec = false }) {
+export function PageHeader({ title, desc, actions, eyebrow, meta, updatedAt, stale, exec = false }) {
   return (
     <header className={'page-head' + (exec ? ' is-exec' : '')}>
       <div className="page-head-main">
@@ -21,6 +21,7 @@ export function PageHeader({ title, desc, actions, eyebrow, meta, exec = false }
         <h1 className="page-title">{title}</h1>
         {desc && <p className="page-desc">{desc}</p>}
         {meta && <div className="page-meta">{meta}</div>}
+        {updatedAt != null && <small className="muted">{stale ? 'Dữ liệu cũ · ' : 'Lần tải gần nhất · '}<time dateTime={new Date(updatedAt).toISOString()}>{new Date(updatedAt).toLocaleTimeString('vi-VN')}</time></small>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}
     </header>
@@ -28,9 +29,9 @@ export function PageHeader({ title, desc, actions, eyebrow, meta, exec = false }
 }
 
 /* ---------- Section card ---------- */
-export function SectionCard({ title, desc, actions, children, className = '', dense }) {
+export function SectionCard({ id, title, desc, actions, children, className = '', dense }) {
   return (
-    <section className={'panel' + (dense ? ' panel-dense' : '') + (className ? ' ' + className : '')} aria-label={title}>
+    <section id={id} className={'panel' + (dense ? ' panel-dense' : '') + (className ? ' ' + className : '')} aria-label={title}>
       {(title || actions) && (
         <div className="panel-head">
           <div className="panel-head-text">
@@ -190,6 +191,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
   const [detailKey, setDetailKey] = useState(null);
   const [sort, setSort] = useState(null); // { key, dir: 'asc' | 'desc' }
   const [hidden, setHidden] = useState(() => new Set());
+  const [compact, setCompact] = useState(false);
   const [colsOpen, setColsOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
@@ -205,7 +207,8 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
   const colsPopId = useId();
   const scrollHintId = useId();
 
-  const rowKeyOf = useCallback((r, i) => (keyOf ? keyOf(r, i) : (r.id ?? i)), [keyOf]);
+  const indices = useMemo(() => new Map((rows || []).map((r, i) => [r, i])), [rows]);
+  const rowKeyOf = useCallback(r => keyOf?.(r, indices.get(r)) ?? r.id ?? r.code ?? r.sku ?? r, [keyOf, indices]);
 
   // Dong vua cap nhat: nhay 1 lan roi tu tat. Day la dong bo voi timer ngoai,
   // khong phai cong thuc render, nen set state trong effect la dung o day.
@@ -260,10 +263,10 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
   }).filter(({ col, values }) => values.length > 1 || filters[col.key]), [columns, all, filters]);
   const filtering = choices.some(({ col }) => filters[col.key]);
   const filtered = useMemo(() => {
-    const matches = searchable ? filterRows(all, query) : all;
+    const matches = searchable ? filterRows(all, query, columns.filter(c => !hidden.has(c.key) && !actionColumn(c)).map(c => facets.has(c.key) && !c.searchValue ? { ...c, searchValue: row => { const v = facetValue(row, c); return v + ' ' + (LABEL_VI[v.toLowerCase()] || ''); } } : c)) : all;
     if (!filtering) return matches;
     return matches.filter(row => choices.every(({ col }) => !filters[col.key] || filters[col.key] === facetValue(row, col)));
-  }, [all, query, searchable, filtering, choices, filters]);
+  }, [all, query, searchable, filtering, choices, filters, hidden, columns]);
   const detailRow = detailKey == null ? null : all.find((r, i) => rowKeyOf(r, i) === detailKey);
   if (detailKey != null && !detailRow) setDetailKey(null);
   // Từ khóa tìm nhanh đổi -> quay về trang 1 (điều chỉnh state ngay trong render,
@@ -302,7 +305,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
   }
 
   return (
-    <div className="tbl-block">
+    <div className={compact ? "tbl-block tbl-compact" : "tbl-block"}>
         <div className="tbl-tools">
           <span className="tbl-count" aria-live="polite">
             {filtering || (searchable && query.trim()) ? <>{sorted.length} / {all.length} dòng{searchable && query.trim() ? ' khớp “' + query.trim() + '”' : ''}</> : <>{all.length} dòng</>}
@@ -330,6 +333,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
             </button>
             {colsOpen && (
               <div id={colsPopId} className="popover popover-cols" role="group" aria-label="Ẩn hiện cột">
+                <label className="popover-check"><input type="checkbox" checked={compact} onChange={e => setCompact(e.target.checked)} />Dòng thu gọn</label>
                 <div className="popover-head">Hiển thị cột</div>
                 {columns.map((c) => (
                   <label key={c.key} className="popover-check">
@@ -381,11 +385,11 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
           <tbody>
             {paged.map((r, i) => {
               const k = rowKeyOf(r, (safePage - 1) * (pageSize || 0) + i);
-              const isSelected = detailKey === k || (selected != null && String(k) === String(selected));
+              const isSelected = detailKey === k || (selected != null && k === selected);
               const isFlash = flash != null && String(k) === flash;
               return (
                 <tr
-                  key={k}
+                  key={typeof k === 'object' ? 'row-' + indices.get(r) : k}
                   tabIndex={onRowClick ? 0 : undefined}
                   onKeyDown={onRowClick ? (e) => {
                     if (e.target === e.currentTarget && ['Enter', ' '].includes(e.key)) {
@@ -465,8 +469,23 @@ function trapDialogTab(event, dialog) {
   }
 }
 
+// Portals are direct children of body. Restore only state this layer owns.
+function isolateDialog(panel) {
+  const layer = panel?.parentElement;
+  if (!layer) return () => {};
+  const siblings = Array.from(document.body.children).filter(el =>
+    el !== layer && !el.inert && !el.hasAttribute('inert') && !['SCRIPT','STYLE','LINK'].includes(el.tagName));
+  const overflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  siblings.forEach(el => { el.inert = true; });
+  return () => {
+    siblings.forEach(el => { el.inert = false; });
+    document.body.style.overflow = overflow;
+  };
+}
+
 /* ---------- Confirm dialog ---------- */
-export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận', onCancel, onConfirm, busy, danger, onClose }) {
+export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận', onCancel, onConfirm, busy, danger, onClose, disabled = false }) {
   const okRef = useRef(null);
   const cancelRef = useRef(null);
   const dlgRef = useRef(null);
@@ -483,7 +502,9 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
     prevFocusRef.current = document.activeElement;
     const target = danger ? cancelRef.current : okRef.current;
     (target?.disabled ? dlgRef.current : target || dlgRef.current)?.focus({ preventScroll: true });
+    const release = isolateDialog(dlgRef.current);
     return () => {
+      release();
       const prev = prevFocusRef.current;
       if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus({ preventScroll: true });
     };
@@ -496,7 +517,7 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
   return createPortal(
     <div className="dlg-scrim" onClick={(e) => { if (e.target === e.currentTarget && !busy) close?.(); }}>
       <div ref={dlgRef} className={'dlg' + (danger ? ' dlg-danger' : '')} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy || undefined} tabIndex={-1} onKeyDown={(event) => {
-        if (event.defaultPrevented || event.target.closest('[role="dialog"]') !== event.currentTarget) return;
+        if (event.defaultPrevented || event.isComposing || event.nativeEvent.isComposing || event.target.closest('[role="dialog"]') !== event.currentTarget) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           if (!busyRef.current) closeRef.current?.();
@@ -510,7 +531,7 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
         <div className="dlg-body">{typeof body === 'string' ? <p>{body}</p> : body}</div>
         <div className="dlg-foot">
           <button ref={cancelRef} type="button" className="btn ghost" onClick={close} disabled={busy}>Hủy</button>
-          <button ref={okRef} type="button" className={'btn' + (danger ? ' danger' : '')} onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
+          <button ref={okRef} type="button" className={'btn' + (danger ? ' danger' : '')} onClick={onConfirm} disabled={busy || disabled} aria-busy={busy || undefined}>
             {busy && <span className="spinner" aria-hidden="true" />}
             {confirmLabel}
           </button>
@@ -534,7 +555,9 @@ export function Drawer({ open, title, onClose, children, footer }) {
     prevFocusRef.current = document.activeElement;
     const panel = panelRef.current;
     (panel?.querySelector(DIALOG_CONTROLS) || panel)?.focus({ preventScroll: true });
+    const release = isolateDialog(panel);
     return () => {
+      release();
       const prev = prevFocusRef.current;
       if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus({ preventScroll: true });
     };
@@ -543,7 +566,7 @@ export function Drawer({ open, title, onClose, children, footer }) {
   return createPortal(
     <div className="drawer-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
       <aside ref={panelRef} className="drawer" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={(event) => {
-        if (event.defaultPrevented || event.target.closest('[role="dialog"]') !== event.currentTarget) return;
+        if (event.defaultPrevented || event.isComposing || event.nativeEvent.isComposing || event.target.closest('[role="dialog"]') !== event.currentTarget) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           closeRef.current?.();

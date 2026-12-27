@@ -6,10 +6,9 @@ import { Icon } from '../components/icons.jsx';
 
 // /api/marketing/roi trả về OBJECT tổng hợp: { campaigns, leads, orders, cost, cpo, cpo_alert, rows }.
 // `rows` mới là danh sách từng chiến dịch. Không giả định đây là array.
-const EMPTY_ROI = { campaigns: 0, leads: 0, orders: 0, cost: 0, cpo: null, cpo_alert: false, rows: [] };
 
 export default function MarketingTab({ toast }) {
-  const { data, loading, error, reload } = useQuery(async () => api('/api/marketing/roi'), []);
+  const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/marketing/roi', { signal }), []);
   const [name, setName] = useState('');
   const [ch, setCh] = useState('facebook');
   const [cost, setCost] = useState('');
@@ -19,39 +18,41 @@ export default function MarketingTab({ toast }) {
   });
 
   if (loading) return (<><PageHeader title="Marketing" desc="Đang tải ROI chiến dịch…" /><LoadingState /></>);
-  if (error) return (<><PageHeader title="Marketing" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
+  if (error && !data) return (<><PageHeader title="Marketing" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
-  const roi = data && typeof data === 'object' ? { ...EMPTY_ROI, ...data } : EMPTY_ROI;
+  const roi = data && typeof data === 'object' ? data : {};
   const rows = Array.isArray(roi.rows) ? roi.rows : [];
 
   return (
     <>
       <PageHeader
+        updatedAt={lastUpdated} stale={stale}
         title="Marketing"
         eyebrow="Marketing Intelligence"
-        desc="Chiến dịch + ROI từ /api/marketing/roi. CPO cảnh báo khi > 200k. Không vẽ biểu đồ chuỗi thời gian vì API chưa cung cấp."
+        desc="So sánh chi phí, số đơn và hiệu quả từng chiến dịch."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
+      {error && <ErrorState error={error} onRetry={reload} />}
 
       <div className="stat-strip" aria-label="Tóm tắt marketing">
-        <div className="stat-box"><span>Chiến dịch</span><b>{roi.campaigns}</b><em>trong phạm vi của bạn</em></div>
-        <div className="stat-box"><span>Tổng chi phí</span><b>{fmtVND(roi.cost)}</b><em>từ ROI API</em></div>
-        <div className="stat-box"><span>Leads</span><b>{roi.leads}</b><em>tổng thu được</em></div>
-        <div className="stat-box"><span>Orders</span><b>{roi.orders}</b><em>quy đổi từ chiến dịch</em></div>
+        <div className="stat-box"><span>Chiến dịch</span><b>{roi.campaigns ?? '—'}</b><em>trong phạm vi của bạn</em></div>
+        <div className="stat-box"><span>Tổng chi phí</span><b>{roi.cost == null ? '—' : fmtVND(roi.cost)}</b><em>các chiến dịch đã tải</em></div>
+        <div className="stat-box"><span>Khách tiềm năng</span><b>{roi.leads ?? '—'}</b><em>tổng thu được</em></div>
+        <div className="stat-box"><span>Đơn hàng</span><b>{roi.orders ?? '—'}</b><em>quy đổi từ chiến dịch</em></div>
         <div className="stat-box"><span>CPO tổng</span><b style={{ color: roi.cpo_alert ? 'var(--err)' : undefined }}>{roi.cpo != null ? fmtVND(roi.cpo) : '—'}</b><em>{roi.cpo_alert ? 'vượt ngưỡng 200k' : 'chi phí / đơn'}</em></div>
       </div>
 
       <div className="split-main-side">
-        <SectionCard title="ROI theo chiến dịch" desc="CPO = chi phí / đơn; cảnh báo khi vượt 200k.">
+        <SectionCard title="ROI theo chiến dịch" desc="Cảnh báo khi chi phí mỗi đơn vượt 200.000đ.">
           <DataTable detailTitle="Hiệu quả chiến dịch"
             columns={[
               { key: 'name', head: 'Chiến dịch', render: (r) => <b>{r.name}</b> },
-              { key: 'cost', head: 'Chi phí', align: 'right', render: (r) => fmtVND(r.cost) },
+              { key: 'cost', head: 'Chi phí', align: 'right', render: (r) => r.cost == null ? '—' : fmtVND(r.cost) },
               { key: 'leads', head: 'Khách tiềm năng', align: 'right' },
               { key: 'orders', head: 'Đơn hàng', align: 'right' },
               { key: 'cpo', head: 'CPO', align: 'right', render: (r) => r.cpo != null ? <span style={{ color: r.cpo_alert ? 'var(--err)' : undefined, fontWeight: r.cpo_alert ? 700 : 500 }}>{fmtVND(r.cpo)}{r.cpo_alert ? ' ⚠' : ''}</span> : '—' },
             ]}
-            rows={rows} keyOf={(r, i) => (r.campaign_id ?? r.name ?? '') + ':' + i}
+            rows={rows} keyOf={r => r.campaign_id ?? r.id ?? r.name}
             empty={{ title: 'Chưa có chiến dịch', hint: 'Tạo chiến dịch đầu tiên bằng form bên cạnh.', icon: 'marketing' }} />
         </SectionCard>
 
@@ -66,7 +67,7 @@ export default function MarketingTab({ toast }) {
           </SectionCard>
 
           <SectionCard title="Đơn theo chiến dịch" desc="Xếp hạng theo số đơn quy đổi.">
-            <BarList items={rows.map((r) => ({ label: r.name || ('#' + r.campaign_id), value: Number(r.orders) || 0 }))} />
+            <BarList items={rows.filter(r => r.orders != null).map(r => ({ label: r.name || ('#' + r.campaign_id), value: Number(r.orders) })).sort((a,b) => b.value - a.value)} />
           </SectionCard>
         </div>
       </div>

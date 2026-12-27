@@ -1,3 +1,4 @@
+import useOrderWatch, {ongoing, retryWindow} from '../hooks/useOrderWatch.js';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Link, useSearchParams} from 'react-router-dom';
 import {lookupByToken, lookupOrder} from '../services/api.js';
@@ -19,7 +20,7 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
   const closed = terminal || timeline?.cancelled || remain_reason;
   const waiting = data.awaiting_approval || states.includes('pending_approval') || states.includes('draft');
   const held = Number(held_amount) > 0;
-  const payment = payment_status || timeline?.payment_status || (status === 'paid' ? 'paid' : null);
+  const payment = payment_status || timeline?.payment_status;
   const paid = payment === 'paid' && remain != null && Number(remain) === 0;
   const shipmentStatus = data.shipment?.status;
   const title = terminal ? ORDER_STATUS_VN[terminal] : timeline?.cancelled ? 'Tiến trình đã dừng' : remain_reason || (waiting ? 'Đang chờ duyệt'
@@ -27,7 +28,7 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
     : timeline?.delivered ? (pickup ? 'Đã nhận tại quán' : 'Đã giao')
     : !pickup && ['shipping', 'failed'].includes(shipmentStatus) ? ORDER_STATUS_VN[shipmentStatus]
     : ORDER_STATUS_VN[fulfillment_status || status] || 'Chưa có cập nhật');
-  const payable = !closed && !waiting && remain > 0 && payment !== 'paid';
+  const payable = !closed && !waiting && remain > 0 && ['unpaid', 'partial'].includes(payment);
   const paymentLabel = pickup && data.pay_method === 'cash' ? 'Thanh toán tại quầy' : PAY_METHOD_VN[data.pay_method];
   const orderInfo = [DELIVERY_TYPE_VN[data.delivery_type], paymentLabel].filter(Boolean).join(' · ');
   const labels = {received:'Đã đặt', approved:'Đã duyệt', making:'Chuẩn bị',
@@ -51,6 +52,9 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
       <Button variant="ghost" icon="refresh" loading={busy} onClick={refresh}>Cập nhật trạng thái</Button>
     </div>
     <dl className="purchase-details">
+      {status && <div><dt>Đơn hàng</dt><dd>{ORDER_STATUS_VN[status] || status}</dd></div>}
+      {fulfillment_status && <div><dt>{pickup ? 'Nhận tại quán' : 'Giao nhận'}</dt><dd>{ORDER_STATUS_VN[fulfillment_status] || fulfillment_status}</dd></div>}
+      {payment && <div><dt>Thanh toán</dt><dd>{ORDER_STATUS_VN[payment] || payment}</dd></div>}
       <div><dt>Tổng đơn</dt><dd>{fmtVND(data.amount)}</dd></div>
       {data.paid > 0 && <div><dt>Đã ghi nhận</dt><dd>{fmtVND(data.paid)}</dd></div>}
       {payable && <div><dt>{held ? 'Còn lại sau đối soát' : 'Còn phải trả'}</dt><dd>{fmtVND(remain)}</dd></div>}
@@ -58,7 +62,6 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
     {held && <p className="alert" role="status">Đang xử lý {fmtVND(held_amount)}. Vui lòng không chuyển lại khoản này.</p>}
     {waiting && !closed && <p className="alert">Vui lòng chờ cửa hàng xác nhận trước khi thanh toán.</p>}
     {!closed && !waiting && !held && paid && <p className="alert ok">Đã thanh toán đủ.</p>}
-    {!closed && !waiting && !paid && ORDER_STATUS_VN[payment] && !held && <p className="purchase-note">{ORDER_STATUS_VN[payment]}</p>}
     {payable && !busy && !stale && <>
       {data.pay_method === 'bank' && !held && (data.vietqr?.configured && Number(data.vietqr.amount) === Number(remain)
         ? <VietQrBox vietqr={data.vietqr} code={data.code} amount={remain} onCopy={copy}/>
@@ -92,6 +95,9 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
   const [error, setError] = useState('');
   const [fields, setFields] = useState({});
   const active = useRef(null);
+  const verified = useRef(null);
+  const [updated, setUpdated] = useState(null);
+  const [failed, setFailed] = useState(null);
   const resultPanel = useRef(null);
   const lookupForm = useRef(null);
   const revealResult = useRef(false);
@@ -100,6 +106,8 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
   usePageMeta(title, 'Kiểm tra tình trạng xử lý và thanh toán của đơn hàng BizOps Café.');
   function reset() {
     active.current?.abort();
+    verified.current = null;
+    setUpdated(null); setFailed(null);
     revealResult.current = false;
     setData(null); setError(''); setBusy(false); setFields({});
   }
@@ -112,19 +120,26 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
     setBusy(true);
     try {
       const result = await (byToken ? lookupByToken : lookupOrder)(orderCode, credential, signal);
-      if (typeof result.code !== 'string' || !result.code || (byToken && result.code.toUpperCase() !== orderCode.toUpperCase())) {
+      if (typeof result.code !== 'string' || !result.code || result.code.toUpperCase() !== orderCode.toUpperCase()) {
         throw new Error('Invalid receipt');
       }
-      if (!signal.aborted) setData(result);
+      if (!signal.aborted) {
+        verified.current = [orderCode, credential, byToken];
+        setUpdated(Date.now()); setFailed(null); setData(result);
+      }
     } catch (err) {
       if (signal.aborted) return;
       const unverified = [401, 403, 404].includes(err.status) || err.code === 'NOT_FOUND';
-      if (unverified) setData(null);
+      if (unverified) {
+        verified.current = null;
+        setData(null); setUpdated(null);
+      }
+      setFailed(prev => retryWindow(prev, err));
       setError(unverified
         ? 'Chưa xác minh được đơn. Hãy kiểm tra mã đơn và thông tin liên hệ.'
         : err.status === 429 ? 'Bạn đã tra cứu nhiều lần. Vui lòng chờ rồi thử lại.'
           : 'Không thể tải trạng thái lúc này. Vui lòng thử lại.');
-    } finally { if (!signal.aborted) setBusy(false); }
+    } finally { if (!signal.aborted) { active.current = null; setBusy(false); } }
   }, []);
   useEffect(() => {
     const timer = token && setTimeout(() => check(initial,token,true),0);
@@ -135,6 +150,10 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
     revealResult.current = false;
     resultPanel.current?.querySelector('h2')?.focus();
   }, [data]);
+  const watch = useOrderWatch({
+    enabled: authReady && ongoing(data), busy, updated, failed,
+    refresh: () => { if (verified.current && !active.current) check(...verified.current); },
+  });
   const refreshToken = () => check(initial, token, true);
   function refresh({ focus = false } = {}) {
     const orderCode = code.trim();
@@ -170,7 +189,7 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
       <h2>Tra cứu để xác minh đơn</h2>
       <p>Nhập mã đơn và thông tin liên hệ đã dùng khi đặt để xem trạng thái.</p>
     </div>}
-    {data && <div ref={resultPanel}><Order data={data} toast={toast} busy={busy} stale={Boolean(error)} confirmation={confirmation} refresh={tokenReady ? refreshToken : () => refresh()}/></div>}
+    {data && <div ref={resultPanel}><p className="purchase-note" role="status">{watch.label}</p><Order data={data} toast={toast} busy={busy} stale={Boolean(error || failed || !watch.online)} confirmation={confirmation} refresh={tokenReady ? refreshToken : () => refresh()}/></div>}
     <div className="order-actions">
       {confirmation && <Link className="ui-btn btn-ghost" to={'/tra-cuu' + (code ? '?code=' + encodeURIComponent(code) : '')}>Tra cứu bằng thông tin liên hệ</Link>}
       {error && !data && tokenReady && <Button variant="ghost" onClick={refreshToken}>Thử lại</Button>}

@@ -111,3 +111,29 @@ test('invalid JSON, HTTP 503 and Retry-After dates retain their meaning',async t
   globalThis.fetch=async()=>new Response('',{status:429,headers:{'Retry-After':new Date(Date.now()+60000).toUTCString()}});
   await assert.rejects(send(),e=>e.status===429 && e.retryAfter>0 && e.retryAfter<=60);
 });
+
+test('concurrent checkout rejects the second submit and only sends one request', async t => {
+  const original = globalThis.fetch;
+  globalThis.localStorage = storage();
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; });
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return response({code:'ok', lookup_token:'receipt'}); };
+  const submitted = checkout(8, {expected_account:8}, () => 'cart');
+  await assert.rejects(checkout(8, {expected_account:8}, () => 'cart'), {code:'OTHER_TAB'});
+  const result = await submitted;
+  assert.equal(calls,1);
+  assert.equal(pendingOrder(8), true);
+  result.acknowledge();
+  assert.equal(pendingOrder(8), false);
+});
+
+test('watch distinguishes payment and fulfillment and respects retry-after', async () => {
+  const {ongoing, retryWindow} = await import('../src/hooks/useOrderWatch.js');
+  assert.equal(ongoing(null),false);
+  assert.equal(ongoing({payment_status:'paid', fulfillment_status:'shipping'}),true);
+  assert.equal(ongoing({payment_status:'unpaid', fulfillment_status:'delivered'}),true);
+  assert.equal(ongoing({payment_status:'paid', fulfillment_status:'delivered'}),false);
+  assert.equal(ongoing({status:'cancelled'}),false);
+  const before = Date.now();
+  assert.ok(retryWindow(null, {retryAfter:700}).until >= before + 700000);
+});

@@ -27,7 +27,7 @@ const REF_TABLE = {
   product: { table: 'products', idCol: 'sku', numeric: false },
 };
 
-async function create(conn, { ref_type, ref_id, result, defect = null, repeat_of = null, checker = null }) {
+async function create(conn, { ref_type, ref_id, result, defect = null, repeat_of = null, checker = null, actor = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
   if (!['order', 'shipment', 'product'].includes(ref_type)) throw new AppError('VALIDATION', 'ref_type khong hop le', 400);
@@ -59,7 +59,7 @@ async function create(conn, { ref_type, ref_id, result, defect = null, repeat_of
   }
   const r = await c.run('INSERT INTO qa_checks(ref_type,ref_id,result,defect,repeat_of,checker) VALUES(?,?,?,?,?,?)', [ref_type, ref_id, result, defect, repeatId, checker]);
   const id = insertedId(r, 'qa_checks');
-  await writeAudit(c, checker || 'system', 'create', 'qa_checks', id, null, { ref_type, ref_id, result });
+  await writeAudit(c, actor || checker || 'system', 'create', 'qa_checks', id, null, { ref_type, ref_id, result });
   return { id };
 }
 async function stats(conn) {

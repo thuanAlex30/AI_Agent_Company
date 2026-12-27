@@ -1,10 +1,16 @@
+.enterprise-shell { --presentation-width:clamp(1460px, 82vw, 2780px); }
+@media (min-width: 1800px) {
+  .enterprise-shell :is(.site-header-inner.container, .site-footer .container, .page-shell-wide) { max-width:var(--presentation-width); }
+  .enterprise-shell .b2b-hero .lz-hero-h { font-size:clamp(4.3rem,3.6vw,7.75rem); }
+  .enterprise-shell .b2b-hero .lz-hero-inner { gap:clamp(92px,6vw,215px); }
+}
 /* Shared page structure with separate palettes for BizOps AI and BizOps Café. */
 .enterprise-shell .site-header-inner { gap: clamp(12px, 2vw, 32px); }
 .enterprise-shell .site-actions { gap: clamp(8px, 1vw, 16px); }
 .b2b-cafe-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: inherit; font-size: var(--fs-sm); font-weight: 600; }
 .b2b-cafe-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .b2b-hero.lz-hero { padding-block: clamp(48px, 7vw, 104px); }
-.b2b-hero .lz-hero-inner { max-width:1460px; gap:clamp(24px,5vw,92px); grid-template-columns:minmax(0,1fr) minmax(0,.91fr); }
+.b2b-hero .lz-hero-inner { max-width:var(--presentation-width); gap:clamp(24px,5vw,92px); grid-template-columns:minmax(0,1fr) minmax(0,.91fr); }
 .b2b-product-type { display: inline-block; color: #a7c6ff; font-size: var(--fs-sm); font-weight: 600; }
 .b2b-hero .lz-hero-h { max-width: 17ch; font-size: clamp(2.1rem, 4.45vw, 4.3rem); line-height: 1.12; text-wrap: balance; }
 .b2b-hero .lz-hero-proof { color: #c1d2ed; margin-top: 28px; }
@@ -26,7 +32,7 @@
 .b2b-workflow li strong, .b2b-workflow li div > span { display:block; }
 .b2b-workflow li div > span { color:#bdcde2; font-size:var(--fs-sm); }
 .b2b-capabilities.lz-sec { padding-block:clamp(24px,4vw,58px); }
-.b2b-sections .container, .b2b-capabilities .container { max-width:1460px; }
+.b2b-sections .container, .b2b-capabilities .container { max-width:var(--presentation-width); }
 .b2b-sections { border-bottom: 1px solid var(--line); background: var(--surface); }
 .b2b-sections .container { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .b2b-sections a { display: flex; align-items: center; gap: 9px; min-height: 56px; padding: 8px clamp(8px, 1.5vw, 24px); color: var(--ink-900); font-size: var(--fs-sm); font-weight: 600; }

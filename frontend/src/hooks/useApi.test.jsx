@@ -1,0 +1,55 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi } from 'vitest';
+import { useQuery, RefreshContext, readSections } from './useApi.js';
+import { affectsWorkspace } from '../App.jsx';
+import { DataTable } from '../components/ui.jsx';
+import { filterRows } from './useSearch.js';
+
+function Workspace({loader}) {
+  const {data, reload, stale} = useQuery(loader);
+  return <><input aria-label="Bản nháp"/><button onClick={reload}>Nạp</button>
+    {stale && <span>Dữ liệu cũ</span>}
+    {data && <DataTable rows={data} detailTitle="Chi tiết" columns={[{key:'code',head:'Mã'}]}/>}</>;
+}
+describe('Workspace refresh', () => {
+  it('refresh preserves draft and drawer for the same business key, then removes a revoked record', async () => {
+    const loader = vi.fn().mockResolvedValueOnce([{id:1,code:'A'}])
+      .mockResolvedValueOnce([{id:2,code:'B'},{id:1,code:'A2'}])
+      .mockRejectedValueOnce({status:503}).mockRejectedValueOnce({status:403});
+    const tree = n => <RefreshContext.Provider value={n}><Workspace loader={loader}/></RefreshContext.Provider>;
+    const view = render(tree(0));
+    await userEvent.type(screen.getByLabelText('Bản nháp'), 'giữ lại');
+    await userEvent.click(await screen.findByRole('button',{name:/Chi tiết/}));
+    const panel = screen.getByRole('dialog');
+    view.rerender(tree(1));
+    await waitFor(() => expect(panel).toHaveTextContent('A2'));
+    expect(screen.getByRole('dialog')).toBe(panel);
+    expect(screen.getByLabelText('Bản nháp')).toHaveValue('giữ lại');
+    view.rerender(tree(2));
+    expect(await screen.findByText('Dữ liệu cũ')).toBeInTheDocument();
+    expect(panel).toHaveTextContent('A2');
+    view.rerender(tree(3));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText('A2')).toBeNull();
+  });
+  it('aborts superseded reads and ignores late completions', async () => {
+    const pending = [];
+    const loader = ({signal}) => new Promise(resolve => pending.push({signal,resolve}));
+    render(<Workspace loader={loader}/>);
+    await userEvent.click(screen.getByText('Nạp'));
+    expect(pending[0].signal.aborted).toBe(true);
+    await act(async () => { pending[1].resolve([{id:2,code:'LATEST'}]); pending[0].resolve([{id:1,code:'OLD'}]); });
+    expect(screen.queryByText('OLD')).toBeNull();
+    expect(screen.getByText('LATEST')).toBeInTheDocument();
+  });
+  it('retains only transient failures and ignores unrelated events and hidden values', async () => {
+    const result = await readSections({a:Promise.reject({status:503}), b:Promise.reject({status:403})},{a:1,b:2});
+    expect(result.a).toBe(1);
+    expect(result.b).toBeUndefined();
+    expect(affectsWorkspace('sales',{event_type:'order.paid'})).toBe(true);
+    expect(affectsWorkspace('hr',{event_type:'order.paid'})).toBe(false);
+    expect(affectsWorkspace('sales',{category:'order'})).toBe(false);
+    expect(filterRows([{name:'A',secret:'private',extra:{title:'private'}}], 'private', [{key:'name'},{key:'extra'}])).toEqual([]);
+  });
+});
