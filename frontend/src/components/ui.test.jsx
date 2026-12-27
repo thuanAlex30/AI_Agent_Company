@@ -15,6 +15,26 @@ function renderTable(ui, query = '') {
 }
 
 describe('DataTable: phân trang tại client', () => {
+  it('kết hợp lọc, đổi kích thước trang và xem chi tiết giới hạn theo cột', async () => {
+    const items = rows.map(r => ({ ...r, status: r.id % 2 ? 'pending' : 'done', internal: 'private-field' }));
+    const cols = [...columns, { key: 'status', head: 'Trạng thái' }, { key: 'act', render: () => <button>Xử lý</button> }];
+    renderTable(<DataTable detailTitle="Chi tiết SKU" columns={cols} rows={items} pageSize={5} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Trang sau' }));
+    await userEvent.selectOptions(screen.getByLabelText('Lọc theo Trạng thái'), 'done');
+    expect(screen.getByText(/Trang 1 \/ 2/)).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Số dòng mỗi trang'), '20');
+    expect(screen.getByText('SKU-12')).toBeInTheDocument();
+    expect(screen.queryByText('SKU-1')).toBeNull();
+    const trigger = screen.getByRole('button', { name: 'Chi tiết SKU · dòng 1' });
+    await userEvent.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('SKU-2');
+    expect(dialog).not.toHaveTextContent(/private-field|Xử lý/);
+    await userEvent.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+    await userEvent.click(screen.getByText('Xóa bộ lọc'));
+    expect(screen.getByText('SKU-1')).toBeInTheDocument();
+  });
   it('pageSize: chỉ render 1 trang và có Pager điều hướng', async () => {
     renderTable(<DataTable columns={columns} rows={rows} keyOf={(r) => r.id} pageSize={5} />);
     expect(screen.getByText('SKU-1')).toBeInTheDocument();

@@ -14,9 +14,10 @@ export function badgeLabel(key) {
 
 // Mot hanh dong mua duy nhat, luon hien thi tren moi thiet bi (khong an tren hover).
 function ProductCard({ p, toast, highlight: query, priority = false, heading: Heading = 'h2' }) {
-  const out = p.stock === 'out_of_stock';
   const max = Math.min(p.max_quantity ?? MAX_QTY, MAX_QTY);
+  const out = p.stock === 'out_of_stock' || max < 1;
   const url = `/san-pham/${encodeURIComponent(p.slug || p.sku)}`;
+  const badge = badgeLabel(p.badge);
 
   function handleAdd() {
     if (out) return;
@@ -31,30 +32,27 @@ function ProductCard({ p, toast, highlight: query, priority = false, heading: He
   }
 
   return (
-    <article className="pcard">
+    <article className={'pcard' + (out ? ' is-sold-out' : '')}>
       <Link to={url} className="pcard-media" tabIndex={-1} aria-hidden="true">
-        <ProductMedia p={p} ratio="card" priority={priority} />
+        <ProductMedia p={p} ratio="card" priority={priority} decorative />
       </Link>
-      {out ? <span className="pcard-soldout">Hết hàng</span> : null}
+      {(badge || p.is_combo) && <div className="pcard-meta">
+        {badge && <Badge tone="neutral">{badge}</Badge>}
+        {p.is_combo && <Badge tone="sale">Combo</Badge>}
+      </div>}
       <div className="pbody">
         <Heading className="pcard-h"><Link to={url}>{highlight(p.name, query)}</Link></Heading>
         <div className="pcard-price"><PriceTag price={p.price} originalPrice={p.original_price} />
           {p.unit && <span className="pdp-unit">/ {p.unit}</span>}</div>
-        {badgeLabel(p.badge) || p.is_combo ? (
-          <div className="pcard-meta">
-            {badgeLabel(p.badge) ? <Badge tone="neutral">{badgeLabel(p.badge)}</Badge> : null}
-            {p.is_combo ? <Badge tone="sale">Combo</Badge> : null}
-          </div>
-        ) : null}
         <div className="pcard-actions">
           <button
             type="button"
-            className="ui-btn btn-primary ui-btn-sm pcard-add"
+            className="ui-btn btn-ghost ui-btn-sm pcard-add"
             disabled={out}
             onClick={handleAdd}
-            aria-label={`Thêm ${p.name} vào giỏ`}
+            aria-label={out ? `${p.name} đã hết hàng` : `Thêm ${p.name} vào giỏ`}
           >
-            <Icon name="cart" size={15} />
+            {!out && <Icon name="plus" size={17} />}
             <span>{out ? 'Hết hàng' : 'Thêm món'}</span>
           </button>
         </div>

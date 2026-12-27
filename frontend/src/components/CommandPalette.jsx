@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { normText } from '../hooks/useSearch.js';
 import { Icon, NAV_ICON } from './icons.jsx';
 
@@ -13,29 +13,58 @@ export default function CommandPalette({ open, ...rest }) {
   return <PaletteBody {...rest} />;
 }
 
-function PaletteBody({ onClose, groups, onNavigate, actions = [] }) {
+function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actions = [], recentModules = [], returnFocusRef }) {
   const [q, setQ] = useState('');
   const [idx, setIdx] = useState(0);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const closeRef = useRef(null);
+  const listId = useId();
   // Noi da mo bang lenh: dong xong phai tra focus ve do, neu khong nguoi dung
   // ban phim bi day ve <body> va mat vi tri tren trang.
   const openerRef = useRef(null);
 
   const items = useMemo(() => {
-    const nav = [];
-    (groups || []).forEach((g) => g.items.forEach((t) => nav.push({ id: 'nav:' + t.id, kind: 'Điều hướng', label: t.label, group: g.name, icon: NAV_ICON[t.id] || 'info', run: () => onNavigate(t.id) })));
+    const nav = (groups || []).flatMap((group) => group.items.map((item) => ({
+      id: 'nav:' + item.id,
+      moduleId: item.id,
+      kind: 'Điều hướng',
+      label: titles[item.id] || item.label,
+      alias: item.label,
+      group: group.name,
+      icon: NAV_ICON[item.id] || 'info',
+      run: () => onNavigate(item.id),
+    })));
     return [...nav, ...actions];
-  }, [groups, actions, onNavigate]);
+  }, [groups, titles, actions, onNavigate]);
+
+  const recent = useMemo(() => recentModules
+    .map((id) => items.find((item) => item.moduleId === id))
+    .filter(Boolean), [items, recentModules]);
 
   const filtered = useMemo(() => {
-    const kw = normText(q).trim();
-    if (!kw) return items;
-    return items.filter((it) => normText(it.label + ' ' + (it.group || '') + ' ' + it.kind).includes(kw));
-  }, [items, q]);
+    const query = q.trim();
+    if (!query) return [...recent, ...items.filter((item) => !recent.includes(item))];
+    const terms = normText(query).split(/\s+/);
+    const matches = items.filter((item) => {
+      const text = normText([item.label, item.alias, item.group, item.kind].filter(Boolean).join(' '));
+      return terms.every((term) => text.includes(term));
+    });
+    if (onFilter) matches.push({
+      id: 'act:filter',
+      kind: 'Trang hiện tại',
+      label: `Lọc bảng theo “${query}”`,
+      icon: 'filter',
+      run: () => onFilter(query),
+    });
+    return matches;
+  }, [items, onFilter, q, recent]);
+  const recentCount = q.trim() ? 0 : recent.length;
+  const selectedIndex = Math.min(idx, Math.max(0, filtered.length - 1));
+  const activeItem = filtered[selectedIndex];
 
   useEffect(() => {
-    openerRef.current = document.activeElement;
+    openerRef.current = returnFocusRef?.current || document.activeElement;
     inputRef.current?.focus();
     return () => {
       const prev = openerRef.current;
@@ -44,61 +73,74 @@ function PaletteBody({ onClose, groups, onNavigate, actions = [] }) {
       // mot dialog khac thi khong duoc cuop focus cua dialog do.
       const active = document.activeElement;
       if (active && active !== document.body) return;
-      prev.focus();
+      prev.focus({ preventScroll: true });
     };
-  }, []);
+  }, [returnFocusRef]);
 
   function onChangeQuery(v) { setQ(v); setIdx(0); }
 
-  useEffect(() => {
-    function onKey(e) {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); setIdx((i) => Math.min(i + 1, filtered.length - 1)); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => Math.max(i - 1, 0)); }
-      else if (e.key === 'Enter') { e.preventDefault(); const it = filtered[idx]; if (it) { onClose(); it.run(); } }
-      else if (e.key === 'Tab') {
-        // Giữ focus trong hộp thoại.
-        const focusables = listRef.current ? listRef.current.closest('.cmdk').querySelectorAll('input, button') : [];
-        if (focusables.length) {
-          e.preventDefault();
-          const arr = Array.from(focusables);
-          const cur = arr.indexOf(document.activeElement);
-          const next = e.shiftKey ? (cur - 1 + arr.length) % arr.length : (cur + 1) % arr.length;
-          arr[next].focus();
+  function select(item) {
+    onClose();
+    item.run();
+  }
+
+  function onKeyDown(event) {
+    if (event.isComposing || event.nativeEvent.isComposing) return;
+    switch (event.key) {
+      case 'Escape':
+        event.preventDefault();
+        onClose();
+        break;
+      case 'Tab':
+        event.preventDefault();
+        (event.target === inputRef.current ? closeRef.current : inputRef.current)?.focus();
+        break;
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (event.target === inputRef.current && filtered.length) {
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          setIdx(Math.max(0, Math.min(selectedIndex + step, filtered.length - 1)));
         }
+        break;
+      case 'Enter':
+        if (event.target === inputRef.current && activeItem) {
+          event.preventDefault();
+          select(activeItem);
+        }
+        break;
+      default:
+        break;
       }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [filtered, idx, onClose]);
+  }
 
   useEffect(() => {
     const el = listRef.current?.querySelector('[aria-selected="true"]');
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
-  }, [idx]);
+  }, [selectedIndex, q]);
 
   return (
     <div className="cmdk-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="cmdk" role="dialog" aria-modal="true" aria-label="Bảng lệnh">
+      <div className="cmdk" role="dialog" aria-modal="true" aria-label="Bảng lệnh" onKeyDown={onKeyDown}>
         <div className="cmdk-input">
           <Icon name="search" size={16} />
-          <input ref={inputRef} value={q} onChange={(e) => onChangeQuery(e.target.value)} placeholder="Nhập để chuyển tab hoặc chạy lệnh…" aria-label="Tìm lệnh" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-activedescendant={filtered[idx] ? 'cmdk-' + filtered[idx].id : undefined} />
-          <kbd>Esc</kbd>
+          <input ref={inputRef} value={q} onChange={(e) => onChangeQuery(e.target.value)} placeholder="Tìm module hoặc lệnh…" aria-label="Tìm lệnh" role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeItem ? `${listId}-${activeItem.id}` : undefined} />
+          <button type="button" ref={closeRef} className="icon-btn" aria-label="Đóng bảng lệnh" onClick={onClose}><Icon name="close" size={16} /></button>
         </div>
-        <ul className="cmdk-list" id="cmdk-list" role="listbox" aria-label="Kết quả" ref={listRef}>
+        <ul className="cmdk-list" id={listId} role="listbox" aria-label="Kết quả" ref={listRef}>
           {filtered.map((it, i) => (
-            <li key={it.id} id={'cmdk-' + it.id} role="option" aria-selected={i === idx}
-              className={'cmdk-item' + (i === idx ? ' active' : '')}
+            <li key={it.id} id={`${listId}-${it.id}`} role="option" aria-selected={i === selectedIndex}
+              className={'cmdk-item' + (i === selectedIndex ? ' active' : '')}
               onMouseEnter={() => setIdx(i)}
-              onClick={() => { onClose(); it.run(); }}>
+              onClick={() => select(it)}>
               <span className={'cmdk-icon ' + (it.kind === 'Điều hướng' ? 'nav' : 'act')}><Icon name={it.icon} size={15} /></span>
               <span className="cmdk-label">{it.label}</span>
-              <span className="cmdk-kind">{it.group || it.kind}</span>
+              <span className={i < recentCount ? 'cmdk-kind cmdk-recent' : 'cmdk-kind'}>{i < recentCount ? 'Gần đây' : (it.group || it.kind)}</span>
             </li>
           ))}
-          {!filtered.length && <li className="cmdk-empty">Không có lệnh khớp “{q}”.</li>}
         </ul>
-        <div className="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> di chuyển</span><span><kbd>Enter</kbd> chọn</span><span><kbd>Ctrl K</kbd> mở</span></div>
+        {!filtered.length && <div className="cmdk-empty" role="status">Không có lệnh khớp “{q}”.</div>}
+        <div className="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> di chuyển</span><span><kbd>Enter</kbd> chọn</span></div>
       </div>
     </div>
   );

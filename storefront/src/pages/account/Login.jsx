@@ -5,6 +5,8 @@ import { loginCustomer } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Field, { Input } from '../../components/ui/Field.jsx';
 import Button from '../../components/ui/Button.jsx';
+import PasswordInput from './PasswordInput.jsx';
+import '../../styles/checkout-account.css';
 
 export default function Login({ toast }) {
   const nav = useNavigate();
@@ -21,12 +23,15 @@ export default function Login({ toast }) {
 
   async function submit(e) {
     e.preventDefault();
+    if (busy) return;
+    const form = e.currentTarget;
     const next = {};
     if (!email.trim()) next.email = 'Nhập email';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = 'Nhập địa chỉ email hợp lệ';
     if (!password) next.password = 'Nhập mật khẩu';
     setErrs(next);
     if (Object.keys(next).length) {
-      requestAnimationFrame(() => document.querySelector('.auth-card [aria-invalid=true]')?.focus());
+      requestAnimationFrame(() => form.querySelector('[aria-invalid="true"]')?.focus());
       return;
     }
     setBusy(true); setErr('');
@@ -40,17 +45,17 @@ export default function Login({ toast }) {
   }
 
   return (
-    <div className="cf-page cafe-scope">
+    <div className="cf-page cafe-scope purchase-auth-page">
       <div className="auth-wrap">
       <form className="auth-card" onSubmit={submit} noValidate>
         <h1 className="page-h1 auth-h">Đăng nhập</h1>
-        <p className="auth-sub">Không cần tài khoản vẫn mua được hàng. Đăng nhập để lưu địa chỉ và xem lại đơn.</p>
+        <p className="auth-sub">Đăng nhập để lưu địa chỉ và xem lại đơn hàng của bạn.</p>
         {err ? <div className="alert err" role="alert">{err}</div> : null}
         <Field label="Email" required error={errs.email}>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" inputMode="email" maxLength={160} />
+          <Input type="email" name="email" value={email} onChange={(e) => {setEmail(e.target.value); setErrs(current => ({...current, email: undefined}));}} autoComplete="username" inputMode="email" maxLength={160} />
         </Field>
         <Field label="Mật khẩu" required error={errs.password}>
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={128} />
+          <PasswordInput name="password" value={password} onChange={(e) => {setPassword(e.target.value); setErrs(current => ({...current, password: undefined}));}} autoComplete="current-password" maxLength={128} />
         </Field>
         <Button type="submit" size="lg" full loading={busy}>Đăng nhập</Button>
         <div className="auth-links">

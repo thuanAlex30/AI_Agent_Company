@@ -91,67 +91,22 @@ export default function Landing() {
             </div>
           </div>
 
-          <div className="b2b-preview">
-            <div className="m-dash hero-dash" role="img" aria-label="Minh họa bảng điều hành BizOps AI: doanh thu, số đơn, các mục chờ duyệt và tóm tắt hằng ngày của AI Agent.">
-              <div className="m-dash-top">
-                <div className="m-dash-dots" aria-hidden="true"><span /><span /><span /></div>
-                <span className="m-dash-title">BizOps AI · Tổng quan điều hành</span>
-                <span className="m-dash-tag">Minh họa</span>
-              </div>
-            <div className="m-dash-body" aria-hidden="true">
-              <div className="m-dash-kpis">
-                <div className="m-kpi">
-                  <span className="m-kpi-label">Doanh thu</span>
-                  <span className="m-kpi-value">1,24 tỷ</span>
-                  <span className="m-kpi-delta up"><Icon name="chart" size={10} /> 12,4%</span>
-                </div>
-                <div className="m-kpi">
-                  <span className="m-kpi-label">Đơn hàng</span>
-                  <span className="m-kpi-value">318</span>
-                  <span className="m-kpi-delta up"><Icon name="chart" size={10} /> 6,1%</span>
-                </div>
-                <div className="m-kpi">
-                  <span className="m-kpi-label">Chờ duyệt</span>
-                  <span className="m-kpi-value">7</span>
-                  <span className="m-kpi-delta flat">Cần xử lý</span>
-                </div>
-              </div>
-
-              <div className="m-dash-split">
-                <div className="m-panel">
-                  <div className="m-panel-h"><span>Doanh thu theo tuần</span><span>30 ngày</span></div>
-                  <div className="m-chart">
-                    {[42, 58, 46, 70, 62, 84, 76, 92].map((h, i) => (
-                      <i key={i} style={{ height: h + '%' }} />
-                    ))}
-                  </div>
-                  <div className="m-chart-x">
-                    {['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8'].map((d) => <span key={d}>{d}</span>)}
-                  </div>
-                </div>
-
-                <div className="m-panel">
-                  <div className="m-panel-h"><span>Hoạt động</span><span>Gần đây</span></div>
-                  <div className="m-list">
-                    <div className="m-list-row"><span className="m-list-dot ok" /><span className="m-list-name">Đơn DH-0421 đã duyệt</span><span className="m-list-meta">2p</span></div>
-                    <div className="m-list-row"><span className="m-list-dot warn" /><span className="m-list-name">PO-118 chờ duyệt</span><span className="m-list-meta">9p</span></div>
-                    <div className="m-list-row"><span className="m-list-dot" /><span className="m-list-name">Nhập kho SKU-07</span><span className="m-list-meta">14p</span></div>
-                    <div className="m-list-row"><span className="m-list-dot err" /><span className="m-list-name">Ticket #2381 SLA</span><span className="m-list-meta">21p</span></div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="m-agent">
-                <span className="m-agent-ico"><Icon name="bot" size={14} /></span>
-                <div className="m-agent-b">
-                  <div className="m-agent-t">AI Agent · Brief sáng</div>
-                  <div className="m-agent-d">Công nợ quá hạn tăng 3 khoản · 2 PO chờ duyệt · tồn kho 4 SKU dưới định mức.</div>
-                </div>
-                <span className="m-agent-pill">Cần duyệt</span>
-              </div>
-            </div>
-          </div>
-          </div>
+          <figure className="b2b-workflow">
+            <figcaption>Luồng xử lý một đơn hàng</figcaption>
+            <ol>
+              {[
+                ['receipt','Bán hàng','Tạo đơn và chuyển phê duyệt khi cần.'],
+                ['truck','Kho','Kiểm tra số lượng rồi cập nhật tồn kho.'],
+                ['wallet','Công nợ','Ghi nhận khoản phải thu và theo dõi giao hàng.'],
+                ['check','Thanh toán','Ghi nhận số tiền đã thanh toán.'],
+              ].map(([icon,label,description]) => (
+                <li key={label}>
+                  <span className="b2b-workflow-icon"><Icon name={icon} size={18}/></span>
+                  <div><strong>{label}</strong><span>{description}</span></div>
+                </li>
+              ))}
+            </ol>
+          </figure>
         </div>
       </section>
 
@@ -165,13 +120,13 @@ export default function Landing() {
       </nav>
 
       {/* ================= TRUST ================= */}
-      <section className="lz-sec" aria-label="Giá trị cốt lõi">
+      <section className="lz-sec b2b-capabilities" aria-label="Năng lực nền tảng">
         <div className="container">
           <div className="m-trust">
-            <div className="m-trust-item"><span><Icon name="layers" size={18} /></span><div><strong>Unified Operations</strong><p>Bán hàng, kho, tiền, nhân sự trên một database.</p></div></div>
-            <div className="m-trust-item"><span><Icon name="bolt" size={18} /></span><div><strong>Intelligent Automation</strong><p>AI Agent đọc số liệu tổng hợp, đề xuất, không tự quyết.</p></div></div>
-            <div className="m-trust-item"><span><Icon name="chart" size={18} /></span><div><strong>Real-time Visibility</strong><p>KPI và cảnh báo theo phòng ban, cập nhật khi dữ liệu đổi.</p></div></div>
-            <div className="m-trust-item"><span><Icon name="shield" size={18} /></span><div><strong>Secure Business Access</strong><p>RBAC, phạm vi phòng ban, audit append-only.</p></div></div>
+            <div className="m-trust-item"><span><Icon name="layers" size={18} /></span><div><strong>Vận hành tập trung</strong><p>Bán hàng, kho, tài chính và nhân sự dùng chung dữ liệu.</p></div></div>
+            <div className="m-trust-item"><span><Icon name="bolt" size={18} /></span><div><strong>Trợ lý có kiểm soát</strong><p>AI Agent tổng hợp số liệu và chuyển đề xuất để người phụ trách xem xét.</p></div></div>
+            <div className="m-trust-item"><span><Icon name="chart" size={18} /></span><div><strong>Theo dõi vận hành</strong><p>KPI và cảnh báo theo từng phòng ban.</p></div></div>
+            <div className="m-trust-item"><span><Icon name="shield" size={18} /></span><div><strong>Quyền truy cập rõ ràng</strong><p>Phân quyền theo vai trò và nhật ký thao tác.</p></div></div>
           </div>
         </div>
       </section>
@@ -211,18 +166,17 @@ export default function Landing() {
           <SectionHead
             eyebrow="Module nghiệp vụ"
             title="Mười hai khối nghiệp vụ, một nguồn dữ liệu"
-            desc="Mỗi phòng ban có phạm vi dữ liệu riêng và cùng chạy trên một database PostgreSQL. Đây là danh mục, không phải tính năng: mở nền tảng để xem chi tiết từng khối."
+            desc="Mỗi phòng ban truy cập dữ liệu theo phạm vi công việc trên cùng một hệ thống."
             actions={<Link className="ui-btn btn-ghost ui-btn-sm" to="/nen-tang">Xem nền tảng <Icon name="arrowRight" size={14} /></Link>}
           />
-          <ol className="dept-list">
-            {DEPARTMENTS.map((d, i) => (
+          <ul className="dept-list">
+            {DEPARTMENTS.map(d => (
               <li key={d.key}>
-                <span className="dept-n">{String(i + 1).padStart(2, '0')}</span>
                 <span className="dept-name">{d.name}</span>
                 <span className="dept-desc">{d.desc}</span>
               </li>
             ))}
-          </ol>
+          </ul>
         </div>
       </Reveal>
 
@@ -403,7 +357,7 @@ export default function Landing() {
             />
             <FeatureCard
               icon="mail"
-              title="Đăng ký tư vấn"
+              title={mailto ? 'Đăng ký tư vấn' : 'Trung tâm hỗ trợ'}
               desc={mailto ? 'Gửi email kèm tên công ty, quy mô và module quan tâm để được cấp tài khoản demo ERP.' : 'Xem các câu hỏi thường gặp hoặc mở chat hỗ trợ.'}
               href={mailto || '/ho-tro'}
             />

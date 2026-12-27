@@ -131,9 +131,9 @@ export function kvRows(obj, limit = 8) {
 }
 
 // API trả MẢNG (danh sách) -> dựng bảng từ chính khoá có trong dữ liệu.
-function listRows(arr, limit = 12) {
+function listRows(arr) {
   if (!Array.isArray(arr)) return [];
-  return arr.slice(0, limit).map((r, i) => (r && typeof r === 'object' ? r : { index: i + 1, value: r }));
+  return arr.map((r, i) => (r && typeof r === 'object' ? r : { index: i + 1, value: r }));
 }
 
 function cell(v) {
@@ -153,6 +153,7 @@ export function listColumns(rows) {
   const cols = keys.map((k) => ({
     key: k,
     head: label(k),
+    detail: (r) => typeof r[k] === 'string' && k !== 'status' ? r[k] : undefined,
     render: (r) => (k === 'status' ? <StatusBadge value={r[k]} /> : cell(r[k])),
   }));
   return cols.length ? cols : [{ key: 'value', head: 'Giá trị', render: (r) => cell(r) }];
@@ -207,7 +208,7 @@ function AiWorkQueue({ ai, takeover, takingId, canTakeover }) {
           desc="AI không xử lý được, vượt quyền tự động hoặc đã mất kết nối. Tiếp quản xong, AI sẽ đối soát lại và không ghi đè kết quả của tôi."
           actions={<span className="badge warn">{takeoverItems.length} mục</span>}
         >
-          <DataTable
+          <DataTable detailTitle="Yêu cầu tiếp quản"
             caption="Hàng đợi tiếp quản"
             keyOf={(r) => String(r.id)}
             columns={[
@@ -234,7 +235,7 @@ function AiWorkQueue({ ai, takeover, takingId, canTakeover }) {
           title="Việc AI giao cho tôi"
           desc="Ưu tiên, hạn SLA và cách xác minh do AI đặt ra. Chỉ được đóng khi có bằng chứng."
         >
-          <DataTable
+          <DataTable detailTitle="Nhiệm vụ của tôi"
             caption="Nhiệm vụ của tôi"
             keyOf={(r) => String(r.id)}
             columns={[
@@ -255,7 +256,7 @@ function AiWorkQueue({ ai, takeover, takingId, canTakeover }) {
           title="AI đang xử lý thay tôi"
           desc={`Công việc phòng ${aiData.dept_code || 'của tôi'} do AI đảm nhiệm. Không cần tôi làm lại trừ khi được yêu cầu tiếp quản.`}
         >
-          <DataTable
+          <DataTable detailTitle="Nhiệm vụ AI"
             caption="AI đang làm"
             keyOf={(r) => String(r.id)}
             columns={[
@@ -369,21 +370,19 @@ export default function RoleDashboard({ user, toast, permissions = [], scope, on
   return (
     <>
       {/* ================= 1. BỐI CẢNH ĐIỀU HÀNH ================= */}
-      <section className="exec-hero" aria-label="Bối cảnh điều hành">
+      <section className="exec-hero" aria-labelledby="role-dashboard-title">
         <div className="exec-hero-top">
           <div className="exec-greet">
             <div className="exec-eyebrow">
               <span>{todayVN()}</span>
-              {data?.loadedAt && visible.length > 0 && <span>Cập nhật {data.loadedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span>}
+              {data?.loadedAt && visible.length > 0 && <time dateTime={data.loadedAt.toISOString()}>Cập nhật {data.loadedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</time>}
             </div>
-            <h2 className="exec-title">
-              {greetingVN()}, <span>{user?.username || 'bạn'}</span>.
-            </h2>
+            <h1 id="role-dashboard-title" className="exec-title">Tổng quan {ROLE_LABEL[role] || role || ''}</h1>
             <p className="exec-sub">
-              <span>{ROLE_LABEL[role] || role || 'Tổng quan'}</span>
-              <span className="dot-sep" />
+              <span>{greetingVN()}, {user?.username || 'bạn'}</span>
+              <span className="dot-sep" aria-hidden="true" />
               <span className="exec-focus">Trọng tâm: {focus.label}</span>
-              {coverage && <><span className="dot-sep" /><span>Phạm vi: {coverage}</span></>}
+              {coverage && <><span className="dot-sep" aria-hidden="true" /><span>Phạm vi: {coverage}</span></>}
             </p>
           </div>
           <div className="exec-hero-actions">
@@ -487,13 +486,13 @@ export default function RoleDashboard({ user, toast, permissions = [], scope, on
               actions={<span className={'badge ' + (pending.length ? 'warn' : 'ok')}>{pending.length} chờ</span>}
             >
               {list.length ? (
-                <DataTable
+                <DataTable detailTitle="Chứng từ chờ duyệt"
                   caption={title}
                   keyOf={(r) => String(r.id)}
                   columns={[
                     { key: 'ref_code', head: 'Chứng từ' },
                     { key: 'ref_type', head: 'Loại' },
-                    { key: 'ref_amount', head: 'Số tiền', render: (r) => (r.ref_amount != null ? fmtVND(r.ref_amount) : '—') },
+                    { key: 'ref_amount', head: 'Số tiền', align: 'right', render: (r) => (r.ref_amount != null ? fmtVND(r.ref_amount) : '—') },
                     { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
                   ]}
                   rows={list} pageSize={20}
@@ -542,14 +541,14 @@ export default function RoleDashboard({ user, toast, permissions = [], scope, on
           return (
             <SectionCard key={id} title={title} desc="Chỉ phòng ban nằm trong phạm vi dữ liệu của bạn.">
               {rows.length ? (
-                <DataTable
+                <DataTable detailTitle="Tổng quan phòng ban"
                   caption={title}
                   keyOf={(r) => r.dept}
                   columns={[
                     { key: 'dept', head: 'Phòng ban' },
-                    { key: 'headcount', head: 'Nhân sự' },
-                    { key: 'revenue', head: 'Doanh thu 30d', render: (r) => (r.revenue != null ? fmtVND(r.revenue) : '—') },
-                    { key: 'pending', head: 'Chờ duyệt' },
+                    { key: 'headcount', head: 'Nhân sự', align: 'right' },
+                    { key: 'revenue', head: 'Doanh thu 30 ngày', align: 'right', render: (r) => (r.revenue != null ? fmtVND(r.revenue) : '—') },
+                    { key: 'pending', head: 'Chờ duyệt', align: 'right' },
                   ]}
                   rows={rows}
                   empty={<EmptyState title="Không có dữ liệu phòng ban" />}
@@ -565,7 +564,7 @@ export default function RoleDashboard({ user, toast, permissions = [], scope, on
           return (
             <SectionCard key={id} title={title} desc={`${v.length} bản ghi trong phạm vi của bạn.`}>
               {rows.length ? (
-                <DataTable
+                <DataTable detailTitle={title} pageSize={12}
                   caption={title}
                   keyOf={(r, i) => String(r.id ?? r.code ?? r.sku ?? i)}
                   columns={listColumns(rows)}

@@ -51,7 +51,6 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
     <>
       <PageHeader
         title="Phê duyệt"
-        eyebrow="Approval Workspace"
         desc={`Xem và quyết định phê duyệt trong ${data.length} chứng từ đã tải theo phạm vi của bạn.`}
         actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
       />
@@ -74,8 +73,8 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
       <SectionCard title="Chứng từ phê duyệt">
         <Tabs items={[{ id: 'pending', label: 'Đang chờ', count: pending.length }, { id: 'history', label: 'Đã xử lý', count: decided.length }]}
           value={tab} onChange={setTab} ariaLabel="Trạng thái phê duyệt" panelId="approval-list" />
-        <div id="approval-list" role="tabpanel" aria-label={tab === 'pending' ? 'Đang chờ' : 'Đã xử lý'} className="workspace-tab-panel">
-        {tab === 'pending' ? <DataTable caption="Danh sách phê duyệt đang chờ"
+        <div id="approval-list" role="tabpanel" aria-labelledby={`approval-list-tab-${tab}`} className="workspace-tab-panel">
+        {tab === 'pending' ? <DataTable detailTitle="Chi tiết đề xuất" caption="Danh sách phê duyệt đang chờ"
           columns={[
             ...summaryColumns,
             ...(canDecide ? [{
@@ -89,7 +88,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
           ]}
           key="pending" rows={pending} keyOf={(a) => a.id} pageSize={PAGE_SIZE}
           empty={{ title: 'Không có phê duyệt tồn', hint: 'Chưa có chứng từ chờ duyệt trong danh sách đã tải.', icon: 'approvals' }} />
-          : <DataTable caption="Lịch sử phê duyệt" key="history" rows={decided} pageSize={PAGE_SIZE}
+          : <DataTable detailTitle="Chi tiết phê duyệt" caption="Lịch sử phê duyệt" key="history" rows={decided} pageSize={PAGE_SIZE}
             columns={[
               ...summaryColumns,
               { key: 'status', head: 'Quyết định', render: (a) => <StatusBadge value={a.status} /> },
@@ -103,17 +102,18 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         danger={confirm?.decision === 'rejected'}
         title={confirm?.decision === 'approved' ? 'Xác nhận duyệt chứng từ?' : 'Xác nhận từ chối chứng từ?'}
         body={confirm ? (
-          <form onSubmit={(e) => e.preventDefault()}>
-            <p>
-              <b>{confirm.approval.ref_code || ('#' + confirm.approval.ref_id)}</b>
-              {confirm.approval.ref_amount != null ? ' — ' + fmtVND(confirm.approval.ref_amount) : ''}
-              {confirm.approval.note ? ' · Lý do đề xuất: ' + confirm.approval.note : ''}
-            </p>
-            <p>Người đề xuất: {requesterName(confirm.approval)} · {fmtDate(confirm.approval.created_at)}</p>
-            <FormField label="Lý do quyết định" error={m.error ? friendlyErr(m.error) : undefined}>
+          <>
+            <dl className="decision-details">
+              <div><dt>Chứng từ</dt><dd>{confirm.approval.ref_code || ('#' + confirm.approval.ref_id)}</dd></div>
+              {confirm.approval.ref_amount != null && <div><dt>Số tiền</dt><dd>{fmtVND(confirm.approval.ref_amount)}</dd></div>}
+              <div><dt>Người đề xuất</dt><dd>{requesterName(confirm.approval)}</dd></div>
+              <div><dt>Thời điểm đề xuất</dt><dd>{fmtDate(confirm.approval.created_at)}</dd></div>
+              {confirm.approval.note && <div><dt>Lý do đề xuất</dt><dd>{confirm.approval.note}</dd></div>}
+            </dl>
+            <FormField label="Lý do quyết định" hint="Không bắt buộc" error={m.error ? friendlyErr(m.error) : undefined}>
               <textarea id="decision-note" className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Nhập lý do (không bắt buộc)" rows={3} />
             </FormField>
-          </form>
+          </>
         ) : ''}
         confirmLabel={confirm?.decision === 'approved' ? 'Xác nhận duyệt' : 'Xác nhận từ chối'}
         busy={m.busy}

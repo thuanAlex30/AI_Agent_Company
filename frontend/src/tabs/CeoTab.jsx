@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api, fmtVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, SectionCard, Sparkline, StatusBadge, Timeline } from '../components/ui.jsx';
+import { BarList, DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { focusForRole } from '../roleFocus.js';
 import DeptOverview, { DEPT_METRICS } from './DeptOverview.jsx';
@@ -61,10 +61,10 @@ export default function CeoTab({ toast, user }) {
   const suggestion = (data && data.overview && data.overview.agent_suggestion) || [];
 
   if (loading && !data) {
-    return (<><div className="exec-hero"><div className="skel" style={{ maxWidth: 460 }}><i style={{ height: 22 }} /><i style={{ height: 14, width: '70%' }} /></div></div><LoadingState /></>);
+    return <><PageHeader title="Tổng quan CEO" /><LoadingState label="Đang tải dữ liệu điều hành…" /></>;
   }
   if (error && !data) {
-    return (<><ErrorState error={error} onRetry={reload} /></>);
+    return <><PageHeader title="Tổng quan CEO" /><ErrorState error={error} onRetry={reload} /></>;
   }
 
   const { kpi, fin, appr, alerts, errors, overview } = data;
@@ -72,7 +72,7 @@ export default function CeoTab({ toast, user }) {
   const allForbidden = errors && errors.every((e) => e && e.status === 403);
   if (allForbidden && !kpi && !fin) {
     const e0 = errors.find(Boolean);
-    return (<><ErrorState error={e0} onRetry={reload} /></>);
+    return <><PageHeader title="Tổng quan CEO" /><ErrorState error={e0} onRetry={reload} /></>;
   }
 
   const scopeLabel = overview && overview.scope
@@ -82,21 +82,20 @@ export default function CeoTab({ toast, user }) {
   return (
     <>
       {/* ---------- Executive hero ---------- */}
-      <section className="exec-hero" aria-label="Trung tâm điều hành">
+      <section className="exec-hero" aria-labelledby="ceo-title">
         <div className="exec-hero-top">
           <div className="exec-greet">
             <div className="exec-eyebrow">
-              <span className="exec-live"><i />Trực tuyến</span>
               <span>{todayVN()}</span>
+              {overview?.generated_at && <time dateTime={overview.generated_at}>Dữ liệu {String(overview.generated_at).slice(11, 16)} UTC</time>}
             </div>
-            <h2 className="exec-title">{greetingVN()}, <span>{user?.username || 'lãnh đạo'}</span>.</h2>
+            <h1 id="ceo-title" className="exec-title">Tổng quan CEO</h1>
             <p className="exec-sub">
-              <span>Tổng quan điều hành doanh nghiệp</span>
-              <span className="dot-sep" />
+              <span>{greetingVN()}, {user?.username || 'lãnh đạo'}</span>
+              <span className="dot-sep" aria-hidden="true" />
               <span className="exec-focus">Trọng tâm: {focusForRole(user?.role).label}</span>
-              <span className="dot-sep" />
+              <span className="dot-sep" aria-hidden="true" />
               <span>Phạm vi: {scopeLabel || 'theo phân quyền'}</span>
-              {overview && overview.generated_at && (<><span className="dot-sep" /><span>Dữ liệu {String(overview.generated_at).slice(11, 16)} UTC</span></>)}
             </p>
           </div>
           <div className="exec-hero-actions">
@@ -106,30 +105,31 @@ export default function CeoTab({ toast, user }) {
           </div>
         </div>
 
-        <div className="exec-strip" role="group" aria-label="Chỉ số nhanh điều hành">
-          <div className="exec-strip-item"><span>Đơn chờ duyệt</span><b>{pending.length}</b></div>
-          <div className="exec-strip-item"><span>Tồn thấp</span><b>{(alerts || []).length}<small>SKU</small></b></div>
-          <div className="exec-strip-item"><span>Nhân sự</span><b>{overview?.ceo?.headcount ?? overview?.hr?.headcount ?? '—'}</b></div>
-          <div className="exec-strip-item"><span>Phòng ban có dữ liệu</span><b>{overview ? Object.keys(overview).filter((k) => DEPT_METRICS[k] && overview[k] && !overview[k].hidden).length : '—'}</b></div>
-        </div>
+        <dl className="exec-strip exec-metrics" aria-label="Chỉ số nhanh điều hành">
+          <div className="exec-strip-item"><dt>Đơn chờ duyệt</dt><dd>{appr == null ? '—' : pending.length}</dd></div>
+          <div className="exec-strip-item"><dt>Tồn thấp (SKU)</dt><dd>{alerts?.length ?? '—'}</dd></div>
+          <div className="exec-strip-item"><dt>Nhân sự</dt><dd>{overview?.ceo?.headcount ?? overview?.hr?.headcount ?? '—'}</dd></div>
+          <div className="exec-strip-item"><dt>Phòng ban có dữ liệu</dt><dd>{overview ? Object.keys(overview).filter((k) => DEPT_METRICS[k] && overview[k] && !overview[k].hidden).length : '—'}</dd></div>
+        </dl>
       </section>
 
       {/* ---------- KPI intelligence ---------- */}
       {(kpi || fin) && (
-        <div className="exec-kpi-grid">
+        <div className="exec-kpi-grid" role="group" aria-label="Chỉ số kinh doanh và tài chính">
           <KpiHero
             label="Doanh thu 30 ngày"
             value={kpi ? fmtVND(kpi.revenue30d) : '—'}
             count={kpi && Number.isFinite(Number(kpi.revenue30d)) ? Number(kpi.revenue30d) : null}
             format={(v) => fmtVND(Math.round(v))}
-            hint="Chỉ tính đơn đã duyệt · API /api/sales/kpi"
+            hint="Chỉ tính đơn đã duyệt"
             icon="chart"
-            footer={<Sparkline points={[3, 5, 4, 7, 6, 9, 8, 11]} width={150} height={30} tone="ok" />}
           />
-          <KpiCard label="Đơn 30 ngày" value={kpi ? (kpi.orders30d ?? '—') : '—'} hint="Số đơn đã duyệt" icon="sales" />
-          <KpiCard label="Tỉ lệ thắng" value={kpi && kpi.win_rate != null ? kpi.win_rate + '%' : '—'} hint="Won / (won + lost)" icon="spark" />
-          {fin && <KpiCard label="Công nợ phải thu (AR)" value={fmtVND(fin.ar)} hint="Khoản phải thu còn mở" tone={Number(fin.ar) > 0 ? 'warn' : 'neutral'} icon="finance" />}
-          {fin && <KpiCard label="DSO" value={fin.dso != null ? fin.dso + ' ngày' : '—'} hint="Days sales outstanding" icon="clock" />}
+          <div className="exec-kpi-side">
+            <KpiCard label="Đơn 30 ngày" value={kpi?.orders30d ?? '—'} hint="Số đơn đã duyệt" icon="sales" />
+            <KpiCard label="Tỉ lệ thắng" value={kpi?.win_rate != null ? kpi.win_rate + '%' : '—'} hint="Đơn thắng trên tổng số đơn thắng và thua" icon="spark" />
+            {fin && <KpiCard label="Công nợ phải thu (AR)" value={fmtVND(fin.ar)} hint="Khoản phải thu còn mở" tone={Number(fin.ar) > 0 ? 'warn' : 'neutral'} icon="finance" />}
+            {fin && <KpiCard label="DSO" value={fin.dso != null ? fin.dso + ' ngày' : '—'} hint="Số ngày thu tiền bình quân" icon="clock" />}
+          </div>
         </div>
       )}
 
@@ -148,7 +148,7 @@ export default function CeoTab({ toast, user }) {
               desc="Chứng từ cần quyết định. Sang tab Phê duyệt để xử lý."
               actions={<span className="badge warn">{pending.length} chờ</span>}
             >
-              <DataTable caption="Danh sách phê duyệt đang chờ"
+              <DataTable detailTitle="Chứng từ chờ duyệt" caption="Danh sách phê duyệt đang chờ"
                 columns={[
                   { key: 'ref_code', head: 'Chứng từ', render: (a) => <b>{a.ref_code || a.ref_id}</b> },
                   { key: 'ref_type', head: 'Loại' },

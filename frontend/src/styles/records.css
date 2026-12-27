@@ -1,0 +1,31 @@
+.tbl-block .tbl-tools { flex-wrap: wrap; gap: 6px; }
+.tbl-tools .record-select, .tbl .record-open {
+  max-width: 100%; min-width: 0; min-height: 32px; border: 1px solid var(--control-line);
+  border-radius: 8px; color: inherit; background: var(--surface); padding: 4px 8px;
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.tbl .record-open {
+  display: inline-grid; place-items: center; width: 32px; margin-inline-end: 6px;
+  vertical-align: middle; color: var(--accent-strong); background: var(--surface-2);
+}
+.tbl .record-open:hover { background: var(--accent-soft); border-color: var(--accent); }
+.record-fields { margin: 0 0 20px; font-variant-numeric: tabular-nums; }
+.record-fields > div {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px;
+  padding-block: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.record-fields dt { font-size: 13px; color: var(--text-secondary, inherit); }
+.record-fields dd { margin: 0; font-weight: 550; }
+.agent-grid .agent-tile {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px; cursor: pointer;
+  font: inherit; text-align: start; min-width: 0; overflow-wrap: anywhere; color: var(--text);
+  background: var(--surface-2); border: 1px solid transparent; border-radius: 12px;
+}
+.agent-grid .agent-tile:hover { background: var(--accent-soft); border-color: var(--accent); }
+.agent-tile > span { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.agent-tile small { color: var(--text-secondary); }
+.agent-tile meter { width: 100%; height: 10px; margin-top: auto; }
+@media (pointer: coarse) {
+  .tbl .record-open, .tbl-tools .record-select { min-height: 44px; }
+  .tbl .record-open { width: 44px; }
+}

@@ -15,6 +15,7 @@ import {useBasket} from '../hooks/useBasket.js';
 import {Totals} from '../components/Basket.jsx';
 import ProductMedia from '../components/ProductMedia.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
+import '../styles/checkout-account.css';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -30,6 +31,25 @@ const PAY_METHODS = [
   { value: 'ewallet', label: 'Ví điện tử', desc: 'Nhân viên hỗ trợ hướng dẫn qua chat' },
 ];
 
+const DELIVERY_METHODS = [
+  { value: 'delivery', label: 'Giao hàng', desc: 'Giao tận nơi theo địa chỉ bên dưới' },
+  { value: 'pickup', label: 'Nhận tại cửa hàng', desc: 'Nhận trực tiếp tại quán' },
+];
+
+function CheckoutOptions({ name, label, options, value, onChange, error, pickup }) {
+  return <fieldset className="checkout-options" aria-describedby={error ? `${name}-error` : undefined}>
+    <legend className="ui-label">{label}</legend>
+    <div className="checkout-option-list">
+      {options.map(option => <label key={option.value} className="checkout-option">
+        <input type="radio" name={name} value={option.value} checked={value === option.value}
+          aria-invalid={error ? true : undefined} onChange={onChange} />
+        <span><strong>{option.label}</strong><small>{pickup && option.value === 'cash' ? 'Thanh toán tại quầy' : option.desc}</small></span>
+      </label>)}
+    </div>
+    {error && <p className="ui-error" role="alert" id={`${name}-error`}>{error}</p>}
+  </fieldset>;
+}
+
 export default function Checkout(props) {
   const auth = useAuth();
   return <CheckoutForm key={auth.account?.id ?? auth.status} {...props}/>;
@@ -39,6 +59,7 @@ function CheckoutForm({ toast }) {
   const nav = useNavigate();
   const auth = useAuth();
   const form = useRef(null);
+  const summary = useRef(null);
   const [step, setStep] = useState(0);
   const [f, setF] = useState({ name: auth.account?.name || '', phone: auth.account?.phone || '', email: auth.account?.email || '', address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
   const [errs, setErrs] = useState({});
@@ -90,22 +111,32 @@ function CheckoutForm({ toast }) {
   const canSubmit = valid && quote?.complete && quote?.quote_id && (pickup || (quote?.shipping?.code === shippingMethod && quote?.shipping?.fee != null));
   const [expanded, setExpanded] = useState(false);
   const lastStep = useRef(0);
+  const focusInvalid = useRef(false);
   useLayoutEffect(() => {
     if (lastStep.current === step) return;
     lastStep.current = step;
     const heading = form.current?.querySelector('h2');
     if (!heading) return;
-    heading.tabIndex = -1;
     heading.focus({preventScroll:true});
     heading.scrollIntoView({block:'start', behavior:'instant'});
   }, [step]);
   useLayoutEffect(() => {
+    if (!focusInvalid.current) return;
+    focusInvalid.current = false;
     const invalid = form.current?.querySelector('[aria-invalid="true"]');
     if (invalid) {
       invalid.focus({preventScroll:true});
       invalid.scrollIntoView({block:'center', behavior:'instant'});
     }
-  }, [errs]);
+  }, [errs, step]);
+
+  function updateField(e) {
+    const { name, value } = e.target;
+    setF(current => ({ ...current, [name]: value }));
+    if (errs[name] || (name === 'email' && !f.phone.trim())) {
+      setErrs(current => ({ ...current, [name]: undefined, ...(name === 'email' && !f.phone.trim() ? { phone: undefined } : {}) }));
+    }
+  }
 
   function validateStep(s) {
     const e = {};
@@ -121,8 +152,9 @@ function CheckoutForm({ toast }) {
     if (s === 1) {
       if (!['cash', 'bank', 'ewallet'].includes(f.pay_method)) e.pay_method = 'Chọn phương thức thanh toán';
     }
+    focusInvalid.current = Object.keys(e).length > 0;
     setErrs(e);
-    return Object.keys(e).length === 0;
+    return !focusInvalid.current;
   }
 
   function next() {
@@ -191,7 +223,7 @@ function CheckoutForm({ toast }) {
       if (!mounted.current) return;
       setPending(pendingOrder(account));
       if (ex.code === 'QUOTE_CHANGED') {
-        setPreviousTotal(quote.total);
+        setPreviousTotal(quote?.total ?? null);
         basket.retry();
         setSubmitErr('Báo giá đã thay đổi. Hãy kiểm tra và xác nhận lại.');
       } else {
@@ -209,12 +241,16 @@ function CheckoutForm({ toast }) {
   }
 
   if (pending && auth.status !== 'unknown') return (
-    <section className="cf-page cafe-scope" aria-live="polite">
-      <h1>Kiểm tra lần đặt hàng trước</h1>
-      <p>Chưa xác định được kết quả. Kiểm tra để tìm đơn đã tạo trước khi đặt tiếp.</p>
-      {submitErr && <p role="alert">{submitErr}</p>}
-      <Button loading={busy} disabled={busy} onClick={()=>finish(null)}>Kiểm tra đơn hàng</Button>
-      <Link to="/gio" className="ui-btn btn-ghost">Về giỏ hàng</Link>
+    <section className="cf-page cafe-scope checkout-page">
+      <div className="checkout-recovery">
+        <h1>Kiểm tra lần đặt hàng trước</h1>
+        <p role="status">{busy ? 'Đang kiểm tra đơn hàng…' : 'Chưa rõ kết quả của lần đặt trước. Bạn có thể kiểm tra xem đơn đã được tạo hay chưa.'}</p>
+        {submitErr && <p className="ui-error" role="alert">{submitErr}</p>}
+        <div className="purchase-actions">
+          <Button loading={busy} onClick={()=>finish(null)}>Kiểm tra đơn hàng</Button>
+          <Link to="/gio" className="ui-btn btn-ghost">Về giỏ hàng</Link>
+        </div>
+      </div>
     </section>
   );
   if (loading) {
@@ -260,7 +296,7 @@ function CheckoutForm({ toast }) {
   const hasOut = rows.some((r) => r.missing || r.stock === 'out_of_stock');
 
   return (
-    <div className="cf-page cafe-scope">
+    <div className="cf-page cafe-scope checkout-page">
       <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</nav>
       <header className="shop-page-head">
         <h1 className="cart-head-h">Thanh toán</h1>
@@ -270,34 +306,47 @@ function CheckoutForm({ toast }) {
       <Stepper steps={STEPS} current={step} />
 
       <div className="checkout-layout">
-        <form ref={form} className="ck-form" onSubmit={submit} noValidate>
+        <aside className="checkout-summary" ref={summary} aria-labelledby="checkout-summary-title" tabIndex={-1}>
+          <h2 className="purchase-summary-heading" id="checkout-summary-title">Tóm tắt đơn</h2>
+          <button type="button" className="summary-toggle ui-btn btn-ghost" aria-expanded={expanded} aria-controls="checkout-cost-details" onClick={() => setExpanded(open => !open)}>
+            {expanded ? 'Ẩn chi tiết đơn' : `Xem ${items.reduce((sum, item) => sum + item.qty, 0)} món và chi phí`}
+            <Icon name="chevronDown" size={16} aria-hidden="true" />
+          </button>
+          <Totals basket={basket} checkout detailsId="checkout-cost-details">
+            <ul className={'ck-lines' + (expanded ? ' expanded' : '')}>
+              {rows.map(row => {
+                const line = basket.lines?.get(row.sku);
+                return <li className="ck-line" key={row.sku}>
+                  <ProductMedia p={row} ratio="thumb" className="ck-line-art"/>
+                  <span className="ck-line-name">{row.name}<small>{line ? `${fmtVND(line.unit_price)} × ${row.qty}` : `Số lượng ${row.qty}`}</small></span>
+                  <strong className="ck-line-amt">{line ? fmtVND(line.line_total) : '—'}</strong>
+                </li>;
+              })}
+            </ul>
+          </Totals>
+        </aside>
+        <form ref={form} className="ck-form" onSubmit={submit} aria-busy={busy} noValidate>
           {step === 0 ? (
             <>
               {/* heading-order (WCAG): h1 -> h2 (khong nhay cap). CSS giong h3 cu. */}
               <div className="ck-block">
-              <h2 className="ck-h">Thông tin liên hệ</h2>
+              <h2 className="ck-h" tabIndex={-1}>Thông tin liên hệ</h2>
               <Field label="Họ tên" required error={errs.name}>
-                <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} autoComplete="name" />
+                <Input name="name" value={f.name} onChange={updateField} maxLength={120} autoComplete="name" />
               </Field>
-              <Field label="Số điện thoại" error={errs.phone} hint="Nhập số điện thoại Việt Nam hoặc email">
-                <Input type="tel" maxLength={20} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="09xxxxxxxx" inputMode="tel" autoComplete="tel" />
-              </Field>
-              <Field label="Email" error={errs.email} hint="Không bắt buộc nếu đã có SĐT">
-                <Input type="email" maxLength={160} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} inputMode="email" autoComplete="email" />
-              </Field>
+              <div className="purchase-field-pair">
+                <Field label="Số điện thoại" error={errs.phone} hint="Dùng số Việt Nam hoặc nhập email">
+                  <Input name="phone" type="tel" maxLength={20} value={f.phone} onChange={updateField} inputMode="tel" autoComplete="tel" />
+                </Field>
+                <Field label="Email" error={errs.email} hint="Tùy chọn khi đã nhập số điện thoại">
+                  <Input name="email" type="email" maxLength={160} value={f.email} onChange={updateField} inputMode="email" autoComplete="email" />
+                </Field>
+              </div>
               </div>
 
               <div className="ck-block">
               <h2 className="ck-h">Nhận hàng</h2>
-              <Field label="Hình thức nhận hàng" required error={errs.delivery_type}>
-                <div className="pay-methods" role="radiogroup" aria-label="Hình thức nhận hàng">
-                  {[{value:'delivery',label:'Giao hàng',desc:'Giao tận nơi theo địa chỉ bên dưới'},{value:'pickup',label:'Nhận tại cửa hàng',desc:'Nhận trực tiếp tại quán'}].map(m=>(
-                    <label key={m.value} className={'pay-method'+(f.delivery_type===m.value?' is-active':'')}>
-                      <input type="radio" name="delivery_type" value={m.value} checked={f.delivery_type===m.value} onChange={e=>setF({...f,delivery_type:e.target.value})} />
-                      <span><strong>{m.label}</strong><small style={{display:'block',color:'var(--ink-400)'}}>{m.desc}</small></span>
-                    </label>))}
-                </div>
-              </Field>
+              <CheckoutOptions name="delivery_type" label="Hình thức nhận hàng" options={DELIVERY_METHODS} value={f.delivery_type} onChange={updateField} error={errs.delivery_type}/>
               {f.delivery_type==='delivery' ? (
               <>
                 {addresses.length ? (
@@ -313,6 +362,7 @@ function CheckoutForm({ toast }) {
                           name: a.recipient_name || f.name,
                           phone: a.phone || f.phone,
                         });
+                        setErrs(current => ({ ...current, name: undefined, phone: undefined, address: undefined }));
                       }}
                     >
                       <option value="">— Nhập địa chỉ mới bên dưới —</option>
@@ -325,7 +375,7 @@ function CheckoutForm({ toast }) {
                   </Field>
                 ) : null}
               <Field label="Địa chỉ giao" required error={errs.address} hint="Số nhà, đường, quận/huyện">
-                <Textarea rows={2} maxLength={300} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} placeholder="số nhà, đường, quận/huyện" autoComplete="street-address" />
+                <Textarea name="address" rows={2} maxLength={300} value={f.address} onChange={updateField} autoComplete="shipping street-address" />
               </Field>
               {shipState !== 'ready' ?
                 <div role="status">{shipState === 'loading' ? 'Đang tải hình thức giao…' : <>
@@ -343,12 +393,12 @@ function CheckoutForm({ toast }) {
               </Field>}
               </>) : null}
               <Field label="Ghi chú">
-                <Textarea value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="ít đá, giao giờ hành chính…" maxLength={500} rows={3} />
+                <Textarea name="note" value={f.note} onChange={updateField} maxLength={500} rows={3} />
               </Field>
               </div>
 
               <div className="ck-actions">
-                <Button type="button" size="lg" iconRight="chevronRight" disabled={!pickup && shipState !== "ready"} onClick={next}>Tiếp tục</Button>
+                <Button type="submit" size="lg" iconRight="chevronRight" disabled={!pickup && shipState !== 'ready'}>Tiếp tục</Button>
               </div>
             </>
           ) : null}
@@ -356,26 +406,8 @@ function CheckoutForm({ toast }) {
           {step === 1 ? (
             <>
               <div className="ck-block">
-              <h2 className="ck-h">Phương thức thanh toán</h2>
-              <Field label="Phương thức thanh toán" required error={errs.pay_method}>
-                <div className="pay-methods" role="radiogroup" aria-label="Phương thức thanh toán">
-                  {PAY_METHODS.map((m) => (
-                    <label key={m.value} className={'pay-method' + (f.pay_method === m.value ? ' is-active' : '')}>
-                      <input
-                        type="radio"
-                        name="pay_method"
-                        value={m.value}
-                        checked={f.pay_method === m.value}
-                        onChange={(e) => setF({ ...f, pay_method: e.target.value })}
-                      />
-                      <span>
-                        <strong>{m.label}</strong>
-                        <small style={{ display: 'block', color: 'var(--ink-400)' }}>{pickup && m.value === 'cash' ? 'Thanh toán tại quầy' : m.desc}</small>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              </Field>
+              <h2 className="ck-h" tabIndex={-1}>Thanh toán</h2>
+              <CheckoutOptions name="pay_method" label="Phương thức thanh toán" options={PAY_METHODS} value={f.pay_method} onChange={updateField} error={errs.pay_method} pickup={pickup}/>
 
               {f.pay_method === 'bank' ? <div className="alert">Chỉ chuyển khoản khi đơn đã được duyệt và có hướng dẫn thanh toán.</div> : null}
               {f.pay_method === 'cash' ? <div className="alert">{pickup ? 'Thanh toán tại quầy khi nhận món.' : 'Thanh toán tiền mặt khi nhận hàng.'}</div> : null}
@@ -383,7 +415,7 @@ function CheckoutForm({ toast }) {
 
               <div className="ck-actions">
                 <Button type="button" variant="ghost" icon="chevronLeft" onClick={() => setStep(0)}>Quay lại</Button>
-                <Button type="button" size="lg" iconRight="chevronRight" onClick={next}>Xem lại đơn</Button>
+                <Button type="submit" size="lg" iconRight="chevronRight">Xem lại đơn</Button>
               </div>
             </>
           ) : null}
@@ -391,16 +423,16 @@ function CheckoutForm({ toast }) {
           {step === 2 ? (
             <>
               <div className="ck-block">
-              <h2 className="ck-h">Xác nhận đặt hàng</h2>
-              <div className="line"><span>Họ tên</span><strong>{f.name}</strong></div>
-              <div className="line"><span>Liên hệ</span><strong>{normalizePhoneVN(f.phone) || f.email}</strong></div>
-              <div className="line"><span>Nhận hàng</span><strong>{DELIVERY_TYPE_VN[f.delivery_type]}</strong></div>
-              {f.delivery_type==='delivery' ? <div className="line"><span>Địa chỉ</span><strong>{f.address}</strong></div> : null}
-              {f.note ? <div className="line"><span>Ghi chú</span><strong>{f.note}</strong></div> : null}
-              <div className="line">
-                <span>Thanh toán</span>
-                <strong>{pickup && f.pay_method === 'cash' ? 'Thanh toán tại quầy' : PAY_METHODS.find(m => m.value === f.pay_method)?.label}</strong>
-              </div>
+              <h2 className="ck-h" tabIndex={-1}>Kiểm tra đơn trước khi đặt</h2>
+              <dl className="purchase-details">
+                <div><dt>Họ tên</dt><dd>{f.name}</dd></div>
+                {f.phone.trim() && <div><dt>Số điện thoại</dt><dd>{normalizePhoneVN(f.phone)}</dd></div>}
+                {f.email.trim() && <div><dt>Email</dt><dd>{f.email.trim()}</dd></div>}
+                <div><dt>Nhận hàng</dt><dd>{DELIVERY_TYPE_VN[f.delivery_type]}</dd></div>
+                {!pickup && <div><dt>Địa chỉ</dt><dd>{f.address}</dd></div>}
+                {f.note && <div><dt>Ghi chú</dt><dd>{f.note}</dd></div>}
+                <div><dt>Thanh toán</dt><dd>{pickup && f.pay_method === 'cash' ? 'Thanh toán tại quầy' : PAY_METHODS.find(m => m.value === f.pay_method)?.label}</dd></div>
+              </dl>
 
               {hasOut ? (
                 <ErrorState title="Có sản phẩm không còn hàng" description="Quay lại giỏ hàng để cập nhật trước khi đặt." />
@@ -414,36 +446,23 @@ function CheckoutForm({ toast }) {
 
               {previousTotal != null && quote && <p role="status">Tổng trước {fmtVND(previousTotal)} · Tổng mới {fmtVND(quote.total)}</p>}
               {basket.changed && <p role="alert">Giá món đã thay đổi. Vui lòng kiểm tra lại tổng tiền trước khi đặt.</p>}
-              {!canSubmit && <button type="button" className="ui-btn btn-ghost" onClick={() => document.querySelector('.checkout-summary')?.scrollIntoView()}>Kiểm tra lại báo giá</button>}
+              {!canSubmit && <button type="button" className="ui-btn btn-ghost" onClick={() => {
+                setExpanded(true);
+                summary.current?.focus({preventScroll:true});
+                summary.current?.scrollIntoView({block:'start'});
+              }}>Kiểm tra lại báo giá</button>}
               <div className="ck-actions">
                 <Button type="button" variant="ghost" icon="chevronLeft" onClick={() => setStep(1)} disabled={busy}>Quay lại</Button>
                 <Button type="submit" size="lg" loading={busy} disabled={busy || hasOut || !canSubmit} icon="check">
                   {busy ? 'Đang đặt…' : canSubmit ? 'Đặt hàng · ' + fmtVND(quote.total) : 'Chờ xác nhận giá'}
                 </Button>
               </div>
-              {busy ? <small style={{ color: 'var(--ink-400)' }}>Đừng bấm lần hai — hệ thống đang xử lý.</small> : null}
+              {busy && <p className="purchase-note" role="status">Đang xử lý yêu cầu đặt hàng…</p>}
               </div>
             </>
           ) : null}
         </form>
 
-        <aside className="checkout-summary" aria-label="Tóm tắt đơn hàng">
-          <h2 className="ck-h">Tóm tắt đơn</h2>
-          <button type="button" className="summary-toggle ui-btn btn-ghost" aria-expanded={expanded} aria-controls="checkout-items" onClick={() => setExpanded(!expanded)}>
-            {expanded ? 'Thu gọn' : 'Xem'} {items.reduce((sum,i) => sum + i.qty,0)} món · {quote ? fmtVND(quote.total) : '—'}
-          </button>
-          <div id="checkout-items" className={'ck-lines' + (expanded ? ' expanded' : '')}>
-            {rows.map(r => {
-              const line = basket.lines?.get(r.sku);
-              return <div className="ck-line" key={r.sku}>
-                <ProductMedia p={r} ratio="thumb" className="ck-line-art"/>
-                <span className="ck-line-name">{r.name}<small>{line && fmtVND(line.unit_price)} × {r.qty}</small></span>
-                <strong className="ck-line-amt">{line ? fmtVND(line.line_total) : '—'}</strong>
-              </div>;
-            })}
-          </div>
-          <Totals basket={basket} checkout/>
-        </aside>
       </div>
     </div>
   );

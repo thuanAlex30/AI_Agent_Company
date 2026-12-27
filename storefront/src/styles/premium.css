@@ -440,30 +440,17 @@
   margin: 0;
   padding: 0;
   border-top: 1px solid var(--line);
-  counter-reset: dept;
 }
 .dept-list li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns:minmax(0,1fr);
   gap: var(--s-1) var(--s-4);
   align-items: baseline;
   padding: var(--s-3) 0;
   border-bottom: 1px solid var(--line);
-  transition: background-color var(--t-fast) var(--ease);
 }
-.dept-list li:hover { background: color-mix(in srgb, var(--accent-100) 30%, transparent); }
-/* Mobile: so thu tu + ten nam tren mot dong, mo ta xuong duoi toan chieu rong.
-   Neu de mo ta tu roi vao cot 1, cot `auto` bi keo rong het dong va ten bi ep ve 0. */
-.dept-desc { grid-column: 1 / -1; }
 @media (min-width: 720px) {
-  .dept-list li { grid-template-columns: 56px minmax(0, 220px) minmax(0, 1fr); gap: var(--s-4); }
-  .dept-desc { grid-column: auto; }
-}
-.dept-n {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--accent-600);
-  font-variant-numeric: tabular-nums;
+  .dept-list li { grid-template-columns:minmax(170px,.35fr) minmax(0,1fr); gap:var(--s-4); }
 }
 .dept-name { font-weight: 600; font-size: var(--fs-md); color: var(--ink-900); }
 .dept-desc { color: var(--ink-400); font-size: var(--fs-sm); line-height: 1.55; }

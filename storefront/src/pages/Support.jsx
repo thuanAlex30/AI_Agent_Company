@@ -16,24 +16,34 @@ const FAQS = [
   { q: 'AI Agent có phải multi-agent tự hành?', a: 'Không. Agent hiện tại là trợ lý hỗ trợ: rule engine + RAG trích tài liệu kèm nguồn + skill theo dõi theo phòng ban. Số lạ ngoài ngữ cảnh bị che kèm cờ [CẦN-DUYỆT].' },
 ];
 
-export default function Support() {
+const CAFE_FAQS = [
+  { q: 'Tôi đặt món như thế nào?', a: 'Mở thực đơn, chọn món và số lượng rồi thêm vào giỏ. Khi thanh toán, bạn chọn giao tận nơi hoặc nhận tại quán và điền thông tin liên hệ.' },
+  { q: 'Làm thế nào để dùng mã ưu đãi?', a: 'Chọn mã trên trang Khuyến mãi hoặc nhập mã trực tiếp trong giỏ hàng. Giỏ hàng sẽ kiểm tra điều kiện của mã với các món đã chọn.' },
+  { q: 'Tôi xem lại đơn đã đặt ở đâu?', a: 'Mở Tra cứu đơn và nhập mã đơn cùng số điện thoại hoặc email đã dùng khi đặt. Bạn cũng có thể xem lại đơn trong tài khoản nếu đã đăng nhập khi đặt.' },
+  { q: 'Tôi có thể đặt teabreak cho văn phòng không?', a: 'Mở trang Teabreak, chọn một gói rồi gửi ngày, giờ, số người và thông tin liên hệ để yêu cầu báo giá.' },
+  { q: 'BizOps Café có phải cửa hàng đang hoạt động?', a: 'BizOps Café là khu mô phỏng luồng đặt món của BizOps AI. Thực đơn, ưu đãi và đơn hàng dùng dữ liệu minh họa.' },
+];
+
+export default function Support({cafe = false}) {
   const [open, setOpen] = useState(0);
-  const mailto = CONTACT_EMAIL
+  const mailto = !cafe && CONTACT_EMAIL
     ? `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('Đăng ký demo BizOps AI')}`
     : null;
+  const title = cafe ? 'Hỗ trợ đặt món' : 'Hỗ trợ & FAQ';
+  const subtitle = cafe ? 'Hỏi đáp về đặt món, ưu đãi và tra cứu đơn tại BizOps Café.' : 'Câu hỏi về BizOps AI, AI Agent và cách sử dụng demo BizOps Café.';
 
-  usePageMeta('Hỗ trợ & FAQ', 'Hỏi đáp về BizOps AI: sản phẩm, demo F&B, đăng ký demo, AI Agent.');
+  usePageMeta(title, subtitle);
 
   return (
-    <>
-      <p className="crumb"><Link to="/">BizOps AI</Link> / Hỗ trợ</p>
-      <div className="sechd">
-        <h1 className="page-h1">Hỗ trợ &amp; FAQ</h1>
-        <span style={{ color: 'var(--ink-400)' }}>Website giới thiệu sản phẩm · bản demo</span>
-      </div>
+    <div className={cafe ? 'cf-page cafe-support-page support-page' : 'page-shell page-shell-narrow support-page'}>
+      <nav className="crumb" aria-label="Đường dẫn"><Link to={cafe ? '/demo-fb' : '/'}>{cafe ? 'BizOps Café' : 'BizOps AI'}</Link> / <span aria-current="page">Hỗ trợ</span></nav>
+      <header className={cafe ? 'shop-page-head cafe-page-head' : 'support-head'}>
+        <h1 className="page-h1">{title}</h1>
+        <p>{subtitle}</p>
+      </header>
 
       <div className="faq-list">
-        {FAQS.map((f, i) => {
+        {(cafe ? CAFE_FAQS : FAQS).map((f, i) => {
           const expanded = open === i;
           return (
             <div className="faq-item" key={i}>
@@ -50,31 +60,24 @@ export default function Support() {
                   <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={18} />
                 </button>
               </h2>
-              {expanded ? (
-                <div className="faq-a" id={'faq-panel-' + i} role="region" aria-labelledby={'faq-btn-' + i}>
-                  {f.a}
-                </div>
-              ) : null}
+              <div className="faq-a" id={'faq-panel-' + i} role="region" aria-labelledby={'faq-btn-' + i} hidden={!expanded}>
+                {f.a}
+              </div>
             </div>
           );
         })}
       </div>
 
-      <div className="support-contact" id="support-contact">
-        <h2 className="support-contact-h">Liên hệ nhanh</h2>
+      <section className="support-contact" id="support-contact" aria-labelledby="support-contact-title">
+        <h2 className="support-contact-h" id="support-contact-title">Liên hệ hỗ trợ</h2>
         <div className="support-contact-row">
-          <Link className="ui-btn btn-primary ui-btn-sm" to="/demo-fb">Mở demo F&B</Link>
           {mailto && <a className="ui-btn btn-ghost ui-btn-sm" href={mailto}>Gửi email tư vấn</a>}
-          <Button variant="ghost" icon="chat" onClick={() => window.dispatchEvent(new Event('bizops-open-chat'))}>
+          {cafe && <Link className="ui-btn btn-ghost" to="/tra-cuu">Tra cứu đơn</Link>}
+          <Button icon="chat" onClick={() => window.dispatchEvent(new Event('bizops-open-chat'))}>
             Mở chat trợ lý
           </Button>
         </div>
-        <p className="support-contact-note">
-          <Icon name="mail" size={16} />{' '}
-          {mailto ? <a href={mailto}>{CONTACT_EMAIL}</a> : 'Bạn có thể xem câu trả lời ở trên'}
-          {' '}· hoặc chat với trợ lý demo ở góc phải
-        </p>
-      </div>
-    </>
+      </section>
+    </div>
   );
 }

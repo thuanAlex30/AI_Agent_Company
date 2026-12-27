@@ -1,7 +1,9 @@
 import { cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { errText } from '../hooks/useApi.js';
 import { filterRows, useSearch } from '../hooks/useSearch.js';
 import { Icon } from './icons.jsx';
+import '../styles/records.css';
 
 /* =========================================================================
    BizOps Design System 2.0 — shared primitives.
@@ -16,7 +18,7 @@ export function PageHeader({ title, desc, actions, eyebrow, meta, exec = false }
     <header className={'page-head' + (exec ? ' is-exec' : '')}>
       <div className="page-head-main">
         {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-        <h2 className="page-title">{title}</h2>
+        <h1 className="page-title">{title}</h1>
         {desc && <p className="page-desc">{desc}</p>}
         {meta && <div className="page-meta">{meta}</div>}
       </div>
@@ -64,6 +66,9 @@ const LABEL_VI = {
   idea: 'Ý tưởng', spec: 'Đặc tả', fixing: 'Đang sửa', resolved: 'Đã xử lý', processing: 'Đang xử lý',
   current: 'Còn hạn', probation: 'Thử việc', off: 'Đã nghỉ', closed: 'Đã đóng', cancelled_debt: 'Đã hủy',
   manager: 'Cấp quản lý', director: 'Cấp giám đốc', ceo: 'Cấp CEO', cfo: 'Cấp CFO',
+  online: 'Trực tuyến', offline: 'Ngoại tuyến', degraded: 'Suy giảm', disabled: 'Đã tắt',
+  completed: 'Đã hoàn thành', failed: 'Thất bại', executed: 'Đã thực thi', denied: 'Bị từ chối',
+  escalated: 'Đã chuyển cấp', unknown: 'Chưa xác định', not_registered: 'Chưa đăng ký',
 };
 export function StatusBadge({ value, tone, dot = true }) {
   const v = String(value ?? '—');
@@ -171,11 +176,18 @@ function sortValue(row, col) {
 }
 
 const columnCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
-const actionColumn = (column) => ['action', 'act'].includes(column.key);
+const actionColumn = (column) => ['action', 'act', 'actions'].includes(column.key);
 const sortableColumn = (column) => !actionColumn(column) && column.sortable !== false;
+const facets = new Set(['status', 'stage', 'level', 'priority', 'fulfillment_status', 'payment_status', 'dept_code']);
+const facetValue = (row, col) => String((col.filterValue ? col.filterValue(row) : row[col.key]) ?? '');
+const cell = (row, col) => col.render ? col.render(row) : row[col.key];
 
-export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize = 50, highlightKey }) {
+export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize: defaultSize = 50, highlightKey, detailTitle, renderDetail }) {
   const query = useSearch();
+  const [size, setSize] = useState(null);
+  const pageSize = defaultSize && (size || defaultSize);
+  const [filters, setFilters] = useState({});
+  const [detailKey, setDetailKey] = useState(null);
   const [sort, setSort] = useState(null); // { key, dir: 'asc' | 'desc' }
   const [hidden, setHidden] = useState(() => new Set());
   const [colsOpen, setColsOpen] = useState(false);
@@ -186,8 +198,12 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
   const [flash, setFlash] = useState(null);
   const colsRef = useRef(null);
   const colsBtnRef = useRef(null);
+  const viewportRef = useRef(null);
+  const tableRef = useRef(null);
+  const [overflow, setOverflow] = useState({ inline: false, block: false });
   // id duy nhất: một trang có thể có nhiều bảng cùng lúc.
   const colsPopId = useId();
+  const scrollHintId = useId();
 
   const rowKeyOf = useCallback((r, i) => (keyOf ? keyOf(r, i) : (r.id ?? i)), [keyOf]);
 
@@ -211,16 +227,45 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
     function onDoc(e) { if (colsRef.current && !colsRef.current.contains(e.target)) setColsOpen(false); }
     function onKey(e) {
       if (e.key !== 'Escape') return;
+      e.preventDefault();
       setColsOpen(false);
       colsBtnRef.current?.focus();
     }
-    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('pointerdown', onDoc);
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+    return () => { document.removeEventListener('pointerdown', onDoc); document.removeEventListener('keydown', onKey); };
   }, [colsOpen]);
 
   const all = useMemo(() => rows || [], [rows]);
-  const filtered = useMemo(() => (searchable ? filterRows(all, query) : all), [all, query, searchable]);
+  const hasRows = all.length > 0;
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const table = tableRef.current;
+    if (!hasRows || !viewport || !table || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      const inline = viewport.scrollWidth > viewport.clientWidth;
+      const block = viewport.scrollHeight > viewport.clientHeight;
+      setOverflow((current) => current.inline === inline && current.block === block ? current : { inline, block });
+    });
+    observer.observe(viewport);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, [hasRows]);
+
+  const choices = useMemo(() => columns.filter(c => facets.has(c.key) || c.filterValue).map(col => {
+    const values = new Set(all.map(row => facetValue(row, col)).filter(Boolean));
+    // Keep a selected value accessible even when a live refresh removes its last match.
+    if (filters[col.key]) values.add(filters[col.key]);
+    return { col, values: [...values].sort(columnCollator.compare) };
+  }).filter(({ col, values }) => values.length > 1 || filters[col.key]), [columns, all, filters]);
+  const filtering = choices.some(({ col }) => filters[col.key]);
+  const filtered = useMemo(() => {
+    const matches = searchable ? filterRows(all, query) : all;
+    if (!filtering) return matches;
+    return matches.filter(row => choices.every(({ col }) => !filters[col.key] || filters[col.key] === facetValue(row, col)));
+  }, [all, query, searchable, filtering, choices, filters]);
+  const detailRow = detailKey == null ? null : all.find((r, i) => rowKeyOf(r, i) === detailKey);
+  if (detailKey != null && !detailRow) setDetailKey(null);
   // Từ khóa tìm nhanh đổi -> quay về trang 1 (điều chỉnh state ngay trong render,
   // theo khuyến nghị của React, thay vì setState trong effect gây render dây chuyền).
   const [prevQuery, setPrevQuery] = useState(query);
@@ -251,19 +296,35 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
     setSort((s) => (!s || s.key !== c.key ? { key: c.key, dir: 'asc' } : s.dir === 'asc' ? { key: c.key, dir: 'desc' } : null));
   };
 
-  if (!all.length) {
+  if (!hasRows) {
     if (isValidElement(empty)) return empty;
     return <EmptyState title={typeof empty === 'string' ? empty : empty?.title || 'Chưa có dữ liệu'} hint={empty?.hint} action={empty?.action} icon={empty?.icon} />;
   }
 
   return (
     <div className="tbl-block">
-      {(columns.length > 2 || pageInfo || (searchable && query.trim())) && (
         <div className="tbl-tools">
           <span className="tbl-count" aria-live="polite">
-            {searchable && query.trim() ? <>{sorted.length} / {all.length} dòng khớp “{query.trim()}”</> : <>{all.length} dòng{pageInfo ? ' · ' + pageInfo : ''}</>}
+            {filtering || (searchable && query.trim()) ? <>{sorted.length} / {all.length} dòng{searchable && query.trim() ? ' khớp “' + query.trim() + '”' : ''}</> : <>{all.length} dòng</>}
+            {pageInfo ? ' · ' + pageInfo : ''}
           </span>
-          {columns.length > 2 && <div className="pop-wrap" ref={colsRef}>
+          {choices.map(({ col, values }) => (
+            <select key={col.key} className="record-select" aria-label={'Lọc theo ' + col.head} value={filters[col.key] || ''}
+              onChange={e => { setFilters({ ...filters, [col.key]: e.target.value }); setPage(1); }}>
+              <option value="">{col.head} · Tất cả</option>
+              {values.map(v => <option key={v} value={v}>{LABEL_VI[v.toLowerCase()] || v}</option>)}
+            </select>
+          ))}
+          {filtering && <button className="btn small ghost" type="button" onClick={() => { setFilters({}); setPage(1); }}>Xóa bộ lọc</button>}
+          {!!defaultSize && all.length > Math.min(20, defaultSize) && (
+            <select className="record-select" aria-label="Số dòng mỗi trang" value={pageSize} onChange={e => { setSize(Number(e.target.value)); setPage(1); }}>
+              {[...new Set([20, 50, 100, defaultSize])].sort((a,b) => a-b).map(n => <option key={n} value={n}>{n} dòng / trang</option>)}
+            </select>
+          )}
+          {overflow.inline && <span className="tbl-scroll-hint" id={scrollHintId}><Icon name="arrowRight" size={13} />Cuộn ngang để xem thêm cột</span>}
+          {columns.length > 2 && <div className="pop-wrap" ref={colsRef} onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setColsOpen(false);
+          }}>
             <button ref={colsBtnRef} type="button" className="btn small ghost" aria-expanded={colsOpen} aria-controls={colsOpen ? colsPopId : undefined} onClick={() => setColsOpen((v) => !v)}>
               <Icon name="filter" size={13} />Cột ({visibleCols.length}/{columns.length})
             </button>
@@ -279,7 +340,10 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
                         else next.add(c.key);
                         return next;
                       });
-                      if (sort?.key === c.key && !hidden.has(c.key)) setSort(null);
+                      if (sort?.key === c.key && !hidden.has(c.key)) {
+                        setSort(null);
+                        setPage(1);
+                      }
                     }} />
                     <span>{c.head || (actionColumn(c) ? 'Thao tác' : c.key)}</span>
                   </label>
@@ -288,9 +352,10 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
             )}
           </div>}
         </div>
-      )}
-      <div className="tbl-wrap" tabIndex={0} role="region" aria-label={caption || "Bảng dữ liệu"}>
-        <table className={'tbl' + (sticky ? ' tbl-sticky' : '')}>
+      <div ref={viewportRef} className={'tbl-wrap' + (sticky ? ' tbl-wrap-sticky' : '')}
+        tabIndex={overflow.inline || overflow.block ? 0 : undefined}
+        role="region" aria-label={caption || 'Bảng dữ liệu'} aria-describedby={overflow.inline ? scrollHintId : undefined}>
+        <table ref={tableRef} className={'tbl' + (sticky ? ' tbl-sticky' : '')}>
           {caption && <caption>{caption}</caption>}
           <thead>
             <tr>
@@ -304,10 +369,10 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
                     style={c.width ? { width: c.width } : undefined}>
                     {thSortable ? (
                       <button type="button" className={'th-btn' + (active ? ' active' : '')} onClick={() => toggleSort(c)}>
-                        {c.head}
+                        {c.head || c.label || c.key}
                         <Icon name={active ? (sort.dir === 'asc' ? 'arrowUp' : 'arrowDown') : 'chevronDown'} size={11} className={'th-sort-icon' + (active ? ' active' : '')} />
                       </button>
-                    ) : c.head}
+                    ) : c.head || c.label || (actionColumn(c) ? 'Thao tác' : c.key)}
                   </th>
                 );
               })}
@@ -316,7 +381,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
           <tbody>
             {paged.map((r, i) => {
               const k = rowKeyOf(r, (safePage - 1) * (pageSize || 0) + i);
-              const isSelected = selected != null && String(k) === String(selected);
+              const isSelected = detailKey === k || (selected != null && String(k) === String(selected));
               const isFlash = flash != null && String(k) === flash;
               return (
                 <tr
@@ -336,23 +401,37 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
                   className={[onRowClick ? 'clickable' : '', isSelected ? 'selected' : '', isFlash ? 'updated' : ''].filter(Boolean).join(' ') || undefined}
                   aria-selected={onRowClick ? isSelected : undefined}
                 >
-                  {visibleCols.map((c) => (
-                    <td key={c.key} className={c.align === 'right' ? 'num' : undefined}>{c.render ? c.render(r) : r[c.key]}</td>
+                  {visibleCols.map((c, j) => (
+                    <td key={c.key} className={c.align === 'right' ? 'num' : actionColumn(c) ? 'tbl-actions' : undefined}>
+                      {detailTitle && j === 0 && <button type="button" className="record-open" aria-haspopup="dialog"
+                        aria-label={detailTitle + ' · dòng ' + ((safePage - 1) * (pageSize || 0) + i + 1)} onClick={() => setDetailKey(k)}>
+                        <Icon name="arrowRight" size={14} />
+                      </button>}
+                      {cell(r, c)}
+                    </td>
                   ))}
                 </tr>
               );
             })}
           </tbody>
         </table>
-        {!sorted.length && (
+      </div>
+      {!sorted.length && (
           <div className="tbl-no-match">
-            <EmptyState title="Không có dòng khớp" hint={`Không tìm thấy “${query.trim()}”. Xóa từ khóa ở ô tìm nhanh để xem lại toàn bộ.`} />
+            <EmptyState title="Không có dòng khớp" hint={filtering ? 'Thử thay đổi bộ lọc hoặc xóa từ khóa tìm kiếm.' : `Không tìm thấy “${query.trim()}”. Xóa từ khóa ở ô tìm nhanh để xem lại toàn bộ.`} />
           </div>
         )}
-      </div>
-      {pageSize && sorted.length > pageSize && (
+      {!!pageSize && sorted.length > pageSize && (
         <Pager page={safePage} pageSize={pageSize} total={sorted.length} onPage={setPage} />
       )}
+      {detailTitle && detailRow && <Drawer open title={detailTitle} onClose={() => setDetailKey(null)}>
+        <dl className="record-fields">
+          {columns.filter(c => !actionColumn(c)).map(c => (
+            <div key={c.key}><dt>{c.head || c.label || c.key}</dt><dd>{c.detail?.(detailRow) ?? cell(detailRow, c) ?? '—'}</dd></div>
+          ))}
+        </dl>
+        {renderDetail?.(detailRow)}
+      </Drawer>}
     </div>
   );
 }
@@ -372,6 +451,20 @@ export function Pager({ page, pageSize, total, onPage }) {
   );
 }
 
+const DIALOG_CONTROLS = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+
+function trapDialogTab(event, dialog) {
+  if (event.key !== 'Tab' || !dialog) return;
+  const controls = dialog.querySelectorAll(DIALOG_CONTROLS);
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  const current = document.activeElement;
+  if ((event.shiftKey && current === first) || (!event.shiftKey && current === last) || current === dialog || !controls.length) {
+    event.preventDefault();
+    (event.shiftKey ? last : first)?.focus();
+  }
+}
+
 /* ---------- Confirm dialog ---------- */
 export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận', onCancel, onConfirm, busy, danger, onClose }) {
   const okRef = useRef(null);
@@ -389,28 +482,27 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
     if (!open) return;
     prevFocusRef.current = document.activeElement;
     const target = danger ? cancelRef.current : okRef.current;
-    if (target) target.focus(); else dlgRef.current?.focus();
-    function onKey(e) {
-      if (e.key === 'Escape') { if (!busyRef.current) closeRef.current?.(); return; }
-      if (e.key !== 'Tab' || !dlgRef.current) return;
-      const focusables = dlgRef.current.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
-      if (!focusables.length) return;
-      const first = focusables[0]; const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-    }
-    window.addEventListener('keydown', onKey);
+    (target?.disabled ? dlgRef.current : target || dlgRef.current)?.focus({ preventScroll: true });
     return () => {
-      window.removeEventListener('keydown', onKey);
       const prev = prevFocusRef.current;
-      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus();
+      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus({ preventScroll: true });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  useEffect(() => {
+    if (open && busy && !dlgRef.current?.contains(document.activeElement)) dlgRef.current?.focus({ preventScroll: true });
+  }, [open, busy]);
   if (!open) return null;
-  return (
+  return createPortal(
     <div className="dlg-scrim" onClick={(e) => { if (e.target === e.currentTarget && !busy) close?.(); }}>
-      <div ref={dlgRef} className={'dlg' + (danger ? ' dlg-danger' : '')} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      <div ref={dlgRef} className={'dlg' + (danger ? ' dlg-danger' : '')} role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={busy || undefined} tabIndex={-1} onKeyDown={(event) => {
+        if (event.defaultPrevented || event.target.closest('[role="dialog"]') !== event.currentTarget) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          if (!busyRef.current) closeRef.current?.();
+        }
+        trapDialogTab(event, event.currentTarget);
+      }}>
         <div className="dlg-head">
           <span className={'dlg-icon ' + (danger ? 'danger' : 'primary')}><Icon name={danger ? 'alert' : 'shield'} size={18} /></span>
           <h2 id={titleId}>{title}</h2>
@@ -424,7 +516,8 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -440,30 +533,23 @@ export function Drawer({ open, title, onClose, children, footer }) {
     if (!open) return undefined;
     prevFocusRef.current = document.activeElement;
     const panel = panelRef.current;
-    const first = panel?.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
-    (first || panel)?.focus();
-    function onKey(e) {
-      if (e.key === 'Escape') { closeRef.current?.(); return; }
-      if (e.key !== 'Tab' || !panel) return;
-      // Giữ focus trong drawer: Tab ở phần tử cuối quay về đầu và ngược lại.
-      const f = panel.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
-      if (!f.length) return;
-      const firstEl = f[0]; const lastEl = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === firstEl) { e.preventDefault(); lastEl.focus(); }
-      else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); firstEl.focus(); }
-    }
-    window.addEventListener('keydown', onKey);
+    (panel?.querySelector(DIALOG_CONTROLS) || panel)?.focus({ preventScroll: true });
     return () => {
-      window.removeEventListener('keydown', onKey);
-      // Trả focus về nơi đã mở drawer để người dùng bàn phím không bị mất ngữ cảnh.
       const prev = prevFocusRef.current;
-      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus();
+      if (prev && typeof prev.focus === 'function' && document.contains(prev)) prev.focus({ preventScroll: true });
     };
   }, [open]);
   if (!open) return null;
-  return (
+  return createPortal(
     <div className="drawer-scrim" onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
-      <aside ref={panelRef} className="drawer" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      <aside ref={panelRef} className="drawer" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={(event) => {
+        if (event.defaultPrevented || event.target.closest('[role="dialog"]') !== event.currentTarget) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeRef.current?.();
+        }
+        trapDialogTab(event, event.currentTarget);
+      }}>
         <header className="drawer-head">
           <h2 id={titleId}>{title}</h2>
           <button type="button" className="icon-btn" aria-label="Đóng" onClick={onClose}><Icon name="close" size={16} /></button>
@@ -471,7 +557,8 @@ export function Drawer({ open, title, onClose, children, footer }) {
         <div className="drawer-body">{children}</div>
         {footer && <footer className="drawer-foot">{footer}</footer>}
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

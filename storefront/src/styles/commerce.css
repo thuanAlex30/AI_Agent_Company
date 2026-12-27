@@ -43,7 +43,7 @@
 }
 
 /* Ty le theo ngu canh */
-.pmedia-card { aspect-ratio: 1; width: 100%; }
+.pmedia-card { aspect-ratio: 4 / 3; width: 100%; }
 .pmedia-square { aspect-ratio: 1; width: 100%; }
 .pmedia-hero { aspect-ratio: 4 / 3; width: 100%; }
 .pmedia-wide { aspect-ratio: 16 / 9; width: 100%; }
@@ -52,7 +52,7 @@
 
 /* Trong khu Cafe, placeholder am hon cho hop chat lieu */
 .commerce-shell .pmedia { background: var(--cafe-100); }
-.commerce-shell .pmedia-fallback { background: var(--cafe-50); }
+.commerce-shell .pmedia-fallback { background: var(--cafe-100); }
 .commerce-shell .pmedia-mono { color: var(--cafe-500); }
 
 .pcard {
@@ -60,112 +60,116 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: transparent;
+  border:1px solid var(--line);
+  border-radius:var(--r-sm);
+  background:var(--surface);
+  transition:border-color var(--t-fast) var(--ease);
 }
+.pcard:focus-within { border-color:var(--line-strong); }
 .pcard-media {
   display: block;
   overflow: hidden;
-  border-radius: var(--r-md);
+  border-radius:calc(var(--r-sm) - 1px) calc(var(--r-sm) - 1px) 0 0;
   background: var(--cafe-100);
 }
-.pcard-soldout {
-  position: absolute;
-  top: var(--s-2);
-  left: var(--s-2);
-  padding: 4px 10px;
-  border-radius: var(--r-pill);
-  background: rgba(250, 244, 236, .94);
-  color: var(--cafe-700);
-  font-size: var(--fs-xs);
-  font-weight: 600;
+.pcard-media img { transition:transform var(--t-slow) var(--ease-out); }
+@media (hover:hover) {
+  .pcard:hover { border-color:var(--line-strong); }
+  .pcard-media:hover img { transform:scale(1.035); }
 }
-.pcard-media .pmedia-card { transition: transform var(--t-slow) var(--ease-out); }
-@media (hover:hover) { .pcard:hover .pcard-media .pmedia { transform: scale(1.02); } }
 .pcard .pbody {
-  padding: var(--s-3) 0 0;
-  display: flex; flex-direction: column; flex: 1; gap: var(--s-1);
+  padding:clamp(9px,1.3vw,20px);
+  display:flex; flex-direction:column; flex:1; gap:8px;
   min-width: 0;
 }
 .pcard-h {
   margin: 0;
-  font-size: var(--fs-sm); font-weight: 600; line-height: var(--lh-snug);
-  letter-spacing: 0;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
+  font-size:clamp(.92rem,1.1vw,1.1rem); font-weight:700; line-height:1.35;
 }
 .pcard-h a { color: var(--ink-900); }
-.pcard-h a:hover { color: var(--cafe-700); }
-.pcard-meta { display: flex; gap: 6px; flex-wrap: wrap; margin: var(--s-1) 0; }
-.pcard-actions { display: flex; margin-top: auto; padding-top: var(--s-3); }
+.pcard-h a:hover { color:var(--cafe-700); text-decoration:underline; text-underline-offset:3px; }
+.pcard-price { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 6px; }
+.pcard-price .ui-price { gap:2px 6px; }
+.pcard-price .ui-price-now { color:var(--cafe-900); }
+.pcard-meta { position:absolute; inset:8px 8px auto; display:flex; gap:4px; flex-wrap:wrap; pointer-events:none; }
+.pcard-meta .ui-badge { background:var(--cafe-50); color:var(--cafe-950); }
+.pcard-meta .bd-sale { background:var(--cafe-300); color:var(--cafe-950); }
+.pcard.is-sold-out .pcard-media img { filter:saturate(.68); }
+.pcard-actions { display:flex; margin-top:auto; padding-top:5px; }
 .pcard-actions .pcard-add {
   width:100%; min-height:44px; justify-content:center;
+  padding-inline:5px;
   background: var(--cafe-paper); color: var(--cafe-900);
-  border: 1px solid var(--cafe-200); border-radius: var(--r-pill);
+  border:1px solid var(--cafe-200); border-radius:var(--r-sm);
   font-size: var(--fs-sm); font-weight: 600;
   transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
 }
 .pcard-actions .pcard-add:hover:not(:disabled) {
   background: var(--cafe-950); color: var(--cafe-50); border-color: var(--cafe-950);
 }
-.pcard-actions .pcard-add:disabled { opacity: .55; cursor: not-allowed; }
+.pcard-actions .pcard-add:disabled { color:var(--ink-400); background:var(--surface-2); opacity:1; cursor:not-allowed; }
 
 .commerce-grid {
   display:grid;
-  gap:24px clamp(12px,1.3vw,24px);
-  grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card-min,220px)),1fr));
+  gap:clamp(12px,1.65vw,24px);
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:stretch;
 }
-@media (max-width:767px) { .commerce-grid { --card-min: min(170px, calc((100% - 12px) / 2)); } }
-@media (min-width:1280px) { .commerce-grid { --card-min:224px; } }
-@media (min-width:1600px) { .commerce-grid { --card-min:230px; } }
-@media (min-width:1920px) { .commerce-grid { --card-min:238px; } }
-@media (min-width:2160px) { .commerce-grid { --card-min:300px; } }
+.cafe-menu-preview, #catalog-results, .pdp-related, .route-product-fallback { container-type:inline-size; }
+@container (min-width:560px) { .commerce-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@container (min-width:800px) { .commerce-grid { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@container (min-width:1100px) { :is(.cafe-menu-preview,#catalog-results,.route-product-fallback) > .commerce-grid { grid-template-columns:repeat(5,minmax(0,1fr)); } }
+@container (min-width:1380px) { :is(.cafe-menu-preview,#catalog-results,.route-product-fallback) > .commerce-grid { grid-template-columns:repeat(6,minmax(0,1fr)); } }
+@media (max-width:390px) {
+  .commerce-grid { gap:9px; }
+  .pcard-price .ui-price-now { font-size:1rem; }
+  .pcard-price .pdp-unit { font-size:var(--fs-xs); }
+}
 
 .pdp {
-  max-width:1340px; margin-inline:auto;
+  max-width:1520px;
+  margin-inline:auto;
   display: grid;
   grid-template-columns: minmax(0,1fr);
-  gap: var(--s-5);
+  gap:clamp(20px,4vw,64px);
   align-items: start;
-  margin-top: var(--s-2);
+  margin-top:clamp(12px,2vw,24px);
 }
-@media (min-width: 900px) {
-  .pdp { grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: var(--s-7); }
+@media (min-width: 800px) {
+  .pdp { grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); }
 }
 
 .pdp-media { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
-.pdp-media .pmedia-hero { max-height:min(42dvh,490px); border-radius: var(--r-lg); }
-@media (min-width: 900px) {
-  .pdp-media .pmedia-hero { max-height:min(62dvh,490px); }
+.pdp-media .pmedia-hero { max-height:620px; border-radius:var(--r-sm); }
+@media (min-width: 800px) and (min-height: 810px) {
   .pdp-media { position: sticky; top: calc(var(--header-h) + var(--s-4)); }
 }
-.pdp-thumbs { display: flex; gap: var(--s-2); overflow-x: auto; scrollbar-width: none; }
-.pdp-thumbs::-webkit-scrollbar { display: none; }
+.pdp-thumbs { display:flex; gap:var(--s-2); overflow-x:auto; scrollbar-width:thin; padding:3px; }
 .pdp-thumb {
   padding: 0; border: 2px solid transparent; border-radius: var(--r-md);
   background: none; cursor: pointer; min-height: 0; line-height: 0;
   transition: border-color var(--t-fast) var(--ease);
 }
-.pdp-thumb .pmedia-thumb { width: 64px; height: 64px; }
+.pdp-thumb .pmedia-thumb { width:clamp(44px,6vw,68px); height:clamp(44px,6vw,68px); }
 .pdp-thumb:hover { border-color: var(--line-strong); }
 .pdp-thumb.is-active { border-color: var(--accent-600); }
 
-.pdp-info { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.pdp-info { display:flex; flex-direction:column; gap:clamp(12px,1.5vw,20px); min-width:0; }
+.cafe-detail-page .pdp-info { padding:clamp(16px,2.5vw,38px); background:var(--surface); border:1px solid var(--line); border-radius:var(--r-sm); }
 .pdp-badges { display: flex; gap: 6px; flex-wrap: wrap; }
-.pdp-title {
+.cf-page .pdp-title {
   margin: 0;
-  font-size: var(--fs-h1);
-  line-height: var(--lh-snug);
+  font-family:var(--font-serif);
+  font-size:clamp(2rem,3.85vw,4rem);
+  line-height:1.1;
   letter-spacing: var(--tr-heading);
-  font-weight: 700;
+  font-weight:500;
   text-wrap: balance;
 }
-.pdp-price { display: flex; align-items: baseline; gap: var(--s-2); }
+.pdp-price { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--s-2); }
 .pdp-unit { color: var(--ink-400); font-size: var(--fs-sm); }
-.pdp-price-note {
-  display: flex; align-items: center; gap: 6px;
-  margin: 0; color: var(--ink-400); font-size: var(--fs-xs);
-}
-.pdp-price-note svg { flex: none; }
+.pdp-purchase { padding-block:clamp(12px,1.5vw,20px); border-block:1px solid var(--line); }
+.pdp-price-note { margin:0 0 8px; color:var(--ink-600); font-size:var(--fs-sm); }
 .pdp-desc { margin: 0; color: var(--ink-600); line-height: var(--lh-body); max-width: 58ch; }
 
 .pdp-combo {
@@ -181,7 +185,7 @@
 .pdp-specs {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
   gap: var(--s-3) var(--s-4);
   border-block: 1px solid var(--line);
   padding: var(--s-4) 0;
@@ -197,10 +201,10 @@
   .pdp-buy .ui-btn { padding-inline:8px; }
 }
 
-.pdp-perks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
-.pdp-perks li { display: flex; gap: var(--s-2); align-items: center; color: var(--ink-600); font-size: var(--fs-sm); }
-.pdp-perks svg { color: var(--accent-600); flex: none; }
-.pdp-related { margin-top: var(--s-8); }
+.pdp-related { margin-top:var(--cafe-section); padding-top:var(--cafe-section); border-top:1px solid var(--line); }
+.pdp-related h2 { font:400 clamp(1.6rem,2.9vw,2.65rem)/1.1 var(--font-serif); }
+.sticky-cta-price { display:flex; flex-direction:column; line-height:1.35; }
+.sticky-cta-price small { color:var(--ink-600); }
 
 /* ============================================================
    4. GIO HANG
@@ -484,24 +488,16 @@
 
 /* ============================================================
    6b. DICH VU TEABREAK — danh sach editorial + form dat lich
-   Khong card: danh sach la cac dong co so thu tu, form la cot doc.
+   Danh sach goi va form dat lich.
    ============================================================ */
 .svc-list { border-top: 1px solid var(--line); }
 .svc-item {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns:minmax(0, 1fr) auto;
   gap: var(--s-3) var(--s-4);
-  align-items: start;
-  padding: var(--s-5) 0;
+  align-items:center;
+  padding:clamp(16px,2.5vw,30px) 0;
   border-bottom: 1px solid var(--line);
-}
-.svc-idx {
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: .1em;
-  color: var(--ink-400);
-  padding-top: 4px;
-  font-variant-numeric: tabular-nums;
 }
 .svc-body { min-width: 0; }
 .svc-h {
@@ -527,24 +523,15 @@
 }
 .svc-price { font-weight: 700; font-size: var(--fs-md); color: var(--ink-900); font-variant-numeric: tabular-nums; }
 .svc-price span { font-weight: 500; font-size: var(--fs-xs); color: var(--ink-400); }
-.svc-pick {
-  display: inline-flex; align-items: center; gap: 4px;
-  border: 0; background: transparent; cursor: pointer;
-  padding: var(--s-2) 0;
-  font-size: var(--fs-sm); font-weight: 600;
-  color: var(--accent-600);
-  white-space: nowrap;
-  transition: gap var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
-}
-.svc-pick:hover { gap: 8px; color: var(--accent-700); }
+.svc-pick { justify-self:start; }
 
 /* Form: cot gioi thieu + cot nhap lieu */
 .svc-book {
   display: grid;
-  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
-  gap: var(--s-8);
-  margin-top: var(--s-8);
-  padding-top: var(--s-6);
+  grid-template-columns:minmax(0,.8fr) minmax(0,660px);
+  gap:clamp(20px,5vw,72px);
+  margin-top:var(--cafe-section);
+  padding-top:var(--cafe-section);
   border-top: 1px solid var(--line);
 }
 .svc-book-intro { position: sticky; top: calc(var(--header-h) + var(--s-4)); align-self: start; }
@@ -558,9 +545,8 @@
 @media (max-width: 900px) {
   .svc-book { grid-template-columns: minmax(0,1fr); gap: var(--s-5); }
   .svc-book-intro { position: static; }
-  .svc-item { grid-template-columns: 32px minmax(0, 1fr); }
-  .svc-pick { grid-column: 2; justify-self: start; padding-top: 0; }
 }
+@media (max-width:540px) { .svc-item { grid-template-columns:minmax(0,1fr); } }
 
 /* ============================================================
    6c. TRA CUU DON — mat phang doc, ket qua nhu mot phieu

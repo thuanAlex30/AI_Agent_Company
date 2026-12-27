@@ -12,20 +12,38 @@ export default function usePagePosition() {
     const root = document.documentElement;
     const viewport = window.visualViewport;
     const nav = document.querySelector('.mobile-nav');
+    let lastWidth = window.innerWidth;
+    let restingHeight = Math.max(window.innerHeight, viewport?.height || 0);
     const measure = () => {
       root.style.setProperty('--nav-h', (nav?.offsetHeight || 0) + 'px');
-      if (!viewport) return;
-      root.style.setProperty('--visual-h', viewport.height + 'px');
-      root.style.setProperty('--visual-top', viewport.offsetTop + 'px');
-      root.toggleAttribute('data-keyboard',viewport.height < innerHeight * .8 && viewport.scale === 1);
+      const visibleHeight = viewport?.height || window.innerHeight;
+      root.style.setProperty('--visual-h', visibleHeight + 'px');
+      root.style.setProperty('--visual-top', (viewport?.offsetTop || 0) + 'px');
+      const editing = document.activeElement?.matches('input, textarea, [contenteditable="true"]');
+      // With interactive-widget=resizes-content, innerHeight may shrink as well.
+      // Remember the resting height while editing; reset on orientation/width change.
+      if (!editing || Math.abs(window.innerWidth - lastWidth) > 80) {
+        restingHeight = Math.max(window.innerHeight, visibleHeight);
+      } else {
+        restingHeight = Math.max(restingHeight, window.innerHeight, visibleHeight);
+      }
+      lastWidth = window.innerWidth;
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+      root.toggleAttribute('data-keyboard', Boolean(editing && coarse && (viewport?.scale ?? 1) === 1 && restingHeight - visibleHeight > Math.max(120, restingHeight * .18)));
     };
-    const observer = new ResizeObserver(measure);
-    if (nav) observer.observe(nav);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    if (nav) observer?.observe(nav);
     measure();
+    window.addEventListener('resize', measure);
+    document.addEventListener('focusin', measure);
+    document.addEventListener('focusout', measure);
     viewport?.addEventListener('resize',measure);
     viewport?.addEventListener('scroll',measure);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+      document.removeEventListener('focusin', measure);
+      document.removeEventListener('focusout', measure);
       viewport?.removeEventListener('resize',measure);
       viewport?.removeEventListener('scroll',measure);
       history.scrollRestoration = original;
@@ -54,7 +72,7 @@ export default function usePagePosition() {
       return true;
     }
     const stop = () => observer?.disconnect();
-    if (!restore() && main) {
+    if (!restore() && main && typeof ResizeObserver === 'function') {
       observer = new ResizeObserver(() => { if (restore()) stop(); });
       observer.observe(main);
     }

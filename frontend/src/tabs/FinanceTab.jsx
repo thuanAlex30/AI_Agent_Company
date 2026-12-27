@@ -61,6 +61,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
   });
 
   async function loadKpi() {
+    setKpi(null);
     try { setKpi(await api('/api/finance/kpis')); } catch (e) { toast(friendlyErr(e), 'err'); }
   }
 
@@ -82,7 +83,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
   if (loading && !data) return (<><PageHeader title="Tài chính" desc="Đang tải công nợ và giao dịch…" /><LoadingState /></>);
   if (error && !data) return (<><PageHeader title="Tài chính" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
-  const { debts, txs, held } = data || { debts: [], txs: [], held: [] };
+  const { debts, txs, held } = data;
   const recv = debts.filter((x) => x.type === 'receivable');
   const paya = debts.filter((x) => x.type === 'payable');
   const unmatched = txs.filter((x) => x.status === 'unmatched');
@@ -111,54 +112,54 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
         )}
       />
 
-      {data?.errors?.some(Boolean) && <ErrorState error={data.errors.find(Boolean)} onRetry={reload}/>}
+      {error && <ErrorState error={error} onRetry={reload} />}
       {!data?.errors?.some(Boolean) && (
       <div className="stat-strip" aria-label="Tóm tắt sổ công nợ">
         <div className="stat-box"><span>Phải thu còn lại</span><b>{fmtVND(arTotal)}</b><em>{recv.length} khoản</em></div>
         <div className="stat-box"><span>Phải trả còn lại</span><b>{fmtVND(apTotal)}</b><em>{paya.length} khoản</em></div>
         <div className="stat-box"><span>Tiền chờ phân bổ</span><b>{fmtVND(sum(heldList, (h) => h.amount))}</b><em>{heldList.length} khoản</em></div>
         <div className="stat-box"><span>Giao dịch chưa khớp</span><b>{unmatched.length}</b><em>cần đối soát</em></div>
-        {kpi && <div className="stat-box"><span>DSO</span><b>{kpi.dso != null ? kpi.dso + ' ngày' : '—'}</b><em>từ /api/finance/kpis</em></div>}
+        {kpi && <div className="stat-box"><span>DSO</span><b>{kpi.dso != null ? kpi.dso + ' ngày' : '—'}</b><em>số ngày thu tiền bình quân</em></div>}
       </div>
 
       )}
       {kpi && (
         <div className="kpis">
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Công nợ phải thu (AR)</span><span className="kpi-icon"><Icon name="finance" size={15} /></span></div><div className="kpi-value">{fmtVND(kpi.ar)}</div></div>
+          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Công nợ phải thu (AR)</span><span className="kpi-icon"><Icon name="finance" size={15} /></span></div><div className="kpi-value">{kpi.ar == null ? '—' : fmtVND(kpi.ar)}</div></div>
           <div className="kpi"><div className="kpi-top"><span className="kpi-label">DSO</span><span className="kpi-icon"><Icon name="clock" size={15} /></span></div><div className="kpi-value">{kpi.dso != null ? kpi.dso + ' ngày' : '—'}</div></div>
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Thu</span><span className="kpi-icon"><Icon name="arrowDown" size={15} /></span></div><div className="kpi-value">{fmtVND(kpi.thu)}</div></div>
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Chi</span><span className="kpi-icon"><Icon name="arrowUp" size={15} /></span></div><div className="kpi-value">{fmtVND(kpi.chi)}</div></div>
+          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Thu</span><span className="kpi-icon"><Icon name="arrowDown" size={15} /></span></div><div className="kpi-value">{kpi.thu == null ? '—' : fmtVND(kpi.thu)}</div></div>
+          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Chi</span><span className="kpi-icon"><Icon name="arrowUp" size={15} /></span></div><div className="kpi-value">{kpi.chi == null ? '—' : fmtVND(kpi.chi)}</div></div>
         </div>
       )}
 
       <div className="split-2">
         <SectionCard title="Công nợ phải thu" desc="Nhắc nợ gửi một lần, không tự gửi lại.">
-          <DataTable caption="30 khoản phải thu gần nhất"
+          <DataTable detailTitle="Khoản phải thu" caption="Các khoản phải thu gần nhất"
             columns={[
-              { key: 'id', head: 'STT', align: 'right' },
+              { key: 'id', head: 'Mã nợ', align: 'right' },
               { key: 'order_id', head: 'Đơn' },
               { key: 'amount', head: 'Tổng nợ', align: 'right', render: (d) => fmtVND(d.amount) },
-              { key: 'remain', head: 'Còn lại', align: 'right', render: (d) => <b>{fmtVND(remainOf(d))}</b> },
-              { key: 'due', head: 'Hạn trả', render: (d) => (d.due_date || '—') + (d.due_date ? ' · ' + timeLeft(d.due_date) : '') },
+              { key: 'remain', sortValue: remainOf, head: 'Còn lại', align: 'right', render: (d) => <b>{fmtVND(remainOf(d))}</b> },
+              { key: 'due_date', head: 'Hạn trả', render: (d) => (d.due_date || '—') + (d.due_date ? ' · ' + timeLeft(d.due_date) : '') },
               { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
               { key: 'act', head: '', render: (d) => <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({ kind: 'remind', payload: d })}>Nhắc nợ</button> },
             ]}
             rows={recv} pageSize={30} keyOf={(d) => d.id}
-            empty={{ title: 'Không có công nợ phải thu', hint: 'Đơn mới tạo sẽ sinh khoản phải thu tại đây.' }} />
+            empty={data.errors[0] ? <ErrorState error={data.errors[0]} onRetry={reload} /> : { title: 'Không có công nợ phải thu', hint: 'Đơn mới tạo sẽ sinh khoản phải thu tại đây.' }} />
         </SectionCard>
 
         <SectionCard title="Công nợ phải trả" desc="Các khoản phải trả nhà cung cấp / chi phí.">
-          <DataTable caption="30 khoản phải trả gần nhất"
+          <DataTable detailTitle="Khoản phải trả" caption="Các khoản phải trả gần nhất"
             columns={[
-              { key: 'id', head: 'STT', align: 'right' },
+              { key: 'id', head: 'Mã nợ', align: 'right' },
               { key: 'order_id', head: 'Đơn' },
               { key: 'amount', head: 'Tổng nợ', align: 'right', render: (d) => fmtVND(d.amount) },
               { key: 'paid', head: 'Đã trả', align: 'right', render: (d) => fmtVND(d.paid) },
-              { key: 'remain', head: 'Còn lại', align: 'right', render: (d) => <b>{fmtVND(remainOf(d))}</b> },
+              { key: 'remain', sortValue: remainOf, head: 'Còn lại', align: 'right', render: (d) => <b>{fmtVND(remainOf(d))}</b> },
               { key: 'status', head: 'Trạng thái', render: (d) => <StatusBadge value={d.status} /> },
             ]}
             rows={paya} pageSize={30} keyOf={(d) => d.id}
-            empty={{ title: 'Không có công nợ phải trả' }} />
+            empty={data.errors[0] ? <ErrorState error={data.errors[0]} onRetry={reload} /> : { title: 'Không có công nợ phải trả' }} />
         </SectionCard>
       </div>
 
@@ -176,7 +177,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
       </SectionCard>
 
       <SectionCard title="Tiền chờ phân bổ" desc="Để xác nhận hoàn, nhập mã giao dịch chi có cùng số tiền và ghi mã khoản gốc trong nội dung sao kê.">
-        <DataTable caption="Khoản tiền chờ phân bổ"
+        <DataTable detailTitle="Tiền chờ phân bổ" caption="Khoản tiền chờ phân bổ"
           columns={[
             { key: 'bank_ref', head: 'Mã ngân hàng', render: (h) => <code>{h.bank_ref}</code> },
             { key: 'amount', head: 'Số tiền', align: 'right', render: (h) => <b>{fmtVND(h.amount)}</b> },
@@ -193,7 +194,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
             ) },
           ]}
           rows={heldList} keyOf={(h) => h.id}
-          empty={{ title: 'Không có tiền chờ phân bổ' }} />
+          empty={data.errors[2] ? <ErrorState error={data.errors[2]} onRetry={reload} /> : { title: 'Không có tiền chờ phân bổ' }} />
 
       </SectionCard>
 
@@ -207,7 +208,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
         </SectionCard>
 
         <SectionCard title="Giao dịch chưa đối soát" desc="Ghép tay vào đơn khi đối soát tự động chưa khớp.">
-          <DataTable
+          <DataTable detailTitle="Chi tiết giao dịch"
             columns={[
               { key: 'bank_ref', head: 'Mã ngân hàng', render: (x) => <code>{x.bank_ref}</code> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (x) => fmtVND(x.amount) },
@@ -220,7 +221,7 @@ export default function FinanceTab({ toast, unconfirmedRequests }) {
               ) },
             ]}
             rows={unmatched} keyOf={(x) => x.id || x.bank_ref}
-            empty={{ title: 'Không có giao dịch chưa đối soát', hint: 'Mọi giao dịch đã được đối soát.' }} />
+            empty={data.errors[1] ? <ErrorState error={data.errors[1]} onRetry={reload} /> : { title: 'Không có giao dịch chưa đối soát', hint: 'Mọi giao dịch đã được đối soát.' }} />
         </SectionCard>
       </div>
 

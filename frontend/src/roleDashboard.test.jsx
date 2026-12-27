@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import { SearchContext } from './hooks/useSearch.js';
 import RoleDashboard from './tabs/RoleDashboard.jsx';
 import { mockFetch, okBody, errBody } from './test/mockFetch.js';
 
@@ -13,6 +14,15 @@ const renderDash = (role) => act(async () => { render(<RoleDashboard user={{ rol
 // hien "Chua co du lieu" (loi that: renderer chi hieu object tong hop).
 
 describe('[RBAC-09] RoleDashboard hien du lieu dang danh sach', () => {
+  it('tìm được bản ghi ngoài 12 dòng đầu trong khối dữ liệu theo vai trò', async () => {
+    mockFetch({
+      '/api/qa-checks': () => ({ body: okBody(Array.from({ length: 16 }, (_, id) => ({ id, code: 'QC-' + id }))) }),
+      '/api/product-features': () => ({ body: okBody([]) }),
+    });
+    render(<SearchContext.Provider value="QC-15"><RoleDashboard user={{ role: 'qa' }} toast={noop} /></SearchContext.Provider>);
+    expect(await screen.findByText('QC-15')).toBeInTheDocument();
+    expect(screen.queryByText('QC-1')).toBeNull();
+  });
   it('qa: /api/qa-checks tra mang -> hien bang co gia tri that', async () => {
     mockFetch({
       '/api/qa-checks': () => ({ body: okBody([{ id: 1, code: 'QC-1', status: 'pass', note: 'dat' }]) }),

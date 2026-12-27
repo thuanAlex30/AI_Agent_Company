@@ -52,7 +52,7 @@ export default function ProductTab({ toast }) {
 
       <SectionCard title="Tạo tính năng" desc="POST /api/product-features — backend gán stage mặc định.">
         <form className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-          <FormField label="Tên tính năng"><input className="input" style={{ minWidth: 240 }} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
+          <FormField label="Tên tính năng"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
           <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>{m.busy ? 'Đang gửi…' : 'Tạo'}</button>
         </form>
       </SectionCard>

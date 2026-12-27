@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api, timeLeft } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import SupportChat from '../components/SupportChat.jsx';
 import { Icon } from '../components/icons.jsx';
 
 const CATS = ['easy', 'technical', 'legal', 'complaint', 'policy_inquiry'];
@@ -14,8 +15,6 @@ async function loadCskh() {
 
 export default function CskhTab({ toast, permissions }) {
   const { data, loading, refreshing, error, reload } = useQuery(loadCskh, []);
-  const [msg, setMsg] = useState('');
-  const [outs, setOuts] = useState([]);
   const [content, setContent] = useState('');
   const [cat, setCat] = useState('easy');
   const [pri, setPri] = useState('normal');
@@ -25,14 +24,11 @@ export default function CskhTab({ toast, permissions }) {
   const [stars, setStars] = useState('');
   const [slaOpen, setSlaOpen] = useState(false);
   const sla = useQuery(() => slaOpen ? api('/api/cskh/sla') : Promise.resolve(null), [slaOpen]);
+  const canWrite = !permissions || permissions.includes('tickets.write');
+  const canChat = !permissions || permissions.includes('chat.write');
   const canReadSla = !permissions || permissions.includes('cskh.sla.read');
   const m = useMutation(async (kind, payload) => {
-    if (kind === 'chat') {
-      const r = await api('/api/cskh/chat', { method: 'POST', body: JSON.stringify({ message: payload }) });
-      setOuts((o) => [...o, 'Bot: ' + r.reply]);
-      setMsg((draft) => draft.trim() === payload ? '' : draft);
-      if (r.createTicket) reload();
-    } else if (kind === 'ticket') {
+    if (kind === 'ticket') {
       await api('/api/cskh/tickets', { method: 'POST', body: JSON.stringify({ content: payload.content, category: payload.cat, priority: payload.pri }) });
       toast('Đã tạo ticket', 'ok'); setContent(''); reload();
     } else if (kind === 'patch') {
@@ -80,24 +76,24 @@ export default function CskhTab({ toast, permissions }) {
 
       {slaOpen && canReadSla && <div id="cskh-sla-list"><SectionCard title="Yêu cầu quá hạn SLA">
         {sla.error && <ErrorState error={sla.error} onRetry={sla.reload} />}
-        {sla.loading || sla.refreshing ? <LoadingState /> : sla.data && <DataTable caption="Yêu cầu quá hạn SLA" rows={sla.data}
+        {sla.loading || sla.refreshing ? <LoadingState /> : sla.data && <DataTable detailTitle="Yêu cầu quá hạn" caption="Yêu cầu quá hạn SLA" rows={sla.data}
           columns={[{ key: 'code', head: 'Mã yêu cầu' }, { key: 'priority', head: 'Ưu tiên', render: (row) => <StatusBadge value={row.priority} /> }, { key: 'sla_due', head: 'Hạn xử lý', render: (row) => `${row.sla_due} · ${timeLeft(row.sla_due)}` }]}
           empty="Không có yêu cầu quá hạn" />}
       </SectionCard></div>}
 
       <div className="split-main-side">
         <div className="stack">
-          <SectionCard title="Hàng đợi ticket" desc="Tiếp nhận chuyển sang processing; Resolve đóng ticket.">
-            <DataTable
+          <SectionCard title="Hàng đợi ticket" desc="Chọn một yêu cầu để xem nội dung và hạn xử lý.">
+            <DataTable detailTitle="Chi tiết yêu cầu" renderDetail={k => k.content && <p className="record-content">{k.content}</p>}
               columns={[
                 { key: 'code', head: 'Mã', render: (k) => <b>{k.code}</b> },
                 { key: 'category', head: 'Loại', render: (k) => <StatusBadge value={k.category} dot={false} /> },
                 { key: 'priority', head: 'Ưu tiên', render: (k) => <StatusBadge value={k.priority} /> },
                 { key: 'sla_due', head: 'Hạn SLA', render: (k) => <span className="num-tight">{(k.sla_due || '—') + (k.sla_due ? ' · ' + timeLeft(k.sla_due) : '')}</span> },
                 { key: 'status', head: 'Trạng thái', render: (k) => <StatusBadge value={k.status} /> },
-                { key: 'act', head: '', render: (k) => (
+                { key: 'act', head: '', render: (k) => !canWrite || !['open', 'processing'].includes(k.status) ? '—' : (
                   <span className="btn-row">
-                    <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: k.id, status: 'processing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Tiếp nhận</button>
+                    <button type="button" className="btn small ghost" disabled={m.busy || k.status !== 'open'} onClick={() => m.run('patch', { id: k.id, status: 'processing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Tiếp nhận</button>
                     <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: k.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Đã xử lý</button>
                   </span>
                 ) },
@@ -106,35 +102,29 @@ export default function CskhTab({ toast, permissions }) {
               empty={{ title: 'Chưa có ticket', hint: 'Tạo ticket đầu tiên bằng form bên cạnh.', icon: 'cskh' }} />
           </SectionCard>
 
-          <SectionCard title="Tạo yêu cầu hỗ trợ">
+          {canWrite && <SectionCard title="Tạo yêu cầu hỗ trợ">
             <form className="row" onSubmit={(e) => { e.preventDefault(); if (!content.trim()) { toast('Nhập nội dung ticket', 'err'); return; } m.run('ticket', { content: content.trim(), cat, pri }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-              <FormField label="Nội dung"><input className="input" style={{ minWidth: 220 }} value={content} onChange={(e) => setContent(e.target.value)} placeholder="nội dung" /></FormField>
+              <FormField label="Nội dung"><input className="input" value={content} onChange={(e) => setContent(e.target.value)} placeholder="nội dung" /></FormField>
               <FormField label="Loại"><select className="input" value={cat} onChange={(e) => setCat(e.target.value)}>{CATS.map((c) => <option key={c} value={c}>{c}</option>)}</select></FormField>
               <FormField label="Ưu tiên"><select className="input" value={pri} onChange={(e) => setPri(e.target.value)}><option value="low">low</option><option value="normal">normal</option><option value="high">high</option><option value="urgent">urgent</option></select></FormField>
               <button className="btn" type="submit" disabled={m.busy}>Tạo ticket</button>
             </form>
-          </SectionCard>
+          </SectionCard>}
         </div>
 
         <div className="stack">
-          <SectionCard title="Chat hỗ trợ">
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (msg.trim()) m.run('chat', msg.trim()).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-              <FormField label="Tin nhắn"><input className="input" style={{ minWidth: 200 }} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="nhập tin nhắn" aria-label="Tin nhắn chat CSKH" /></FormField>
-              <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Gửi</button>
-            </form>
-            <div className="chat-out" aria-live="polite">{outs.map((o, i) => <p key={i}>{o}</p>)}</div>
-          </SectionCard>
+          {canChat && <SupportChat onTicket={reload} />}
 
-          <SectionCard title="CSAT + Rating" desc="stars 1–5 bắt buộc; order/ticket có thể để trống.">
+          {canWrite && <SectionCard title="CSAT + Rating" desc="stars 1–5 bắt buộc; order/ticket có thể để trống.">
             <p>CSAT trung bình: <strong>{csat ? `${csat.avg} (${csat.count} lượt)` : '—'}</strong></p>
             <form className="row" onSubmit={(e) => { e.preventDefault(); const s = Number(stars); if (!cust || !(s >= 1 && s <= 5)) { toast('Nhập customer_id và stars 1–5', 'err'); return; } m.run('rating', { cust, order, ticket, stars }).then(() => { setCust(''); setOrder(''); setTicket(''); setStars(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-              <FormField label="Customer ID"><input className="input" style={{ width: 120 }} value={cust} onChange={(e) => setCust(e.target.value)} type="number" min="1" placeholder="customer_id" /></FormField>
-              <FormField label="Order ID"><input className="input" style={{ width: 130 }} value={order} onChange={(e) => setOrder(e.target.value)} type="number" min="1" placeholder="order_id" /></FormField>
-              <FormField label="Ticket ID"><input className="input" style={{ width: 130 }} value={ticket} onChange={(e) => setTicket(e.target.value)} type="number" min="1" placeholder="ticket_id" /></FormField>
-              <FormField label="Stars 1–5"><input className="input" style={{ width: 100 }} value={stars} onChange={(e) => setStars(e.target.value)} type="number" min="1" max="5" placeholder="stars" /></FormField>
+              <FormField label="Customer ID"><input className="input" value={cust} onChange={(e) => setCust(e.target.value)} type="number" min="1" placeholder="customer_id" /></FormField>
+              <FormField label="Order ID"><input className="input" value={order} onChange={(e) => setOrder(e.target.value)} type="number" min="1" placeholder="order_id" /></FormField>
+              <FormField label="Ticket ID"><input className="input" value={ticket} onChange={(e) => setTicket(e.target.value)} type="number" min="1" placeholder="ticket_id" /></FormField>
+              <FormField label="Stars 1–5"><input className="input" value={stars} onChange={(e) => setStars(e.target.value)} type="number" min="1" max="5" placeholder="stars" /></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Đánh giá</button>
             </form>
-          </SectionCard>
+          </SectionCard>}
         </div>
       </div>
     </>

@@ -4,8 +4,6 @@ import { NotificationBell } from './NotificationCenter.jsx';
 
 /* ================= Sidebar ================= */
 export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleCollapse, mobileOpen, onCloseMobile, footer, version }) {
-  // Tổng số mục để hiển thị ở phần chân sidebar (ngữ cảnh "phạm vi của bạn").
-  const total = groups.reduce((n, g) => n + g.items.length, 0);
   return (
     <aside
       id="app-sidebar"
@@ -17,14 +15,9 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
       <div className="erp-brand">
         <span className="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32" width="26" height="26" role="presentation">
-            <defs>
-              <linearGradient id="bz-g" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#E8D08A" /><stop offset=".45" stopColor="#9CBCFF" /><stop offset="1" stopColor="#2A5FE0" />
-              </linearGradient>
-            </defs>
-            <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#bz-g)" />
-            <path d="M10 9h7.2a4.1 4.1 0 0 1 0 8.2H10V9z" fill="#fff" opacity=".95" />
-            <path d="M10 17.2h7.9a4.1 4.1 0 0 1 0 8.2H10v-8.2z" fill="#fff" opacity=".62" />
+            <rect x="1" y="1" width="30" height="30" rx="8" fill="var(--primary)" />
+            <path d="M10 9h7.2a4.1 4.1 0 0 1 0 8.2H10V9z" fill="var(--on-primary)" />
+            <path d="M10 17.2h7.9a4.1 4.1 0 0 1 0 8.2H10v-8.2z" fill="var(--on-primary)" opacity=".72" />
           </svg>
         </span>
         <span className="brand-text">
@@ -35,10 +28,10 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
         <button type="button" className="icon-btn side-close" aria-label="Đóng menu" onClick={onCloseMobile}><Icon name="close" size={16} /></button>
       </div>
 
-      <nav className="erp-nav" aria-label="Module nghiệp vụ">
+      <nav id="workspace-nav" className="erp-nav" aria-label="Module nghiệp vụ">
         {groups.map((g) => (
           <div className="nav-group" key={g.name}>
-            <div className="erp-nav-group" aria-hidden={collapsed ? 'true' : undefined}>{g.name}</div>
+            <div className="erp-nav-group">{g.name}</div>
             {g.items.map((t) => (
               <button
                 key={t.id}
@@ -61,10 +54,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
       <div className="erp-side-foot">
         {footer}
         <div className="side-foot-actions">
-          <span className="side-foot-count" title={`${total} module trong phạm vi quyền của bạn`}>
-            {total} module
-          </span>
-          <button type="button" className="icon-btn collapse-btn" aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'} aria-expanded={!collapsed} onClick={onToggleCollapse}>
+          <button type="button" className="icon-btn collapse-btn" aria-label={collapsed ? 'Mở rộng thanh điều hướng' : 'Thu gọn thanh điều hướng'} aria-controls="workspace-nav" aria-expanded={!collapsed} onClick={onToggleCollapse}>
             <Icon name="sidebar" size={16} />
           </button>
         </div>
@@ -73,8 +63,22 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
   );
 }
 
+function ThemeToggle({ theme, onToggle }) {
+  const dark = theme === 'dark';
+  const label = dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
+  return (
+    <button type="button" className="icon-btn theme-btn" aria-label={label} title={label} onClick={onToggle}>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        {dark ? (
+          <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42" /></>
+        ) : <path d="M20.4 15.5A9 9 0 0 1 8.5 3.6 9 9 0 1 0 20.4 15.5Z" />}
+      </svg>
+    </button>
+  );
+}
+
 /* ================= Topbar / Command bar ================= */
-export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', searchRef, onSearch, onOpenPalette, onOpenHelp, notif, onNavigate }) {
+export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', searchRef, onSearch, onOpenPalette, onOpenHelp, theme, onThemeToggle, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef(null);
   const accountBtnRef = useRef(null);
@@ -85,18 +89,20 @@ export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuB
       if (accountRef.current && !accountRef.current.contains(e.target)) setAccountOpen(false);
     }
     function onKey(e) {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
       setAccountOpen(false);
       // Tra focus ve trigger: dong bang Esc ma focus roi ve <body> thi nguoi dung
       // ban phim phai Tab lai tu dau trang.
       accountBtnRef.current?.focus();
     }
-    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('pointerdown', onDoc);
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+    return () => { document.removeEventListener('pointerdown', onDoc); document.removeEventListener('keydown', onKey); };
   }, [accountOpen]);
 
   const initial = String(user?.username || '?').slice(0, 1).toUpperCase();
+  const commandShortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 
   return (
     <header className="erp-top">
@@ -105,21 +111,21 @@ export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuB
       </button>
 
       <div className="top-context">
-        <nav className="crumbs" aria-label="Bạn đang ở">
-          <span className="crumb-root">BizOps</span>
-          <Icon name="chevronRight" size={12} />
-          <span className="crumb">{activeLabel || title}</span>
+        <nav aria-label="Bạn đang ở">
+          <ol className="crumbs">
+            {activeGroup && <li className="crumb-parent">{activeGroup}<Icon name="chevronRight" size={13} /></li>}
+            <li className="crumb" aria-current="page">{title}</li>
+          </ol>
         </nav>
-        <h1 className="top-title">{title}</h1>
       </div>
 
       {(onSearch || onOpenPalette) && (
         <div className="top-search-group">
           {onOpenPalette && (
-            <button type="button" className="palette-trigger" onClick={onOpenPalette} aria-label="Mở bảng lệnh (Ctrl K)" title="Bảng lệnh · Ctrl K">
+            <button type="button" className="palette-trigger" onClick={onOpenPalette} aria-label={`Mở bảng lệnh (${commandShortcut})`} aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog" title={`Bảng lệnh · ${commandShortcut}`}>
               <Icon name="search" size={15} />
-              <span className="palette-trigger-text">Tìm lệnh, chuyển tab…</span>
-              <kbd aria-hidden="true">Ctrl K</kbd>
+              <span className="palette-trigger-text">Tìm module hoặc lệnh</span>
+              <kbd aria-hidden="true">{commandShortcut}</kbd>
             </button>
           )}
           {onSearch && (
@@ -130,11 +136,17 @@ export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuB
                 type="search"
                 value={searchValue}
                 onChange={(e) => onSearch(e.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && searchValue) {
+                    event.stopPropagation();
+                    onSearch('');
+                  }
+                }}
                 placeholder="Lọc bảng trong trang…"
                 aria-label="Lọc bảng trong trang"
               />
               {searchValue ? (
-                <button type="button" className="top-search-clear" aria-label="Xóa từ khóa" onClick={() => onSearch('')}><Icon name="close" size={12} /></button>
+                <button type="button" className="top-search-clear" aria-label="Xóa từ khóa" onClick={() => { onSearch(''); searchRef?.current?.focus(); }}><Icon name="close" size={12} /></button>
               ) : <kbd aria-hidden="true">/</kbd>}
             </div>
           )}
@@ -149,8 +161,11 @@ export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuB
             <Icon name="info" size={17} />
           </button>
         )}
+        {onThemeToggle && <ThemeToggle theme={theme} onToggle={onThemeToggle} />}
         <NotificationBell notif={notif} onNavigate={onNavigate} onOpenAll={() => onNavigate && onNavigate('/notifications')} />
-        <div className="pop-wrap" ref={accountRef}>
+        <div className="pop-wrap" ref={accountRef} onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setAccountOpen(false);
+        }}>
           <button ref={accountBtnRef} type="button" className="account-btn" aria-label={`Tài khoản ${user?.username || ''}`} aria-expanded={accountOpen} aria-controls={accountOpen ? 'account-menu' : undefined} onClick={() => setAccountOpen((v) => !v)}>
             <span className="avatar" aria-hidden="true">{initial}</span>
             <span className="account-text">
@@ -168,6 +183,7 @@ export function CommandBar({ title, activeLabel, onMenu, menuOpen = false, menuB
                   <em>{role}{user?.employee_code ? ' · ' + user.employee_code : ''}</em>
                 </span>
               </div>
+              {scopePill && <div className="popover-account-scope" aria-label="Phạm vi dữ liệu">{scopePill}</div>}
               <button type="button" className="popover-item" onClick={onLogout}>
                 <Icon name="logout" size={15} />Đăng xuất
               </button>

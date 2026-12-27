@@ -1,18 +1,42 @@
 // pages/account/MyOrders.jsx — lich su don + chi tiet don cua CHINH khach dang nhap.
 // Khong co du lieu ca nhan nao trong URL: quyen so huu kiem tra o backend
 // (WHERE customer_account_id = tai khoan trong token).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
-import { fmtVND, statusVN, payMethodVN, deliveryTypeVN } from '../../utils/format.js';
+import { DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN } from '../../utils/format.js';
+import { useAuth } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Field, { Input } from '../../components/ui/Field.jsx';
 import { Skeleton } from '../../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../../components/ui/States.jsx';
+import '../../styles/checkout-account.css';
 
-const TONE = (s) => (s === 'done' || s === 'delivered' ? 'ok' : s === 'cancelled' || s === 'rejected' ? 'err' : 'info');
+const PAGE_SIZE = 20;
+const ORDER_DATE = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+const TONE = status => ['done', 'delivered', 'paid'].includes(status) ? 'ok'
+  : ['cancelled', 'rejected', 'failed'].includes(status) ? 'err' : 'info';
+
+function statusLabel(status, pickup) {
+  if (pickup && status === 'delivered') return 'Đã nhận tại quán';
+  return ORDER_STATUS_VN[status] || 'Chưa có cập nhật';
+}
+
+function orderMetadata(order) {
+  const date = new Date(order.order_date || order.created_at || NaN);
+  const pickup = order.delivery_type === 'pickup';
+  const payment = pickup && order.pay_method === 'cash' ? 'Thanh toán tại quầy' : PAY_METHOD_VN[order.pay_method];
+  return [Number.isNaN(date.getTime()) ? null : ORDER_DATE.format(date), DELIVERY_TYPE_VN[order.delivery_type], payment]
+    .filter(Boolean).join(' · ');
+}
+
+function refreshError(error) {
+  if (error.status === 404) return 'Không tìm thấy đơn trong tài khoản của bạn.';
+  if (error.status === 429) return 'Bạn đã yêu cầu cập nhật nhiều lần. Vui lòng chờ rồi thử lại.';
+  return 'Vui lòng thử lại sau.';
+}
 
 // Lien ket don mua truoc khi co tai khoan (guest checkout).
 // Bang chung quyen so huu: OTP gui toi lien he GAN VOI DON, hoac lookup_token
@@ -23,11 +47,14 @@ function LinkOrderCard({ onLinked }) {
   const [stage, setStage] = useState('idle'); // idle | sent | linked
   const [info, setInfo] = useState('');
   const [err, setErr] = useState('');
+  const [fieldError, setFieldError] = useState('');
   const [busy, setBusy] = useState(false);
+  const linkForm = useRef(null);
 
   async function sendOtp(e) {
     e.preventDefault();
-    if (!code.trim()) { setErr('Nhập mã đơn cần liên kết'); return; }
+    if (busy) return;
+    if (!code.trim()) { setFieldError('Nhập mã đơn cần liên kết.'); e.currentTarget.elements.orderCode.focus(); return; }
     setBusy(true); setErr(''); setInfo('');
     try {
       const d = await customerApi.requestLinkOtp(code.trim());
@@ -35,10 +62,11 @@ function LinkOrderCard({ onLinked }) {
       if (d.delivered) {
         setStage('sent');
         // Khong tiet lo dia chi cu the: chi noi kenh da gui.
-        setInfo(`Đã gửi mã xác minh tới ${d.channel === 'sms' ? 'số điện thoại' : 'email'} đã dùng khi đặt đơn. Mã hết hạn sau ${d.expires_in_minutes || 10} phút.`);
+        setInfo(`Đã gửi mã xác minh tới ${d.channel === 'sms' ? 'số điện thoại' : 'email'} đã dùng khi đặt đơn.${d.expires_in_minutes ? ` Mã hết hạn sau ${d.expires_in_minutes} phút.` : ''}`);
+        requestAnimationFrame(() => linkForm.current?.elements.otp?.focus());
       } else {
         setErr(d.reason === 'not_configured'
-          ? 'Cửa hàng chưa cấu hình kênh gửi mã. Vui lòng dùng mã tra cứu trong hoá đơn hoặc liên hệ hỗ trợ.'
+          ? 'Cửa hàng chưa cấu hình kênh gửi mã. Vui lòng liên hệ hỗ trợ để được hướng dẫn.'
           : 'Chưa gửi được mã xác minh. Vui lòng thử lại sau.');
       }
     } catch (ex) { setErr((ex && ex.message) || 'Không gửi được mã xác minh'); }
@@ -47,7 +75,8 @@ function LinkOrderCard({ onLinked }) {
 
   async function confirm(e) {
     e.preventDefault();
-    if (!/^\d{6}$/.test(otp.trim())) { setErr('Mã xác minh gồm 6 chữ số'); return; }
+    if (busy) return;
+    if (!/^\d{6}$/.test(otp.trim())) { setFieldError('Mã xác minh gồm 6 chữ số.'); e.currentTarget.elements.otp.focus(); return; }
     setBusy(true); setErr('');
     try {
       const d = await customerApi.linkOrder({ code: code.trim(), otp: otp.trim() });
@@ -59,31 +88,31 @@ function LinkOrderCard({ onLinked }) {
   }
 
   if (stage === 'linked') {
-    return <p className="acc-note">{info}</p>;
+    return <p className="alert ok" role="status">{info}</p>;
   }
 
   return (
-    <form className="acc-link-form" onSubmit={stage === 'sent' ? confirm : sendOtp}>
+    <form ref={linkForm} className="acc-link-form" onSubmit={stage === 'sent' ? confirm : sendOtp} noValidate>
       <h2 className="acc-section-h">Liên kết đơn đã mua</h2>
       <p className="acc-note">
         Nhập mã đơn đã đặt trước đây. Chúng tôi gửi mã xác minh tới email/SĐT dùng khi đặt đơn đó.
       </p>
-      <Field label="Mã đơn" required>
-        <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="DHW-…" autoComplete="off" disabled={stage === 'sent'} />
+      <Field label="Mã đơn" required error={stage === 'idle' ? fieldError : undefined}>
+        <Input name="orderCode" maxLength={32} value={code} onChange={(e) => {setCode(e.target.value); setFieldError('');}} autoCapitalize="characters" spellCheck={false} autoComplete="off" readOnly={busy || stage === 'sent'} />
       </Field>
       {stage === 'sent' ? (
-        <Field label="Mã xác minh (6 số)" required hint="Mã chỉ dùng được một lần">
-          <Input value={otp} onChange={(e) => setOtp(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
+        <Field label="Mã xác minh (6 số)" required error={fieldError} hint="Mã chỉ dùng được một lần">
+          <Input name="otp" value={otp} onChange={(e) => {setOtp(e.target.value); setFieldError('');}} inputMode="numeric" maxLength={6} autoComplete="one-time-code" readOnly={busy} />
         </Field>
       ) : null}
-      {info ? <p style={{ color: 'var(--ink-400)' }}>{info}</p> : null}
-      {err ? <p className="form-err" role="alert">{err}</p> : null}
+      {info ? <p className="purchase-note" role="status">{info}</p> : null}
+      {err ? <p className="ui-error" role="alert">{err}</p> : null}
       <div className="row">
         <Button type="submit" loading={busy} disabled={busy}>
           {stage === 'sent' ? 'Xác nhận liên kết' : 'Gửi mã xác minh'}
         </Button>
         {stage === 'sent' ? (
-          <Button type="button" variant="ghost" onClick={() => { setStage('idle'); setOtp(''); setInfo(''); setErr(''); }} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={() => { setStage('idle'); setOtp(''); setInfo(''); setErr(''); setFieldError(''); }} disabled={busy}>
             Đổi mã đơn
           </Button>
         ) : null}
@@ -93,71 +122,67 @@ function LinkOrderCard({ onLinked }) {
 }
 
 export default function MyOrders() {
-  const [data, setData] = useState(null);
-  const [err, setErr] = useState('');
+  const { account } = useAuth();
+  return <OrderHistory key={account?.id}/>;
+}
+
+function OrderHistory() {
+  const [result, setResult] = useState({});
   const [tick, setTick] = useState(0);
   usePageMeta('Đơn hàng của tôi', 'Lịch sử và trạng thái đơn hàng đã đặt bằng tài khoản của bạn.');
 
   const [offset, setOffset] = useState(0);
+  const busy = result.offset !== offset || result.tick !== tick;
+  const data = result.offset === offset ? result.data : undefined;
+  const error = busy ? undefined : result.error;
+  const refresh = () => setTick(t => t + 1);
   useEffect(() => {
     let live = true;
-    setErr(''); setData(null);
-    customerApi.orders('limit=20&offset=' + offset).then(result => {
+    customerApi.orders(`limit=${PAGE_SIZE}&offset=${offset}`).then(data => {
       if (!live) return;
-      if (!result.items.length && offset) setOffset(0);
-      else setData(result);
-    }).catch(e => { if (live) setErr(e.message || 'Không tải được đơn hàng'); });
+      if (!data.items.length && offset) setOffset(0);
+      else setResult({offset, tick, data});
+    }).catch(e => {
+      if (live) setResult(previous => ({offset, tick, data: previous.offset === offset && ![401, 403, 404].includes(e.status) ? previous.data : undefined, error: refreshError(e)}));
+    });
     return () => {live = false;};
-  }, [tick,offset]);
-
-  if (err) return <div className="cf-page cafe-scope"><ErrorState heading="Đơn hàng của tôi" title="Không tải được đơn hàng" description={err} onRetry={() => setTick((t) => t + 1)} /></div>;
-  if (!data) return <div className="cf-page cafe-scope"><div className="skel-stack"><Skeleton h={24} w="35%" /><Skeleton h={90} style={{ marginTop: 12 }} /></div></div>;
-  if (!data.items.length) {
-    return (
-      <div className="cf-page cafe-scope">
-        <EmptyState
-          heading="Đơn hàng của tôi"
-          icon="receipt"
-          title="Chưa có đơn nào"
-          description="Đơn đặt khi đang đăng nhập sẽ xuất hiện ở đây. Đơn mua trước đây có thể liên kết bằng mã đơn + mã xác minh gửi tới email/SĐT đã dùng khi đặt."
-          action={<Link className="ui-btn btn-primary" to="/san-pham">Xem sản phẩm</Link>}
-        />
-        <LinkOrderCard onLinked={() => setTick((t) => t + 1)} />
-      </div>
-    );
-  }
+  }, [offset, tick]);
 
   return (
-    <div className="cf-page cafe-scope">
+    <div className="cf-page cafe-scope purchase-account-page">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/tai-khoan">Tài khoản</Link> / Đơn hàng</nav>
       <header className="cat-head">
         <div className="cat-head-copy">
           <h1 className="page-h1">Đơn hàng của tôi</h1>
-          <p className="cat-head-meta">
-            {data.meta && data.meta.total ? `${data.meta.total} đơn` : 'Lịch sử đơn đã đặt bằng tài khoản của bạn'}
-            {data.meta && data.meta.total > data.items.length ? ` · ${offset+1}–${offset+data.items.length}` : ''}
-          </p>
+          {data?.meta?.total > 0 && <p className="cat-head-meta">{data.meta.total} đơn
+            {data.meta.total > data.items.length ? ` · ${offset+1}–${offset+data.items.length}` : ''}
+          </p>}
         </div>
-        <Link className="ui-btn btn-ghost ui-btn-sm" to="/tai-khoan">Tài khoản</Link>
+        <Button variant="ghost" icon="refresh" loading={busy && Boolean(data)} disabled={busy} onClick={refresh}>Cập nhật đơn hàng</Button>
       </header>
-      <div className="order-list">
+      {error && (data ? <p className="alert err" role="alert">Chưa cập nhật được đơn hàng. Đang hiển thị lần tải trước. {error}</p>
+        : <ErrorState title="Không tải được đơn hàng" description={error} onRetry={refresh}/>)}
+      {busy && <div role="status"><span className="sr-only">Đang tải đơn hàng…</span>{!data && <Skeleton h={90}/>}</div>}
+      {data && !data.items.length && <EmptyState icon="receipt" title="Chưa có đơn nào"
+        description="Đơn đặt khi đang đăng nhập sẽ xuất hiện ở đây."
+        action={<Link className="ui-btn btn-primary" to="/san-pham">Xem thực đơn</Link>}/>}
+      {data?.items.length > 0 && <ul className="order-list purchase-order-list">
         {data.items.map((o) => (
-          <Link className="order-row" key={o.id} to={`/tai-khoan/don-hang/${encodeURIComponent(o.code)}`}>
-            <div style={{ minWidth: 0 }}>
+          <li key={o.id}><Link className="order-row" to={`/tai-khoan/don-hang/${encodeURIComponent(o.code)}`}>
+            <div className="purchase-order-row-copy">
               <strong className="mono">{o.code}</strong>
-              <small style={{ display: 'block', color: 'var(--ink-400)' }}>
-                {o.order_date ? new Date(o.order_date).toLocaleDateString('vi-VN') : ''} · {o.items_count != null ? o.items_count + ' sản phẩm · ' : ''}{payMethodVN(o.pay_method)}
-              </small>
+              <small>{orderMetadata(o)}</small>
             </div>
             <div className="order-row-right">
-              <Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge>
+              {o.status && <Badge tone={TONE(o.status)}>{statusLabel(o.status, o.delivery_type === 'pickup')}</Badge>}
               <strong>{fmtVND(o.amount)}</strong>
             </div>
-          </Link>
+          </Link></li>
         ))}
-      </div>
-      {data.meta?.total > 20 && <nav className="pager" aria-label="Lịch sử đơn hàng">
-        <Button variant="ghost" disabled={!offset} onClick={() => setOffset(offset-20)}>Trang trước</Button>
-        <Button disabled={offset + data.items.length >= data.meta.total} onClick={() => setOffset(offset+20)}>Trang sau</Button>
+      </ul>}
+      {(offset > 0 || data?.meta?.total > PAGE_SIZE) && <nav className="pager" aria-label="Các trang lịch sử đơn hàng">
+        <Button variant="ghost" disabled={!offset || busy} onClick={() => setOffset(n => Math.max(0, n - PAGE_SIZE))}>Trang trước</Button>
+        <Button disabled={busy || !data || offset + data.items.length >= data.meta.total} onClick={() => setOffset(n => n + PAGE_SIZE)}>Trang sau</Button>
       </nav>}
       <LinkOrderCard onLinked={() => {setOffset(0); setTick(t=>t+1);}} />
     </div>
@@ -166,82 +191,87 @@ export default function MyOrders() {
 
 export function MyOrderDetail() {
   const { code } = useParams();
-  const [o, setO] = useState(null);
-  const [err, setErr] = useState('');
+  const { account } = useAuth();
+  return <OrderDetail key={JSON.stringify([account?.id, code])} code={code}/>;
+}
+
+function OrderDetail({code}) {
+  const [result, setResult] = useState({});
   const [tick, setTick] = useState(0);
   usePageMeta('Chi tiết đơn hàng', 'Chi tiết đơn hàng của bạn.');
+  const busy = result.tick !== tick;
+  const o = result.data;
+  const error = busy ? '' : result.error;
+  const refresh = () => setTick(t => t + 1);
 
   useEffect(() => {
-    setErr('');
     let live = true;
-    setO(null);
-    customerApi.order(code).then(value => { if (live) setO(value); })
-      .catch(e => { if (live) setErr(e.message || 'Không tải được đơn'); });
+    customerApi.order(code).then(data => { if (live) setResult({tick, data}); })
+      .catch(e => {
+        if (live) setResult(previous => ({tick, data: [401, 403, 404].includes(e.status) ? undefined : previous.data, error: refreshError(e)}));
+      });
     return () => {live = false;};
   }, [code, tick]);
 
-  if (err) return <div className="cf-page cafe-scope"><ErrorState heading="Chi tiết đơn" title="Không tải được đơn" description={err} onRetry={() => setTick((t) => t + 1)} /></div>;
-  if (!o) return <div className="cf-page cafe-scope"><div className="skel-stack"><Skeleton h={28} w="40%" /><Skeleton h={140} style={{ marginTop: 12 }} /></div></div>;
+  const pickup = o?.delivery_type === 'pickup';
 
   return (
-    <div className="cf-page cafe-scope">
-      <p className="crumb"><Link to="/tai-khoan">Tài khoản</Link> / <Link to="/tai-khoan/don-hang">Đơn hàng</Link> / {o.code}</p>
-      <article className="order-sheet">
-        <header className="order-sheet-head">
-          <h1 className="order-sheet-code">{o.code}</h1>
-          <Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge>
-        </header>
-        <p className="order-sheet-meta">{o.order_date ? new Date(o.order_date).toLocaleDateString('vi-VN') : ''} · {payMethodVN(o.pay_method)} · {deliveryTypeVN(o.delivery_type)}</p>
+    <div className="cf-page cafe-scope purchase-account-page">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/tai-khoan">Tài khoản</Link> / <Link to="/tai-khoan/don-hang">Đơn hàng</Link>{o && <> / {o.code}</>}</nav>
+      <header className="cat-head shop-page-head">
+        <div className="cat-head-copy"><h1 className="page-h1">Chi tiết đơn hàng</h1>{o && <p>{orderMetadata(o)}</p>}</div>
+        {o && <Button variant="ghost" icon="refresh" loading={busy} onClick={refresh}>Cập nhật trạng thái</Button>}
+      </header>
+      {busy && <div role="status"><span className="sr-only">Đang tải chi tiết đơn hàng…</span>{!o && <Skeleton h={140}/>}</div>}
+      {error && (o ? <p className="alert err" role="alert">Chưa cập nhật được trạng thái. Đang hiển thị lần tải trước. {error}</p>
+        : <ErrorState title="Không tải được đơn hàng" description={error} onRetry={refresh}/>)}
+      {o && <article className="order-sheet" aria-labelledby="account-order-code" aria-busy={busy}>
+        <h2 className="order-sheet-code" id="account-order-code">{o.code}</h2>
+
+        <dl className="purchase-details order-status-details" aria-label="Trạng thái xử lý">
+          {o.status && <div><dt>Đơn hàng</dt><dd><Badge tone={TONE(o.status)}>{statusLabel(o.status, pickup)}</Badge></dd></div>}
+          {o.fulfillment_status && <div><dt>{pickup ? 'Nhận tại quán' : 'Giao nhận'}</dt><dd>{statusLabel(o.fulfillment_status, pickup)}</dd></div>}
+          {o.payment_status && <div><dt>Thanh toán</dt><dd>{statusLabel(o.payment_status)}</dd></div>}
+        </dl>
 
         <dl className="order-sheet-figures">
-          <div><dt>Tạm tính</dt><dd>{fmtVND(o.subtotal == null ? o.amount : o.subtotal)}</dd></div>
+          {o.subtotal != null && <div><dt>Tạm tính</dt><dd>{fmtVND(o.subtotal)}</dd></div>}
           {o.discount ? <div><dt>Giảm giá{o.promo_code ? ' (' + o.promo_code + ')' : ''}</dt><dd>−{fmtVND(o.discount)}</dd></div> : null}
           {o.ship_fee ? <div><dt>Phí vận chuyển{o.shipping_method ? ' (' + o.shipping_method + ')' : ''}</dt><dd>{fmtVND(o.ship_fee)}</dd></div> : null}
           <div className="is-strong"><dt>Tổng đơn</dt><dd>{fmtVND(o.amount)}</dd></div>
-          <div><dt>Đã thanh toán</dt><dd>{fmtVND(o.paid)}</dd></div>
-          {o.held_amount > 0 && <div><dt>Đã nhận chờ đối soát</dt><dd>{fmtVND(o.held_amount)}</dd></div>}
-          <div><dt>Còn lại</dt><dd className={o.remain > 0 ? 'is-due' : ''}>{fmtVND(o.remain)}</dd></div>
+          {o.paid != null && <div><dt>Đã ghi nhận</dt><dd>{fmtVND(o.paid)}</dd></div>}
+          {o.held_amount > 0 && <div><dt>Đang đối soát</dt><dd>{fmtVND(o.held_amount)}</dd></div>}
+          {o.remain != null && !o.remain_reason && <div><dt>{o.held_amount > 0 ? 'Còn lại sau đối soát' : 'Còn lại'}</dt><dd className={o.remain > 0 ? 'is-due' : ''}>{fmtVND(o.remain)}</dd></div>}
         </dl>
+        {o.remain_reason && <p className="purchase-note">{o.remain_reason}</p>}
 
         <h2 className="acc-section-h">Sản phẩm</h2>
         <ul className="order-sheet-items">
-          {o.items.map((i) => (
-            <li key={i.sku + i.price}>
+          {o.items.map((i, index) => (
+            <li key={`${i.sku}-${index}`}>
               <span>{i.name} <span className="order-sheet-qty">× {i.qty}</span></span>
               <span className="order-sheet-amt">{fmtVND(i.price * i.qty)}</span>
             </li>
           ))}
         </ul>
 
-        {o.shipment ? (
+        {!pickup && o.shipment ? (
           <>
             <h2 className="acc-section-h">Vận chuyển</h2>
-            <p className="acc-note">{o.shipment.carrier || 'Shop tự giao'} · {statusVN(o.shipment.status)}
-              {o.shipment.tracking_code ? <> · mã vận đơn <strong>{o.shipment.tracking_code}</strong></> : null}</p>
+            <dl className="purchase-details">
+              {o.shipment.carrier && <div><dt>Đơn vị vận chuyển</dt><dd>{o.shipment.carrier}</dd></div>}
+              {o.shipment.status && <div><dt>Trạng thái vận đơn</dt><dd>{o.shipment.status === 'done' ? 'Đã giao' : statusLabel(o.shipment.status)}</dd></div>}
+              {o.shipment.tracking_code && <div><dt>Mã vận đơn</dt><dd className="mono">{o.shipment.tracking_code}</dd></div>}
+            </dl>
           </>
         ) : null}
         {o.note ? <p className="acc-note"><strong>Ghi chú:</strong> {o.note}</p> : null}
 
-        {/* Tien do don: API don cua khach tra ve status/fulfillment_status/
-            payment_status (su that backend). Khong dung timeline tu ve o day;
-            timeline day du theo tung buoc nam o trang tra cuu cong khai. */}
-        <h2 className="acc-section-h">Trạng thái xử lý</h2>
-        <div className="acc-row"><span>Đơn hàng</span><span><Badge tone={TONE(o.status)}>{statusVN(o.status)}</Badge></span></div>
-        {o.fulfillment_status ? (
-          <div className="acc-row"><span>{o.delivery_type === 'pickup' ? 'Nhận tại quán' : 'Giao hàng'}</span><span>{statusVN(o.fulfillment_status)}</span></div>
-        ) : null}
-        {o.payment_status ? (
-          <div className="acc-row"><span>Thanh toán</span><span>{statusVN(o.payment_status)}</span></div>
-        ) : null}
-        <div className="acc-row">
-          <span>Tra cứu chi tiết</span>
-          <Link className="ui-btn btn-ghost ui-btn-sm" to={`/tra-cuu?code=${encodeURIComponent(o.code)}`}>Xem tiến trình đầy đủ →</Link>
-        </div>
-
-        <div className="row" style={{ marginTop: 'var(--s-3)' }}>
+        <div className="purchase-actions">
+          <Link className="ui-btn btn-ghost" to={`/tra-cuu?code=${encodeURIComponent(o.code)}`}>Tra cứu tiến trình</Link>
           <Link className="ui-btn btn-ghost" to="/ho-tro">Cần hỗ trợ?</Link>
         </div>
-      </article>
+      </article>}
     </div>
   );
 }

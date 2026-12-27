@@ -1,5 +1,5 @@
 // components/ui/States.jsx — B4 EmptyState / ErrorState (ErrorState co nut "Thu lai")
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import Button from './Button.jsx';
 import Icon from './Icon.jsx';
 
@@ -47,8 +47,22 @@ export function ErrorState({ title = 'Không tải được dữ liệu', descri
 }
 
 /** Banner offline — hien khi navigator.onLine === false */
+function subscribeConnection(callback) {
+  window.addEventListener('online', callback);
+  window.addEventListener('offline', callback);
+  return () => {
+    window.removeEventListener('online', callback);
+    window.removeEventListener('offline', callback);
+  };
+}
+
+function connectionSnapshot() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 export function OfflineBanner() {
-  if (typeof navigator === 'undefined' || navigator.onLine !== false) return null;
+  const online = useSyncExternalStore(subscribeConnection, connectionSnapshot, () => true);
+  if (online) return null;
   return (
     <div className="offline-banner" role="status" aria-live="polite">
       <Icon name="alert" size={16} /> Bạn đang offline — một số chức năng tạm thời không dùng được.

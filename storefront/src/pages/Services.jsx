@@ -28,11 +28,10 @@ export default function Services({ toast }) {
   // tick đều đọc giá trị cũ (false) và sẽ gửi hai yêu cầu báo giá trùng.
   const sendingRef = useRef(false);
 
-  usePageMeta('Dịch vụ (demo F&B)', 'Gói dịch vụ mẫu trong khu demo F&B — dữ liệu minh họa.');
+  usePageMeta('Teabreak văn phòng', 'Xem các gói teabreak và gửi yêu cầu báo giá tại BizOps Café.');
 
   useEffect(() => {
     let live = true;
-    setItems(null); setErr('');
     getServices()
       .then((d) => {
         if (!live) return;
@@ -92,16 +91,16 @@ export default function Services({ toast }) {
   }
 
   return (
-    <div className="cf-page cafe-scope">
-      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Dịch vụ teabreak</nav>
+    <div className="cf-page cafe-scope cafe-services-page">
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <span aria-current="page">Dịch vụ teabreak</span></nav>
 
-      <div className="sechd">
-        <h1 className="cart-head-h">Dịch vụ teabreak văn phòng</h1>
-        <span className="cart-head-meta">Gói dịch vụ cho văn phòng</span>
-      </div>
+      <header className="shop-page-head cafe-page-head">
+        <h1>Teabreak văn phòng</h1>
+        <p>Chọn gói bánh và đồ uống, sau đó gửi thời gian và số người tham dự để yêu cầu báo giá.</p>
+      </header>
 
       {err ? (
-        <ErrorState title="Không tải được danh sách dịch vụ" description={err} onRetry={() => setReloadKey((k) => k + 1)} />
+        <ErrorState title="Không tải được danh sách dịch vụ" description={err} onRetry={() => {setErr(''); setReloadKey(k => k + 1);}} />
       ) : null}
 
       <div className="svc-list">
@@ -113,13 +112,12 @@ export default function Services({ toast }) {
           </div>
         )) : null}
 
-        {(items || []).map((s, i) => (
+        {(items || []).map(s => (
           <article className="svc-item" key={s.code || s.id}>
-            <span className="svc-idx" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
             <div className="svc-body">
               {/* heading-order (WCAG): trang co <h1> nen tieu de the goi phai la <h2> */}
               <h2 className="svc-h">{s.name}</h2>
-              <p className="svc-desc">{s.description || ''}</p>
+              {s.description && <p className="svc-desc">{s.description}</p>}
               <div className="svc-meta">
                 <span className="svc-code">{s.code}</span>
                 {s.price ? <span className="svc-price">{fmtNumber(s.price)}đ<span>/{s.unit || 'gói'}</span></span> : null}
@@ -127,7 +125,8 @@ export default function Services({ toast }) {
             </div>
             <button
               type="button"
-              className="svc-pick"
+              className="ui-btn btn-ghost svc-pick"
+              aria-label={`Chọn gói ${s.name}`}
               onClick={() => {
                 setF((v) => ({ ...v, service_id: s.code }));
                 document.querySelector('.svc-form input')?.focus({preventScroll:true});
@@ -147,8 +146,8 @@ export default function Services({ toast }) {
 
       {!!items?.length && <div className="svc-book" id="bookform">
         <div className="svc-book-intro">
-          <h2 className="section-h2" style={{ marginTop: 0 }}>Đặt lịch / báo giá teabreak</h2>
-          <p>Cho chúng tôi biết quy mô và thời điểm. Cửa hàng sẽ liên hệ để xác nhận yêu cầu.</p>
+          <h2 className="section-h2">Gửi yêu cầu báo giá</h2>
+          <p>Điền thông tin liên hệ và thời gian dự kiến. Sau khi gửi, bạn sẽ nhận được mã yêu cầu.</p>
         </div>
 
         <form className="svc-form" onSubmit={submit} noValidate>

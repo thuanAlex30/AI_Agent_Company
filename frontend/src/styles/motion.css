@@ -107,43 +107,6 @@
    Chỉ chạy khi MỞ tab (component mount). Không animate lại khi đổi dữ liệu,
    vì như vậy mỗi lần refresh sẽ làm cả trang nhấp nháy.
    ------------------------------------------------------------------------- */
-.workspace {
-  animation: bz-rise var(--dur-3) var(--ease-out) both;
-  /* Gợi ý compositor: giữ layer trong lúc animate rồi trả lại. */
-  will-change: opacity, transform;
-}
-/* Sau khi animate xong không giữ will-change (tránh tốn VRAM vô ích). */
-.workspace { animation-fill-mode: both; }
-@supports (animation-timeline: view()) {
-  /* Không dùng scroll-timeline ở ERP: thao tác nghiệp vụ cần phản hồi tức thì. */
-}
-
-/* -------------------------------------------------------------------------
-   4. SIDEBAR — cảm giác "cánh cửa điều hành" mở/đóng
-   ------------------------------------------------------------------------- */
-.erp-side { transition: width var(--dur-3) var(--ease), transform var(--dur-3) var(--ease); }
-
-/* Nhãn nav: mờ dần khi thu gọn, hiện dần khi mở — không "bật/tắt" đột ngột. */
-.erp-side .nav-label,
-.erp-side .brand-text,
-.erp-side .erp-nav-group,
-.erp-side .side-foot-inner {
-  transition: opacity var(--dur-2) var(--ease), transform var(--dur-2) var(--ease);
-}
-.erp.side-collapsed .erp-side .nav-label,
-.erp.side-collapsed .erp-side .brand-text,
-.erp.side-collapsed .erp-side .erp-nav-group,
-.erp.side-collapsed .erp-side .side-foot-inner {
-  opacity: 0;
-}
-
-/* Thanh nhấn trái của mục đang chọn: trượt lên thay vì xuất hiện đột ngột. */
-.nav-active-rail { animation: bz-rise var(--dur-2) var(--ease-out) both; }
-
-/* Icon nhích nhẹ khi hover — đủ để biết "cái này bấm được". */
-.nav-item .nav-icon { transition: opacity var(--dur-2), transform var(--dur-2) var(--ease); }
-.nav-item:hover .nav-icon { transform: translate3d(1px, 0, 0); }
-
 /* -------------------------------------------------------------------------
    5. KPI / SỐ LIỆU — "số liệu có trọng lượng"
    -------------------------------------------------------------------------

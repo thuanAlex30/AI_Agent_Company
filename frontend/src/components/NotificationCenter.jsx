@@ -59,7 +59,7 @@ export function NotificationRow({ n, onOpen, onRead, onRemove, compact, flash })
           <b>{n.title}</b>
           {n.body && <em>{n.body}</em>}
           <span className="notif-row-meta">
-            <span>{relTime(n.created_at)}</span>
+            <time dateTime={n.created_at} title={n.created_at}>{relTime(n.created_at)}</time>
             {n.priority && n.priority !== 'normal' && (
               <span className={'badge mini ' + priorityTone(n.priority)}>{priorityLabel(n.priority)}</span>
             )}
@@ -109,10 +109,14 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   useEffect(() => {
     if (!open) return undefined;
     function onDoc(e) { if (wrapRef.current && !wrapRef.current.contains(e.target)) close(false); }
-    function onKey(e) { if (e.key === 'Escape') close(true); }
-    document.addEventListener('mousedown', onDoc);
+    function onKey(e) {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      close(true);
+    }
+    document.addEventListener('pointerdown', onDoc);
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+    return () => { document.removeEventListener('pointerdown', onDoc); document.removeEventListener('keydown', onKey); };
   }, [open, close]);
 
   /* Dieu huong bang phim mui ten trong panel.
@@ -163,7 +167,9 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   }
 
   return (
-    <div className="pop-wrap" ref={wrapRef} onKeyDown={onWrapKeyDown}>
+    <div className="pop-wrap" ref={wrapRef} onKeyDown={onWrapKeyDown} onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close(false);
+    }}>
       <button
         ref={triggerRef}
         type="button"

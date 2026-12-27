@@ -1,0 +1,14 @@
+.support-log {
+  max-height: clamp(160px, 42dvh, 520px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-gutter: stable; padding-inline-end: 4px;
+}
+.support-question, .support-reply, .record-content { overflow-wrap: anywhere; white-space: pre-wrap; }
+.support-question, .support-reply { padding: 10px 14px; line-height: 1.55; margin-block: 8px; }
+.support-question { background: var(--accent-soft); border-radius: 16px 16px 3px 16px; margin-left: 12%; }
+.support-reply { background: var(--surface-2); border-radius: 3px 16px 16px; }
+.support-log small { display: block; font-weight: 650; margin-bottom: 5px; }
+.reply-code { padding: 8px; background: var(--surface); border-radius: 8px; border: 1px solid var(--line); }
+.reply-code pre { overflow: auto; white-space: pre; max-height: 240px; }
+.support-compose { display: flex; gap: 8px; align-items: end; margin-block: 12px 6px; flex-wrap: wrap; }
+.support-compose textarea.input { min-width: 0; flex: 1 1 140px; resize: vertical; min-height: 66px; font: inherit; }
+@media (pointer: coarse) { .support-compose textarea.input { font-size: 16px; } }

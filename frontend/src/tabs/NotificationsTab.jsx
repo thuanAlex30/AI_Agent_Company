@@ -49,11 +49,11 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
           <span className="page-meta-line">
             <Icon name="bell" size={13} />
             {notif?.loading && !items.length ? 'Đang tải' : unread ? unread + ' chưa đọc' : '0 chưa đọc'}
-            {notif && notif.state === 'live' && <span className="badge mini ok"><i className="badge-dot" />Realtime</span>}
+            {notif && notif.state === 'live' && <span className="badge mini ok"><i className="badge-dot" />Đã kết nối</span>}
             {notif && notif.state === 'connecting' && <span className="badge mini neutral"><i className="badge-dot" />Đang kết nối…</span>}
             {(notif && (notif.state === 'reconnecting' || notif.state === 'retrying')) && <span className="badge mini warn"><i className="badge-dot" />Đang kết nối lại</span>}
             {notif && notif.state === 'offline' && <span className="badge mini neutral"><i className="badge-dot" />Chưa kết nối trực tiếp</span>}
-            {notif && notif.state === 'expired' && <span className="badge mini danger"><i className="badge-dot" />Phiên hết hiệu lực</span>}
+            {notif && notif.state === 'expired' && <span className="badge mini err"><i className="badge-dot" />Phiên hết hiệu lực</span>}
           </span>
         )}
         actions={(
@@ -61,7 +61,7 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
             <button type="button" className="btn ghost small" onClick={() => notif?.reload?.()} disabled={!notif || notif.loading} aria-busy={notif?.loading || undefined}>
               <Icon name="refresh" size={14} />{notif?.loading ? 'Đang tải…' : 'Tải lại'}
             </button>
-            <button type="button" className="btn ghost small" onClick={() => setPrefsOpen((v) => !v)} aria-expanded={prefsOpen}>
+            <button type="button" className="btn ghost small" onClick={() => setPrefsOpen((v) => !v)} aria-expanded={prefsOpen} aria-controls={prefsOpen ? 'notification-preferences' : undefined}>
               <Icon name="filter" size={14} />Tùy chọn nhận
             </button>
             <button type="button" className="btn small" disabled={!unread} onClick={() => notif.markAllRead()}>
@@ -72,7 +72,7 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
       />
 
       {prefsOpen && (
-        <SectionCard title="Tùy chọn nhận thông báo" desc="Bật/tắt theo nhóm nghiệp vụ, âm thanh và mức ưu tiên tối thiểu.">
+        <SectionCard id="notification-preferences" title="Tùy chọn nhận thông báo">
           {notif?.prefsError && <ErrorState error={notif.prefsError} onRetry={notif.loadPrefs} />}
           {!notif?.prefsError && !prefs.length && <EmptyState title="Chưa có tùy chọn thông báo" icon="bell" />}
           <div className="prefs-grid">
@@ -90,7 +90,7 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
                   Âm thanh
                 </label>
                 <FormField label="Ưu tiên tối thiểu" htmlFor={'prio-' + p.category}>
-                  <select id={'prio-' + p.category} value={p.min_priority || 'low'}
+                  <select id={'prio-' + p.category} className="input" value={p.min_priority || 'low'}
                     aria-label={`Ưu tiên tối thiểu cho ${p.label}`}
                     onChange={(e) => notif.savePref({ category: p.category, min_priority: e.target.value })}>
                     {PRIORITIES.map((pr) => <option key={pr} value={pr}>{priorityLabel(pr)}</option>)}

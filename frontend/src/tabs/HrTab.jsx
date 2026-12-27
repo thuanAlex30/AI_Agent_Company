@@ -13,14 +13,23 @@ export default function HrTab({ toast }) {
   const m = useMutation(async (kind, payload) => {
     if (kind === 'checkin') {
       const r = await api('/api/attendance/checkin', { method: 'POST', body: JSON.stringify({ employee_code: payload.trim() }) });
-      toast('Checkin OK: ' + r.status, 'ok');
+      toast('Đã ghi nhận giờ vào' + (r.status === 'late' ? ' · Đi muộn' : ''), 'ok');
     } else if (kind === 'checkout') {
       await api('/api/attendance/checkout', { method: 'POST', body: JSON.stringify({ employee_code: payload.trim() }) });
-      toast('Checkout OK', 'ok');
+      toast('Đã ghi nhận giờ ra', 'ok');
     } else if (kind === 'today') {
       setToday(await api('/api/hr/today'));
     } else if (kind === 'payroll') {
+      setPay(null);
       setPay(await api('/api/hr/payroll-preview' + (payload.trim() ? '?month=' + encodeURIComponent(payload.trim()) : '')));
+    }
+    if (kind === 'checkin' || kind === 'checkout') {
+      setPay(null);
+      if (today) {
+        setToday(null);
+        try { setToday(await api('/api/hr/today')); }
+        catch { toast('Đã chấm công. Chọn Hôm nay để tải lại danh sách.', 'warn'); }
+      }
     }
   });
 
@@ -41,31 +50,31 @@ export default function HrTab({ toast }) {
       <PageHeader
         title="Nhân sự"
         eyebrow="People Operations"
-        desc="Chấm công, danh sách nhân sự và payroll preview. Lương do backend lọc theo quyền — giao diện không suy đoán."
+        desc="Quản lý hồ sơ, chấm công và xem lương dự kiến theo tháng."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt nhân sự">
-        <div className="stat-box"><span>Nhân sự</span><b>{list.length}</b><em>từ /api/employees</em></div>
+        <div className="stat-box"><span>Nhân sự</span><b>{list.length}</b><em>trong danh sách đã tải</em></div>
         <div className="stat-box"><span>Có mặt hôm nay</span><b>{today ? presentToday : '—'}</b><em>{today ? today.length + ' bản ghi chấm công' : 'bấm “Hôm nay” để tải'}</em></div>
-        <div className="stat-box"><span>Cột lương hiển thị</span><b>{withSalary}</b><em>đã lọc theo quyền</em></div>
+        <div className="stat-box"><span>Hồ sơ có lương</span><b>{withSalary}</b><em>đã lọc theo quyền</em></div>
       </div>
 
       <div className="split-main-side">
-        <SectionCard title="Danh sách nhân sự" desc="GET /api/employees — lương đã lọc ở backend (sales không thấy).">
-          <DataTable
+        <SectionCard title="Danh sách nhân sự" desc="Lọc theo phòng ban hoặc tìm theo mã và tên nhân viên.">
+          <DataTable detailTitle="Hồ sơ nhân sự"
             columns={[
               { key: 'code', head: 'Mã', render: (e) => <code>{e.code}</code> },
               { key: 'name', head: 'Tên', render: (e) => <b>{e.name}</b> },
               { key: 'dept_code', head: 'Phòng' },
-              { key: 'salary', head: 'Lương', align: 'right', render: (e) => e.salary_base != null ? fmtVND(e.salary_base) : <span className="muted">(ẩn theo quyền)</span> },
+              { key: 'salary_base', head: 'Lương', align: 'right', render: (e) => e.salary_base != null ? fmtVND(e.salary_base) : <span className="muted">(ẩn theo quyền)</span> },
             ]}
             rows={list} pageSize={40} keyOf={(e) => e.code}
             empty={{ title: 'Chưa có nhân sự', icon: 'hr' }} />
         </SectionCard>
 
         <div className="stack">
-          <SectionCard title="Chấm công" desc="Mã NV phải khớp user đăng nhập (trừ hr/manager+ chấm hộ).">
+          <SectionCard title="Chấm công" desc="Dùng mã nhân viên của bạn, trừ khi được phép chấm công hộ.">
             <div className="row">
               <FormField label="Mã nhân viên" htmlFor="hr-code"><input id="hr-code" className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="vd NV101" autoComplete="off" /></FormField>
             </div>
@@ -76,18 +85,18 @@ export default function HrTab({ toast }) {
             </div>
             {today && (
               <div style={{ marginTop: 12 }}>
-                <DataTable columns={[{ key: 'employee_code', head: 'Mã' }, { key: 'name', head: 'Tên' }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
+                <DataTable detailTitle="Chấm công hôm nay" columns={[{ key: 'employee_code', head: 'Mã' }, { key: 'name', head: 'Tên' }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
                   rows={today} pageSize={30} keyOf={(r, i) => (r.employee_code || '') + i} empty={{ title: 'Hôm nay chưa có chấm công' }} sticky={false} />
               </div>
             )}
           </SectionCard>
 
-          <SectionCard title="Payroll preview" desc="salary/26 × ngày present. Chỉ là preview, không phải bảng lương chính thức.">
+          <SectionCard title="Lương dự kiến" desc="Dựa trên số ngày công trong tháng. Bảng lương chính thức có thể thay đổi.">
             <form className="row" onSubmit={(e) => { e.preventDefault(); m.run('payroll', month).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-              <FormField label="Tháng" hint="YYYY-MM, để trống = tháng hiện tại"><input className="input" value={month} onChange={(e) => setMonth(e.target.value)} placeholder="YYYY-MM" /></FormField>
+              <FormField label="Tháng" hint="YYYY-MM, để trống = tháng hiện tại"><input className="input" type="month" disabled={m.busy} value={month} onChange={(e) => { setMonth(e.target.value); setPay(null); }} /></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Xem</button>
             </form>
-            {pay && <DataTable columns={[{ key: 'code', head: 'Mã', render: (p) => p.employee_code || p.code }, { key: 'days', head: 'Ngày công', align: 'right', render: (p) => p.present_days ?? p.days ?? '' }, { key: 'pay', head: 'Lương', align: 'right', render: (p) => fmtVND(p.pay ?? p.amount) }]} rows={pay} pageSize={30} keyOf={(p, i) => (p.employee_code || p.code || '') + i} empty={{ title: 'Không có dữ liệu payroll tháng này' }} sticky={false} />}
+            {pay && <DataTable detailTitle="Lương dự kiến" columns={[{ key: 'employee_code', head: 'Mã', render: (p) => p.employee_code || p.code }, { key: 'present_days', head: 'Ngày công', align: 'right', render: (p) => p.present_days ?? p.days ?? '' }, { key: 'payroll_preview', head: 'Lương dự kiến', align: 'right', render: (p) => p.payroll_preview == null ? '—' : fmtVND(p.payroll_preview) }]} rows={pay} pageSize={30} keyOf={(p, i) => (p.employee_code || p.code || '') + i} empty={{ title: 'Chưa có bảng lương tháng này' }} sticky={false} />}
           </SectionCard>
         </div>
       </div>

@@ -1,9 +1,12 @@
 import {useEffect, useState} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import {getPromos} from '../services/api.js';
-import {getCoupon, setCoupon, getCart} from '../store/cart.js';
+import {useCart, useCoupon, setCoupon, getCart} from '../store/cart.js';
 import usePageMeta from '../hooks/usePageMeta.js';
 import {ErrorState} from '../components/ui/States.jsx';
+import Button from '../components/ui/Button.jsx';
+import Icon from '../components/ui/Icon.jsx';
+import Modal from '../components/ui/Modal.jsx';
 
 function date(value) {
   return new Date(String(value).slice(0,10) + 'T00:00:00').toLocaleDateString('vi-VN');
@@ -13,10 +16,12 @@ export function Offers({compact = false, toast}) {
   const [retry, reload] = useState(0);
   const [failed, setFailed] = useState(false);
   const [manual, setManual] = useState('');
+  const [replacement, setReplacement] = useState('');
+  const current = useCoupon();
+  const cartAction = useCart().length ? 'Xem giỏ hàng' : 'Xem thực đơn';
   const navigate = useNavigate();
   useEffect(() => {
     let live = true;
-    setFailed(false);
     getPromos().then(rows => {
       if (live) setItems(rows.filter(p => p.code?.trim() && p.title?.trim()));
     }).catch(() => {if (live) setFailed(true);});
@@ -27,31 +32,51 @@ export function Offers({compact = false, toast}) {
       toast.info('Mã vượt giới hạn 40 ký tự. Vui lòng liên hệ cửa hàng để kiểm tra.');
       return;
     }
-    const old = getCoupon();
-    if (old && old !== code && !window.confirm('Thay mã ' + old + ' bằng ' + code + '?')) return;
+    if (current && current !== code) setReplacement(code);
+    else applyCode(code);
+  }
+  function applyCode(code) {
     setCoupon(code);
-    toast.info('Đã chọn ' + code + '. Mã sẽ được kiểm tra trong giỏ hàng.');
+    setReplacement('');
+    if (current !== code) toast.info('Đã chọn ' + code + '. Mã sẽ được kiểm tra trong giỏ hàng.');
     navigate(getCart().length ? '/gio' : '/san-pham');
   }
   async function copy(code) {
     try {await navigator.clipboard.writeText(code); toast.success('Đã sao chép mã');}
     catch {setManual(code);}
   }
-  if (failed) return compact ? null : <ErrorState title="Không tải được ưu đãi" onRetry={() => reload(n => n + 1)}/>;
+  if (failed) return compact ? null : <ErrorState title="Không tải được ưu đãi" onRetry={() => {setFailed(false); reload(n => n + 1);}}/>;
   if (!items) return compact ? null : <p role="status">Đang tải ưu đãi…</p>;
   if (!items.length) return compact ? null : <p>Chưa có chương trình khuyến mãi.</p>;
-  return <section className="offer-section">
-    {compact && <div className="sechd"><h2>Ưu đãi</h2><Link to="/khuyen-mai">Xem tất cả →</Link></div>}
+  const Heading = compact ? 'h3' : 'h2';
+  return <section className={compact ? 'offer-section' : undefined} aria-label="Mã ưu đãi">
+    {compact && <div className="sechd"><h2>Ưu đãi</h2><Link to="/khuyen-mai">Xem tất cả <Icon name="arrowRight" size={15}/></Link></div>}
     <div className="cafe-promo-list">{items.slice(0, compact ? 3 : items.length).map(p => <article key={p.code}>
-      <strong>{p.code}</strong><h3>{p.title}</h3><p>{p.description}</p>
-      <small>{p.start_date && 'Từ ' + date(p.start_date)} {p.end_date && 'đến ' + date(p.end_date)}</small>
-      <div><button className="ui-btn btn-primary" onClick={() => select(p.code)}>Dùng ngay</button>
-        <button className="ui-btn btn-ghost" onClick={() => copy(p.code)}>Sao chép</button></div>
+      <Heading>{p.title}</Heading>
+      <strong>{p.code}</strong>
+      {p.description && <p>{p.description}</p>}
+      {(p.start_date || p.end_date) && <small>{p.start_date && 'Từ ' + date(p.start_date)} {p.end_date && (p.start_date ? 'đến ' : 'Đến ') + date(p.end_date)}</small>}
+      <div><Button aria-label={current === p.code ? `${cartAction} với mã ${p.code}` : `Chọn mã ${p.code}`} onClick={() => select(p.code)}>
+        {current === p.code ? cartAction : 'Chọn mã'}
+      </Button>
+        <Button variant="ghost" icon="copy" aria-label={`Sao chép mã ${p.code}`} onClick={() => copy(p.code)}>Sao chép</Button></div>
       {manual === p.code && <input className="ui-input" aria-label="Sao chép mã thủ công" readOnly autoFocus onFocus={e => e.target.select()} value={p.code}/>}
     </article>)}</div>
+    <Modal open={Boolean(replacement)} title="Đổi mã ưu đãi" onClose={() => setReplacement('')}
+      footer={<><Button variant="ghost" onClick={() => setReplacement('')}>Giữ mã {current}</Button>
+        <Button onClick={() => applyCode(replacement)}>Đổi mã</Button></>}>
+      <p>Thay mã <strong>{current}</strong> bằng <strong>{replacement}</strong>? Giỏ hàng sẽ kiểm tra điều kiện của mã mới.</p>
+    </Modal>
   </section>;
 }
 export default function Promos({toast}) {
   usePageMeta('Khuyến mãi');
-  return <div className="cf-page"><h1>Khuyến mãi</h1><Offers toast={toast}/></div>;
+  return <div className="cf-page">
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <span aria-current="page">Khuyến mãi</span></nav>
+    <header className="shop-page-head cafe-page-head">
+      <h1>Khuyến mãi</h1>
+      <p>Chọn mã ưu đãi. Điều kiện áp dụng được kiểm tra trong giỏ hàng.</p>
+    </header>
+    <Offers toast={toast}/>
+  </div>;
 }

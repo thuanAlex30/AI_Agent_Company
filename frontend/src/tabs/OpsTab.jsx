@@ -92,11 +92,11 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
 
       <div className="split-main-side">
         <SectionCard title="Tồn kho hiện tại">
-          {stockError ? <ErrorState error={stockError} onRetry={reload} /> : <DataTable caption="Tồn kho hiện tại"
+          {stockError ? <ErrorState error={stockError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết tồn kho" caption="Tồn kho hiện tại"
             columns={[
               { key: 'sku', head: 'SKU', render: (p) => <code>{p.sku}</code> },
               { key: 'name', head: 'Tên' },
-              { key: 'stock', head: 'Tồn', align: 'right', render: (p) => isLow(p) ? <StatusBadge value={`${p.stock} · Tồn thấp`} tone="err" /> : <b className="num-tight">{p.stock ?? '—'}</b> },
+              { key: 'stock', filterValue: p => p.stock == null || p.stock_alert == null ? 'Chưa đủ dữ liệu' : isLow(p) ? 'Tồn thấp' : 'Trên ngưỡng', head: 'Tồn', align: 'right', render: (p) => isLow(p) ? <StatusBadge value={`${p.stock} · Tồn thấp`} tone="err" /> : <b className="num-tight">{p.stock ?? '—'}</b> },
               { key: 'stock_alert', head: 'Ngưỡng', align: 'right', render: (p) => p.stock_alert ?? '—' },
             ]}
             rows={stock} keyOf={(p) => p.sku}
@@ -111,7 +111,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
           {canWriteStock && <SectionCard title="Nhập / Xuất kho" desc="Xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
             <form className="row" onSubmit={(e) => e.preventDefault()}>
               <FormField label="SKU"><input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU" /></FormField>
-              <FormField label="Số lượng"><input className="input" style={{ width: 110 }} value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
+              <FormField label="Số lượng"><input className="input" value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
               <span className="btn-row" style={{ marginBottom: 8 }}>
                 <button type="button" className="btn" disabled={m.busy || !!operation.pending || !validStock} onClick={() => openStock('in')}>Nhập kho</button>
                 <button type="button" className="btn ghost" disabled={m.busy || !!operation.pending || !validStock} onClick={() => openStock('out')}>Xuất kho</button>
@@ -122,7 +122,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
           {canWritePo && <SectionCard title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
             <form className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
               <FormField label="Mã đơn mua"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} required /></FormField>
-              <FormField label="Giá trị (VND)"><input className="input" style={{ width: 140 }} value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>
+              <FormField label="Giá trị (VND)"><input className="input" value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>
               <button className="btn" type="submit" disabled={m.busy || !!operation.pending}>Tạo đơn mua</button>
             </form>
           </SectionCard>}
@@ -131,7 +131,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
 
       <div className="split-2">
         <SectionCard title="Vận đơn" desc="Chỉ chuyển pending → shipping → done theo state machine backend.">
-          {shipmentError ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable
+          {shipmentError ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết giao hàng"
             columns={[
               { key: 'id', head: 'ID', align: 'right' },
               { key: 'order_id', head: 'Đơn' },
@@ -146,7 +146,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
         </SectionCard>
 
         <SectionCard title="Đơn mua hàng" desc="Nhập hàng tăng tồn kho theo items backend trả về.">
-          {purchaseError ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable
+          {purchaseError ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết đơn mua"
             columns={[
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (p) => fmtVND(p.amount) },

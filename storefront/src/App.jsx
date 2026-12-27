@@ -9,6 +9,7 @@ import RequireAuth from './components/RequireAuth.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { ToastProvider, useToast } from './components/ui/Toast.jsx';
 import { SkeletonCard, Skeleton } from './components/ui/Skeleton.jsx';
+import { OfflineBanner } from './components/ui/States.jsx';
 import usePageMeta from './hooks/usePageMeta.js';
 const Landing = lazy(() => import('./pages/Landing.jsx'));
 
@@ -43,10 +44,11 @@ function RouteFallback() {
   const {pathname} = useLocation();
   const products = ['/san-pham','/tim-kiem'].includes(pathname);
   const detail = pathname.startsWith('/san-pham/');
-  return <div className={isCommercePath(pathname) ? 'cf-page' : 'container'} aria-busy="true">
+  return <div className={(isCommercePath(pathname) ? 'cf-page' : 'container') + (products ? ' route-product-fallback' : '')} aria-busy="true" role="status" style={products ? {containerType:'inline-size'} : undefined}>
+    <span className="sr-only">Đang tải trang…</span>
     {pathname === '/demo-fb' && <Skeleton h="clamp(240px,28vw,440px)"/>}
-    {detail ? <div className="pdp"><Skeleton h={300}/><Skeleton h={90}/></div> :
-      products ? <div className="commerce-grid">{[1,2,3,4].map(n => <SkeletonCard key={n}/>)}</div> :
+    {detail ? <div className="pdp"><Skeleton h="auto" className="pmedia-hero"/><div className="skel-stack"><Skeleton h={32}/><Skeleton h={90}/><Skeleton h={44}/></div></div> :
+      products ? <div className="commerce-grid">{[1,2,3,4,5,6].map(n => <SkeletonCard key={n}/>)}</div> :
         <div className="skel-stack"><Skeleton w="min(70%,320px)" h={32}/><Skeleton w="min(95%,560px)" h={120}/></div>}
   </div>;
 }
@@ -64,7 +66,7 @@ function NotFound() {
 
 function Shell() {
   const toast = useToast();
-  const {pathname} = useLocation();
+  const {pathname, search} = useLocation();
   const cafe = isCommercePath(pathname);
   const quiet = /^\/(thanh-toan|tai-khoan|tra-cuu|xac-nhan|dich-vu|gio)(\/|$)/.test(pathname);
   // Kiem tra phien khach hang 1 lan khi app khoi dong (khong chan render).
@@ -72,7 +74,8 @@ function Shell() {
   return (
     <ErrorBoundary name="shell">
       <Layout>
-        <ErrorBoundary name="page" key={pathname}>
+        <OfflineBanner />
+        <ErrorBoundary name="page" key={pathname} resetKey={search}>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<Landing toast={toast} />} />
@@ -89,6 +92,7 @@ function Shell() {
               <Route path="/tim-kiem" element={<SearchPage toast={toast} />} />
               <Route path="/khuyen-mai" element={<Promos toast={toast} />} />
               <Route path="/ho-tro" element={<Support toast={toast} />} />
+              <Route path="/ho-tro/cafe" element={<Support cafe toast={toast} />} />
               {/* --- Tai khoan khach hang (IAM rieng cho B2C) --- */}
               <Route path="/tai-khoan" element={<RequireAuth><Account toast={toast} /></RequireAuth>} />
               <Route path="/tai-khoan/dang-nhap" element={<Login toast={toast} />} />
@@ -103,9 +107,11 @@ function Shell() {
           </Suspense>
         </ErrorBoundary>
       </Layout>
-      <Suspense fallback={null}>
-        <ChatWidget key={String(cafe)} cafe={cafe} path={pathname} quiet={quiet}/>
-      </Suspense>
+      <ErrorBoundary name="chat" key={String(cafe)} resetKey={pathname} fallback={() => null}>
+        <Suspense fallback={null}>
+          <ChatWidget key={String(cafe)} cafe={cafe} path={pathname} quiet={quiet}/>
+        </Suspense>
+      </ErrorBoundary>
     </ErrorBoundary>
   );
 }

@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
 import ActivateAccount from './components/ActivateAccount.jsx';
 import { AppSidebar, CommandBar } from './components/shell.jsx';
-import { Icon, NAV_ICON } from './components/icons.jsx';
+import { Icon } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import { ConfirmDialog, LoadingState, EmptyState } from './components/ui.jsx';
@@ -187,6 +187,51 @@ export function orderGroupsForRole(groups, role) {
   }));
 }
 
+const THEME_KEY = 'bizops.theme';
+const DARK_MODE_QUERY = '(prefers-color-scheme: dark)';
+
+function readThemePreference() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === 'light' || saved === 'dark' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function useWorkspaceTheme() {
+  const [preference, setPreference] = useState(readThemePreference);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.(DARK_MODE_QUERY)?.matches ?? false);
+  const theme = preference ?? (systemDark ? 'dark' : 'light');
+
+  useEffect(() => {
+    const media = window.matchMedia?.(DARK_MODE_QUERY);
+    const onChange = (event) => setSystemDark(event.matches);
+    const onStorage = (event) => {
+      if (event.key === THEME_KEY || event.key === null) setPreference(readThemePreference());
+    };
+    media?.addEventListener?.('change', onChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      media?.removeEventListener?.('change', onChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101216' : '#F7F8FA');
+  }, [theme]);
+
+  function toggleTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setPreference(next);
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* Preference still applies for this session. */ }
+  }
+
+  return [theme, toggleTheme];
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [perms, setPerms] = useState([]);
@@ -216,7 +261,10 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [recentModules, setRecentModules] = useState([]);
+  const [theme, toggleTheme] = useWorkspaceTheme();
   const searchRef = useRef(null);
+  const paletteOpenerRef = useRef(null);
   // Nut da mo sidebar di dong: dong xong phai tra focus ve do.
   const menuBtnRef = useRef(null);
 
@@ -357,6 +405,7 @@ export default function App() {
       setToasts([]);
       setPaletteOpen(false);
       setHelpOpen(false);
+      setRecentModules([]);
       setNavOpen(false);
       setRouteNotice('');
       unconfirmedRequests.clear();
@@ -367,29 +416,29 @@ export default function App() {
     return () => window.removeEventListener('auth:expired', onExpired);
   }, [unconfirmedRequests]);
 
-  // Phím tắt: Ctrl/Cmd+K bảng lệnh · "/" tìm nhanh · "?" trợ giúp.
-  // Bỏ qua khi đang gõ trong ô nhập để không cướp phím của người dùng.
-  // Dùng ref cho navOpen: listener khong phai go lai moi lan sidebar mo/dong
-  // (va khong bao gio chay trung 2 listener).
-  const navOpenRef = useRef(navOpen);
-  useEffect(() => { navOpenRef.current = navOpen; }, [navOpen]);
   useEffect(() => {
+    if (!user || mustChange) return undefined;
     function isTyping(el) {
       return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
     }
     function onKey(e) {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (navOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setNavOpen(false);
+        }
+        return;
+      }
+      if (helpOpen) return;
       if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+        if (!paletteOpen && document.querySelector('[aria-modal="true"]')) return;
         e.preventDefault();
+        if (!paletteOpen) paletteOpenerRef.current = document.activeElement;
         setPaletteOpen((v) => !v);
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      // Escape dong sidebar di dong truoc (lop phu ngoai cung), roi moi xoa tim kiem.
-      if (e.key === 'Escape' && navOpenRef.current) {
-        setNavOpen(false);
-        menuBtnRef.current?.focus();
-        return;
-      }
+      if (paletteOpen || e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('[role="dialog"]')) return;
       if (isTyping(e.target)) return;
       if (e.key === '/' && searchRef.current) { e.preventDefault(); searchRef.current.focus(); }
       else if (e.key === '?') { e.preventDefault(); setHelpOpen(true); }
@@ -397,7 +446,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [user, mustChange, navOpen, paletteOpen, helpOpen]);
 
   // Sidebar di dong (<=1024px): dua focus vao trong khi mo, tra focus khi dong.
   useEffect(() => {
@@ -479,6 +528,7 @@ export default function App() {
     setNavOpen(false);
     setPaletteOpen(false);
     setHelpOpen(false);
+    setRecentModules([]);
     setToasts([]);
     setRouteNotice('');
     unconfirmedRequests.clear();
@@ -488,6 +538,9 @@ export default function App() {
   function goto(id) {
     if (resolveTab(id, perms, role) !== id) return;
     if (routeFromLocation() !== id) window.history.pushState(null, '', `#/${id}`);
+    if (tab && tab !== id) {
+      setRecentModules((previous) => [tab, ...previous.filter((item) => item !== tab && item !== id)].slice(0, 5));
+    }
     setTab(id);
     setNavOpen(false);
     setSearch('');
@@ -503,12 +556,12 @@ export default function App() {
   }
 
   const visibleGroups = useMemo(
-    () => orderGroupsForRole(
+    () => perms.length ? orderGroupsForRole(
       GROUPS
         .map((g) => ({ ...g, items: g.items.filter((t) => canSeeTab(perms, role, t.need)) }))
         .filter((g) => g.items.length),
       role,
-    ),
+    ) : [],
     [perms, role],
   );
   if (booting) {
@@ -577,13 +630,18 @@ export default function App() {
     ? (scope.all_depts ? 'toàn công ty' : (scope.depts === 'ALL' ? 'toàn công ty' : (scope.depts || []).join(', ')))
     : '';
   const View = TAB_VIEW[tab] || null;
-  const activeLabel = (GROUPS.flatMap((g) => g.items).find((t) => t.id === tab) || {}).label || '';
+  const activeGroup = visibleGroups.find((group) => group.items.some((item) => item.id === tab))?.name;
 
   return (
-    <div className={'erp' + (navOpen ? ' open' : '') + (collapsed ? ' side-collapsed' : '')}>
-      <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
+    <div className={'erp' + (navOpen ? ' open' : '') + (collapsed ? ' side-collapsed' : '') + (paletteOpen || helpOpen ? ' dialog-open' : '')}>
+      <a className="skip-link" href="#main" inert={navOpen || paletteOpen || helpOpen ? '' : undefined} onClick={(event) => {
+        event.preventDefault();
+        const main = document.getElementById('main');
+        main?.focus({ preventScroll: true });
+        main?.scrollIntoView?.({ block: 'start' });
+      }}>Bỏ qua tới nội dung</a>
 
-      <AppSidebar
+      <div className="sidebar-slot" inert={paletteOpen || helpOpen ? '' : undefined}><AppSidebar
         groups={visibleGroups}
         active={tab}
         onNavigate={goto}
@@ -595,15 +653,15 @@ export default function App() {
         footer={(
           <div className="side-foot-inner">
             <span className="pill role-pill"><Icon name="shield" size={12} />{role}</span>
-            <span className="side-foot-meta">{perms.length} quyền · RBAC do server quyết định</span>
+            <span className="side-foot-meta">{perms.length} quyền</span>
           </div>
         )}
-      />
+      /></div>
 
-      <div className="erp-main" inert={navOpen ? '' : undefined}>
+      <div className="erp-main" inert={navOpen || paletteOpen || helpOpen ? '' : undefined}>
         <CommandBar
           title={TITLES[tab] || 'BizOps AI'}
-          activeLabel={activeLabel}
+          activeGroup={activeGroup === TITLES[tab] ? undefined : activeGroup}
           onMenu={() => setNavOpen((v) => !v)}
           menuOpen={navOpen}
           menuBtnRef={menuBtnRef}
@@ -613,14 +671,19 @@ export default function App() {
           searchValue={search}
           searchRef={searchRef}
           onSearch={setSearch}
-          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenPalette={(event) => {
+            paletteOpenerRef.current = event.currentTarget;
+            setPaletteOpen(true);
+          }}
           onOpenHelp={() => setHelpOpen(true)}
+          theme={theme}
+          onThemeToggle={toggleTheme}
           notif={notif}
           onNavigate={navigateNotification}
           scopePill={scope && (
             <span className="pill scope-pill" title="Phạm vi dữ liệu do server quyết định">
               <Icon name="building" size={12} />
-              {scope.user_dept || scope.dept_code || scope.dept || '—'} · {scopeText || '—'}
+              <span className="scope-pill-text">{scope.user_dept || scope.dept_code || scope.dept || '—'} · {scopeText || '—'}</span>
             </span>
           )}
           actions={(
@@ -659,11 +722,19 @@ export default function App() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        returnFocusRef={paletteOpenerRef}
         groups={visibleGroups}
+        recentModules={recentModules.filter((id) => id !== tab)}
+        titles={TITLES}
         onNavigate={goto}
+        onFilter={View ? (value) => {
+          setSearch(value);
+          requestAnimationFrame(() => searchRef.current?.focus());
+        } : undefined}
         actions={[
-          { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => setReloadKey((k) => k + 1) },
-          { id: 'act:clearsearch', kind: 'Hành động', label: 'Xóa từ khóa tìm nhanh', icon: 'close', run: () => setSearch('') },
+          View && { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => setReloadKey((k) => k + 1) },
+          View && search && { id: 'act:clearsearch', kind: 'Hành động', label: 'Xóa từ khóa tìm nhanh', icon: 'close', run: () => setSearch('') },
+          { id: 'act:theme', kind: 'Giao diện', label: theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối', alias: 'theme appearance dark light', icon: 'spark', run: toggleTheme },
           { id: 'act:help', kind: 'Hành động', label: 'Xem phím tắt & trợ giúp', icon: 'info', run: () => setHelpOpen(true) },
           perms.includes('approvals.read') && { id: 'act:approvals', kind: 'Hành động', label: 'Mở hàng chờ phê duyệt', icon: 'approvals', run: () => goto('approvals') },
           { id: 'act:logout', kind: 'Hành động', label: 'Đăng xuất', icon: 'logout', run: logout },
@@ -673,7 +744,7 @@ export default function App() {
       <ConfirmDialog open={helpOpen} title="Phím tắt & trợ giúp"
         body={(
           <dl className="kbd-list">
-            <div><dt><kbd>Ctrl</kbd><kbd>K</kbd></dt><dd>Mở bảng lệnh (chuyển tab, hành động)</dd></div>
+            <div><dt><kbd>Ctrl/⌘</kbd><kbd>K</kbd></dt><dd>Mở bảng lệnh (chuyển tab, hành động)</dd></div>
             <div><dt><kbd>/</kbd></dt><dd>Focus ô tìm nhanh — lọc mọi bảng trong tab đang mở</dd></div>
             <div><dt><kbd>?</kbd></dt><dd>Mở hộp trợ giúp này</dd></div>
             <div><dt><kbd>Esc</kbd></dt><dd>Xóa từ khóa tìm nhanh / đóng hộp thoại</dd></div>

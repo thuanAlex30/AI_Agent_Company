@@ -15,7 +15,7 @@ export function BasketLines({basket, onClose}) {
     const max = row.max_quantity ?? 100;
     return <li className="basket-row" key={row.sku}>
       <ProductMedia ratio="thumb" p={row}/>
-      <div>{row.missing ? row.name : <Link onClick={onClose} to={'/san-pham/' + encodeURIComponent(row.slug || row.sku)}>{row.name}</Link>}
+      <div className="basket-item-name">{row.missing ? row.name : <Link onClick={onClose} to={'/san-pham/' + encodeURIComponent(row.slug || row.sku)}>{row.name}</Link>}
         <small>{row.missing ? 'Ngừng bán' : out ? 'Hết hàng' : line ? fmtVND(line.unit_price) : '—'}</small></div>
       <button type="button" className="icon-btn" aria-label={'Xóa ' + row.name} onClick={() => removeRow(row.sku,toast)}><Icon name="trash"/></button>
       <QuantityInput label={'Số lượng ' + row.name} value={row.qty} max={Math.max(1,max)} disabled={out} onChange={v => setQty(row.sku,v)}/>
@@ -41,28 +41,33 @@ function Coupon({basket}) {
       e.preventDefault();
       if (draft.trim() && draft.trim().length <= 40) code === draft.trim() ? retry() : setCoupon(draft);
     }}>
-      <input aria-label="Mã giảm giá" className="ui-input" placeholder="Mã giảm giá" maxLength={40} value={draft}
+      <input aria-label="Mã giảm giá" className="ui-input" name="coupon" placeholder="Mã giảm giá" maxLength={40} value={draft} autoCapitalize="characters" autoComplete="off" spellCheck={false} aria-invalid={invalid || undefined}
         onChange={e => setDraft(e.target.value.toUpperCase())}/>
-      <button className="ui-btn btn-subtle" disabled={!draft.trim()}>Áp dụng</button>
+      <button type="submit" className="ui-btn btn-subtle" disabled={!draft.trim()}>Áp dụng</button>
     </form>
     {code && <div className="line"><span role="status">{invalid ? 'Mã chưa hợp lệ' : quote ? 'Đã áp dụng' : 'Mã'} · {code}</span>
       <button type="button" className="ui-btn btn-ghost" onClick={() => setCoupon('')}>Gỡ mã</button></div>}
-    {invalid && <p className="ui-error" role="alert">{couponReason(quote.promo?.reason)}</p>}
   </>;
 }
-export function Totals({basket, checkout}) {
-  const {quote, message, changed, pending, retry, unavailable} = basket;
+export function Totals({basket, checkout, showCoupon = true, onClose, detailsId, children}) {
+  const {quote, message, changed, pending, retry, unavailable, invalid} = basket;
   return <>
-    <Coupon key={basket.code} basket={basket}/>
-    {pending && <p role="status">Đang cập nhật giá…</p>}
-    {message && <div role="alert">{message} <button className="ui-btn btn-ghost" onClick={retry}>Thử lại</button></div>}
-    {unavailable && <p role="alert">Vui lòng bỏ món hết hàng hoặc ngừng bán trong <Link to="/gio">giỏ hàng</Link>.</p>}
+    <div id={detailsId} className="purchase-cost-details">
+      {children}
+      {showCoupon && <Coupon key={basket.code} basket={basket}/>}
+      {quote && <div className="purchase-totals">
+        <div className="line"><span>Tiền món</span><span>{fmtVND(quote.subtotal)}</span></div>
+        {Number(quote.discount) > 0 && <div className="line"><span>Giảm giá</span><span>−{fmtVND(quote.discount)}</span></div>}
+        <div className="line"><span>Phí giao</span><span>{quote.shipping?.code && quote.shipping.fee != null ? fmtVND(quote.shipping.fee) : 'Tính khi chọn giao hàng'}</span></div>
+      </div>}
+    </div>
+    {showCoupon && invalid && <p className="ui-error" role="alert">{couponReason(quote.promo?.reason)}</p>}
+    {pending && <p className="purchase-note" role="status">Đang cập nhật giá…</p>}
+    {message && <div className="purchase-actions"><p className="ui-error" role="alert">{message}</p> <button type="button" className="ui-btn btn-ghost" onClick={retry}>Thử lại</button></div>}
+    {unavailable && <p role="alert">Vui lòng bỏ món hết hàng hoặc ngừng bán trong <Link to="/gio" onClick={onClose}>giỏ hàng</Link>.</p>}
     {changed && <p role="alert">Giá món đã thay đổi. Vui lòng kiểm tra lại đơn.</p>}
-    {quote && <>
-      <div className="line"><span>Tiền món</span><span>{fmtVND(quote.subtotal)}</span></div>
-      {Number(quote.discount) > 0 && <div className="line"><span>Giảm giá</span><span>−{fmtVND(quote.discount)}</span></div>}
-      <div className="line"><span>Phí giao</span><span>{quote.shipping?.code && quote.shipping.fee != null ? fmtVND(quote.shipping.fee) : 'Tính khi chọn giao hàng'}</span></div>
+    {quote && <div className="purchase-totals purchase-grand-total">
       <div className="sum-total"><strong>{checkout ? 'Tổng cộng' : 'Tạm tính'}</strong><strong>{fmtVND(quote.total)}</strong></div>
-    </>}
+    </div>}
   </>;
 }

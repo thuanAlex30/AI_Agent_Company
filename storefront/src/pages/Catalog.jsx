@@ -1,25 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { getProducts } from '../services/api.js';
-
+import { CAFE_CATS } from '../components/CafeHeader.jsx';
 import ProductCard from '../components/ProductCard.jsx';
 import Button from '../components/ui/Button.jsx';
-
-
 import { SkeletonCard } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-
 import Modal from '../components/ui/Modal.jsx';
 import Icon from '../components/ui/Icon.jsx';
 const LIMIT = 24;
 
 const CATEGORIES = [
   { value: '', label: 'Tất cả' },
-  { value: 'cafe', label: 'Cà phê' },
-  { value: 'tra', label: 'Trà' },
-  { value: 'banh', label: 'Bánh' },
-  { value: 'combo', label: 'Combo' },
+  ...CAFE_CATS.map(({key, label}) => ({value:key, label})),
 ];
 
 const SORTS = [
@@ -35,7 +29,6 @@ const PRICES = [
   {value:'30000-50000', label:'Từ 30.000đ đến dưới 50.000đ'},
   {value:'50000-', label:'Từ 50.000đ'},
 ];
-
 function update(params, name, value) {
   const next = new URLSearchParams(params);
   if (value) next.set(name, value);
@@ -43,17 +36,14 @@ function update(params, name, value) {
   if (name !== 'page') next.delete('page');
   return next;
 }
-function Filters({params, apply}) {
-  return <div className="catfilters">
-    {[[CATEGORIES,'category','Danh mục'],[PRICES,'price','Khoảng giá']].map(([list, field, title]) =>
-      <div key={field} className="catfilter-group" role="group" aria-label={title}>
-        <h2 className="catfilter-h">{title}</h2>
-        <div className="catfilter-opts">{list.map(item => {
-          const selected = (params.get(field) || '') === item.value;
-          return <button key={item.value} className={'catfilter-opt' + (selected ? ' is-active' : '')}
-            aria-pressed={selected} onClick={() => apply(update(params,field,item.value))}>{item.label}</button>;
-        })}</div>
-      </div>)}
+function PriceFilters({selected, select}) {
+  const id = useId();
+  return <div className="catfilter-group" role="group" aria-labelledby={id}>
+    <h2 className="catfilter-h" id={id}>Khoảng giá</h2>
+    <div className="catfilter-opts">{PRICES.map(({value, label}) => (
+      <button key={value} type="button" className="catfilter-opt"
+        aria-pressed={selected === value} onClick={() => select(value)}>{label}</button>
+    ))}</div>
   </div>;
 }
 
@@ -85,14 +75,14 @@ export function ProductResults({query, toast, preview, onLoaded, changePage, cle
   if (failed) return <ErrorState title="Chưa tải được thực đơn" description="Kiểm tra kết nối và thử lại." onRetry={() => {setFailed(false); retry(n => n + 1);}}/>;
   if (!data || page > pages) return <div className="commerce-grid" aria-busy="true">
     <p className="sr-only" role="status">Đang tải thực đơn…</p>
-    {[0,1,2,3].map(n => <SkeletonCard key={n}/>)}</div>;
+    {Array.from({length:6}, (_, n) => <SkeletonCard key={n}/>)}</div>;
   if (!data.items.length) return <EmptyState icon="search" title="Không tìm thấy món phù hợp" description="Thử đổi từ khóa hoặc bỏ bớt bộ lọc."
     action={clear && <Button variant="ghost" onClick={clear}>Xóa bộ lọc</Button>}/>;
   return <>
     {!preview && <p className="catalog-result-count" role="status">{data.meta.total} món{query.get('search') ? ` cho “${query.get('search')}”` : ''}</p>}
     <div className="commerce-grid">{data.items.map((p,i) => <ProductCard key={p.sku} p={p} toast={toast}
       highlight={query.get('search')} priority={i<4} heading={preview ? 'h3' : 'h2'}/>)}</div>
-    {preview && data.meta.total > data.items.length && <Link className="ui-btn btn-ghost" to={'/san-pham?' + query}>Xem đủ {data.meta.total} món →</Link>}
+    {preview && data.meta.total > data.items.length && <Link className="ui-btn btn-ghost catalog-more" to={'/san-pham?' + query}>Xem đủ {data.meta.total} món <Icon name="arrowRight" size={15}/></Link>}
     {!preview && pages > 1 && <nav className="pager" aria-label="Trang kết quả">
       <Button variant="ghost" disabled={page === 1} onClick={() => changePage(page-1)}>Trước</Button>
       <span>Trang {page} / {pages}</span>
@@ -103,11 +93,14 @@ export function ProductResults({query, toast, preview, onLoaded, changePage, cle
 
 export default function Catalog({toast, searchPage=false}) {
   const [params, setParams] = useSearchParams();
-  const [sheet, setSheet] = useState(null);
+  const {key: locationKey} = useLocation();
+  const [filterDraft, setFilterDraft] = useState(null);
+  const [searchDraft, setSearchDraft] = useState(null);
   const timer = useRef();
   const searchKey = searchPage ? 'q' : 'search';
   const search = (params.get(searchKey) || '').trim().slice(0, 60);
-  const [draft,setDraft] = useState(search);
+  const draft = searchDraft?.locationKey === locationKey ? searchDraft.value : search;
+  const sheet = filterDraft?.locationKey === locationKey ? filterDraft.value : null;
   const page = Number(params.get('page') || 1);
   const valid = Number.isSafeInteger(page) && page > 0 && (!params.has('page') || String(page) === params.get('page'));
   const query = new URLSearchParams();
@@ -117,70 +110,98 @@ export default function Catalog({toast, searchPage=false}) {
   }
   if (valid && page > 1) query.set('page', String(page));
   if (search) query.set('search', search);
-  const filterCount = Number(query.has('category')) + Number(query.has('price'));
+  const activePrice = PRICES.find(price => price.value === query.get('price'));
+  const canReset = Boolean(search || activePrice || query.has('category') || query.has('sort'));
   const title = searchPage ? 'Tìm món' : 'Thực đơn';
   usePageMeta(title, 'Xem cà phê, trà, bánh và combo của BizOps Café theo danh mục, giá hoặc tên món.');
   useEffect(() => {
-    setDraft(search);
-    setSheet(null);
     if (!valid) setParams(update(params,'page',''),{replace:true});
     return () => clearTimeout(timer.current);
-  },[params,search,valid,setParams]);
+  },[locationKey,params,valid,setParams]);
   useEffect(() => {
     const media = matchMedia('(min-width:1024px)');
-    const close = () => setSheet(null);
+    const close = () => setFilterDraft(null);
     media.addEventListener('change',close);
     return () => media.removeEventListener('change',close);
   },[]);
   function apply(next, replace=false) {
     clearTimeout(timer.current);
-    setSheet(null);
+    setFilterDraft(null);
+    setSearchDraft(null);
     setParams(next,{replace});
   }
+  function commitSearch(value) {
+    const term = value.trim();
+    if (term !== search) apply(update(params,searchKey,term),true);
+  }
+  function stageFilters(value) {
+    setFilterDraft({locationKey,value});
+  }
+  function withDraft() {
+    return draft.trim() === search ? params : update(params,searchKey,draft.trim());
+  }
+  function setFilter(field, value) {
+    apply(update(withDraft(),field,value));
+  }
+  function closeSheet() {
+    setFilterDraft(null);
+    commitSearch(draft);
+  }
   function changePage(n, replace) {
-    apply(update(params,'page',String(n)),replace);
+    if (draft.trim() !== search) apply(withDraft(), true);
+    else apply(update(params,'page',String(n)),replace);
     if (!replace) document.getElementById('catalog-results')?.scrollIntoView({block:'start'});
   }
   const clear = () => apply(new URLSearchParams());
   return <div className="cf-page catalog-page">
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / {title}</nav>
-    <header className="shop-page-head catalog-head">
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <span aria-current="page">{title}</span></nav>
+    <header className="shop-page-head cafe-page-head catalog-head">
       <h1>{title}</h1>
       <p>{searchPage ? 'Tìm theo tên, sau đó thu hẹp kết quả theo danh mục và mức giá.' : 'Cà phê, trà, bánh và combo cho giờ nghỉ hoặc buổi gặp mặt.'}</p>
     </header>
+    <div className="cafe-cats catalog-categories" role="group" aria-label="Danh mục thực đơn">
+      {CATEGORIES.map(({value,label}) => <button key={value} type="button"
+        aria-pressed={(query.get('category') || '') === value} onClick={() => setFilter('category',value)}>{label}</button>)}
+    </div>
     <div className="catalog-tools">
-      <form role="search" onSubmit={e => {e.preventDefault(); apply(update(params,searchKey,draft.trim()),true);}}>
+      <form role="search" aria-label="Tìm trong thực đơn" onSubmit={e => {e.preventDefault(); clearTimeout(timer.current); commitSearch(draft);}}>
         <input className="ui-input" type="search" aria-label="Tìm trong thực đơn" placeholder="Tên món, ví dụ cà phê sữa" maxLength={60}
           value={draft} onChange={e => {
             const value = e.target.value;
-            setDraft(value);
+            setSearchDraft({locationKey,value});
             clearTimeout(timer.current);
-            timer.current = setTimeout(() => apply(update(params,searchKey,value.trim()),true),320);
+            timer.current = setTimeout(() => commitSearch(value),320);
           }}/>
         <button className="ui-btn btn-ghost catalog-search-button" type="submit" aria-label="Tìm món"><Icon name="search" size={18}/></button>
       </form>
-      <button type="button" className="catfilter-toggle" aria-haspopup="dialog" onClick={() => {clearTimeout(timer.current); setSheet(update(params,searchKey,draft.trim()));}}>
-        <Icon name="filter" size={16}/> Bộ lọc{filterCount ? ` (${filterCount})` : ''}
+      <button type="button" className="catfilter-toggle" aria-haspopup="dialog" onClick={() => {clearTimeout(timer.current); stageFilters(new URLSearchParams(withDraft()));}}>
+        <Icon name="filter" size={16}/> Bộ lọc{activePrice ? ' (1)' : ''}
       </button>
-      <select className="ui-input" aria-label="Sắp xếp" value={query.get('sort') || 'sort'} onChange={e => apply(update(update(params,searchKey,draft.trim()),'sort',e.target.value))}>
-        {SORTS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-      </select>
-      {params.size > 0 && <button type="button" className="ui-btn btn-ghost" onClick={clear}>Xóa lọc</button>}
+      <label className="catalog-sort-label">
+        <span>Sắp xếp</span>
+        <select className="ui-input" value={query.get('sort') || 'sort'} onChange={e => setFilter('sort',e.target.value === 'sort' ? '' : e.target.value)}>
+          {SORTS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+        </select>
+      </label>
     </div>
+    {canReset && <div className="catalog-active" aria-label="Bộ lọc đang áp dụng">
+      {activePrice && <button className="catalog-filter-chip" type="button" aria-label={`Bỏ lọc ${activePrice.label}`} onClick={() => setFilter('price','')}>
+        {activePrice.label}<Icon name="close" size={14}/>
+      </button>}
+      <button className="catalog-reset" type="button" onClick={clear}>Đặt lại thực đơn</button>
+    </div>}
     <div className="catalog-layout">
-      <aside className="catalog-filters" aria-label="Lọc thực đơn"><Filters params={query} apply={next => {
-        next.delete('search');
-        if (draft.trim()) next.set(searchKey, draft.trim());
-        apply(next);
-      }}/></aside>
+      <aside className="catalog-filters" aria-label="Lọc thực đơn">
+        <PriceFilters selected={query.get('price') || ''} select={value => setFilter('price',value)}/>
+      </aside>
       <div id="catalog-results">
-        <ProductResults key={query.toString()} query={query} toast={toast} changePage={changePage} clear={params.size > 0 ? clear : undefined}/>
+        <ProductResults key={query.toString()} query={query} toast={toast} changePage={changePage} clear={canReset ? clear : undefined}/>
       </div>
     </div>
-    <Modal variant="drawer" open={!!sheet} title="Bộ lọc" onClose={() => setSheet(null)}
-      footer={<><Button variant="ghost" onClick={() => setSheet(new URLSearchParams())}>Xóa lọc</Button>
+    <Modal variant="drawer" open={!!sheet} title="Bộ lọc" onClose={closeSheet}
+      footer={<><Button variant="ghost" onClick={() => stageFilters(update(sheet,'price',''))}>Xóa lọc</Button>
         <Button onClick={() => apply(sheet)}>Áp dụng</Button></>}>
-      {sheet && <Filters params={sheet} apply={setSheet}/>}
+      {sheet && <PriceFilters selected={sheet.get('price') || ''} select={value => stageFilters(update(sheet,'price',value))}/>}
     </Modal>
   </div>;
 }

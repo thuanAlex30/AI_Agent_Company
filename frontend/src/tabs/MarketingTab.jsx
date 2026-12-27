@@ -43,12 +43,12 @@ export default function MarketingTab({ toast }) {
 
       <div className="split-main-side">
         <SectionCard title="ROI theo chiến dịch" desc="CPO = chi phí / đơn; cảnh báo khi vượt 200k.">
-          <DataTable
+          <DataTable detailTitle="Hiệu quả chiến dịch"
             columns={[
-              { key: 'name', head: 'Campaign', render: (r) => <b>{r.name}</b> },
+              { key: 'name', head: 'Chiến dịch', render: (r) => <b>{r.name}</b> },
               { key: 'cost', head: 'Chi phí', align: 'right', render: (r) => fmtVND(r.cost) },
-              { key: 'leads', head: 'Leads', align: 'right' },
-              { key: 'orders', head: 'Orders', align: 'right' },
+              { key: 'leads', head: 'Khách tiềm năng', align: 'right' },
+              { key: 'orders', head: 'Đơn hàng', align: 'right' },
               { key: 'cpo', head: 'CPO', align: 'right', render: (r) => r.cpo != null ? <span style={{ color: r.cpo_alert ? 'var(--err)' : undefined, fontWeight: r.cpo_alert ? 700 : 500 }}>{fmtVND(r.cpo)}{r.cpo_alert ? ' ⚠' : ''}</span> : '—' },
             ]}
             rows={rows} keyOf={(r, i) => (r.campaign_id ?? r.name ?? '') + ':' + i}
@@ -56,7 +56,7 @@ export default function MarketingTab({ toast }) {
         </SectionCard>
 
         <div className="stack">
-          <SectionCard title="Tạo chiến dịch" desc="POST /api/campaigns.">
+          <SectionCard title="Tạo chiến dịch" desc="Nhập tên chiến dịch và chi phí để theo dõi kết quả.">
             <form onSubmit={(e) => { e.preventDefault(); if (!name.trim()) { toast('Nhập tên chiến dịch', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Tên chiến dịch"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="tên chiến dịch" /></FormField>
               <FormField label="Kênh"><select className="input" value={ch} onChange={(e) => setCh(e.target.value)}><option value="facebook">facebook</option><option value="tiktok">tiktok</option><option value="zalo">zalo</option><option value="shopee">shopee</option><option value="offline">offline</option><option value="seo">seo</option></select></FormField>

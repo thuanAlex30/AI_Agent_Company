@@ -58,7 +58,7 @@ const container = document.getElementById('root');
  *   => giu duoc lợi ích "chi tai chunk can dung" + bo duoc 1 RTT.
  */
 function preloadRouteChunk() {
-  const path = window.location.pathname;
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
   const MAP = {
     '/': () => import('./pages/Landing.jsx'),
     '/nen-tang': () => import('./pages/NenTang.jsx'),
@@ -73,8 +73,19 @@ function preloadRouteChunk() {
     '/tim-kiem': () => import('./pages/SearchPage.jsx'),
     '/khuyen-mai': () => import('./pages/Promos.jsx'),
     '/ho-tro': () => import('./pages/Support.jsx'),
+    '/tai-khoan': () => import('./pages/account/Account.jsx'),
+    '/tai-khoan/dang-nhap': () => import('./pages/account/Login.jsx'),
+    '/tai-khoan/dang-ky': () => import('./pages/account/Register.jsx'),
+    '/tai-khoan/quen-mat-khau': () => import('./pages/account/Password.jsx'),
+    '/tai-khoan/dat-lai-mat-khau': () => import('./pages/account/Password.jsx'),
+    '/tai-khoan/xac-minh': () => import('./pages/account/Password.jsx'),
+    '/tai-khoan/don-hang': () => import('./pages/account/MyOrders.jsx'),
   };
-  const loader = /^\/san-pham\/[^/]+/.test(path) ? () => import('./pages/Detail.jsx') : MAP[path];
+  const loader = /^\/san-pham\/[^/]+$/.test(path)
+    ? () => import('./pages/Detail.jsx')
+    : /^\/tai-khoan\/don-hang\/[^/]+$/.test(path)
+      ? () => import('./pages/account/MyOrders.jsx')
+      : MAP[path];
   if (!loader) return;
   // ChatWidget: phu add-on, tai song song de mo FAB ngay.
   import('./components/ChatWidget.jsx').catch(() => {});

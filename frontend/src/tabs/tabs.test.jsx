@@ -1,14 +1,58 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProductTab from './ProductTab.jsx';
 import CeoTab from './CeoTab.jsx';
 import HrTab from './HrTab.jsx';
+import CskhTab from './CskhTab.jsx';
+import AiControlTower from './AiControlTower.jsx';
 import { mockFetch, okBody } from '../test/mockFetch.js';
 
 const noop = () => {};
 
 describe('Tab: loading / error / empty / CRUD', () => {
+  it('hiển thị lương dự kiến theo trường được cấp quyền và xóa kết quả khi đổi tháng', async () => {
+    mockFetch({
+      '/api/employees': () => ({ body: okBody([]) }),
+      '/api/hr/payroll-preview': () => ({ body: okBody([
+        { employee_code: 'NV1', present_days: 2, payroll_preview: 99 },
+        { employee_code: 'NV2', present_days: 3 },
+      ]) }),
+    });
+    render(<HrTab toast={noop} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Xem' }));
+    expect(await screen.findByText('99đ')).toBeInTheDocument();
+    expect(screen.getByText('NV2').closest('tr')).toHaveTextContent('—');
+    fireEvent.change(screen.getByLabelText(/Tháng/), { target: { value: '2026-10' } });
+    expect(screen.queryByText('99đ')).toBeNull();
+  });
+  it('chỉ hiện nhiệm vụ đúng tác nhân trong ngăn chi tiết', async () => {
+    mockFetch({
+      '/api/ai/control-tower': () => ({ body: okBody({
+        agents: [{ key: 'ops', name: 'Điều phối kho', status: 'online' }],
+        tasks: { recent: [{ id: 1, assignee_agent: 'ops', objective: 'Đếm tồn' }, { id: 2, assignee_agent: 'hr', objective: 'Duyệt phép' }] },
+      }) }),
+    });
+    render(<AiControlTower toast={noop} />);
+    await userEvent.click(await screen.findByRole('tab', { name: /Agents/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Điều phối kho/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Đếm tồn');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Duyệt phép');
+  });
+  it('chat giữ văn bản HTML ở dạng chữ và chỉ cho gửi khi có quyền', async () => {
+    mockFetch({
+      '/api/cskh/tickets': () => ({ body: okBody([]) }),
+      '/api/cskh/csat': () => ({ body: okBody({ count: 0 }) }),
+      '/api/cskh/chat': () => ({ body: okBody({ reply: '**Đã nhận** <img src=x> `abc`' }) }),
+    });
+    const { rerender } = render(<CskhTab toast={noop} permissions={['chat.write']} />);
+    await userEvent.type(await screen.findByLabelText('Tin nhắn chat CSKH'), 'Xin chào{Enter}');
+    expect((await screen.findByText('Đã nhận')).tagName).toBe('STRONG');
+    expect(screen.getByRole('log').querySelector('img')).toBeNull();
+    expect(screen.getByText('abc').tagName).toBe('CODE');
+    rerender(<CskhTab toast={noop} permissions={[]} />);
+    expect(screen.queryByLabelText('Tin nhắn chat CSKH')).toBeNull();
+  });
   it('ProductTab: loi 403 -> hien ErrorState "Khong co quyen" + nut thu lai, KHONG hien bang rong', async () => {
     mockFetch({
       '/api/product-features': () => ({ status: 403, body: { ok: false, error: { code: 'FORBIDDEN', message: 'khong du quyen' } } }),

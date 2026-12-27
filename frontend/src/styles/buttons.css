@@ -22,7 +22,7 @@
 }
 .btn:focus-visible,
 .icon-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 /* Khi bàn phím focus mà nút đang disabled: vẫn thấy vòng focus để biết vị trí. */
@@ -85,11 +85,11 @@
   box-shadow: none;
 }
 
-.btn.success { background: linear-gradient(180deg, #12855C, var(--ok)); border-color: rgba(4, 62, 42, .42); color: #fff; }
-.btn.success:hover:not(:disabled) { background: #075C3F; box-shadow: 0 4px 14px -4px rgba(10, 110, 76, .5); }
+.btn.success { background: var(--ok-action); color: var(--on-status-action); }
+.btn.success:hover:not(:disabled) { background: var(--ok-action-hover); }
 
-.btn.warn { background: linear-gradient(180deg, #A96A10, var(--warn)); border-color: rgba(84, 48, 0, .42); color: #fff; }
-.btn.warn:hover:not(:disabled) { background: #6E4005; box-shadow: 0 4px 14px -4px rgba(138, 82, 8, .45); }
+.btn.warn { background: var(--warn-action); color: var(--on-status-action); }
+.btn.warn:hover:not(:disabled) { background: var(--warn-action-hover); }
 
 /* Link button: hành vi nút (không phải link), dáng chữ có gạch chân. */
 .btn.link {
@@ -117,14 +117,14 @@
   z-index: var(--z-sticky);
   width: 52px; height: 52px;
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid rgba(16, 48, 127, .35);
+  border: 1px solid transparent;
   border-radius: var(--r-pill);
-  background: linear-gradient(180deg, #3472FF, var(--accent));
-  color: #fff; cursor: pointer;
+  background: var(--primary);
+  color: var(--on-primary); cursor: pointer;
   box-shadow: var(--shadow-3);
   transition: transform var(--dur-1) var(--ease), box-shadow var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
-.btn-fab:hover { background: linear-gradient(180deg, #2A66F5, var(--accent-strong)); box-shadow: var(--shadow-pop); }
+.btn-fab:hover { background: var(--primary-hover); box-shadow: var(--shadow-pop); }
 .btn-fab:active { transform: translateY(1px) scale(.97); }
 
 /* ---------- 6. Icon button: vùng chạm & trạng thái ---------- */
@@ -183,5 +183,5 @@
 /* ---------- 10. Độ tương phản: chữ trên nền màu đạt WCAG AA ---------- */
 /* Ghost trên nền ivory: ink-700 (#1F2C42) trên surface (#FFFDFA) ~ 13:1.
    Danger dùng #FFF trên #A81E13 ~ 7.7:1. Success/warn đã chọn tông đủ tối. */
-.btn:disabled { color: var(--ink-500); }
+.btn:disabled { background: var(--surface-3); border-color: var(--line); color: var(--text-secondary); opacity: 1; }
 .btn.ghost:disabled { background: var(--surface-2); }

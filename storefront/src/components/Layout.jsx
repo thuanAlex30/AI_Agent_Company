@@ -2,7 +2,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './ui/Icon.jsx';
 import CartDrawer from './CartDrawer.jsx';
-import CafeHeader, { CafeFooter } from './CafeHeader.jsx';
+import CafeHeader, { CafeFooter, CafeMobileNav } from './CafeHeader.jsx';
 
 import usePagePosition from '../hooks/usePagePosition.js';
 const ERP_URL = import.meta.env.VITE_ERP_URL;
@@ -227,8 +227,9 @@ function NavMenu({ label, items, id, onNavigate }) {
 // Khong dung page-shell (co max-width) cho khu thuong mai.
 const COMMERCE_ROUTES = [
   '/demo-fb', '/san-pham', '/tim-kiem', '/khuyen-mai',
-  '/gio', '/thanh-toan', '/xac-nhan', '/tra-cuu', '/dich-vu', '/tai-khoan',
+  '/gio', '/thanh-toan', '/xac-nhan', '/tra-cuu', '/dich-vu', '/tai-khoan', '/ho-tro/cafe',
 ];
+const CAFE_DISCOVERY = ['/demo-fb', '/san-pham', '/tim-kiem', '/khuyen-mai'];
 export function isCommercePath(path) {
   return COMMERCE_ROUTES.some((p) => path === p || path.startsWith(p + '/'));
 }
@@ -240,7 +241,7 @@ export default function Layout({ children }) {
   usePagePosition();
   const [scrolled, setScrolled] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [cartOpen, setCartOpen] = useState(false);
+  const [cartLocation, setCartLocation] = useState(null);
   const loc = useLocation();
   // Khu thuong mai (BizOps Cafe) dung header/footer rieng: khach mua ca phe
   // khong can menu "Module nghiep vu" cua ERP. Cung cart, cung auth, cung API.
@@ -269,7 +270,8 @@ export default function Layout({ children }) {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { routeCloseRef.current = true; setDrawer(false); }, [loc.pathname, loc.hash]);
 
-  useEffect(() => { setCartOpen(false); }, [loc.key]);
+  // Discard the previous drawer when navigating, including browser Back/Forward.
+  if (cartLocation !== null && cartLocation !== loc.key) setCartLocation(null);
   useEffect(() => {
     const wide = matchMedia('(min-width:1024px)');
     const close = () => setDrawer(false);
@@ -334,7 +336,7 @@ export default function Layout({ children }) {
     {isCommerce ? (
       <>
       <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
-      <CafeHeader onOpenCart={() => setCartOpen(true)} />
+      <CafeHeader onOpenCart={() => setCartLocation(loc.key)} />
       </>
     ) : (
     <>
@@ -415,18 +417,20 @@ export default function Layout({ children }) {
         {children}
       </main>
 
-      <CartDrawer open={cartOpen} onClose={() => setCartOpen(false)} />
+      <CartDrawer open={cartLocation === loc.key} onClose={() => setCartLocation(null)} />
 
       {isCommerce ? (
-        <CafeFooter />
+        <>
+          <CafeFooter />
+          {CAFE_DISCOVERY.includes(loc.pathname) && <CafeMobileNav onOpenCart={() => setCartLocation(loc.key)}/>}
+        </>
       ) : (
       <>
       <footer className="site-footer">
         <div className="container site-footer-inner">
           <div className="site-footer-brand">
             <span className="brand brand-dark">BizOps<span className="brand-ai">AI</span></span>
-            <p>Enterprise Operations Platform powered by AI Agents. Quản lý vận hành doanh nghiệp trên một nền tảng thống nhất.</p>
-            <span className="ui-badge bd-neutral">Website giới thiệu sản phẩm · bản demo</span>
+            <p>ERP và AI Agent để quản lý bán hàng, kho, tài chính và nhân sự trên một nền tảng.</p>
           </div>
           {FOOTER.map((col) => (
             <div key={col.h} className="site-footer-col">
@@ -446,8 +450,6 @@ export default function Layout({ children }) {
         <div className="container site-footer-legal">
           <span>© {new Date().getFullYear()} BizOps AI. Bản demo giới thiệu sản phẩm.</span>
           <span className="site-footer-legal-links">
-            <Link to="/ho-tro">Điều khoản &amp; quyền riêng tư</Link>
-            <span aria-hidden="true">·</span>
             <Link to="/ho-tro">Hỗ trợ</Link>
           </span>
         </div>

@@ -10,7 +10,7 @@ import Button from './ui/Button.jsx';
 const CAFE = [
   {label:'Tìm món',go:'/tim-kiem'}, {label:'Thực đơn',go:'/san-pham'},
   {label:'Khuyến mãi',go:'/khuyen-mai'}, {label:'Giỏ hàng',go:'/gio'},
-  {label:'Tra cứu đơn',go:'/tra-cuu'}, {label:'Hỗ trợ đặt món',go:'/ho-tro'},
+  {label:'Tra cứu đơn',go:'/tra-cuu'}, {label:'Hỗ trợ đặt món',go:'/ho-tro/cafe'},
 ];
 const QUICK = [
   { label: 'BizOps AI có gì?', go: null },
@@ -31,7 +31,7 @@ const MAX_LEN = 500;
 function loadHist(key) {
   try {
     const v = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(v) ? v.slice(-30) : [];
+    return Array.isArray(v) ? v.filter(m => typeof m?.text === 'string' && (!m.go || QUICK.some(q => q.go === m.go))).slice(-30) : [];
   } catch { return []; }
 }
 
@@ -45,17 +45,31 @@ export default function ChatWidget({cafe, quiet, path}) {
     return () => window.removeEventListener('scroll',track);
   },[]);
   const [open, setOpen] = useState(false);
+  const [openPath, setOpenPath] = useState(path);
+  if (openPath !== path) {
+    setOpenPath(path);
+    setOpen(false);
+  }
   const [msgs, setMsgs] = useState(() => {
     const h = loadHist(key).filter(m => !m.typing);
     return h.length ? h : [{ me: false, text: cafe ? 'Bạn muốn tìm món, xem ưu đãi hay tra cứu đơn hàng?' : 'Em chào anh/chị! Em là trợ lý demo của BizOps AI (ERP + AI Agent). Mình hỏi về tính năng, quy trình mẫu hoặc mở demo F&B nhé.' }];
   });
   const [inp, setInp] = useState('');
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
   const logRef = useRef(null);
+  const follow = useRef(true);
+  const [lastRead, setLastRead] = useState(null);
+  function showLatest() {
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+    follow.current = true;
+    setLastRead(null);
+  }
   const fab = useRef(null);
   useEffect(() => {
     const el = fab.current;
-    if (!el) return;
+    if (!el || open) return;
     // Keep fixed controls clear of links and purchase actions, including after image/data loads.
     const update = () => {
       const rect = el.getBoundingClientRect();
@@ -68,14 +82,15 @@ export default function ChatWidget({cafe, quiet, path}) {
     };
     let frame;
     const queue = () => {cancelAnimationFrame(frame); frame = requestAnimationFrame(update);};
-    const observer = new ResizeObserver(queue);
-    observer.observe(document.getElementById('main'));
-    observer.observe(el);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(queue) : null;
+    const main = document.getElementById('main');
+    if (main) observer?.observe(main);
+    observer?.observe(el);
     window.addEventListener('scroll',queue,{passive:true});
     window.addEventListener('resize',queue);
     queue();
     return () => {
-      observer.disconnect(); cancelAnimationFrame(frame);
+      observer?.disconnect(); cancelAnimationFrame(frame);
       window.removeEventListener('scroll',queue);
       window.removeEventListener('resize',queue);
     };
@@ -87,10 +102,10 @@ export default function ChatWidget({cafe, quiet, path}) {
   const nav = useNavigate();
 
   useEffect(() => {
-    try { localStorage.setItem(key, JSON.stringify(msgs.slice(-30))); } catch {}
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+    try { localStorage.setItem(key, JSON.stringify(msgs.filter(m => !m.typing).slice(-30))); } catch {}
+    if (!open) follow.current = true;
+    if (logRef.current && follow.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [msgs, open, key]);
-  useEffect(() => { setOpen(false); },[path]);
 
   // Nut "Mo chat CSKH" tu trang Ho tro
   useEffect(() => {
@@ -101,7 +116,8 @@ export default function ChatWidget({cafe, quiet, path}) {
 
   async function send(text, go) {
     const q = (text ?? inp).trim();
-    if (!q || busy) return;
+    if (!q || pending.current) return;
+    showLatest();
     setInp('');
     setMsgs((m) => [...m, { me: true, text: q }]);
 
@@ -114,13 +130,14 @@ export default function ChatWidget({cafe, quiet, path}) {
       return;
     }
 
+    pending.current = true;
     setBusy(true);
     const typingId = ++typingSeq.current;
     setMsgs((m) => [...m, { me: false, text: '…', typing: typingId }]);
     try {
       const d = await postChat({ message: q.slice(0, MAX_LEN) });
       setMsgs((m) => m.filter((x) => x.typing !== typingId).concat([
-        { me: false, text: d.reply || 'Em đã nhận, CSKH phản hồi sớm ạ.' },
+        { me: false, text: typeof d?.reply === 'string' && d.reply.trim() ? d.reply : 'Chưa nhận được phản hồi. Vui lòng thử lại.' },
       ]));
     } catch (ex) {
       // 429 / 5xx / mat mang -> thong bao ro rang cho khach
@@ -131,6 +148,7 @@ export default function ChatWidget({cafe, quiet, path}) {
           : 'Mạng bận, mình thử lại nhé.';
       setMsgs((m) => m.filter((x) => x.typing !== typingId).concat([{ me: false, text: msg }]));
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -147,7 +165,12 @@ export default function ChatWidget({cafe, quiet, path}) {
       </div>}
 
       <Modal open={open} variant="chat" onClose={() => setOpen(false)} title={cafe ? 'Hỗ trợ đặt món' : 'Trợ lý BizOps AI'}>
-          <div className="chatlog" ref={logRef} aria-live="polite">
+          <div className="chatlog" role="log" aria-label="Tin nhắn hỗ trợ" tabIndex={0} ref={logRef} aria-live="polite"
+            onScroll={e => {
+              const el = e.currentTarget;
+              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+              setLastRead(follow.current ? null : msgs.at(-1));
+            }}>
             {msgs.map((m, i) => (
               <div key={i} className={m.me ? 'msg me' : 'msg' + (m.typing ? ' typing' : '')}>
                 {m.typing ? (
@@ -163,6 +186,7 @@ export default function ChatWidget({cafe, quiet, path}) {
           </div>
 
           <div className="quickq">
+            {lastRead && lastRead !== msgs.at(-1) && !busy && <button type="button" onClick={showLatest}>Tin nhắn mới ↓</button>}
             {(cafe ? CAFE : QUICK).map((q) => (
               <button key={q.label} type="button" onClick={() => {if (cafe) {setOpen(false); nav(q.go);} else send(q.label,q.go);}}>{q.label}</button>
             ))}

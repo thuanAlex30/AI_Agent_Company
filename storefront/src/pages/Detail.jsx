@@ -3,7 +3,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import { getProduct, getProducts } from '../services/api.js';
 import { fmtVND } from '../utils/format.js';
 import { imageUrls } from '../utils/media.js';
-import { addToCart, useCart } from '../store/cart.js';
+import { addToCart, getCart, useCart, MAX_LINES, MAX_QTY } from '../store/cart.js';
 import QuantityInput from '../components/ui/QuantityInput.jsx';
 import PriceTag from '../components/ui/PriceTag.jsx';
 import Badge from '../components/ui/Badge.jsx';
@@ -30,13 +30,15 @@ function Product({slug,toast}) {
   const [qty, setQty] = useState(1);
   const [reloadKey, setReloadKey] = useState(0);
   const [related, setRelated] = useState([]);
-  // Anh dang chon trong gallery (index trong danh sach anh that cua san pham).
-  const [imgIdx, setImgIdx] = useState(0);
+  const [selectedImage, setSelectedImage] = useState(null);
   const [failed, setFailed] = useState([]);
 
   // Trang co sticky CTA (mobile) -> danh dau <html> de CSS day noi + nang FAB len
   // tranh CHONG CHAP nut chat voi CTA (WCAG 2.2 target-size).
-  const {target, bar, visible} = useStickyCta(Boolean(p && p.stock !== 'out_of_stock'));
+  const max = Math.min(p?.max_quantity ?? MAX_QTY, MAX_QTY);
+  const available = Boolean(p && p.stock !== 'out_of_stock' && max >= 1);
+  const remaining = p ? Math.max(0,max - (cart.find(i => i.sku === p.sku)?.qty || 0)) : 0;
+  const {target, bar, visible} = useStickyCta(available && remaining > 0);
 
   usePageMeta(p ? p.name : 'Chi tiết sản phẩm', p ? (p.description || '').slice(0, 160) : '', {noIndex: err === 'missing'});
 
@@ -98,46 +100,48 @@ function Product({slug,toast}) {
     );
   }
 
-  const out = p.stock === 'out_of_stock';
+  const out = !available;
   const catLabel = p.is_combo ? 'Combo' : (CAT_LABEL[p.category] || 'Sản phẩm');
   const gallery = imageUrls(p).filter(url => !failed.includes(url));
-  const hasGallery = gallery.length > 1;
-  const max = p.max_quantity ?? 100;
-  const remaining = Math.max(0,max - (cart.find(i => i.sku === p.sku)?.qty || 0));
+  const imageIndex = Math.max(0,gallery.indexOf(selectedImage));
   const count = Math.min(qty, Math.max(1, remaining));
   function add(immediate = false) {
     if (out) return;
-    if (!remaining) return toast.error('Món này chỉ còn tối đa ' + max + ' sản phẩm.');
-    if (!addToCart(p.sku, count)) return toast.error('Giỏ đã đủ 20 món khác nhau.');
+    const inCart = getCart().find(i => i.sku === p.sku)?.qty || 0;
+    if (inCart + count > max) return toast.error('Mỗi đơn có thể chọn tối đa ' + max + ' phần của món này.');
+    if (!addToCart(p.sku, count)) return toast.error(`Giỏ đã đủ ${MAX_LINES} món khác nhau.`);
     if (immediate === true) navigate('/thanh-toan');
     else toast.success('Đã thêm ' + count + ' × ' + p.name);
   }
+  function markImageFailed(url) {
+    setFailed(prev => prev.includes(url) ? prev : [...prev,url]);
+  }
 
   return (
-    <div className="cf-page cafe-scope">
+    <div className="cf-page cafe-scope cafe-detail-page">
       <nav className="crumb" aria-label="Đường dẫn">
         <Link to="/demo-fb">BizOps Café</Link> / <Link to="/san-pham">Thực đơn</Link> /{' '}
-        <Link to={`/san-pham?category=${p.is_combo ? 'combo' : (p.category || '')}`}>{catLabel}</Link> / <span>{p.name}</span>
+        {(p.is_combo || CAT_LABEL[p.category]) && <><Link to={`/san-pham?category=${p.is_combo ? 'combo' : p.category}`}>{catLabel}</Link> / </>}
+        <span aria-current="page">{p.name}</span>
       </nav>
 
       <div className="pdp">
         {/* --- Gallery: chi hien anh THAT co trong du lieu (images_json).
             Khong tu ve them "anh phu" gia de lap cho day gallery. --- */}
         <div className="pdp-media">
-          <ProductMedia p={p} urls={gallery} ratio="hero" priority index={hasGallery ? imgIdx : 0}
-            onFailure={url => {setFailed(prev => prev.includes(url) ? prev : [...prev,url]); setImgIdx(0);}}/>
-          {hasGallery ? (
+          <ProductMedia p={p} urls={gallery} ratio="hero" priority index={imageIndex} onFailure={markImageFailed}/>
+          {gallery.length > 1 ? (
             <div className="pdp-thumbs" role="group" aria-label="Ảnh sản phẩm">
               {gallery.map((src, i) => (
                 <button
                   key={src}
                   type="button"
-                  className={'pdp-thumb' + (i === imgIdx ? ' is-active' : '')}
-                  aria-pressed={i === imgIdx}
+                  className={'pdp-thumb' + (i === imageIndex ? ' is-active' : '')}
+                  aria-pressed={i === imageIndex}
                   aria-label={`Xem ảnh ${i + 1}`}
-                  onClick={() => setImgIdx(i)}
+                  onClick={() => setSelectedImage(src)}
                 >
-                  <ProductMedia p={p} urls={[src]} ratio="thumb" onFailure={url => setFailed(prev => prev.includes(url) ? prev : [...prev,url])}/>
+                  <ProductMedia p={p} urls={[src]} ratio="thumb" onFailure={markImageFailed} decorative/>
                 </button>
               ))}
             </div>
@@ -153,20 +157,19 @@ function Product({slug,toast}) {
           </div>
 
           <h1 className="pdp-title">{p.name}</h1>
-
+          {p.description && <p className="pdp-desc">{p.description}</p>}
           <div className="pdp-price">
             <PriceTag price={p.price} originalPrice={p.original_price} size="lg" />
-            <span className="pdp-unit">{p.unit ? `/${p.unit}` : ''}</span>
+            {p.unit && <span className="pdp-unit">/ {p.unit}</span>}
           </div>
-          <div ref={target}>
-            {!out && <p className="pdp-price-note">{remaining ? `Tạm tính ${count} món · ${fmtVND(count * p.price)}` : 'Đã đạt giới hạn của món này.'}</p>}
+          <div ref={target} className="pdp-purchase">
+            {!out && <p className="pdp-price-note" role="status">{remaining ? `Tạm tính ${count} món · ${fmtVND(count * p.price)}` : 'Đã đạt giới hạn của món này.'}</p>}
             <div className="pdp-buy">
-              <QuantityInput value={count} max={Math.max(1,remaining)} onChange={setQty} disabled={out || !remaining}/>
+              {!out && <QuantityInput value={count} max={Math.max(1,remaining)} onChange={setQty} disabled={!remaining}/>}
               <Button disabled={out || !remaining} icon="cart" onClick={add}>{out ? 'Hết hàng' : !remaining ? 'Đã đạt giới hạn' : 'Thêm vào giỏ'}</Button>
               {!out && <Button variant="ghost" disabled={!remaining} onClick={() => add(true)}>Mua ngay</Button>}
             </div>
           </div>
-          {p.description ? <p className="pdp-desc">{p.description}</p> : null}
 
           {Array.isArray(p.combo_items) && p.combo_items.length > 0 ? (
             <div className="pdp-combo">
@@ -188,13 +191,7 @@ function Product({slug,toast}) {
             <div><dt>Mã sản phẩm</dt><dd className="mono">{p.sku}</dd></div>
             <div><dt>Danh mục</dt><dd>{catLabel}</dd></div>
             {p.unit ? <div><dt>Đơn vị</dt><dd>{p.unit}</dd></div> : null}
-            <div><dt>Tình trạng</dt><dd>{out ? 'Tạm hết hàng' : 'Sẵn sàng giao'}</dd></div>
           </dl>
-
-          <ul className="pdp-perks">
-
-            <li><Icon name="cart" size={16} /> Giữ mã đơn để tra cứu trạng thái bất cứ lúc nào</li>
-          </ul>
         </div>
       </div>
 
@@ -203,7 +200,7 @@ function Product({slug,toast}) {
         <section aria-labelledby="pdp-related" className="pdp-related">
           <div className="sechd">
             <h2 id="pdp-related">Có thể bạn cũng thích</h2>
-            <Link className="ui-btn btn-ghost ui-btn-sm" to="/san-pham">Xem tất cả →</Link>
+            <Link className="ui-btn btn-ghost ui-btn-sm" to="/san-pham">Xem thực đơn <Icon name="arrowRight" size={15}/></Link>
           </div>
           <div className="commerce-grid">
             {related.map((x) => <ProductCard key={x.sku} p={x} toast={toast} heading="h3" />)}
@@ -214,10 +211,8 @@ function Product({slug,toast}) {
       {/* Nut "Them vao gio" dinh day man hinh tren mobile */}
       {visible && <div ref={bar} className="sticky-cta">
         <div className="sticky-cta-inner">
-          <div className="sticky-cta-price"><strong>{count} × {fmtVND(p.price)}</strong></div>
-          <Button full disabled={out || !remaining} icon="cart" onClick={add}>
-            {out ? 'Hết hàng' : !remaining ? 'Đã đạt giới hạn' : 'Thêm vào giỏ'}
-          </Button>
+          <div className="sticky-cta-price"><small>Tạm tính · {count} món</small><strong>{fmtVND(count * p.price)}</strong></div>
+          <Button icon="cart" onClick={add}>Thêm vào giỏ</Button>
         </div>
       </div>}
     </div>

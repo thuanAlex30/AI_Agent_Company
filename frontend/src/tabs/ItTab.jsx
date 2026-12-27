@@ -48,7 +48,7 @@ export default function ItTab({ toast }) {
 
       <div className="split-main-side">
         <SectionCard title="Sự cố" desc="Chuyển fixing → resolved theo trạng thái backend cho phép.">
-          <DataTable
+          <DataTable detailTitle="Chi tiết sự cố"
             columns={[
               { key: 'code', head: 'Mã', render: (r) => <code>{r.code}</code> },
               { key: 'title', head: 'Tiêu đề' },

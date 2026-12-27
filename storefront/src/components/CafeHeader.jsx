@@ -5,7 +5,7 @@
 // engine với storefront enterprise, nhưng điều hướng và nhận diện là của quán.
 //
 // Không đổi đường dẫn thương mại hiện có: mọi link ở đây trỏ tới route đã tồn tại.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Modal from './ui/Modal.jsx';
 import Icon from './ui/Icon.jsx';
@@ -28,13 +28,13 @@ export default function CafeHeader({ onOpenCart }) {
   const nav = useNavigate();
   const { status, account } = useAuth();
   const [q, setQ] = useState('');
-  const btnRef = useRef(null);
   useEffect(() => {
     let raf = 0;
     const onScroll = () => {
       if (raf) return;
       raf = requestAnimationFrame(() => { setScrolled(window.scrollY > 8); raf = 0; });
     };
+    onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => { window.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf); };
   }, []);
@@ -45,16 +45,13 @@ export default function CafeHeader({ onOpenCart }) {
 
   // Menu mobile là dialog thật: khóa scroll nền, Escape đóng, trả focus về nút mở.
   useEffect(() => {
-    const wide = matchMedia('(min-width:1200px)');
+    const wide = matchMedia('(min-width:1000px)');
     const direction = matchMedia('(orientation:landscape)');
     const close = () => setOpen(false);
     wide.addEventListener('change',close);
     direction.addEventListener('change',close);
     return () => {wide.removeEventListener('change',close); direction.removeEventListener('change',close);};
   }, []);
-
-  // Danh mục đang xem: đọc đúng query `category` của /san-pham.
-  const cat = new URLSearchParams(loc.search).get('category') || '';
 
   function submitSearch(e) {
     e.preventDefault();
@@ -78,33 +75,31 @@ export default function CafeHeader({ onOpenCart }) {
           </Link>
 
           <nav className="cafe-nav" aria-label="Danh mục cửa hàng">
-            <NavLink to="/san-pham" end className="cafe-nav-link" aria-current={loc.pathname === '/san-pham' && !cat ? 'page' : null}>
+            <NavLink to="/san-pham" end className="cafe-nav-link">
               Thực đơn
             </NavLink>
-            {CAFE_CATS.map((c) => (
-              <Link key={c.key} to={c.to} className="cafe-nav-link"
-                aria-current={loc.pathname === '/san-pham' && cat === c.key ? 'page' : undefined}>{c.label}</Link>
-            ))}
             <NavLink to="/khuyen-mai" className={({ isActive }) => 'cafe-nav-link' + (isActive ? ' is-active' : '')}>
               Khuyến mãi
             </NavLink>
             <NavLink to="/dich-vu" className={({ isActive }) => 'cafe-nav-link' + (isActive ? ' is-active' : '')}>
               Teabreak
             </NavLink>
+            <NavLink to="/ho-tro/cafe" className="cafe-nav-link">Hỗ trợ</NavLink>
           </nav>
 
-          <div className="cafe-actions">
-            <form className="cafe-search" role="search" onSubmit={submitSearch}>
+          <form className="cafe-search" role="search" aria-label="Tìm món trong cửa hàng" onSubmit={submitSearch}>
               <input
                 type="search"
                 aria-label="Tìm món"
-                placeholder="Tìm món…"
+                placeholder="Tìm cà phê, trà, bánh…"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 maxLength={60}
               />
               <button type="submit" className="cafe-search-submit" aria-label="Tìm món"><Icon name="search" size={17}/></button>
-            </form>
+          </form>
+          <div className="cafe-actions">
+            <Link className="cafe-icon cafe-search-link" to="/tim-kiem" aria-label="Tìm món"><Icon name="search" size={20}/></Link>
             <Link className="cafe-icon cafe-track" to="/tra-cuu" aria-label="Tra cứu đơn"><Icon name="receipt" size={19} /></Link>
             <Link className="cafe-icon cafe-account" to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'} aria-label={status === 'authed' ? 'Tài khoản của tôi' : 'Đăng nhập'}>
               <Icon name="user" size={19} />
@@ -115,7 +110,6 @@ export default function CafeHeader({ onOpenCart }) {
               {n > 0 ? <span className="cafe-cart-n" aria-hidden="true">{n > 99 ? '99+' : n}</span> : null}
             </button>
             <button
-              ref={btnRef}
               type="button"
               className="cafe-icon cafe-menu-btn"
               aria-label={open ? 'Đóng menu' : 'Mở menu'}
@@ -132,11 +126,12 @@ export default function CafeHeader({ onOpenCart }) {
       <Modal open={open} title="BizOps Café" variant="drawer" onClose={() => setOpen(false)}>
             <nav onClick={e => {if (e.target.closest('a')) setOpen(false);}} className="cafe-drawer-nav" aria-label="Menu cửa hàng di động">
               <Link to="/demo-fb">Trang chủ cửa hàng</Link>
-              {CAFE_CATS.map((c) => <Link key={c.key} to={c.to}>{c.label}</Link>)}
               <Link to="/san-pham">Toàn bộ thực đơn</Link>
+              {CAFE_CATS.map((c) => <Link key={c.key} to={c.to}>{c.label}</Link>)}
               <Link to="/khuyen-mai">Khuyến mãi</Link>
               <Link to="/dich-vu">Đặt teabreak</Link>
               <Link to="/tra-cuu">Tra cứu đơn</Link>
+              <Link to="/ho-tro/cafe">Câu hỏi thường gặp</Link>
               <button className="ui-btn btn-ghost" onClick={() => {setOpen(false); requestAnimationFrame(() => window.dispatchEvent(new Event('bizops-open-chat')));}}>Hỗ trợ đặt món</button>
               <Link to="/gio">Giỏ hàng{n ? ` (${n})` : ''}</Link>
               <Link to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'}>
@@ -169,7 +164,7 @@ export function CafeFooter() {
         </div>
         <div className="cafe-footer-col">
           <h2>Hỗ trợ</h2>
-          <Link to="/ho-tro">Câu hỏi thường gặp</Link>
+          <Link to="/ho-tro/cafe">Câu hỏi thường gặp</Link>
           <Link to="/dich-vu">Đặt teabreak</Link>
           <Link to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
           <Link to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'}>{status === 'authed' ? 'Tài khoản của tôi' : 'Đăng nhập'}</Link>
@@ -187,4 +182,15 @@ export function CafeFooter() {
       </div>
     </footer>
   );
+}
+
+export function CafeMobileNav({onOpenCart}) {
+  const items = useCart().reduce((sum, item) => sum + item.qty, 0);
+  return <nav className="mobile-nav cafe-mobile-nav" aria-label="Đặt món nhanh">
+    <NavLink to="/san-pham"><Icon name="grid" size={18}/>Thực đơn</NavLink>
+    <NavLink to="/khuyen-mai"><Icon name="tag" size={18}/>Ưu đãi</NavLink>
+    <button className="ui-btn btn-primary" type="button" onClick={onOpenCart}>
+      <Icon name="cart" size={18}/><span>Giỏ hàng{items > 0 ? ` (${items})` : ''}</span>
+    </button>
+  </nav>;
 }

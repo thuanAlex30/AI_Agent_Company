@@ -27,10 +27,13 @@ export function SkeletonText({ lines = 3, className = '' }) {
 
 export function SkeletonCard() {
   return (
-    <div className="ui-card" aria-hidden="true">
-      <Skeleton h={160} r={12} />
-      <Skeleton h={14} style={{ marginTop: 12 }} />
-      <Skeleton h={12} w="45%" style={{ marginTop: 8 }} />
+    <div className="pcard" aria-hidden="true">
+      <Skeleton h="auto" r="var(--r-md) var(--r-md) 0 0" className="pmedia-card" />
+      <div className="pbody">
+        <Skeleton h={18} w="82%" />
+        <Skeleton h={16} w="45%" />
+        <Skeleton h={44} r="var(--r-md)" />
+      </div>
     </div>
   );
 }

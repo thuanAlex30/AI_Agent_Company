@@ -32,25 +32,21 @@
   --indigo-600: #4B3FD4;
   --indigo-100: #EAE7FB;
 
-  /* ---------- Warm commerce (BizOps Cafe) — NGUON DUY NHAT ----------
-     Dung cho khu F&B: nen giay, ca phe, caramel, xanh la dịu chi cho trang
-     thai. Khong dung cho trang doanh nghiep de hai ban sac khong lan vao nhau.
-     Moi thanh phan thuong mai chi dung cac token --cafe-* nay, khong dinh
-     nghia lai --c-* trung lap. */
-  --cafe-950: #1F140D;   /* espresso: nen toi / CTA chinh */
-  --cafe-900: #2A1B12;   /* ca phe dam — chu/nen toi */
-  --cafe-700: #5B3A25;   /* ca phe */
-  --cafe-500: #8C5A3B;   /* caramel / dong */
-  --cafe-400: #A97248;   /* dong nhe */
-  --cafe-300: #C9A589;   /* sua */
-  --cafe-200: #E6D5C4;   /* ke nhe */
-  --cafe-100: #F1E4D7;   /* latte nhat */
-  --cafe-50:  #FAF4EC;   /* giay kem */
-  --cafe-paper: #FFFDF9; /* giay trang am */
-  --cafe-line: #E4D3C1;
-  --cafe-green: #4A6B4A; /* xanh la muot: chi cho trang thai / ho tro */
-  --cafe-gutter: clamp(14px, 3vw, 72px);
-  --cafe-section: clamp(28px, 3.4vw, 60px);
+  /* ---------- BizOps Café ---------- */
+  --cafe-950: #192F27;
+  --cafe-900: #244735;
+  --cafe-700: #345543;
+  --cafe-500: #647168;
+  --cafe-400: #849288;
+  --cafe-300: #D7C5A4;
+  --cafe-200: #DED8CA;
+  --cafe-100: #EEEAE1;
+  --cafe-50: #FAF8F3;
+  --cafe-paper: #FFFFFF;
+  --cafe-line: #E2DED5;
+  --cafe-green: #244735;
+  --cafe-gutter: clamp(14px, 4vw, 68px);
+  --cafe-section: clamp(32px, 4.25vw, 76px);
 
   /* ---------- Surfaces ---------- */
   --bg: #F7F8FA;
@@ -119,7 +115,7 @@
   --grad-brand: linear-gradient(135deg, #0C1424 0%, #16233B 55%, #1D2F52 100%);
   --grad-accent: linear-gradient(135deg, #1E56D6 0%, #4B3FD4 100%);
   --grad-sheen: linear-gradient(180deg, rgba(255,255,255,.9), rgba(255,255,255,0));
-  --grad-cafe: linear-gradient(160deg, #2A1B12 0%, #4A2E1E 60%, #6B4227 100%);
+  --grad-cafe: linear-gradient(160deg, var(--cafe-950), var(--cafe-900));
 
   /* ---------- Motion ---------- */
   --ease: cubic-bezier(.2, .8, .2, 1);

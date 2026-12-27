@@ -60,11 +60,11 @@ export default function LegalTab({ toast }) {
         {risksOk && (
           <SectionCard title="Sổ rủi ro" desc="Thêm rủi ro mới và chọn mức độ nghiêm trọng.">
             <form className="row" onSubmit={(e) => { e.preventDefault(); if (!rkTitle.trim()) { toast('Nhập tiêu đề rủi ro', 'err'); return; } m.run('risk', { title: rkTitle.trim(), level: rkLevel }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-              <FormField label="Tiêu đề rủi ro" htmlFor="risk-title"><input id="risk-title" className="input" style={{ minWidth: 220 }} value={rkTitle} onChange={(e) => setRkTitle(e.target.value)} placeholder="Tiêu đề rủi ro" /></FormField>
+              <FormField label="Tiêu đề rủi ro" htmlFor="risk-title"><input id="risk-title" className="input" value={rkTitle} onChange={(e) => setRkTitle(e.target.value)} placeholder="Tiêu đề rủi ro" /></FormField>
               <FormField label="Mức độ" htmlFor="risk-level"><select id="risk-level" className="input" value={rkLevel} onChange={(e) => setRkLevel(e.target.value)}><option value="low">Thấp</option><option value="medium">Trung bình</option><option value="high">Cao</option><option value="critical">Nghiêm trọng</option></select></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Tạo rủi ro</button>
             </form>
-            <DataTable columns={[{ key: 'title', head: 'Tiêu đề' }, { key: 'level', head: 'Mức độ', render: (r) => <StatusBadge value={r.level} /> }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
+            <DataTable detailTitle="Chi tiết rủi ro" columns={[{ key: 'title', head: 'Tiêu đề' }, { key: 'level', head: 'Mức độ', render: (r) => <StatusBadge value={r.level} /> }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
               rows={risks} pageSize={20} keyOf={(r, i) => (r.id ?? '') + i} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
           </SectionCard>
         )}

@@ -41,7 +41,7 @@ export default function QaTab({ toast }) {
 
       <div className="split-main-side">
         <SectionCard title="Lịch sử kiểm tra" desc="Mới nhất ở trên theo thứ tự API trả về.">
-          <DataTable
+          <DataTable detailTitle="Chi tiết kiểm tra"
             columns={[
               { key: 'ref', head: 'Ref', render: (r) => <code>{r.ref_type}#{r.ref_id}</code> },
               { key: 'result', head: 'Kết quả', render: (r) => <StatusBadge value={r.result} /> },
