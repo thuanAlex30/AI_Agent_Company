@@ -4,7 +4,8 @@ import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
-export default function HrTab({ toast }) {
+export default function HrTab({ toast, permissions }) {
+  const canAttend = !permissions || permissions.includes('attendance.checkin');
   const { data: emps, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/employees', { signal }), []);
   const [code, setCode] = useState('');
   const [today, setToday] = useState(null);
@@ -63,7 +64,7 @@ export default function HrTab({ toast }) {
       </div>
 
       <div className="split-main-side">
-        <SectionCard title="Danh sách nhân sự" desc="Lọc theo phòng ban hoặc tìm theo mã và tên nhân viên.">
+        <SectionCard id="hr-list" command="Tìm nhân sự" title="Danh sách nhân sự" desc="Lọc theo phòng ban hoặc tìm theo mã và tên nhân viên.">
           <DataTable detailTitle="Hồ sơ nhân sự"
             columns={[
               { key: 'code', head: 'Mã', render: (e) => <code>{e.code}</code> },
@@ -71,18 +72,19 @@ export default function HrTab({ toast }) {
               { key: 'dept_code', head: 'Phòng' },
               { key: 'salary_base', head: 'Lương', align: 'right', render: (e) => e.salary_base != null ? fmtVND(e.salary_base) : <span className="muted">(ẩn theo quyền)</span> },
             ]}
+            breakdown={{ key: 'dept_code', title: 'Nhân sự theo phòng ban', type: 'bar', unit: 'người', updatedAt: lastUpdated, stale }}
             rows={list} pageSize={40} keyOf={(e) => e.code}
             empty={{ title: 'Chưa có nhân sự', icon: 'hr' }} />
         </SectionCard>
 
         <div className="stack">
-          <SectionCard title="Chấm công" desc="Dùng mã nhân viên của bạn, trừ khi được phép chấm công hộ.">
-            <div className="row">
+          <SectionCard id="hr-today" command="Xem chấm công" title="Chấm công" desc="Dùng mã nhân viên của bạn, trừ khi được phép chấm công hộ.">
+            {canAttend && <div className="row">
               <FormField label="Mã nhân viên" htmlFor="hr-code"><input id="hr-code" className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="vd NV101" autoComplete="off" /></FormField>
-            </div>
+            </div>}
             <div className="btn-row">
-              <button type="button" className="btn" disabled={m.busy} onClick={() => attend('checkin')}><Icon name="check" size={14} />Checkin</button>
-              <button type="button" className="btn ghost" disabled={m.busy} onClick={() => attend('checkout')}>Checkout</button>
+              {canAttend && <button type="button" className="btn" disabled={m.busy} onClick={() => attend('checkin')}><Icon name="check" size={14} />Checkin</button>}
+              {canAttend && <button type="button" className="btn ghost" disabled={m.busy} onClick={() => attend('checkout')}>Checkout</button>}
               <button type="button" className="btn ghost" disabled={m.busy} onClick={() => m.run('today').catch((e) => toast(friendlyErr(e), 'err'))}>Hôm nay</button>
             </div>
             {today && (

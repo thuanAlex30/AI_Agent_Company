@@ -1,4 +1,6 @@
-import { cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AnalyticsChart } from './AnalyticsChart.jsx';
+import { RecordIntent, useWorkspaceValue } from '../hooks/useWorkspaceValue.js';
+import { useContext, cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { errText } from '../hooks/useApi.js';
 import { filterRows, useSearch } from '../hooks/useSearch.js';
@@ -29,9 +31,9 @@ export function PageHeader({ title, desc, actions, eyebrow, meta, updatedAt, sta
 }
 
 /* ---------- Section card ---------- */
-export function SectionCard({ id, title, desc, actions, children, className = '', dense }) {
+export function SectionCard({ id, command, title, desc, actions, children, className = '', dense }) {
   return (
-    <section id={id} className={'panel' + (dense ? ' panel-dense' : '') + (className ? ' ' + className : '')} aria-label={title}>
+    <section id={id} data-command={command} tabIndex={command ? -1 : undefined} className={'panel' + (dense ? ' panel-dense' : '') + (className ? ' ' + className : '')} aria-label={title}>
       {(title || actions) && (
         <div className="panel-head">
           <div className="panel-head-text">
@@ -67,15 +69,23 @@ const LABEL_VI = {
   idea: 'Ý tưởng', spec: 'Đặc tả', fixing: 'Đang sửa', resolved: 'Đã xử lý', processing: 'Đang xử lý',
   current: 'Còn hạn', probation: 'Thử việc', off: 'Đã nghỉ', closed: 'Đã đóng', cancelled_debt: 'Đã hủy',
   manager: 'Cấp quản lý', director: 'Cấp giám đốc', ceo: 'Cấp CEO', cfo: 'Cấp CFO',
+  overdue_30: 'Quá hạn 31–60 ngày', overdue_60: 'Quá hạn 61–90 ngày', overdue_90: 'Quá hạn trên 90 ngày',
+  building: 'Đang phát triển', testing: 'Đang kiểm thử', released: 'Đã phát hành', assigned: 'Đã giao', blocked: 'Bị chặn',
+  received: 'Đã nhận hàng', sent: 'Đã gửi', queued: 'Trong hàng đợi', running: 'Đang chạy', stale: 'Tín hiệu cũ',
+  fact: 'Đã xác minh', strong_inference: 'Suy luận mạnh', weak_inference: 'Suy luận yếu', hypothesis: 'Giả thuyết',
   online: 'Trực tuyến', offline: 'Ngoại tuyến', degraded: 'Suy giảm', disabled: 'Đã tắt',
   completed: 'Đã hoàn thành', failed: 'Thất bại', executed: 'Đã thực thi', denied: 'Bị từ chối',
   escalated: 'Đã chuyển cấp', unknown: 'Chưa xác định', not_registered: 'Chưa đăng ký',
 };
+export function statusLabel(value) {
+  const key = String(value ?? '—').toLowerCase();
+  return Object.hasOwn(LABEL_VI, key) ? LABEL_VI[key] : String(value ?? '—');
+}
 export function StatusBadge({ value, tone, dot = true }) {
   const v = String(value ?? '—');
   const key = v.toLowerCase();
   const t = tone || TONE[key] || 'neutral';
-  const label = LABEL_VI[key] || v;
+  const label = statusLabel(v);
   return (
     <span className={'badge ' + t}>
       {dot && <i className="badge-dot" aria-hidden="true" />}
@@ -169,8 +179,13 @@ export function FormField({ label, hint, error, children, htmlFor }) {
 function sortValue(row, col) {
   if (col.sortValue) return col.sortValue(row);
   const v = row[col.key];
-  if (v == null) return '';
-  if (typeof v === 'number') return v;
+  if (v == null || v === '') return null;
+  if (col.type === 'date' || /(_at|_date|_due)$/.test(col.key)) {
+    const stamp = Date.parse(v);
+    return Number.isFinite(stamp) ? stamp : null;
+  }
+  if (typeof v === 'number' || typeof v === 'bigint') return v;
+  if (/^-?[0-9]+$/.test(String(v).trim())) return BigInt(v);
   const n = Number(v);
   if (v !== '' && Number.isFinite(n) && String(v).trim() !== '') return n;
   return String(v).toLowerCase();
@@ -180,20 +195,23 @@ const columnCollator = new Intl.Collator('vi', { numeric: true, sensitivity: 'ba
 const actionColumn = (column) => ['action', 'act', 'actions'].includes(column.key);
 const sortableColumn = (column) => !actionColumn(column) && column.sortable !== false;
 const facets = new Set(['status', 'stage', 'level', 'priority', 'fulfillment_status', 'payment_status', 'dept_code']);
-const facetValue = (row, col) => String((col.filterValue ? col.filterValue(row) : row[col.key]) ?? '');
+const facetValue = (row, col) => String((col.filterValue ? col.filterValue(row) : row[col.key]) ?? '') || 'Chưa xác định';
 const cell = (row, col) => col.render ? col.render(row) : row[col.key];
 
-export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize: defaultSize = 50, highlightKey, detailTitle, renderDetail }) {
+export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, empty, sticky = true, onRowClick, searchable = true, sortable = true, pageInfo, pageSize: defaultSize = 50, highlightKey, detailTitle, renderDetail }) {
   const query = useSearch();
   const [size, setSize] = useState(null);
   const pageSize = defaultSize && (size || defaultSize);
-  const [filters, setFilters] = useState({});
+  const viewKey = breakdown && 'table:' + breakdown.title;
+  const [filters, setFilters] = useWorkspaceValue(viewKey, {});
   const [detailKey, setDetailKey] = useState(null);
-  const [sort, setSort] = useState(null); // { key, dir: 'asc' | 'desc' }
+  const intent = useContext(RecordIntent);
+  const [handled, setHandled] = useState(null);
+  const [sort, setSort] = useWorkspaceValue(viewKey && viewKey + ':sort', null); // { key, dir: 'asc' | 'desc' }
   const [hidden, setHidden] = useState(() => new Set());
   const [compact, setCompact] = useState(false);
   const [colsOpen, setColsOpen] = useState(false);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useWorkspaceValue(viewKey && viewKey + ':page', 1);
   const [selected, setSelected] = useState(null);
   // Dong vua cap nhat (tu realtime): nhay sang 1 lan, tu tat sau 1.6s.
   // KHONG reload trang, KHONG doi page/filter nen nguoi dung khong mat vi tri.
@@ -255,18 +273,46 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
     return () => observer.disconnect();
   }, [hasRows]);
 
-  const choices = useMemo(() => columns.filter(c => facets.has(c.key) || c.filterValue).map(col => {
+  const choices = useMemo(() => columns.filter(c => !hidden.has(c.key) && (facets.has(c.key) || c.filterValue || c.key === breakdown?.key)).map(col => {
     const values = new Set(all.map(row => facetValue(row, col)).filter(Boolean));
     // Keep a selected value accessible even when a live refresh removes its last match.
     if (filters[col.key]) values.add(filters[col.key]);
     return { col, values: [...values].sort(columnCollator.compare) };
-  }).filter(({ col, values }) => values.length > 1 || filters[col.key]), [columns, all, filters]);
+  }).filter(({ col, values }) => values.length > 1 || filters[col.key] || col.key === breakdown?.key), [columns, all, filters, hidden, breakdown]);
   const filtering = choices.some(({ col }) => filters[col.key]);
+  const matches = useMemo(() => searchable ? filterRows(all, query, columns.filter(c => !hidden.has(c.key) && !actionColumn(c)).map(c => facets.has(c.key) && !c.searchValue ? { ...c, searchValue: row => { const v = facetValue(row, c); return v + ' ' + (LABEL_VI[v.toLowerCase()] || ''); } } : c)) : all, [searchable, all, query, columns, hidden]);
   const filtered = useMemo(() => {
-    const matches = searchable ? filterRows(all, query, columns.filter(c => !hidden.has(c.key) && !actionColumn(c)).map(c => facets.has(c.key) && !c.searchValue ? { ...c, searchValue: row => { const v = facetValue(row, c); return v + ' ' + (LABEL_VI[v.toLowerCase()] || ''); } } : c)) : all;
     if (!filtering) return matches;
     return matches.filter(row => choices.every(({ col }) => !filters[col.key] || filters[col.key] === facetValue(row, col)));
-  }, [all, query, searchable, filtering, choices, filters, hidden, columns]);
+  }, [matches, filtering, choices, filters]);
+  const dimension = choices.find(c => c.col.key === breakdown?.key)?.col;
+  const groups = useMemo(() => {
+    if (!dimension) return [];
+    const counts = new Map();
+    for (const row of matches) {
+      if (choices.some(({ col }) => col !== dimension && filters[col.key] && filters[col.key] !== facetValue(row, col))) continue;
+      const key = facetValue(row, dimension) || 'Chưa xác định';
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts].map(([id, value]) => ({
+      id, value, label: LABEL_VI[id.toLowerCase()] || id,
+      tone: breakdown.tone?.(id) ?? TONE[id.toLowerCase()],
+    }));
+  }, [matches, dimension, choices, filters, breakdown]);
+  function applyFacet(key, value) {
+    setFilters(old => ({ ...old, [key]: value }));
+    setPage(1);
+  }
+  if (detailTitle && entity && intent?.entity === entity && intent !== handled) {
+    const linked = all.find(row => row.id != null && String(row.id) === intent.id);
+    if (linked) {
+      setHandled(intent);
+      setDetailKey(rowKeyOf(linked));
+    }
+  }
+  useEffect(() => {
+    if (intent && handled === intent) intent.consume?.();
+  }, [handled, intent]);
   const detailRow = detailKey == null ? null : all.find((r, i) => rowKeyOf(r, i) === detailKey);
   if (detailKey != null && !detailRow) setDetailKey(null);
   // Từ khóa tìm nhanh đổi -> quay về trang 1 (điều chỉnh state ngay trong render,
@@ -280,7 +326,9 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
     const arr = [...filtered];
     arr.sort((a, b) => {
       const va = sortValue(a, col); const vb = sortValue(b, col);
-      const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : columnCollator.compare(String(va), String(vb));
+      if (va == null || vb == null) return Number(va == null) - Number(vb == null);
+      const cmp = ['number','bigint'].includes(typeof va) && ['number','bigint'].includes(typeof vb)
+        ? (va < vb ? -1 : va > vb ? 1 : 0) : columnCollator.compare(String(va), String(vb));
       return sort.dir === 'asc' ? cmp : -cmp;
     });
     return arr;
@@ -306,6 +354,19 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
 
   return (
     <div className={compact ? "tbl-block tbl-compact" : "tbl-block"}>
+        {dimension && groups.length > 0 && <AnalyticsChart title={breakdown.title}
+          description={breakdown.description || 'Trong danh sách đã tải · Chọn nhóm để lọc bảng'}
+          type={groups.length > 6 ? 'bar' : (breakdown.type || 'distribution')}
+          unit={breakdown.unit || 'bản ghi'} items={groups}
+          updatedAt={breakdown.updatedAt} stale={breakdown.stale}
+          selected={filters[dimension.key] || null}
+          onSelect={({ id }) => applyFacet(dimension.key, filters[dimension.key] === id ? '' : id)} />}
+        {filtering && <div className="active-filters" role="group" aria-label="Bộ lọc đang áp dụng">
+          {choices.map(({ col }) => filters[col.key] && <button type="button" key={col.key}
+            className="btn small ghost" onClick={() => applyFacet(col.key, '')}>
+            {col.head} · {LABEL_VI[filters[col.key].toLowerCase()] || filters[col.key]} <span aria-hidden="true">×</span>
+          </button>)}
+        </div>}
         <div className="tbl-tools">
           <span className="tbl-count" aria-live="polite">
             {filtering || (searchable && query.trim()) ? <>{sorted.length} / {all.length} dòng{searchable && query.trim() ? ' khớp “' + query.trim() + '”' : ''}</> : <>{all.length} dòng</>}
@@ -344,6 +405,7 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
                         else next.add(c.key);
                         return next;
                       });
+                      if (!hidden.has(c.key) && filters[c.key]) applyFacet(c.key, '');
                       if (sort?.key === c.key && !hidden.has(c.key)) {
                         setSort(null);
                         setPage(1);
@@ -429,12 +491,19 @@ export function DataTable({ caption, columns, rows, keyOf, empty, sticky = true,
         <Pager page={safePage} pageSize={pageSize} total={sorted.length} onPage={setPage} />
       )}
       {detailTitle && detailRow && <Drawer open title={detailTitle} onClose={() => setDetailKey(null)}>
+        <div className="record-summary">
+          <strong>{visibleCols.filter(c => ['code', 'ref_code', 'sku', 'name', 'id'].includes(c.key)).map(c => detailRow[c.key]).find(v => v != null) ?? detailTitle}</strong>
+          {detailRow.status && visibleCols.some(c => c.key === 'status') && <StatusBadge value={detailRow.status} />}
+        </div>
         <dl className="record-fields">
-          {columns.filter(c => !actionColumn(c)).map(c => (
+          {visibleCols.filter(c => !actionColumn(c)).map(c => (
             <div key={c.key}><dt>{c.head || c.label || c.key}</dt><dd>{c.detail?.(detailRow) ?? cell(detailRow, c) ?? '—'}</dd></div>
           ))}
         </dl>
         {renderDetail?.(detailRow)}
+        {columns.some(c => c.detailAction) && <div className="btn-row record-actions">
+          {columns.filter(c => c.detailAction).map(c => <span key={c.key}>{c.detailAction(detailRow, () => setDetailKey(null))}</span>)}
+        </div>}
       </Drawer>}
     </div>
   );
@@ -706,7 +775,7 @@ export function KpiHero({ label, value, delta, hint, tone = 'brand', icon = 'cha
   );
 }
 
-export function KpiCard({ label, value, hint, tone = 'neutral', icon }) {
+export function KpiCard({ label, value, hint, tone = 'neutral', icon, onDetails }) {
   return (
     <article className={'kpi kpi-' + tone}>
       <div className="kpi-top">
@@ -715,6 +784,7 @@ export function KpiCard({ label, value, hint, tone = 'neutral', icon }) {
       </div>
       <div className="kpi-value">{value ?? 'Chưa có dữ liệu'}</div>
       {hint && <div className="kpi-hint">{hint}</div>}
+      {onDetails && <button type="button" className="btn ghost small" aria-label={'Xem bản ghi · ' + label} aria-haspopup="dialog" onClick={onDetails}>Xem bản ghi</button>}
     </article>
   );
 }

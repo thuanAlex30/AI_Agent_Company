@@ -5,12 +5,12 @@ import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
-async function loadOps({ signal, previous } = {}) {
+async function loadOps({ signal, previous, events } = {}) {
   const sections = await readSections({
-    stock: api('/api/products', { signal }),
-    ships: api('/api/shipments', { signal }),
-    pos: api('/api/purchase-orders', { signal }),
-  }, previous);
+    stock: () => api('/api/products', { signal }),
+    ships: () => api('/api/shipments', { signal }),
+    pos: () => api('/api/purchase-orders', { signal }),
+  }, previous, events, {'stock':['order','stock','approval'],'ships':['order','shipment'],'pos':['approval','stock']});
   return {
     ...sections,
     stock: sections.stock ?? [],
@@ -43,7 +43,7 @@ function ReceiptDialog({ order, stock, available, busy, onCancel, onReceive }) {
     <ConfirmDialog open title={'Nhập hàng · ' + order.code} confirmLabel="Xác nhận nhập hàng"
       busy={busy} disabled={!available || !valid} onCancel={onCancel}
       onConfirm={() => onReceive({ ...order, idem, items: lines.map(({ sku, qty }) => ({ sku, qty: Number(qty) })) })}
-      body={<div className="stack">
+      body={<div className="stack" data-unsaved={lines.some(l => l.sku || l.qty) || undefined}>
         <p>Kiểm tra toàn bộ hàng thực nhận. Xác nhận sẽ tăng tồn kho, đóng đơn mua và ghi công nợ {fmtVND(order.amount)}.</p>
         {!available && <p role="alert">Dữ liệu đơn mua hoặc tồn kho đã thay đổi. Hãy đóng và tải lại.</p>}
         {lines.map(({ key, sku, qty }, i) => (
@@ -87,7 +87,10 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
         });
       });
       if (kind === 'po') { toast('Đã tạo PO ' + payload.code, 'ok'); setPoCode(''); setPoAmt(''); }
-      else toast((kind === 'in' ? 'Đã nhập kho ' : 'Đã xuất kho ') + payload.sku, 'ok');
+      else {
+        toast((kind === 'in' ? 'Đã nhập kho ' : 'Đã xuất kho ') + payload.sku, 'ok');
+        setSku(''); setQty('');
+      }
     } else if (kind === 'ship') {
       await api('/api/shipments/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.next }) });
       toast('Vận đơn → ' + payload.next, 'ok');
@@ -156,7 +159,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
       )}
 
       <div className="split-main-side">
-        <SectionCard title="Tồn kho hiện tại">
+        <SectionCard id="ops-stock" command="Tra tồn kho theo SKU" title="Tồn kho hiện tại">
           {stockError && !stock.length ? <ErrorState error={stockError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết tồn kho" caption="Tồn kho hiện tại"
             columns={[
               { key: 'sku', head: 'SKU', render: (p) => <code>{p.sku}</code> },
@@ -164,6 +167,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
               { key: 'stock', filterValue: p => p.stock == null || p.stock_alert == null ? 'Chưa đủ dữ liệu' : isLow(p) ? 'Tồn thấp' : 'Trên ngưỡng', head: 'Tồn', align: 'right', render: (p) => isLow(p) ? <StatusBadge value={`${p.stock} · Tồn thấp`} tone="err" /> : <b className="num-tight">{p.stock ?? '—'}</b> },
               { key: 'stock_alert', head: 'Ngưỡng', align: 'right', render: (p) => p.stock_alert ?? '—' },
             ]}
+            breakdown={{ key: 'stock', title: 'Tồn kho theo ngưỡng cảnh báo', type: 'distribution', unit: 'SKU', updatedAt: data.synced?.stock ?? lastUpdated, stale }}
             rows={stock} keyOf={(p) => p.sku}
             empty={{ title: 'Chưa có sản phẩm' }} />}
         </SectionCard>
@@ -174,7 +178,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
           </SectionCard>}
 
           {canWriteStock && <SectionCard title="Nhập / Xuất kho" desc="Xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
-            <form className="row" onSubmit={(e) => e.preventDefault()}>
+            <form data-unsaved={!!(sku || qty) || undefined} className="row" onSubmit={(e) => e.preventDefault()}>
               <FormField label="SKU"><input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU" /></FormField>
               <FormField label="Số lượng"><input className="input" value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
               <span className="btn-row" style={{ marginBottom: 8 }}>
@@ -185,7 +189,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
           </SectionCard>}
 
           {canWritePo && <SectionCard title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
+            <form data-unsaved={!!(poCode || poAmt) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
               <FormField label="Mã đơn mua"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} required /></FormField>
               <FormField label="Giá trị (VND)"><input className="input" value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>
               <button className="btn" type="submit" disabled={m.busy || !!operation.pending}>Tạo đơn mua</button>
@@ -195,7 +199,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
       </div>
 
       <div className="split-2">
-        <SectionCard title="Vận đơn" desc="Bắt đầu giao khi đang chờ và xác nhận hoàn tất khi đã giao hàng.">
+        <SectionCard id="ops-shipping" command="Theo dõi vận đơn" title="Vận đơn" desc="Bắt đầu giao khi đang chờ và xác nhận hoàn tất khi đã giao hàng.">
           {shipmentError && !ships.length ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết giao hàng"
             columns={[
               { key: 'id', head: 'ID', align: 'right' },
@@ -206,11 +210,12 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
                 return next && canWriteShipment ? <button type="button" className="btn small ghost" disabled={m.busy || !!error || !!shipmentError} onClick={() => setConfirm({ kind: 'ship', payload: { ...s, next } })}>{next === 'shipping' ? 'Bắt đầu giao' : 'Hoàn tất giao'}</button> : '—';
               } },
             ]}
-            rows={ships} keyOf={(s) => s.id} pageSize={10}
+            breakdown={{ key: 'status', title: 'Tình trạng giao hàng', type: 'distribution', unit: 'vận đơn', updatedAt: data.synced?.ships ?? lastUpdated, stale }}
+            entity="shipments" rows={ships} keyOf={(s) => s.id} pageSize={10}
             empty={{ title: 'Chưa có vận đơn' }} />}
         </SectionCard>
 
-        <SectionCard title="Đơn mua hàng" desc="Chỉ nhận hàng cho đơn đã duyệt hoặc đã gửi. Cần tải được danh sách sản phẩm.">
+        <SectionCard id="ops-po" command="Xem đơn mua hàng" title="Đơn mua hàng" desc="Chỉ nhận hàng cho đơn đã duyệt hoặc đã gửi. Cần tải được danh sách sản phẩm.">
           {purchaseError && !pos.length ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết đơn mua"
             columns={[
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
@@ -218,7 +223,8 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
               { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
               { key: 'act', head: '', render: (p) => canWritePo ? <button type="button" className="btn small ghost" disabled={m.busy || !canReceive(p)} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> : '—' },
             ]}
-            rows={pos} keyOf={(p) => p.id} pageSize={10}
+            breakdown={{ key: 'status', title: 'Tiến độ mua hàng', type: 'distribution', unit: 'đơn mua', updatedAt: data.synced?.pos ?? lastUpdated, stale }}
+            entity="purchase_orders" rows={pos} keyOf={(p) => p.id} pageSize={10}
             empty={{ title: 'Chưa có đơn mua' }} />}
         </SectionCard>
       </div>

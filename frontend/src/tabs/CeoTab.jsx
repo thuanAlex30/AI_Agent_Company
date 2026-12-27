@@ -1,3 +1,5 @@
+import { fullScope } from './roleDashboardData.js';
+import SalesTrend from '../components/SalesTrend.jsx';
 import { useMemo } from 'react';
 import { api, fmtVND } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
@@ -7,14 +9,21 @@ import { focusForRole } from '../roleFocus.js';
 import DeptOverview, { DEPT_METRICS } from './DeptOverview.jsx';
 
 // [U1] Mỗi khối gọi API riêng bằng Promise.allSettled; khối 403 bị ẩn thay vì làm sập cả tab.
-async function loadCeo({ signal, previous } = {}) {
-  const sections = await readSections({
-    kpi: api('/api/sales/kpi', { signal }),
-    fin: api('/api/finance/kpis', { signal }),
-    appr: api('/api/approvals?limit=200', { signal }),
-    alerts: api('/api/ops/alerts', { signal }),
-    overview: api('/api/departments/overview', { signal }),
-  }, previous);
+async function loadCeo({ signal, previous, events }, permissions, scope) {
+  const can = permission => !permissions || permissions.includes(permission);
+  const requests = {
+    kpi: () => api('/api/sales/kpi', { signal }),
+    fin: () => api('/api/finance/kpis', { signal }),
+    appr: () => api('/api/approvals?limit=200', { signal }),
+    alerts: () => api('/api/ops/alerts', { signal }),
+    overview: () => api('/api/departments/overview', { signal }),
+  };
+  const needs = { kpi: 'sales.kpi.read', fin: 'finance.read', appr: 'approvals.read', alerts: 'ops.alerts.read', overview: 'departments.overview.read' };
+  for (const key of Object.keys(requests)) {
+    if (!can(needs[key]) || (key === 'overview' && scope && !fullScope(scope))) delete requests[key];
+  }
+  if (!Object.keys(requests).length) throw Object.assign(new Error('Không có quyền xem tổng quan'), { status: 403 });
+  const sections = await readSections(requests, previous, events, {'kpi':['order','approval'],'fin':['order','approval','debt'],'appr':['approval'],'alerts':['stock','order'],'overview':['order','approval','stock','debt','ticket','shipment']});
   return {
     ...sections,
     kpi: sections.kpi ?? null,
@@ -27,17 +36,17 @@ async function loadCeo({ signal, previous } = {}) {
 
 
 function greetingVN() {
-  const h = new Date().getHours();
+  const h = Number(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', hourCycle: 'h23' }));
   if (h < 11) return 'Chào buổi sáng';
   if (h < 14) return 'Chào buổi trưa';
   if (h < 18) return 'Chào buổi chiều';
   return 'Chào buổi tối';
 }
 
-const todayVN = () => new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+const todayVN = () => new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
-export default function CeoTab({ toast, user }) {
-  const { data, loading, refreshing, error, reload } = useQuery(loadCeo, []);
+export default function CeoTab({ toast, user, permissions, scope, onNavigate }) {
+  const { data, loading, refreshing, error, reload, stale } = useQuery(context => loadCeo(context, permissions, scope), [permissions, scope]);
 
 
   const activity = useMemo(() => {
@@ -105,7 +114,7 @@ export default function CeoTab({ toast, user }) {
         </div>
 
         <dl className="exec-strip exec-metrics" aria-label="Chỉ số nhanh điều hành">
-          <div className="exec-strip-item"><dt>Đơn chờ duyệt</dt><dd>{appr == null ? '—' : pending.length}</dd></div>
+          <div className="exec-strip-item"><dt>Chờ duyệt · tối đa 200 đề xuất</dt><dd>{appr == null ? '—' : pending.length}</dd></div>
           <div className="exec-strip-item"><dt>Tồn thấp (SKU)</dt><dd>{alerts?.length ?? '—'}</dd></div>
           <div className="exec-strip-item"><dt>Nhân sự</dt><dd>{overview?.ceo?.headcount ?? overview?.hr?.headcount ?? '—'}</dd></div>
           <div className="exec-strip-item"><dt>Phòng ban có dữ liệu</dt><dd>{overview ? Object.keys(overview).filter((k) => DEPT_METRICS[k] && overview[k] && !overview[k].hidden).length : '—'}</dd></div>
@@ -116,16 +125,14 @@ export default function CeoTab({ toast, user }) {
       {(kpi || fin) && (
         <div className="exec-kpi-grid" role="group" aria-label="Chỉ số kinh doanh và tài chính">
           <KpiHero
-            label="Doanh thu 30 ngày"
+            label="Doanh thu từ 30 ngày trước"
             value={kpi?.revenue30d != null ? fmtVND(kpi.revenue30d) : '—'}
-            count={kpi?.revenue30d != null && Number.isFinite(Number(kpi.revenue30d)) ? Number(kpi.revenue30d) : null}
-            format={(v) => fmtVND(Math.round(v))}
             hint="Chỉ tính đơn đã duyệt"
             icon="chart"
           />
           <div className="exec-kpi-side">
-            <KpiCard label="Đơn 30 ngày" value={kpi?.orders30d ?? '—'} hint="Số đơn đã duyệt" icon="sales" />
-            <KpiCard label="Tỉ lệ thắng" value={kpi?.win_rate != null ? kpi.win_rate + '%' : '—'} hint="Đơn thắng trên tổng số đơn thắng và thua" icon="spark" />
+            <KpiCard label="Đơn từ 30 ngày trước" value={kpi?.orders30d ?? '—'} hint="Số đơn đã duyệt" icon="sales" />
+            <KpiCard label="Tỉ lệ thắng" value={kpi?.win_rate != null ? kpi.win_rate + '%' : '—'} hint="Cơ hội đã thắng trên tổng số cơ hội trong phạm vi" icon="spark" />
             {fin && <KpiCard label="Công nợ phải thu (AR)" value={fin.ar == null ? '—' : fmtVND(fin.ar)} hint="Khoản phải thu còn mở" tone={Number(fin.ar) > 0 ? 'warn' : 'neutral'} icon="finance" />}
             {fin && <KpiCard label="DSO" value={fin.dso != null ? fin.dso + ' ngày' : '—'} hint="Số ngày thu tiền bình quân" icon="clock" />}
           </div>
@@ -136,7 +143,9 @@ export default function CeoTab({ toast, user }) {
         <div className="alert err" role="alert" key={i}><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{friendlyErr(e)}</div><button type="button" className="btn small ghost" onClick={reload}>Thử lại</button></div>
       ))}
 
-      {/* ---------- Executive workspace ---------- */}
+      {error && <ErrorState error={error} onRetry={reload} />}
+      {stale && <p role="status" className="alert warn">Một số chỉ số đang dùng dữ liệu lần cập nhật trước.</p>}
+      {permissions?.includes('sales.kpi.read') && <SalesTrend canReadOrders={permissions.includes('orders.read')} />}
       <div className="exec-layout">
         <div className="exec-col stagger-1 bz-stagger">
           <DeptOverview overview={overview} />
@@ -144,8 +153,8 @@ export default function CeoTab({ toast, user }) {
           {appr != null && (
             <SectionCard
               title="Phê duyệt đang chờ"
-              desc="Chứng từ cần quyết định. Sang tab Phê duyệt để xử lý."
-              actions={<span className="badge warn">{pending.length} chờ</span>}
+              desc="Trong tối đa 200 đề xuất gần nhất."
+              actions={onNavigate && permissions?.includes('approvals.read') && <button className="btn small ghost" onClick={() => onNavigate('approvals')}>Mở hàng chờ</button>}
             >
               <DataTable detailTitle="Chứng từ chờ duyệt" caption="Danh sách phê duyệt đang chờ"
                 columns={[
@@ -156,12 +165,12 @@ export default function CeoTab({ toast, user }) {
                   { key: 'status', head: 'Trạng thái', render: (a) => <StatusBadge value={a.status} /> },
                 ]}
                 rows={pending} pageSize={20} keyOf={(a) => a.id}
-                empty={{ title: 'Không có phê duyệt tồn', hint: 'Mọi đề xuất đã được xử lý.' }} />
+                empty={{ title: 'Không có phê duyệt tồn', hint: 'Không có đề xuất chờ duyệt trong danh sách đã tải.' }} />
             </SectionCard>
           )}
 
           {overview && overview.sales && !overview.sales.hidden && (
-            <SectionCard title="Hiệu quả kinh doanh" desc="Doanh thu, đơn, tỉ lệ thắng và giữ chân khách hàng trong 30 ngày.">
+            <SectionCard title="Hiệu quả kinh doanh" desc="Tỷ lệ chốt và khách hàng quay lại theo số liệu phòng kinh doanh.">
               <div className="split-2">
                 <div className="stack">
                   <div className="stat-box"><span>Doanh thu 30 ngày</span><b>{overview.sales.revenue30d == null ? '—' : fmtVND(overview.sales.revenue30d)}</b></div>
@@ -178,7 +187,7 @@ export default function CeoTab({ toast, user }) {
 
         <div className="exec-col stagger-1 bz-stagger">
           {alerts != null && (
-            <SectionCard title="Cảnh báo vận hành" desc="Tồn kho dưới ngưỡng." actions={<span className="badge err">{alerts.length}</span>}>
+            <SectionCard id="ceo-alerts" command="Xem cảnh báo vận hành" title="Cảnh báo vận hành" desc="Tồn kho dưới ngưỡng." actions={<span className="badge err">{alerts.length}</span>}>
               {!alerts.length
                 ? <EmptyState title="Kho ổn định" hint="Không có SKU nào dưới ngưỡng cảnh báo." icon="ops" />
                 : (

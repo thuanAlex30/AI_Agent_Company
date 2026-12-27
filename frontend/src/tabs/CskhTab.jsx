@@ -41,7 +41,7 @@ export default function CskhTab({ toast, permissions }) {
       // cho ca hai (backend assert scope rieng tung bang => se ghi sai ban ghi
       // hoac bi 403 vi ID thuoc don chu khong thuoc ticket).
       await api('/api/ratings', { method: 'POST', body: JSON.stringify({ customer_id: Number(payload.cust), order_id: Number(payload.order) || null, ticket_id: Number(payload.ticket) || null, stars: Number(payload.stars) }) });
-      toast('Đã đánh giá', 'ok'); reload();
+      toast('Đã đánh giá', 'ok'); setCust(''); setTicket(''); setOrder(''); setStars(''); reload();
     }
   });
 
@@ -69,8 +69,8 @@ export default function CskhTab({ toast, permissions }) {
       {error && <ErrorState error={error} onRetry={reload} />}
 
       <div className="stat-strip" aria-label="Tóm tắt CSKH">
-        <div className="stat-box"><span>Ticket đang mở</span><b>{openTickets.length}</b><em>{tickets.length} tổng ticket</em></div>
-        <div className="stat-box"><span>Đã xử lý</span><b>{resolved.length}</b><em>resolved / closed</em></div>
+        <div className="stat-box"><span>Ticket đang mở</span><b>{openTickets.length}</b><em>{tickets.length} yêu cầu đã tải</em></div>
+        <div className="stat-box"><span>Đã xử lý</span><b>{resolved.length}</b><em>đã giải quyết hoặc đóng</em></div>
         <div className="stat-box"><span>CSAT trung bình</span><b>{csat?.count ? csat.avg : '—'}</b><em>{csatError ? 'Chưa tải được CSAT' : `${csat?.count || 0} lượt đánh giá`}</em></div>
         {canReadSla && <div className="stat-box"><span>Quá hạn SLA</span><b style={{ color: slaCount ? 'var(--err)' : undefined }}>{slaCount ?? '—'}</b><em>{slaCount != null ? 'Theo danh sách đã tải' : 'Mở danh sách để kiểm tra'}</em></div>}
       </div>
@@ -84,7 +84,7 @@ export default function CskhTab({ toast, permissions }) {
 
       <div className="split-main-side">
         <div className="stack">
-          <SectionCard title="Hàng đợi ticket" desc="Chọn một yêu cầu để xem nội dung và hạn xử lý.">
+          <SectionCard id="support-tickets" command="Xem hàng đợi hỗ trợ" title="Hàng đợi ticket" desc="Chọn một yêu cầu để xem nội dung và hạn xử lý.">
             <DataTable detailTitle="Chi tiết yêu cầu" renderDetail={k => k.content && <p className="record-content">{k.content}</p>}
               columns={[
                 { key: 'code', head: 'Mã', render: (k) => <b>{k.code}</b> },
@@ -99,12 +99,13 @@ export default function CskhTab({ toast, permissions }) {
                   </span>
                 ) },
               ]}
-              rows={tickets} keyOf={(k) => k.id} pageSize={20}
+              breakdown={{ key: 'priority', title: 'Mức ưu tiên hỗ trợ', type: 'distribution', unit: 'yêu cầu', updatedAt: lastUpdated, stale }}
+            entity="tickets" rows={tickets} keyOf={(k) => k.id} pageSize={20}
               empty={{ title: 'Chưa có ticket', hint: 'Tạo ticket đầu tiên bằng form bên cạnh.', icon: 'cskh' }} />
           </SectionCard>
 
           {canWrite && <SectionCard title="Tạo yêu cầu hỗ trợ">
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (!content.trim()) { toast('Nhập nội dung ticket', 'err'); return; } m.run('ticket', { content: content.trim(), cat, pri }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+            <form data-unsaved={!!(content) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (!content.trim()) { toast('Nhập nội dung ticket', 'err'); return; } m.run('ticket', { content: content.trim(), cat, pri }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Nội dung"><input className="input" value={content} onChange={(e) => setContent(e.target.value)} placeholder="nội dung" /></FormField>
               <FormField label="Loại"><select className="input" value={cat} onChange={(e) => setCat(e.target.value)}>{CATS.map((c) => <option key={c} value={c}>{c}</option>)}</select></FormField>
               <FormField label="Ưu tiên"><select className="input" value={pri} onChange={(e) => setPri(e.target.value)}><option value="low">low</option><option value="normal">normal</option><option value="high">high</option><option value="urgent">urgent</option></select></FormField>
@@ -118,7 +119,7 @@ export default function CskhTab({ toast, permissions }) {
 
           {canWrite && <SectionCard title="CSAT + Rating" desc="stars 1–5 bắt buộc; order/ticket có thể để trống.">
             <p>CSAT trung bình: <strong>{csat ? `${csat.avg} (${csat.count} lượt)` : '—'}</strong></p>
-            <form className="row" onSubmit={(e) => { e.preventDefault(); const s = Number(stars); if (!cust || !(s >= 1 && s <= 5)) { toast('Nhập customer_id và stars 1–5', 'err'); return; } m.run('rating', { cust, order, ticket, stars }).then(() => { setCust(''); setOrder(''); setTicket(''); setStars(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+            <form data-unsaved={!!(cust || order || ticket || stars) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); const s = Number(stars); if (!cust || !(s >= 1 && s <= 5)) { toast('Nhập customer_id và stars 1–5', 'err'); return; } m.run('rating', { cust, order, ticket, stars }).then(() => { setCust(''); setOrder(''); setTicket(''); setStars(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Customer ID"><input className="input" value={cust} onChange={(e) => setCust(e.target.value)} type="number" min="1" placeholder="customer_id" /></FormField>
               <FormField label="Order ID"><input className="input" value={order} onChange={(e) => setOrder(e.target.value)} type="number" min="1" placeholder="order_id" /></FormField>
               <FormField label="Ticket ID"><input className="input" value={ticket} onChange={(e) => setTicket(e.target.value)} type="number" min="1" placeholder="ticket_id" /></FormField>

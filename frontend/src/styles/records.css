@@ -16,15 +16,6 @@
 }
 .record-fields dt { font-size: 13px; color: var(--text-secondary, inherit); }
 .record-fields dd { margin: 0; font-weight: 550; }
-.agent-grid .agent-tile {
-  display: flex; flex-direction: column; gap: 10px; padding: 16px; cursor: pointer;
-  font: inherit; text-align: start; min-width: 0; overflow-wrap: anywhere; color: var(--text);
-  background: var(--surface-2); border: 1px solid transparent; border-radius: 12px;
-}
-.agent-grid .agent-tile:hover { background: var(--accent-soft); border-color: var(--accent); }
-.agent-tile > span { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.agent-tile small { color: var(--text-secondary); }
-.agent-tile meter { width: 100%; height: 10px; margin-top: auto; }
 @media (pointer: coarse) {
   .tbl .record-open, .tbl-tools .record-select { min-height: 44px; }
   .tbl .record-open { width: 44px; }
@@ -38,3 +29,13 @@
 .tower-priorities button:hover, .tower-priorities button:focus-visible { border-color: var(--accent); color: var(--accent-strong); }
 .tower-priorities strong { font-variant-numeric: tabular-nums; font-size: 1.25rem; }
 @media (max-width: 600px) { .tower-priorities { grid-template-columns: 1fr 1fr; } .tower-priorities button { flex-direction: column-reverse; align-items: start; } }
+
+.trend-pair, .bi-split { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap:clamp(12px,1.2vw,24px); min-inline-size:0 }
+.trend-pair > *, .bi-split > *, .tbl-block > .analytics-chart { min-inline-size:0; max-inline-size:100% }
+.active-filters,.record-summary,.record-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-block:12px; overflow-wrap:anywhere }
+.active-filters button { max-width:100%; white-space:normal; overflow-wrap:anywhere; color:var(--accent-ink); background:var(--surface-2) }
+.record-summary { justify-content:space-between; font-size:1.1rem; font-variant-numeric:tabular-nums }
+.record-actions { padding-block:12px; border-top:1px solid var(--line) }
+.tbl-block > .analytics-chart { margin-block:0 14px }
+.trend-pair { container-type:normal }
+@media (min-width: 1600px) { .trend-pair { grid-template-columns:minmax(0, 3fr) minmax(0, 2fr) } }

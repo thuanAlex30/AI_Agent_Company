@@ -44,7 +44,10 @@ function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actio
 
   const filtered = useMemo(() => {
     const query = q.trim();
-    if (!query) return [...recent, ...items.filter((item) => !recent.includes(item))];
+    if (!query) {
+      const context = items.filter(a => a.id.startsWith('section:'));
+      return [...context, ...recent, ...items.filter(item => !recent.includes(item) && !context.includes(item))];
+    }
     const terms = normText(query).split(/\s+/);
     const matches = items.filter((item) => {
       const text = normText([item.label, item.alias, item.group, item.kind].filter(Boolean).join(' '));
@@ -68,7 +71,7 @@ function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actio
     });
     return matches;
   }, [items, onFilter, q, recent]);
-  const recentCount = q.trim() ? 0 : recent.length;
+  const isRecent = item => !q.trim() && recent.includes(item);
   const selectedIndex = Math.min(idx, Math.max(0, filtered.length - 1));
   const activeItem = filtered[selectedIndex];
 
@@ -144,7 +147,7 @@ function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actio
               onClick={() => select(it)}>
               <span className={'cmdk-icon ' + (it.kind === 'Điều hướng' ? 'nav' : 'act')}><Icon name={it.icon} size={15} /></span>
               <span className="cmdk-label">{it.label}</span>
-              <span className={i < recentCount ? 'cmdk-kind cmdk-recent' : 'cmdk-kind'}>{i < recentCount ? 'Gần đây' : (it.group || it.kind)}</span>
+              <span className={isRecent(it) ? 'cmdk-kind cmdk-recent' : 'cmdk-kind'}>{isRecent(it) ? 'Gần đây' : (it.group || it.kind)}</span>
             </li>
           ))}
         </ul>

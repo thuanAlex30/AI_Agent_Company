@@ -7,11 +7,22 @@ import { Icon } from '../components/icons.jsx';
 // [U1] Legal chỉ còn rủi ro + nhật ký kiểm tra (phê duyệt đã tách sang tab riêng).
 const PAGE_SIZE = 20;
 const fmtDate = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '—');
+const auditFields = {
+  label: 'Nhãn', code: 'Mã', status: 'Trạng thái', level: 'Mức độ', priority: 'Ưu tiên',
+  payment_status: 'Thanh toán', fulfillment_status: 'Thực hiện', stage: 'Giai đoạn', dept_code: 'Phòng ban',
+};
+function auditValues(value) {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return ''; }
+  }
+  return Object.entries(auditFields).flatMap(([key, label]) => {
+    const field = value?.[key];
+    return ['number', 'boolean', 'string'].includes(typeof field) ? [label + ' · ' + field] : [];
+  }).join(', ');
+}
 const fmtDiff = (row) => {
-  const parts = [];
-  if (row.old_json) parts.push('Trước: ' + (typeof row.old_json === 'string' ? row.old_json : JSON.stringify(row.old_json)));
-  if (row.new_json) parts.push('Sau: ' + (typeof row.new_json === 'string' ? row.new_json : JSON.stringify(row.new_json)));
-  return parts.join(' · ') || '—';
+  const before = auditValues(row.old_json), after = auditValues(row.new_json);
+  return [before && 'Trước · ' + before, after && 'Sau · ' + after].filter(Boolean).join(' → ') || 'Không có trường hiển thị';
 };
 
 async function loadLegal({ signal, previous } = {}) {
@@ -28,7 +39,7 @@ async function loadLegal({ signal, previous } = {}) {
   };
 }
 
-export default function LegalTab({ toast }) {
+export default function LegalTab({ toast, permissions }) {
   const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadLegal, []);
   const [rkTitle, setRkTitle] = useState('');
   const [rkLevel, setRkLevel] = useState('medium');
@@ -61,19 +72,20 @@ export default function LegalTab({ toast }) {
 
       <div className="stat-strip" aria-label="Tóm tắt pháp chế">
         <div className="stat-box"><span>Rủi ro</span><b>{risksOk ? (risks || []).length : '—'}</b><em>{risksOk ? openRisks + ' đang mở' : (riskError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
-        <div className="stat-box"><span>Sự kiện kiểm tra</span><b>{auditOk ? (audit || []).length : '—'}</b><em>{auditOk ? 'read-only audit log' : (auditError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
+        <div className="stat-box"><span>Sự kiện kiểm tra</span><b>{auditOk ? (audit || []).length : '—'}</b><em>{auditOk ? 'chỉ xem' : (auditError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
       </div>
 
       <div className="split-main-side">
         {risksOk && (
           <SectionCard title="Sổ rủi ro" desc="Thêm rủi ro mới và chọn mức độ nghiêm trọng.">
-            <form className="row" onSubmit={(e) => { e.preventDefault(); if (!rkTitle.trim()) { toast('Nhập tiêu đề rủi ro', 'err'); return; } m.run('risk', { title: rkTitle.trim(), level: rkLevel }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+            {(!permissions || permissions.includes('risks.write')) && <form data-unsaved={!!(rkTitle) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (!rkTitle.trim()) { toast('Nhập tiêu đề rủi ro', 'err'); return; } m.run('risk', { title: rkTitle.trim(), level: rkLevel }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Tiêu đề rủi ro" htmlFor="risk-title"><input id="risk-title" className="input" value={rkTitle} onChange={(e) => setRkTitle(e.target.value)} placeholder="Tiêu đề rủi ro" /></FormField>
               <FormField label="Mức độ" htmlFor="risk-level"><select id="risk-level" className="input" value={rkLevel} onChange={(e) => setRkLevel(e.target.value)}><option value="low">Thấp</option><option value="medium">Trung bình</option><option value="high">Cao</option><option value="critical">Nghiêm trọng</option></select></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Tạo rủi ro</button>
-            </form>
+            </form>}
             <DataTable detailTitle="Chi tiết rủi ro" columns={[{ key: 'title', head: 'Tiêu đề' }, { key: 'level', head: 'Mức độ', render: (r) => <StatusBadge value={r.level} /> }, { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> }]}
-              rows={risks} pageSize={20} keyOf={r => r.id ?? r.code ?? r.title} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
+              breakdown={{ key: 'level', title: 'Mức độ rủi ro', type: 'bar', unit: 'rủi ro', updatedAt: data.synced?.risks ?? lastUpdated, stale }}
+            entity="risks" rows={risks} pageSize={20} keyOf={r => r.id ?? r.code ?? r.title} empty={{ title: 'Chưa có rủi ro', icon: 'legal' }} />
           </SectionCard>
         )}
 

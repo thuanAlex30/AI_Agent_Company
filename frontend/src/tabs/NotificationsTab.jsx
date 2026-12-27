@@ -116,7 +116,7 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
               {shown.map((n) => (
                 <NotificationRow key={n.id} n={n}
                   flash={notif.lastEvent && notif.lastEvent.id === n.id ? notif.lastEvent.at : null}
-                  onOpen={(x) => { if (!x.read_at) notif.markRead(x.id); if (x.link) onNotificationNavigate?.(x.link); }}
+                  onOpen={(x) => { if (!x.read_at) notif.markRead(x.id); if (x.link) onNotificationNavigate?.(x.link, x); }}
                   onRead={(id) => notif.markRead(id)}
                   onRemove={async (id) => { if (await notif.remove(id)) toast?.('Đã xóa thông báo', 'ok'); }} />
               ))}

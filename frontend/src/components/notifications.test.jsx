@@ -78,7 +78,7 @@ describe('NotificationBell', () => {
     // Bam vao thong bao chua doc => markRead + dieu huong toi link noi bo.
     await userEvent.click(screen.getByRole('button', { name: /Chưa đọc: Cần duyệt/ }));
     expect(notif.markRead).toHaveBeenCalledWith(11);
-    expect(onNavigate).toHaveBeenCalledWith('/approvals');
+    expect(onNavigate).toHaveBeenCalledWith('/approvals', N1);
   });
 
   it('bam thong bao da doc khong goi markRead lan nua', async () => {

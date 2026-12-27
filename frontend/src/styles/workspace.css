@@ -303,10 +303,5 @@ body:has(.erp.open, .erp.dialog-open, .dlg-scrim, .drawer-scrim) { overflow-y: h
 
 .workspace-fieldset { min-inline-size: 0; border: 0; margin: 0; padding: 0; }
 .combo-list [aria-selected="true"] { background: var(--accent-soft); color: var(--accent-ink); }
-.agent-grid {
-  display: grid;
-  gap: var(--workspace-gap);
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-}
 .notif-preference-state { margin-block-end: var(--s-3); }
 

@@ -12,6 +12,7 @@ const { writeAudit } = require('../common/audit');
 const notify = require('../common/notify');
 const logger = require('../common/logger');
 const salesService = require('../modules/sales/service');
+const salesTrend = require('../modules/sales/trend');
 
 const router = express.Router();
 router.use(authenticate);
@@ -291,6 +292,18 @@ router.get('/orders/:id/ai', requireScoped('orders.read'), async (req, res) => {
     await assertBusinessScope(null, req.user, 'orders', orderId);
     const timeline = require('../modules/ai/order-timeline');
     return ok(res, await timeline.forOrder(null, orderId));
+  } catch (e) { return fail(res, e); }
+});
+
+router.get('/sales/trend', requireScoped('sales.kpi.read'), async (req, res) => {
+  try {
+    return ok(res, await salesTrend.daily(req.user, req.query));
+  } catch (e) { return fail(res, e); }
+});
+
+router.get('/sales/trend/orders', requireScoped('sales.kpi.read'), requireScoped('orders.read'), async (req, res) => {
+  try {
+    return ok(res, await salesTrend.orders(req.user, req.query));
   } catch (e) { return fail(res, e); }
 });
 

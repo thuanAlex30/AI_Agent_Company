@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { canSeeTab, defaultTabFor, orderGroupsForRole } from './App.jsx';
@@ -81,6 +81,27 @@ describe('App', () => {
     expect(window.location.hash).toBe('#/sales');
     act(() => window.history.back());
     await waitFor(() => expect(nav.getByRole('button', { name: 'QA' })).toHaveAttribute('aria-current', 'page'));
+  });
+
+  it('giữ biểu mẫu QA khi hủy chuyển trang và bỏ cảnh báo sau khi xóa nội dung', async () => {
+    window.history.replaceState(null, '', '/#/qa');
+    const me = { ...ME_STAFF, permissions: [...ME_STAFF.permissions, 'qa.write'] };
+    mockFetch({ '/api/auth/me': () => ({ body: okBody(me) }), '/api/qa-checks': () => ({ body: okBody([]) }), ...healthRoute() });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      render(<App />);
+      const input = await screen.findByRole('spinbutton');
+      const nav = within(screen.getByRole('navigation', { name: 'Module nghiệp vụ' }));
+      await userEvent.type(input, '42');
+      await userEvent.click(nav.getByRole('button', { name: 'Sales' }));
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(input).toHaveValue(42);
+      expect(window.location.hash).toBe('#/qa');
+      await userEvent.clear(input);
+      await userEvent.click(nav.getByRole('button', { name: 'Sales' }));
+      expect(window.location.hash).toBe('#/sales');
+      expect(confirm).toHaveBeenCalledTimes(1);
+    } finally { confirm.mockRestore(); }
   });
 
   it('explains a denied deep link without fetching the restricted module', async () => {

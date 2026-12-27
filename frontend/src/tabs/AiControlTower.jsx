@@ -1,24 +1,28 @@
+import { AnalyticsChart } from '../components/AnalyticsChart.jsx';
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { ConfirmDialog, DataTable, Drawer, Timeline, ErrorState, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, Tabs, useMutation, EmptyState } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, Drawer, Timeline, ErrorState, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, statusLabel, Tabs, useMutation, EmptyState } from '../components/ui.jsx';
 import { useSearch, normText } from '../hooks/useSearch.js';
 import { Icon } from '../components/icons.jsx';
 import IntelligenceCenter from './IntelligenceCenter.jsx';
 import DecisionCenter from './DecisionCenter.jsx';
 
-async function loadTower({ signal } = {}) {
+async function loadTower({ signal, previous } = {}) {
   const [tower, model] = await Promise.all([
     api('/api/ai/control-tower', { signal }),
-    api('/api/ai/model-status', { signal }).catch(() => null),
+    previous?.errors?.[1]?.status === 403 ? { error: previous.errors[1] } : api('/api/ai/model-status', { signal }).then(value => ({ value }), error => {
+      if (error.status === 401 || error.code === 'AUTH_EXPIRED') throw error;
+      return { error };
+    }),
   ]);
-  return { ...tower, model_status: model };
+  return { ...tower, model_status: model.value ?? null, errors: [null, model.error ?? null] };
 }
 
 const KIND_TONE = { fact: 'ok', strong_inference: 'ok', weak_inference: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 const CONF_TONE = { verified: 'ok', strong: 'ok', weak: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 
-const STATUS_TONE = { critical: 'err', attention: 'warn', ok: 'ok', unknown: 'neutral', error: 'err', not_registered: 'neutral', online: 'ok', degraded: 'warn', offline: 'err', disabled: 'neutral' };
+const STATUS_TONE = { stale: 'warn', critical: 'err', attention: 'warn', ok: 'ok', unknown: 'neutral', error: 'err', not_registered: 'neutral', online: 'ok', degraded: 'warn', offline: 'err', disabled: 'neutral' };
 const ACTIONS = {
   orchestrate: { title: 'Chạy 1 vòng', description: 'Gửi yêu cầu xử lý tối đa 10 sự kiện đang chờ.', permission: 'ai.orchestrate', icon: 'refresh' },
   work: { title: 'Thực thi nhiệm vụ', description: 'Gửi yêu cầu thực thi tối đa 10 nhiệm vụ đang chờ theo quyền của từng nhiệm vụ.', permission: 'ai.orchestrate', icon: 'spark' },
@@ -32,11 +36,12 @@ function measuredAgents(agents, stamp, stale) {
     if (agent.status !== 'online') return agent;
     const age = Date.parse(stamp) - Date.parse(agent.last_heartbeat_at);
     // Only present an online sample if it is within two monitoring intervals.
-    return !stale && age >= 0 && age <= 90000 ? agent : { ...agent, status: 'unknown' };
+    if (!Number.isFinite(age) || age < 0) return { ...agent, status: 'unknown' };
+    return !stale && age <= 90000 ? agent : { ...agent, status: 'stale' };
   });
 }
 
-function AgentGrid({ agents = [], tasks = [], executions = [] }) {
+function AgentGrid({ agents = [], tasks = null, executions = [] }) {
   const [selected, setSelected] = useState(null);
   const [status, setStatus] = useState('');
   const query = normText(useSearch()).trim();
@@ -44,29 +49,35 @@ function AgentGrid({ agents = [], tasks = [], executions = [] }) {
     normText([a.key, a.name, a.dept, a.modelTier].join(' ')).includes(query));
   const agent = agents.find(a => a.key === selected);
   const history = agent ? executions.filter(a => a.agent_key === agent.key) : [];
-  const related = agent ? tasks.filter(t => t.assignee_agent === agent.key) : [];
+  const recentByAgent = new Map();
+  for (const task of tasks || []) {
+    if (task.assignee_agent) recentByAgent.set(task.assignee_agent, (recentByAgent.get(task.assignee_agent) || 0) + 1);
+  }
+  const related = agent ? (tasks || []).filter(t => t.assignee_agent === agent.key) : [];
   if (!agents.length) return <EmptyState title="Chưa có agent nào được đăng ký" />;
   return <>
     <div className="tbl-tools">
       <span className="tbl-count" aria-live="polite">{visible.length} / {agents.length} tác nhân</span>
       <select className="record-select" aria-label="Lọc trạng thái tác nhân" value={status} onChange={e => setStatus(e.target.value)}>
         <option value="">Tất cả trạng thái</option>
-        {[...new Set([...agents.map(a => a.status), status].filter(Boolean))].map(v => <option value={v} key={v}>{v}</option>)}
+        {[...new Set([...agents.map(a => a.status), status].filter(Boolean))].map(v => <option value={v} key={v}>{statusLabel(v)}</option>)}
       </select>
     </div>
     {!visible.length && <EmptyState title="Không có tác nhân phù hợp" hint="Thay đổi bộ lọc hoặc từ khóa tìm nhanh." />}
-    <div className="agent-grid">
-      {visible.map(a => (
-        <button type="button" key={a.key} className="agent-tile" aria-haspopup="dialog" onClick={() => setSelected(a.key)}>
-          <span><strong>{a.name || a.key}</strong><StatusBadge value={a.status} tone={STATUS_TONE[a.status] || 'neutral'} /></span>
-          <small>{[a.dept, a.modelTier].filter(Boolean).join(' · ') || '—'}</small>
-          {a.budget?.used != null && a.budget.daily > 0 && <>
-            <meter aria-label="Lượng token đã sử dụng" min="0" max={a.budget.daily} value={a.budget.used} />
-            <small>{a.budget.used} / {a.budget.daily} token</small>
-          </>}
-        </button>
-      ))}
-    </div>
+    {!!visible.length && <div className="bi-split">
+      <AnalyticsChart type="matrix" title="Liên lạc với tác nhân" description="Chọn tác nhân để xem nhiệm vụ và lịch sử thực thi"
+        selected={selected} onSelect={p => setSelected(p.id)} items={visible.map(a => ({
+          id: a.key, label: (a.name || a.key) + " · " + statusLabel(a.status), value: tasks ? (recentByAgent.get(a.key) || 0) : null,
+          detail: [a.dept, a.modelTier, a.circuit_state && 'Ngắt mạch · ' + a.circuit_state].filter(Boolean).join(' · '),
+          tone: STATUS_TONE[a.status],
+        }))} unit="việc gần đây" />
+      {visible.some(a => a.budget?.used != null && a.budget.daily > 0) && <AnalyticsChart
+        type="bar" title="Tỷ lệ ngân sách đã dùng" unit="%" selected={selected} onSelect={p => setSelected(p.id)}
+        items={visible.filter(a => a.budget?.used != null && a.budget.daily > 0).map(a => ({
+          id: a.key, label: a.name || a.key, value: Math.round(a.budget.used * 1000 / a.budget.daily) / 10,
+          detail: a.budget.used + ' / ' + a.budget.daily + ' token', tone: a.budget.used >= a.budget.daily ? 'warn' : undefined,
+        }))} />}
+    </div>}
     {agent && <Drawer open title={agent.name || agent.key} onClose={() => setSelected(null)}>
       <dl className="record-fields">
         <div><dt>Mã tác nhân</dt><dd>{agent.key}</dd></div>
@@ -74,13 +85,18 @@ function AgentGrid({ agents = [], tasks = [], executions = [] }) {
         <div><dt>Trạng thái</dt><dd><StatusBadge value={agent.status} tone={STATUS_TONE[agent.status] || 'neutral'} /></dd></div>
         <div><dt>Nhóm mô hình</dt><dd>{agent.modelTier || '—'}</dd></div>
         <div><dt>Ngắt mạch</dt><dd>{agent.circuit_state || '—'}</dd></div>
+        {agent.budget?.used != null && agent.budget.daily > 0 && <div>
+          <dt>Ngân sách token</dt><dd>{agent.budget.used} / {agent.budget.daily}
+            <meter aria-label="Lượng token đã sử dụng" min="0" max={agent.budget.daily} value={agent.budget.used} />
+          </dd>
+        </div>}
         {agent.last_heartbeat_at && <div><dt>Tín hiệu gần nhất</dt><dd>{String(agent.last_heartbeat_at).replace('T', ' ').slice(0, 19)}</dd></div>}
       </dl>
       <h3>Nhiệm vụ gần đây</h3>
       {related.length ? <Timeline items={related.map(t => ({
         key: t.id, title: [t.code, t.objective].filter(Boolean).join(' · '), meta: [t.status, t.updated_at || t.created_at].filter(Boolean).join(' · '),
         tone: t.status === 'failed' ? 'danger' : t.status === 'completed' ? 'ok' : 'info',
-      }))} /> : <p className="muted">Chưa có nhiệm vụ liên quan trong dữ liệu đã tải.</p>}
+      }))} /> : <p className="muted">{tasks ? 'Chưa có nhiệm vụ liên quan trong dữ liệu đã tải.' : 'Chưa có dữ liệu nhiệm vụ.'}</p>}
       {history.length > 0 && <><h3>Lần thực thi gần đây</h3><Timeline items={history.map(a => ({
         key: a.id, title: a.tool, meta: [a.status, a.created_at].filter(Boolean).join(' · '),
         tone: a.status === 'executed' ? 'ok' : 'warn',
@@ -122,6 +138,9 @@ export default function AiControlTower({ toast, permissions = [] }) {
   const actions = data.actions || {};
   const fallback = data.fallback || [];
   const agents = list => measuredAgents(list, data.generated_at, stale);
+  const measured = agents(data.agents);
+  const healthy = h.status === 'healthy' && measured.some(a => a.status === 'online') &&
+    !measured.some(a => ['offline','degraded','error','stale','unknown'].includes(a.status) || a.circuit_state === 'open');
   const openCount = Array.isArray(data.fallback) ? fallback.filter(f => f.status === 'open').length : null;
   // V15.2: pham vi du lieu do BACKEND quyet dinh. Frontend chi HIEN THI dung
   // pham vi do (khong tu mo rong, khong tu loc lai theo quyen doan tu ten role).
@@ -155,8 +174,8 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       {error && <ErrorState error={error} onRetry={reload} />}
       <div className="kpis" role="group" aria-label="Chỉ số AI vận hành">
-        <KpiCard label="Trạng thái AI" value={stale ? 'Dữ liệu cũ' : { healthy: 'Ổn định', degraded: 'Suy giảm' }[h.status] || h.status || 'Chưa xác định'} icon="spark" tone={stale ? 'warn' : h.status === 'healthy' ? 'ok' : h.status ? 'warn' : 'neutral'} />
-        <KpiCard label="Mô hình" value={model?.model ? String(model.model).split('/').pop() : '—'} hint={model ? (model.available ? 'Sẵn sàng' : 'Không sẵn sàng') : 'Chưa tải được trạng thái'} icon="spark" tone={model ? model.available ? 'ok' : 'warn' : 'neutral'} />
+        <KpiCard label="Trạng thái AI" value={stale ? 'Dữ liệu cũ' : { healthy: healthy ? 'Ổn định' : 'Chưa đủ tín hiệu', degraded: 'Suy giảm' }[h.status] || h.status || 'Chưa xác định'} icon="spark" tone={stale ? 'warn' : healthy ? 'ok' : h.status ? 'warn' : 'neutral'} />
+        <KpiCard label="Mô hình" value={model?.model ? String(model.model).split('/').pop() : '—'} hint={model?.available != null ? (model.available ? 'Sẵn sàng' : 'Không sẵn sàng') : 'Chưa tải được trạng thái'} icon="spark" tone={model?.available != null ? model.available ? 'ok' : 'warn' : 'neutral'} />
         <KpiCard label="Sự kiện chờ" value={h.events?.pending ?? '—'} icon="refresh" tone={Number(h.events?.dead) > 0 ? 'err' : 'neutral'} />
         <KpiCard label="Nhiệm vụ quá hạn" value={tasks.overdue ?? '—'} icon="clock" tone={Number(tasks.overdue) > 0 ? 'err' : 'neutral'} />
         <KpiCard label="Cần người tiếp quản" value={h.fallback?.open ?? '—'} icon="alert" tone={Number(h.fallback?.open) > 0 ? 'warn' : 'neutral'} />
@@ -208,7 +227,8 @@ export default function AiControlTower({ toast, permissions = [] }) {
           </SectionCard>
           <SectionCard title="Sức khỏe AI" desc="Trạng thái liên lạc và cơ chế ngắt khi có lỗi.">
             <DataTable detailTitle="Tình trạng tác nhân"
-              rows={agents(h.agents)}
+              breakdown={{ key: 'status', title: 'Trạng thái liên lạc', type: 'distribution', unit: 'tác nhân', updatedAt: lastUpdated, stale }}
+            rows={agents(h.agents)}
               keyOf={(r) => r.key}
               empty="Chưa có agent được đăng ký."
               columns={[
@@ -216,7 +236,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
                 { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} tone={STATUS_TONE[r.status] || 'neutral'} /> },
                 { key: 'circuit_state', head: 'Circuit', render: (r) => <StatusBadge value={r.circuit_state || '—'} tone={r.circuit_state === 'open' ? 'err' : r.circuit_state === 'closed' ? 'ok' : 'neutral'} /> },
                 { key: 'consecutive_failures', head: 'Lỗi liên tiếp' },
-                { key: 'last_heartbeat_at', head: 'Nhịp tim', render: (r) => (r.last_heartbeat_at ? String(r.last_heartbeat_at).slice(0, 16).replace('T', ' ') : '—') },
+                { key: 'last_heartbeat_at', head: 'Tín hiệu gần nhất', render: (r) => (r.last_heartbeat_at ? String(r.last_heartbeat_at).slice(0, 16).replace('T', ' ') : '—') },
               ]}
             />
           </SectionCard>
@@ -230,9 +250,9 @@ export default function AiControlTower({ toast, permissions = [] }) {
       {tab === 'risk' && (
         <SectionCard title="Enterprise Risk Center" desc="Finding mâu thuẫn hoặc bằng chứng yếu trong 7 ngày (theo phạm vi phòng ban của bạn).">
           <div className="kpis" role="list" aria-label="Chỉ số rủi ro">
-            <KpiCard label="Mục rủi ro" value={data.risk_center?.items?.length ?? 0} hint="finding cần xem" icon="alert" tone={(data.risk_center?.items?.length ?? 0) ? 'warn' : 'ok'} />
-            <KpiCard label="Mâu thuẫn" value={data.risk_center?.conflicts ?? 0} hint="số liệu không khớp" icon="alert" tone={(data.risk_center?.conflicts ?? 0) ? 'err' : 'ok'} />
-            <KpiCard label="Bằng chứng yếu" value={data.risk_center?.low_evidence ?? 0} hint="hypothesis/unknown" icon="spark" tone="neutral" />
+            <KpiCard label="Mục rủi ro" value={data.risk_center?.items?.length ?? '—'} hint="finding cần xem" icon="alert" tone={(data.risk_center?.items?.length ?? 0) ? 'warn' : 'ok'} />
+            <KpiCard label="Mâu thuẫn" value={data.risk_center?.conflicts ?? '—'} hint="số liệu không khớp" icon="alert" tone={(data.risk_center?.conflicts ?? 0) ? 'err' : 'ok'} />
+            <KpiCard label="Bằng chứng yếu" value={data.risk_center?.low_evidence ?? '—'} hint="hypothesis/unknown" icon="spark" tone="neutral" />
             <KpiCard label="AR quá hạn" value={data.risk_center?.financial_exposure?.ar_overdue ?? '—'} hint={data.risk_center?.financial_exposure?.ar_overdue_count == null ? 'chưa có dữ liệu' : `${data.risk_center.financial_exposure.ar_overdue_count} khoản`} icon="clock" tone={Number(data.risk_center?.financial_exposure?.ar_overdue) > 0 ? 'err' : 'ok'} />
           </div>
           <DataTable detailTitle="Chi tiết rủi ro"
@@ -253,7 +273,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       {tab === 'workforce' && (
         <>
-          <SectionCard title="AI Workforce Center" desc="Agent trong phạm vi của bạn: trạng thái, circuit, ngân sách token đọc từ DB. Agent ngoài phạm vi không hiển thị chi tiết.">
+          <SectionCard title="Lực lượng AI" desc="Tình trạng kết nối, ngắt mạch và hạn mức token trong phạm vi phụ trách.">
             <div className="kpis" role="list" aria-label="Chỉ số lực lượng AI">
               <KpiCard label="Agent" value={data.ai_workforce?.agents_total ?? '—'} hint="trong phạm vi của bạn" icon="team" tone="neutral" />
               <KpiCard label="Hàng đợi" value={data.ai_workforce?.queue_depth ?? '—'} hint="task chờ nhận" icon="refresh" tone="neutral" />
@@ -290,7 +310,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
               ['false_positive_rate', 'Báo động sai'], ['time_to_resolution_min', 'Phút đến khi xong'],
               ['cost_per_completed_objective', 'Chi phí/mục tiêu']].map(([k, label]) => {
               const v = data.learning_center?.[k];
-              return <KpiCard key={k} label={label} value={v == null ? 'chưa đủ dữ liệu' : (typeof v === 'number' ? Math.round(v * 100) / 100 : v)} hint={`mẫu: ${data.learning_center?.samples?.[k] ?? 0}`} icon="spark" tone={v == null ? 'neutral' : 'ok'} />;
+              return <KpiCard key={k} label={label} value={v == null ? 'chưa đủ dữ liệu' : (typeof v === 'number' ? Math.round(v * 100) / 100 : v)} hint={`mẫu: ${data.learning_center?.samples?.[k] ?? '—'}`} icon="spark" tone={v == null ? 'neutral' : 'ok'} />;
             })}
           </div>
           <DataTable detailTitle="Hiệu quả tác nhân"
@@ -308,7 +328,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
             ]}
           />
           <p className="muted" style={{ fontSize: 12 }}>
-            Policy drift: {data.learning_center?.policy_drift_blocked ? 'đã chặn' : 'chưa rõ'} · lần cố đổi chính sách: {data.learning_center?.policy_drift_attempts ?? 0}.
+            Policy drift: {data.learning_center?.policy_drift_blocked ? 'đã chặn' : 'chưa rõ'} · lần cố đổi chính sách: {data.learning_center?.policy_drift_attempts ?? '—'}.
             Học không được phép sửa permission matrix, hạn mức tài chính hay tool allowlist.
           </p>
         </SectionCard>
@@ -316,13 +336,14 @@ export default function AiControlTower({ toast, permissions = [] }) {
 
       {tab === 'agents' && (
         <SectionCard title="Tác nhân và bộ điều phối" desc="Chọn tác nhân để xem trạng thái và các nhiệm vụ gần đây trong phạm vi của bạn.">
-          <AgentGrid agents={agents(data.agents)} tasks={tasks.recent || []} executions={actions.recent || []} />
+          <AgentGrid agents={measured} tasks={tasks.recent} executions={actions.recent || []} />
         </SectionCard>
       )}
 
       {tab === 'tasks' && (
         <SectionCard title="Nhiệm vụ AI Workforce" desc="Lọc theo trạng thái và hạn xử lý trong tối đa 50 nhiệm vụ gần nhất.">
           <DataTable detailTitle="Chi tiết nhiệm vụ"
+            breakdown={{ key: 'status', title: 'Tiến độ nhiệm vụ gần đây', type: 'distribution', unit: 'việc', updatedAt: lastUpdated, stale }}
             rows={tasks.recent || []}
             keyOf={(r) => r.id}
             empty="Chưa có nhiệm vụ nào."
@@ -343,7 +364,8 @@ export default function AiControlTower({ toast, permissions = [] }) {
         <>
           <SectionCard title="Hành động AI đã thực thi" desc="Kết quả thực thi và mức tự chủ của từng tác nhân.">
             <DataTable detailTitle="Hành động đã thực thi"
-              rows={actions.recent || []}
+              breakdown={{ key: 'status', title: 'Kết quả thực thi gần đây', type: 'distribution', unit: 'lượt', updatedAt: lastUpdated, stale }}
+            rows={actions.recent || []}
               keyOf={(r) => r.id}
               empty="Chưa có hành động nào."
               columns={[
@@ -393,7 +415,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
         </SectionCard>
       )}
       </div>
-      <ConfirmDialog open={!!confirmation} title={confirmation ? ACTIONS[confirmation.kind].title : ''} busy={m.busy}
+      <ConfirmDialog disabled={stale || !permits(confirmation?.kind || 'takeover') || (confirmation?.kind === 'takeover' && !fallback.some(f => f.id === confirmation.payload.id && f.status === 'open'))} open={!!confirmation} title={confirmation ? ACTIONS[confirmation.kind].title : ''} busy={m.busy}
         body={confirmation && <>
           <p>{confirmation.kind === 'takeover' ? `Nhận phụ trách mục #${confirmation.payload.id}. Mục này sẽ được gán cho bạn.` : ACTIONS[confirmation.kind].description}</p>
           {m.error && <div className="alert err" role="alert">{friendlyErr(m.error)}</div>}

@@ -163,7 +163,8 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   function openItem(n) {
     setOpen(false);
     if (!n.read_at) notif.markRead(n.id);
-    onNavigate && onNavigate(n.link || '/notifications');
+    if (n.entity_id != null && n.entity_type) onNavigate?.(n.link || '/notifications', n);
+    else onNavigate?.(n.link || '/notifications');
   }
 
   return (

@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { api, fmtVND } from '../api.js';
+import { RecordIntent } from '../hooks/useWorkspaceValue.js';
+import { useContext, useState } from 'react';
+import { api, fmtVND, sumVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Tabs, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
@@ -26,6 +27,8 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   const [confirm, setConfirm] = useState(null); // {approval, decision}
   const [note, setNote] = useState('');
   const [tab, setTab] = useState('pending');
+  const intent = useContext(RecordIntent);
+  const [opened, setOpened] = useState(null);
 
   const m = useMutation(async (payload) => {
     await api('/api/approvals/' + payload.id + '/decide', {
@@ -42,12 +45,14 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   }
   const pending = (data || []).filter((x) => x.status === 'pending');
   const decided = (data || []).filter((x) => x.status !== 'pending');
+  if (intent?.entity === 'approvals' && intent !== opened) {
+    setTab(decided.some(a => String(a.id) === intent.id) ? 'history' : 'pending');
+    setOpened(intent);
+  }
   const current = confirm && pending.find(a => a.id === confirm.approval.id);
   const outdated = !!confirm && (!current || ['ref_id', 'ref_amount', 'level', 'requester', 'ref_code'].some(k => current[k] !== confirm.approval[k]));
   const openDecision = (a, decision) => { m.setError(null); setNote(''); setConfirm({ approval: a, decision }); };
-  const pendingValue = pending.reduce((s, a) => s + Number(a.ref_amount || 0), 0);
-  // Tổng giá trị hiển thị dạng rút gọn để không trùng chuỗi với số tiền từng dòng trong bảng.
-  const compactVND = (v) => (v >= 1e9 ? (v / 1e9).toFixed(1).replace('.', ',') + ' tỷ' : v >= 1e6 ? (v / 1e6).toFixed(1).replace('.', ',') + ' tr' : v.toLocaleString('vi-VN') + 'đ');
+  const pendingValue = sumVND(pending, a => a.ref_amount);
 
   return (
     <>
@@ -60,7 +65,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
 
       <div className="stat-strip" aria-label="Tóm tắt phê duyệt">
         <div className="stat-box"><span>Chờ quyết định</span><b>{pending.length}</b><em>trên {data ? data.length : 0} chứng từ</em></div>
-        <div className="stat-box"><span>Giá trị chờ duyệt</span><b>{compactVND(pendingValue)}</b><em>chứng từ đã tải</em></div>
+        <div className="stat-box"><span>Giá trị chờ duyệt</span><b>{pendingValue == null ? '—' : pendingValue.toLocaleString('vi-VN') + ' VND'}</b><em>chứng từ đã tải</em></div>
         <div className="stat-box"><span>Đã xử lý</span><b>{decided.length}</b><em>chứng từ đã tải</em></div>
         <div className="stat-box"><span>Quyền quyết định</span><b>{canDecide ? 'Có' : 'Chỉ xem'}</b></div>
       </div>
@@ -73,7 +78,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         </div>
       )}
 
-      <SectionCard title="Chứng từ phê duyệt">
+      <SectionCard id="approvals-list" command="Xem chứng từ phê duyệt" title="Chứng từ phê duyệt">
         <Tabs items={[{ id: 'pending', label: 'Đang chờ', count: pending.length }, { id: 'history', label: 'Đã xử lý', count: decided.length }]}
           value={tab} onChange={setTab} ariaLabel="Trạng thái phê duyệt" panelId="approval-list" />
         <div id="approval-list" role="tabpanel" aria-labelledby={`approval-list-tab-${tab}`} className="workspace-tab-panel">
@@ -89,9 +94,11 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
               ),
             }] : []),
           ]}
-          key="pending" rows={pending} keyOf={(a) => a.id} pageSize={PAGE_SIZE}
+          key="pending" breakdown={{ key: 'level', title: 'Hồ sơ theo cấp phê duyệt', type: 'bar', unit: 'hồ sơ', updatedAt: lastUpdated, stale }}
+            entity="approvals" rows={pending} keyOf={(a) => a.id} pageSize={PAGE_SIZE}
           empty={{ title: 'Không có phê duyệt tồn', hint: 'Chưa có chứng từ chờ duyệt trong danh sách đã tải.', icon: 'approvals' }} />
-          : <DataTable detailTitle="Chi tiết phê duyệt" caption="Lịch sử phê duyệt" key="history" rows={decided} pageSize={PAGE_SIZE}
+          : <DataTable detailTitle="Chi tiết phê duyệt" caption="Lịch sử phê duyệt" key="history" breakdown={{ key: 'status', title: 'Kết quả phê duyệt', type: 'distribution', unit: 'hồ sơ', updatedAt: lastUpdated, stale }}
+            entity="approvals" rows={decided} pageSize={PAGE_SIZE}
             columns={[
               ...summaryColumns,
               { key: 'status', head: 'Quyết định', render: (a) => <StatusBadge value={a.status} /> },

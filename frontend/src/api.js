@@ -152,8 +152,28 @@ export function apiUpload(path, formData, opts = {}) {
   return request(path, { ...opts, method: opts.method || 'POST', body: formData }, generation, true, true);
 }
 
+// PostgreSQL amounts are whole đồng. A missing or rounded input cannot be summed safely.
+export function wholeVND(value) {
+  if (typeof value === 'bigint') return value;
+  if (Number.isSafeInteger(value) || (typeof value === 'string' && /^-?[0-9]+$/.test(value.trim()))) return BigInt(value);
+  return null;
+}
+export function sumVND(rows, amount) {
+  let total = 0n;
+  for (const row of rows) {
+    const value = wholeVND(amount(row));
+    if (value == null) return null;
+    total += value;
+  }
+  return total;
+}
+
 export function fmtVND(n) {
-  if (n == null || n === '' || !Number.isFinite(Number(n))) return '—';
+  if (typeof n === 'bigint' || (typeof n === 'string' && /^-?[0-9]+$/.test(n.trim()))) {
+    return BigInt(n).toLocaleString('vi-VN') + 'đ';
+  }
+  if (typeof n === 'number' && Number.isInteger(n) && !Number.isSafeInteger(n)) return '—';
+  if (n == null || typeof n === 'boolean' || String(n).trim() === '' || !Number.isFinite(Number(n))) return '—';
   return Number(n).toLocaleString('vi-VN') + 'đ';
 }
 

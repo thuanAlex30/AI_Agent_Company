@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { useQuery, friendlyErr } from '../hooks/useApi.js';
+import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
-async function loadIt({ signal } = {}) {
-  const [health, rows] = await Promise.all([api('/api/it/health', { signal }), api('/api/it-incidents', { signal })]);
-  return { health, rows: rows || [] };
-}
-
-export default function ItTab({ toast }) {
-  const { data, loading, error, reload, lastUpdated, stale } = useQuery(loadIt, []);
+export default function ItTab({ toast, permissions, scope }) {
+  const canWrite = !permissions || permissions.includes('it.write');
+  const canViewHealth = !permissions || (permissions.includes('it.health.read') && (scope?.all_depts || scope?.depts === 'ALL'));
+  const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal, previous }) =>
+    readSections({
+      rows: api('/api/it-incidents', { signal }),
+      health: canViewHealth ? api('/api/it/health', { signal }) : null,
+    }, previous), [canViewHealth]);
   const [code, setCode] = useState('');
   const [title, setTitle] = useState('');
   const [sev, setSev] = useState('p3');
@@ -26,7 +27,7 @@ export default function ItTab({ toast }) {
 
   if (loading) return (<><PageHeader title="Công nghệ" desc="Đang kiểm tra sức khỏe hệ thống…" /><LoadingState /></>);
   if (error && !data) return (<><PageHeader title="Công nghệ" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
-  const { health, rows } = data;
+  const { health, rows = [] } = data;
   const openRows = rows.filter((r) => r.status !== 'resolved' && r.status !== 'closed');
 
   return (
@@ -35,49 +36,50 @@ export default function ItTab({ toast }) {
         updatedAt={lastUpdated} stale={stale}
         title="Công nghệ"
         eyebrow="IT Service Management"
-        desc="Sức khỏe hệ thống và sự cố IT từ API thật."
+        desc="Theo dõi sự cố và thời gian khắc phục trong phạm vi phụ trách."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="kpis" role="list" aria-label="Chỉ số vận hành IT">
-        <KpiCard label="Incident mở" value={health?.open ?? '—'} hint="status chưa resolved" icon="it" tone={Number(health?.open) > 0 ? 'warn' : 'ok'} />
+      {data.errors.filter(e => e && e.status !== 403).map((e, i) => <ErrorState key={i} error={e} onRetry={reload} />)}
+      {health && <div className="kpis" role="list" aria-label="Chỉ số vận hành IT">
+        <KpiCard label="Sự cố chưa đóng" value={health?.open ?? '—'} hint="đang mở hoặc khắc phục" icon="it" tone={Number(health?.open) > 0 ? 'warn' : 'ok'} />
         <KpiCard label="P1 đang mở" value={health?.p1_open ?? '—'} hint="sự cố nghiêm trọng nhất" icon="alert" tone={Number(health?.p1_open) > 0 ? 'err' : 'ok'} />
         <KpiCard label="MTTR" value={health?.mttr_min != null ? health.mttr_min + ' phút' : '—'} hint="thời gian khắc phục TB" icon="clock" />
-        <KpiCard label="Uptime" value={health?.uptime_estimate != null ? health.uptime_estimate + '%' : 'Chưa đo'} hint="chưa có monitoring thật" icon="chart" />
-      </div>
+      </div>}
       {health?.note && <p className="muted">{health.note} — uptime là ước tính từ API, không phải SLA cam kết.</p>}
 
       <div className="split-main-side">
-        <SectionCard title="Sự cố" desc="Chuyển fixing → resolved theo trạng thái backend cho phép.">
+        <SectionCard title="Sự cố" desc="Tiếp nhận xử lý và xác nhận khi đã khắc phục.">
           <DataTable detailTitle="Chi tiết sự cố"
             columns={[
               { key: 'code', head: 'Mã', render: (r) => <code>{r.code}</code> },
               { key: 'title', head: 'Tiêu đề' },
               { key: 'severity', filterValue: r => r.severity, head: 'Mức độ', render: (r) => <StatusBadge value={r.severity} /> },
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
-              { key: 'act', head: '', render: (r) => (
+              { key: 'act', head: '', render: (r) => canWrite && (
                 <span className="btn-row">
-                  {r.status === 'open' && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Fixing</button>}
-                  {r.status === 'fixing' && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Resolve</button>}
+                  {r.status === 'open' && <button type="button" className="btn small ghost" disabled={m.busy || stale} onClick={() => m.run('patch', { id: r.id, status: 'fixing' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Xử lý</button>}
+                  {r.status === 'fixing' && <button type="button" className="btn small ghost" disabled={m.busy || stale} onClick={() => m.run('patch', { id: r.id, status: 'resolved' }).catch((e2) => toast(friendlyErr(e2), 'err'))}>Đã khắc phục</button>}
                 </span>
               ) },
             ]}
-            rows={rows} pageSize={20} keyOf={(r) => r.id}
-            empty={{ title: 'Không có sự cố', hint: 'Hệ thống đang hoạt động ổn định.', icon: 'shield' }} />
+            breakdown={{ key: 'severity', title: 'Mức độ sự cố', type: 'bar', unit: 'sự cố', updatedAt: lastUpdated, stale }}
+            entity="it_incidents" rows={rows} pageSize={20} keyOf={(r) => r.id}
+            empty={{ title: 'Không có sự cố', hint: 'Chưa có bản ghi trong phạm vi này.', icon: 'shield' }} />
         </SectionCard>
 
         <div className="stack">
-          <SectionCard title="Tạo sự cố" desc="POST /api/it-incidents.">
-            <form onSubmit={(e) => { e.preventDefault(); if (!code.trim() || !title.trim()) { toast('Nhập mã và tiêu đề', 'err'); return; } m.run('create', { code: code.trim(), title: title.trim(), sev }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+          {canWrite && <SectionCard title="Tạo sự cố">
+            <form data-unsaved={!!(code || title) || undefined} onSubmit={(e) => { e.preventDefault(); if (!code.trim() || !title.trim()) { toast('Nhập mã và tiêu đề', 'err'); return; } m.run('create', { code: code.trim(), title: title.trim(), sev }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Mã"><input className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="mã (INC-...)" /></FormField>
               <FormField label="Tiêu đề"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tiêu đề" /></FormField>
               <FormField label="Mức độ"><select className="input" value={sev} onChange={(e) => setSev(e.target.value)}><option value="p1">p1 · nghiêm trọng</option><option value="p2">p2 · cao</option><option value="p3">p3 · trung bình</option><option value="p4">p4 · thấp</option></select></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ width: '100%' }}>Tạo sự cố</button>
             </form>
-          </SectionCard>
+          </SectionCard>}
 
-          <SectionCard title="Đang mở" desc="Sự cố chưa resolved/closed.">
+          <SectionCard title="Đang mở" desc="Sự cố cần tiếp tục theo dõi.">
             <div className="stat-box"><span>Đang xử lý</span><b>{openRows.length}</b><em>{rows.length} tổng sự cố</em></div>
           </SectionCard>
         </div>

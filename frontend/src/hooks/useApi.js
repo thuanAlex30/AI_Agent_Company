@@ -40,44 +40,70 @@ export function friendlyErr(e) { return errText(e); }
 
 // A failed section may keep its own previous value only for transient
 // failures. An authorization failure always removes that section.
-export async function readSections(requests, previous) {
+export async function readSections(requests, previous, events, sources = {}) {
   const keys = Object.keys(requests);
-  const results = await Promise.allSettled(Object.values(requests));
+  const skipped = new Set();
+  const synced = { ...previous?.synced };
+  const results = await Promise.allSettled(keys.map(key => {
+    const request = requests[key];
+    if (typeof request !== 'function') return request;
+    if (previous && events && sources[key] && ![...events].some(type => sources[key].includes(type.split('.')[0]))) {
+      skipped.add(key);
+      return previous[key];
+    }
+    return Promise.resolve().then(request);
+  }));
   const values = {};
   const errors = [];
   const retained = [];
   results.forEach((r, i) => {
     const key = keys[i];
-    if (r.status === 'fulfilled') values[key] = r.value;
+    if (skipped.has(key)) {
+      values[key] = previous[key];
+      errors.push(previous.errors?.[i] ?? null);
+      if (previous.retained?.includes(key)) retained.push(key);
+      return;
+    }
+    if (r.status === 'fulfilled') {
+      values[key] = r.value;
+      synced[key] = Date.now();
+    }
     else {
       const e = r.reason;
       if (e.status === 401 || e.code === 'AUTH_EXPIRED') throw e;
       if (previous?.[key] != null && (!e.status || e.status >= 500 || e.status === 429)) {
         values[key] = previous[key];
         retained.push(key);
-      }
+      } else delete synced[key];
     }
     errors.push(r.reason || null);
   });
-  return { ...values, errors, retained };
+  return { ...values, errors, retained, synced };
+}
+
+function retryDelay(errors, failures, pollMs) {
+  const header = Math.max(0, ...errors.map(e => Number(e?.retryAfter) || 0)) * 1000;
+  const backoff = Math.min(300000, (pollMs || 1500) * 2 ** Math.min(failures, 5));
+  return Math.max(header, backoff);
 }
 
 export const RefreshContext = createContext(0);
 
 // The active workspace owns the refresh revision. A new dataset, unlike a
 // refresh, must never borrow the previous record's result.
-export function useQuery(loader, deps = [], { pollMs = 0 } = {}) {
+export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
   const revision = useContext(RefreshContext);
   const [snapshot, setSnapshot] = useState({ data: null, loading: true, refreshing: false, error: null, lastUpdated: null, lastAttempt: null });
   const loaderRef = useRef(loader);
   const run = useRef(null);
   const version = useRef(revision);
   useEffect(() => { loaderRef.current = loader; });
-  const reload = useCallback(() => run.current?.('manual'), []);
+  const reload = useCallback(source => run.current?.('manual', typeof source === 'string' ? source : null), []);
   const setData = useCallback(value => setSnapshot(old => ({ ...old, data: typeof value === 'function' ? value(old.data) : value })), []);
 
   useEffect(() => {
     let active = true, current, timer, previous, failures = 0, next = 0, updated = null, queued = false, denied = false;
+    let pendingEvents = new Set(), rateLimitUntil = 0;
     const visible = () => !document.hidden && navigator.onLine !== false;
     function schedule() {
       clearTimeout(timer);
@@ -88,10 +114,11 @@ export function useQuery(loader, deps = [], { pollMs = 0 } = {}) {
       if (!visible()) clearTimeout(timer);
       else schedule();
     }
-    async function refresh(reason) {
+    async function refresh(reason, source) {
       if (!active) return;
-      if (reason === 'background' && (denied || !visible() || current || Date.now() < next)) {
+      if (Date.now() < rateLimitUntil || (reason === 'background' && (denied || !visible() || current || Date.now() < next))) {
         if (!denied) queued = true;
+        if (reason !== 'background') pendingEvents = null;
         schedule();
         return;
       }
@@ -100,41 +127,52 @@ export function useQuery(loader, deps = [], { pollMs = 0 } = {}) {
       const controller = new AbortController();
       current = controller;
       queued = false;
+      const events = reason === 'background' && pendingEvents?.size ? pendingEvents : null;
+      pendingEvents = new Set();
       const lastAttempt = Date.now();
       setSnapshot(old => ({
         ...old, lastAttempt, lastUpdated: updated, loading: !updated, refreshing: !!updated,
         data: updated ? old.data : null, error: updated ? old.error : null,
       }));
       try {
-        const data = await loaderRef.current({ signal: controller.signal, previous });
+        const data = await loaderRef.current({ signal: controller.signal, previous, events, source });
         if (!active || controller.signal.aborted) return;
         previous = data;
-        if (!data?.retained?.length || !updated) updated = Date.now();
-        denied = false;
-        failures = 0;
-        next = 0;
+        const sectionErrors = Object.values(data?.errors ?? {});
+        const errors = sectionErrors.filter(Boolean);
+        const transient = errors.filter(e => !e.status || e.status === 429 || e.status >= 500);
+        if (!data?.retained?.length) updated = Date.now();
+        denied = errors.length > 0 && Array.isArray(data.errors) && sectionErrors.every(e => e?.status === 403);
+        failures = transient.length ? failures + 1 : 0;
+        next = Date.now() + (failures ? retryDelay(transient, failures, pollMs) : pollMs);
+        rateLimitUntil = Date.now() + 1000 * Math.max(0, ...errors.map(e => Number(e.retryAfter) || 0));
+        if (failures) pendingEvents = null;
         setSnapshot({ data: data ?? null, loading: false, refreshing: false, lastUpdated: updated, lastAttempt, error: null });
       } catch (error) {
         if (!active || controller.signal.aborted) return;
         denied = [401, 403].includes(error.status) || error.code === 'AUTH_EXPIRED';
         if (denied) { updated = null; previous = undefined; }
         failures++;
-        next = Date.now() + Math.max(Number(error.retryAfter || 0) * 1000, Math.min(300000, (pollMs || 1500) * 2 ** Math.min(failures, 5)));
+        pendingEvents = null;
+        next = Date.now() + retryDelay([error], failures, pollMs);
+        rateLimitUntil = Date.now() + 1000 * (Number(error.retryAfter) || 0);
         setSnapshot(old => ({ ...old, data: denied ? null : old.data, lastUpdated: updated, loading: false, refreshing: false, error }));
       } finally {
         if (current === controller && active) {
           current = null;
-          if (!queued && !failures) next = updated + pollMs;
+          if (queued && !failures) next = 0;
           schedule();
         }
       }
     }
-    run.current = reason => {
+    run.current = (reason, events) => {
       if (reason === 'invalidate') {
+        if (!events) pendingEvents = null;
+        else for (const event of events) pendingEvents?.add(event);
         if (!failures) next = 0;
         return refresh('background');
       }
-      return refresh(reason);
+      return refresh(reason, events);
     };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('online', wake);
@@ -155,7 +193,9 @@ export function useQuery(loader, deps = [], { pollMs = 0 } = {}) {
   useEffect(() => {
     if (version.current === revision) return;
     version.current = revision;
-    run.current?.(revision?.background ? 'invalidate' : 'manual');
-  }, [revision]);
+    if (revision?.background && revision.events && topics &&
+        ![...revision.events].some(event => topics.includes(event.split('.')[0]))) return;
+    run.current?.(revision?.background ? 'invalidate' : 'manual', revision?.events);
+  }, [revision, topics]);
   return { ...snapshot, stale: !!snapshot.lastUpdated && (!!snapshot.error || !!snapshot.data?.retained?.length), reload, setData };
 }

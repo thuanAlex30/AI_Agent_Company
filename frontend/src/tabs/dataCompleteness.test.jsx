@@ -20,13 +20,13 @@ describe('Loaded data completeness', () => {
     });
     const view = render(<SearchContext.Provider value=""><ItTab toast={noop} /></SearchContext.Provider>);
     const first = await screen.findByRole('row', { name: /INC-1 Incident 1 / });
-    expect(within(first).getByRole('button', { name: 'Fixing' })).toBeInTheDocument();
-    expect(within(first).queryByRole('button', { name: 'Resolve' })).toBeNull();
+    expect(within(first).getByRole('button', { name: 'Xử lý' })).toBeInTheDocument();
+    expect(within(first).queryByRole('button', { name: 'Đã khắc phục' })).toBeNull();
     expect(screen.queryByText('INC-25')).toBeNull();
     view.rerender(<SearchContext.Provider value="INC-25"><ItTab toast={noop} /></SearchContext.Provider>);
     const last = await screen.findByRole('row', { name: /INC-25 Incident 25/ });
-    expect(within(last).getByRole('button', { name: 'Resolve' })).toBeInTheDocument();
-    expect(within(last).queryByRole('button', { name: 'Fixing' })).toBeNull();
+    expect(within(last).getByRole('button', { name: 'Đã khắc phục' })).toBeInTheDocument();
+    expect(within(last).queryByRole('button', { name: 'Xử lý' })).toBeNull();
   });
   it('searches the entire loaded audit log and exposes change details', async () => {
     const audit = Array.from({ length: 25 }, (_, i) => ({

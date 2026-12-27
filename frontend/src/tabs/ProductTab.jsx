@@ -1,3 +1,5 @@
+import { AnalyticsChart } from '../components/AnalyticsChart.jsx';
+import { useWorkspaceValue } from '../hooks/useWorkspaceValue.js';
 import { useState } from 'react';
 import { useSearch, filterRows } from '../hooks/useSearch.js';
 import { api } from '../api.js';
@@ -22,7 +24,8 @@ function KanbanColumn({ stage, items }) {
   );
 }
 
-export default function ProductTab({ toast }) {
+export default function ProductTab({ toast, permissions }) {
+  const [selected, select] = useWorkspaceValue('feature-stage', null);
   const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/product-features', { signal }), []);
   const [title, setTitle] = useState('');
   const m = useMutation(async () => {
@@ -42,7 +45,7 @@ export default function ProductTab({ toast }) {
         updatedAt={lastUpdated} stale={stale}
         title="Sản phẩm"
         eyebrow="Product Management"
-        desc="Bảng tính năng theo stage backend trả về (idea → released). Giao diện không tự chuyển stage vì API hiện chỉ hỗ trợ tạo."
+        desc="Theo dõi tiến độ từ ý tưởng đến phát hành."
         actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
@@ -50,27 +53,31 @@ export default function ProductTab({ toast }) {
       <div className="stat-strip" aria-label="Tóm tắt sản phẩm">
         <div className="stat-box"><span>Tính năng</span><b>{rows.length}</b><em>trong danh sách</em></div>
         {STAGES.slice(0, 3).map((s) => (
-          <div className="stat-box" key={s}><span>{STAGE_LABEL[s]}</span><b>{rows.filter((x) => x.stage === s).length}</b><em>stage {s}</em></div>
+          <div className="stat-box" key={s}><span>{STAGE_LABEL[s]}</span><b>{rows.filter((x) => x.stage === s).length}</b><em>tính năng</em></div>
         ))}
       </div>
 
-      <SectionCard title="Tạo tính năng" desc="Nhập tên tính năng để đưa vào quy trình phát triển.">
-        <form className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+      {!!rows.length && <AnalyticsChart title="Tiến độ phát triển" type="distribution" unit="tính năng"
+        description="Chọn giai đoạn để lọc bảng bên dưới" selected={selected} updatedAt={lastUpdated} stale={stale}
+        items={stages.map(stage => ({ id: stage, label: STAGE_LABEL[stage] || stage, value: rows.filter(r => (r.stage || 'unknown') === stage).length }))}
+        onSelect={item => select(selected === item.id ? null : item.id)} />}
+      {selected && <button type="button" className="btn small ghost" onClick={() => select(null)}>Xem mọi giai đoạn</button>}
+      {(!permissions || permissions.includes('productfeat.write')) && <SectionCard title="Tạo tính năng" desc="Nhập tên tính năng để đưa vào quy trình phát triển.">
+        <form data-unsaved={!!(title) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
           <FormField label="Tên tính năng"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
           <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>{m.busy ? 'Đang gửi…' : 'Tạo'}</button>
         </form>
-      </SectionCard>
+      </SectionCard>}
 
       {!rows.length
         ? <EmptyState title="Chưa có tính năng" hint="Tạo feature đầu tiên bằng form phía trên." icon="product" />
         : (
           <SectionCard title="Bảng tính năng" desc="Theo dõi tiến độ theo từng giai đoạn.">
             <div className="kanban">
-              {stages.map((s) => <KanbanColumn key={s} stage={s} items={rows.filter((x) => (x.stage || 'unknown') === s)} />)}
+              {stages.filter(s => !selected || selected === s).map((s) => <KanbanColumn key={s} stage={s} items={rows.filter((x) => (x.stage || 'unknown') === s)} />)}
             </div>
           </SectionCard>
         )}
-      <p className="muted">Giới hạn backend: API hiện chỉ hỗ trợ tạo và liệt kê feature; chuyển stage chưa có endpoint nên giao diện không dựng nút chuyển state giả.</p>
     </>
   );
 }

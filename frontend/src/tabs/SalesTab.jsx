@@ -1,5 +1,6 @@
+import SalesTrend from '../components/SalesTrend.jsx';
 import { useEffect, useMemo, useState } from 'react';
-import { api, fmtVND, uuid } from '../api.js';
+import { api, fmtVND, sumVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { normText } from '../hooks/useSearch.js';
@@ -8,13 +9,13 @@ import { Icon } from '../components/icons.jsx';
 
 const paymentOf = o => o.payment_status || (['paid', 'partial', 'refunded', 'unpaid'].includes(o.status) ? o.status : null);
 
-async function loadSales({ signal, previous } = {}) {
+async function loadSales({ signal, previous, events } = {}) {
   const sections = await readSections({
-    leads: api('/api/leads', { signal }),
-    orders: api('/api/orders', { signal }),
-    customers: api('/api/customers', { signal }),
-    products: api('/api/products', { signal }),
-  }, previous);
+    leads: () => api('/api/leads', { signal }),
+    orders: () => api('/api/orders', { signal }),
+    customers: () => api('/api/customers', { signal }),
+    products: () => api('/api/products', { signal }),
+  }, previous, events, {'orders':['order','approval','shipment'],'leads':[],'customers':['order'],'products':['order','stock']});
   return {
     ...sections,
     leads: sections.leads ?? [],
@@ -181,7 +182,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
       (confirm.kind === 'cancel' ? canCancel(o) : canRefund(o))));
 
   const openLeads = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
-  const orderValue = orders.reduce((s, o) => s + Number(o.amount || 0), 0);
+  const orderValue = sumVND(orders, o => o.amount);
 
   return (
     <>
@@ -201,6 +202,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
       </div>
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {permissions?.includes('sales.kpi.read') && <SalesTrend canReadOrders={permissions.includes('orders.read')} />}
       {(customerError || productError) && (
         <div className="alert err" role="alert">
           <span className="alert-icon"><Icon name="alert" size={18} /></span>
@@ -211,10 +213,10 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
 
       <div className="split-main-side">
         <div className="stack">
-          {canWriteOrders && <SectionCard title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
+          {canWriteOrders && <SectionCard id="sales-create" command="Mở biểu mẫu tạo đơn hàng" title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
             {order.pending && <div className="alert warn" role="status"><div className="alert-body">{order.sending ? 'Đang gửi đơn hàng…' : 'Chưa xác nhận kết quả tạo đơn. Có thể gửi lại đúng đơn trước đó.'}</div>
               <button type="button" className="btn small ghost" disabled={m.busy || order.sending} onClick={() => setConfirm({ kind: 'order', payload: order.pending })}>Xem lại đơn đang chờ</button></div>}
-            <form onSubmit={(e) => {
+            <form data-unsaved={!!(cust || lines.length > 1 || lines.some(line => line.sku || String(line.qty) !== "1")) || undefined} onSubmit={(e) => {
               e.preventDefault();
               if (order.pending) return;
               if (!cust) { toast('Chọn khách hàng', 'err'); return; }
@@ -242,7 +244,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
             </form>
           </SectionCard>}
 
-          <SectionCard title="Đơn hàng gần nhất" desc="Hủy chỉ mở cho đơn chưa thanh toán; hoàn tiền chỉ cho đơn đã thanh toán.">
+          <SectionCard id="sales-orders" command="Xem danh sách đơn hàng" title="Đơn hàng gần nhất" desc="Hủy chỉ mở cho đơn chưa thanh toán; hoàn tiền chỉ cho đơn đã thanh toán.">
             <DataTable detailTitle="Chi tiết đơn hàng" caption="Đơn hàng đã tải"
               renderDetail={o => {
                 const customer = o.customer_id == null ? null : customers.find(c => String(c.id) === String(o.customer_id));
@@ -268,15 +270,16 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                   </span>
                 ) },
               ]}
-              rows={orders} pageSize={30} keyOf={(o) => o.id}
+              breakdown={{ key: 'payment_status', title: 'Tình trạng thanh toán', type: 'distribution', unit: 'đơn', updatedAt: data.synced?.orders ?? lastUpdated, stale }}
+            entity="orders" rows={orders} pageSize={30} keyOf={(o) => o.id}
               empty={orderError ? <ErrorState error={orderError} onRetry={reload} /> : { title: 'Chưa có đơn hàng', hint: canWriteOrders ? 'Tạo đơn đầu tiên ở biểu mẫu phía trên.' : undefined }} />
           </SectionCard>
           {aiOrder && <OrderAiPanel order={aiOrder} onClose={() => setAiOrder(null)} />}
         </div>
 
         <div className="stack">
-          <SectionCard title="Khách hàng tiềm năng" desc="Chuyển đổi sẽ tạo khách hàng mới.">
-            {canWriteLeads && <form onSubmit={(e) => { e.preventDefault(); if (!ln.trim()) { toast('Nhập tên khách hàng', 'err'); return; } m.run('lead', { name: ln.trim(), phone: lp.trim() }).then(() => { setLn(''); setLp(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
+          <SectionCard id="sales-leads" command="Tìm khách hàng tiềm năng" title="Khách hàng tiềm năng" desc="Chuyển đổi sẽ tạo khách hàng mới.">
+            {canWriteLeads && <form data-unsaved={!!(ln || lp) || undefined} onSubmit={(e) => { e.preventDefault(); if (!ln.trim()) { toast('Nhập tên khách hàng', 'err'); return; } m.run('lead', { name: ln.trim(), phone: lp.trim() }).then(() => { setLn(''); setLp(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Tên khách hàng" htmlFor="lead-name"><input id="lead-name" className="input" value={ln} onChange={(e) => setLn(e.target.value)} placeholder="Tên khách hàng" autoComplete="off" /></FormField>
               <FormField label="Số điện thoại" htmlFor="lead-phone"><input id="lead-phone" className="input" value={lp} onChange={(e) => setLp(e.target.value)} placeholder="Số điện thoại" inputMode="tel" autoComplete="off" /></FormField>
               <button className="btn" type="submit" disabled={m.busy}>{m.busy ? 'Đang gửi…' : 'Thêm khách tiềm năng'}</button>
@@ -290,7 +293,8 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                 { key: 'act', head: '', render: (l) => (canWriteLeads && !leadError && l.stage !== 'won' && l.stage !== 'lost')
                   ? <button type="button" className="btn small" disabled={m.busy} onClick={() => setConfirm({ kind: 'convert', payload: { id: l.id, name: l.name } })}>Chuyển đổi</button> : '—' },
               ]}
-              rows={leads} pageSize={30} keyOf={(l) => l.id}
+              breakdown={{ key: 'stage', title: 'Cơ hội theo giai đoạn', type: 'distribution', unit: 'cơ hội', updatedAt: data.synced?.leads ?? lastUpdated, stale }}
+            entity="leads" rows={leads} pageSize={30} keyOf={(l) => l.id}
               empty={leadError ? <ErrorState error={leadError} onRetry={reload} /> : { title: 'Chưa có khách tiềm năng' }} />
           </SectionCard>
         </div>

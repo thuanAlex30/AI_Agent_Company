@@ -1,3 +1,4 @@
+import { RecordIntent, WorkspaceMemory, createWorkspaceMemory } from './hooks/useWorkspaceValue.js';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
@@ -105,6 +106,9 @@ export const ROLE_HOME_TAB = {
 export function defaultTabFor(perms, role) {
   const all = GROUPS.flatMap((g) => g.items);
   const can = (t) => t && canSeeTab(perms, role, t.need);
+  if (role === 'staff' && perms?.includes('approvals.request')) return 'role';
+  if (['director', 'manager', 'leader'].includes(role) && perms?.some(p =>
+    ['approvals.read', 'sop.read', 'risks.read', 'cskh.sla.read'].includes(p))) return 'role';
   const home = all.find((t) => t.id === ROLE_HOME_TAB[role]);
   if (can(home)) return home.id;
   // Khong co module nha => dung dashboard theo vai (need rong, chi can dang nhap).
@@ -194,8 +198,8 @@ export function affectsWorkspace(tab, event) {
   if (!type) return false;
   const targets = {
     'approval.created': ['approvals', 'ceo', 'role'],
-    'approval.approved': ['approvals', 'ceo', 'role', 'sales', 'finance'],
-    'approval.rejected': ['approvals', 'ceo', 'role', 'sales', 'finance'],
+    'approval.approved': ['approvals', 'ceo', 'role', 'sales', 'finance', 'ops'],
+    'approval.rejected': ['approvals', 'ceo', 'role', 'sales', 'finance', 'ops'],
     'ticket.created': ['cskh', 'ceo', 'role'],
     'stock.low': ['ops', 'ceo', 'role'],
     'debt.due_soon': ['finance', 'ceo', 'role'],
@@ -260,6 +264,9 @@ function useWorkspaceTheme() {
   return [theme, toggleTheme, preference, followSystem];
 }
 
+const hasDraft = () => !!document.querySelector('[data-unsaved="true"]');
+const canLeave = () => !hasDraft() || window.confirm('Bạn có dữ liệu chưa lưu. Rời trang và bỏ các thay đổi này?');
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [perms, setPerms] = useState([]);
@@ -277,15 +284,28 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('bizops.sidebar.collapsed') === '1'; } catch { return false; }
   });
+  const [recordIntent, setRecordIntent] = useState(null);
   const [revision, setRevision] = useState(0);
-  const refreshTimer = useRef();
+  const batch = useRef(null);
+  const memory = useMemo(() => createWorkspaceMemory(user, perms, scope), [user, perms, scope]);
   const workspaceId = JSON.stringify([user?.id ?? user?.username, user?.role, tab, perms, scope]);
-  useEffect(() => () => clearTimeout(refreshTimer.current), [workspaceId]);
+  useEffect(() => () => {
+    clearTimeout(batch.current?.timer);
+    batch.current = null;
+  }, [workspaceId]);
   function invalidateWorkspace(event) {
-    if (!event || affectsWorkspace(tab, event)) {
-      clearTimeout(refreshTimer.current);
-      refreshTimer.current = setTimeout(() => setRevision({background: true}), 450);
+    if (event && !affectsWorkspace(tab, event)) return;
+    // One fixed window per burst. Later events cannot postpone reconciliation.
+    if (!batch.current) {
+      const pending = { events: new Set(), timer: setTimeout(() => {
+        if (batch.current !== pending) return;
+        batch.current = null;
+        setRevision({ background: true, events: pending.events });
+      }, 450) };
+      batch.current = pending;
     }
+    if (event) batch.current.events?.add(event.event_type);
+    else batch.current.events = null;
   }
   // IAM-02: mat khau tam chua doi => backend chan moi module nghiep vu (403
   // PASSWORD_CHANGE_REQUIRED). UI phai hien man doi mat khau thay vi dashboard
@@ -300,6 +320,9 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [recentModules, setRecentModules] = useState([]);
   const [theme, toggleTheme, preference, followSystem] = useWorkspaceTheme();
+  useEffect(() => {
+    if (tab && user) memory.remember('search:' + tab, search);
+  }, [memory, search, tab, user]);
   const searchRef = useRef(null);
   const paletteOpenerRef = useRef(null);
   // Nut da mo sidebar di dong: dong xong phai tra focus ve do.
@@ -532,12 +555,23 @@ export default function App() {
   const role = user?.role;
   useEffect(() => {
     if (!role || mustChange) return undefined;
+    function warnOnUnload(event) {
+      if (!hasDraft()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }
     function readRoute() {
       const requested = routeFromLocation();
       if (!requested && window.location.hash) return;
       const next = resolveTab(requested, perms, role);
+      const current = document.querySelector('.workspace[data-tab]')?.dataset.tab;
+      if (current && current !== next && !canLeave()) {
+        replaceRoute(current);
+        return;
+      }
+      setRecordIntent(null);
       setTab(next);
-      setSearch('');
+      setSearch(memory.get('search:' + next) || '');
       setNavOpen(false);
       if (requested && next !== requested) {
         setRouteNotice(Object.hasOwn(TAB_VIEW, requested) ? 'Tài khoản của bạn không có quyền mở module được liên kết.' : 'Không tìm thấy module được liên kết.');
@@ -546,15 +580,18 @@ export default function App() {
     }
     const requested = routeFromLocation();
     if (requested) readRoute();
+    window.addEventListener('beforeunload', warnOnUnload);
     window.addEventListener('popstate', readRoute);
     window.addEventListener('hashchange', readRoute);
     return () => {
+      window.removeEventListener('beforeunload', warnOnUnload);
       window.removeEventListener('popstate', readRoute);
       window.removeEventListener('hashchange', readRoute);
     };
-  }, [mustChange, perms, role]);
+  }, [mustChange, perms, role, memory]);
 
   async function logout() {
+    if (!canLeave()) return;
     try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch { /* logout luôn clear FE */ }
     // RBAC-08 (cross-account isolation): xoa TOAN BO state cua tai khoan truoc,
     // ke ca tab dang mo va du lieu cache cua cac tab. Neu khong, tab cua tai khoan
@@ -575,24 +612,32 @@ export default function App() {
     if (routeFromLocation()) replaceRoute(null);
   }
 
-  function goto(id) {
+  function goto(id, record) {
     if (resolveTab(id, perms, role) !== id) return;
+    if (tab !== id && !canLeave()) return;
     if (routeFromLocation() !== id) window.history.pushState(null, '', `#/${id}`);
     if (tab && tab !== id) {
       setRecentModules((previous) => [tab, ...previous.filter((item) => item !== tab && item !== id)].slice(0, 5));
     }
+    setRecordIntent(record?.entity && record?.id != null ? { entity: record.entity, id: String(record.id), tab: id, memory, consume: () => setRecordIntent(null) } : null);
     setTab(id);
     setNavOpen(false);
-    setSearch('');
+    setSearch(memory.get('search:' + id) || '');
     setRouteNotice('');
     requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
     if (tab !== id && document.scrollingElement) document.scrollingElement.scrollTop = 0;
   }
 
-  function navigateNotification(link) {
+  function navigateNotification(link, notification) {
     const match = /^\/([a-z]+)(?:[/?#]|$)/.exec(String(link || ''));
     const id = match?.[1];
-    goto(id && resolveTab(id, perms, role) === id ? id : 'notifications');
+    const allowed = id && resolveTab(id, perms, role) === id;
+    const entity = notification?.entity_type;
+    const recordId = notification?.entity_id;
+    const targets = { approvals: 'approvals', tickets: 'cskh', shipments: 'ops', orders: 'sales', debts: 'finance' };
+    const record = allowed && targets[entity] === id && Number.isSafeInteger(recordId) && recordId > 0
+      ? { entity, id: recordId } : null;
+    goto(allowed ? id : 'notifications', record);
   }
 
   const visibleGroups = useMemo(
@@ -736,15 +781,19 @@ export default function App() {
         <main id="main" className="erp-content" tabIndex={-1}>
           {routeNotice && <div className="alert warn workspace-route-notice" role="status">{routeNotice}</div>}
           {View ? (
-            <div className="workspace" key={workspaceId}>
+            <div className="workspace" data-tab={tab} key={workspaceId}>
               <ErrorBoundary resetKey={workspaceId}>
                 <RefreshContext.Provider value={revision}>
+                <WorkspaceMemory.Provider value={memory}>
+                <RecordIntent.Provider value={recordIntent?.memory === memory && recordIntent.tab === tab ? recordIntent : null}>
                 <SearchContext.Provider value={search}>
                   <Suspense fallback={<LoadingState label="Đang tải module…" />}>
                     <View toast={toast} canDecide={canDecide} search={search} user={user} permissions={perms} scope={scope}
                       notif={notif} onNavigate={goto} onNotificationNavigate={navigateNotification} unconfirmedRequests={unconfirmedRequests} />
                   </Suspense>
                 </SearchContext.Provider>
+                </RecordIntent.Provider>
+                </WorkspaceMemory.Provider>
                 </RefreshContext.Provider>
               </ErrorBoundary>
             </div>
@@ -775,6 +824,14 @@ export default function App() {
           requestAnimationFrame(() => searchRef.current?.focus());
         } : undefined}
         actions={[
+          ...(paletteOpen ? Array.from(document.querySelectorAll('#main [data-command]')) : []).filter(el => el.dataset.command).map(el => ({
+            id: 'section:' + el.id, kind: 'Trong trang', label: el.dataset.command, icon: 'arrowRight',
+            run: () => requestAnimationFrame(() => {
+              if (!el.isConnected) return;
+              el.focus({ preventScroll: true });
+              el.scrollIntoView({ block: 'start' });
+            }),
+          })),
           View && { id: 'act:refresh', kind: 'Hành động', label: 'Tải lại tab hiện tại', icon: 'refresh', run: () => {
                 if (tab === 'notifications') { notif.reload(); notif.loadPrefs(); }
                 else setRevision({background: false});

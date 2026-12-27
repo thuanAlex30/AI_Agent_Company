@@ -1,0 +1,29 @@
+.role-space { display:grid; gap:clamp(14px,1.2vw,26px); grid-template-columns:minmax(0,1fr); min-width:0; container:role-space / inline-size }
+.role-panels,.role-metrics,.role-queues { display:grid; gap:clamp(10px,1vw,20px); min-width:0; grid-template-columns:minmax(0,1fr); align-items:start }
+.role-source { min-width:0; scroll-margin-top:6rem; border-radius:14px }
+.role-source:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+.role-source > .panel { margin:0; min-width:0 }
+.role-metrics { grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr)); align-items:stretch }
+.role-metrics > * { min-width:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums }
+.role-source .analytics-chart { margin-bottom:16px }
+.role-queues { grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); align-items:stretch }
+.role-queues > button { background:var(--surface); color:var(--text); text-align:left; font:inherit; font-size:14px; font-weight:550; border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:flex; justify-content:space-between; align-items:center; gap:12px; cursor:pointer; transition:background 120ms,border-color 120ms }
+.role-queues small { display:block; margin-top:5px; color:var(--text-secondary); font-weight:400; font-size:12px }
+.role-queues strong { font-size:clamp(24px,2.3vw,34px); font-variant-numeric:tabular-nums; letter-spacing:-.025em }
+.role-queues [data-tone=err] strong { color:var(--err) }
+.role-queues [data-tone=warn] strong { color:var(--warn) }
+.role-queues button:is(:hover,[aria-pressed=true]) { border-color:var(--accent); background:var(--surface-2) }
+@container role-space (min-width: 990px) {
+  .role-panels { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .role-queue .role-panels,.role-desk .role-panels { grid-template-columns:minmax(0,1.23fr) minmax(0,1fr) }
+  .role-overview .role-panels .source-ov,.role-panels .role-source:only-child { grid-column:1/-1 }
+  .role-analysis .source-fin,.role-analysis .source-sales { grid-column:1/-1 }
+  .role-personal .role-panels { grid-template-columns:minmax(0,1fr) }
+  .role-board .role-panels { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) }
+}
+@container role-space (min-width: 1780px) {
+  .role-space .role-panels:has(> :nth-child(3)) { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .role-space .role-panels > .role-source:not(:only-child) { grid-column:auto }
+  .role-space .role-panels .source-ov:last-child:nth-child(4) { grid-column:1/-1 }
+}
+@media (prefers-reduced-motion:reduce) { .role-queues button { transition:none } }

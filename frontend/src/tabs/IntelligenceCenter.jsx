@@ -23,7 +23,7 @@ const loadIntelligence = (issue, signal) => api(`/api/ai/intelligence?issue=${en
 
 export default function IntelligenceCenter() {
   const [issue, setIssue] = useState('revenue_drop');
-  const { data, loading, refreshing, error, reload } = useQuery(({ signal }) => loadIntelligence(issue, signal), [issue]);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal }) => loadIntelligence(issue, signal), [issue]);
   const rca = data?.rca || null;
   return (
     <>
@@ -56,7 +56,8 @@ export default function IntelligenceCenter() {
 
       <SectionCard title="Nguyên nhân khả năng nhất" desc="Xếp theo loại bằng chứng (fact mạnh nhất) rồi độ tin cậy.">
         <DataTable detailTitle="Chi tiết phân tích"
-          rows={rca?.likely_causes || []}
+          breakdown={{ key: 'kind', title: 'Phân loại bằng chứng', type: 'distribution', unit: 'nguyên nhân', updatedAt: lastUpdated, stale }}
+            rows={rca?.likely_causes || []}
           keyOf={(r) => `${r.dept}-${r.cause}`}
           empty="Chưa đủ bằng chứng để xếp hạng nguyên nhân."
           columns={[
