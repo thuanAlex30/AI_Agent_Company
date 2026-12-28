@@ -68,16 +68,23 @@ function maskValue(v) {
 
 const PRIVATE_KEY = /^(?:.*proof|bank_ref|bank_account|payment_info|payment_details|card_number|cvv|prompt|fingerprint|password_hash|.*password|.*token|.*secret|otp(?:_hash)?|authorization|cookie|set_cookie|api_key|x_api_key|cust_access|cust_refresh|cust_csrf)$/i;
 function redactText(text) {
-  return text.replace(/\bBearer\s+[^\s,;]+/gi,'Bearer ***')
+  return text.slice(0,8192).replace(/\b(?:Bearer|Basic)\s+[^\s,;]+/gi,'Bearer ***')
+    .replace(/\b(postgres(?:ql)?:\/\/)[^/\s@]+@/gi,'$1***@')
+    .replace(/\b(cookie|set-cookie|authorization)\s*:\s*[^\r\n]*/gi,'$1: ***')
+    .replace(/(\b(?:[\w-]{0,64}(?:token|secret|password|proof)|api[_-]?key|bank_ref|otp|signature)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi,'$1***')
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,'***')
     .replace(PHONE_RE,'***PHONE***').replace(EMAIL_RE,'***EMAIL***');
 }
-function redactMeta(meta) {
+function redactMeta(meta, depth = 0) {
+  if (depth > 6) return '[truncated]';
+  if (typeof meta === 'bigint') return String(meta);
+  if (meta instanceof Error) return { name:meta.name, code:redactText(String(meta.code || 'UNKNOWN')) };
   if (typeof meta === 'string') return redactText(meta);
-  if (Array.isArray(meta)) return meta.map(redactMeta);
+  if (Array.isArray(meta)) return meta.slice(0,64).map(item => redactMeta(item, depth+1));
   if (!meta || typeof meta !== 'object') return meta;
   const out = {};
-  for (const [k, v] of Object.entries(meta)) {
+  for (const [k, v] of Object.entries(meta).slice(0,64)) {
+    if (/^(?:headers|arguments|tool_args|provider_response|payload|__proto__|constructor|prototype)$/i.test(k)) { out[k] = '***'; continue; }
     if (PRIVATE_KEY.test(k.replace(/-/g,'_'))) { out[k] = '***'; continue; }
     if (PII_KEYS.test(k)) { out[k] = maskValue(v); continue; }
     if (typeof v === 'string') {
@@ -85,8 +92,7 @@ function redactMeta(meta) {
       out[k] = redactText(v);
       continue;
     }
-    if (v && typeof v === 'object') { out[k] = redactMeta(v); continue; }
-    out[k] = v;
+    out[k] = redactMeta(v, depth+1);
   }
   return out;
 }
@@ -114,13 +120,30 @@ function info(msg, meta) { const l = line('INFO', msg, meta); console.log(l); ap
 function warn(msg, meta) { const l = line('WARN', msg, meta); console.warn(l); append(l); }
 function error(msg, meta) { const l = line('ERROR', msg, meta); console.error(l); append(l); }
 
-const http = { requests:0, duration_ms:0, checkout_failures:{ validation:0, authorization:0, conflict:0, throttled:0, infrastructure:0 } };
+const lag = require('node:perf_hooks').monitorEventLoopDelay({ resolution:50 });
+lag.enable();
+const bounds = [10,50,100,250,500,1000,2500,5000,15000];
+const http = { requests:0, in_flight:0, aborted:0, duration_ms:0,
+  latency_ms:Object.fromEntries([...bounds,'overflow'].map(key => [key,0])),
+  checkout_failures:{ validation:0, authorization:0, conflict:0, throttled:0, infrastructure:0 } };
+function httpMetrics() {
+  const { rss, heapUsed } = process.memoryUsage();
+  return { ...structuredClone(http), rss_bytes:rss, heap_used_bytes:heapUsed,
+    event_loop_p99_ms:lag.count ? lag.percentile(99)/1e6 : null };
+}
 function measureRequest(req, res, next) {
   const start = performance.now();
+  http.in_flight++;
+  const closed = () => { http.aborted++; http.in_flight--; };
+  res.once('close', closed);
   const checkout = req.method === 'POST' && req.path === '/api/public/orders';
   res.once('finish', () => {
+    res.off('close', closed);
+    http.in_flight--;
     http.requests++;
-    http.duration_ms += Math.round(performance.now() - start);
+    const elapsed = Math.round(performance.now()-start);
+    http.duration_ms += elapsed;
+    http.latency_ms[bounds.find(max => elapsed <= max) ?? 'overflow']++;
     const code = res.statusCode;
     if (checkout && code >= 400) {
       const category = code >= 500 ? 'infrastructure' : code === 429 ? 'throttled'
@@ -131,4 +154,4 @@ function measureRequest(req, res, next) {
   next();
 }
 
-module.exports = { measureRequest, httpMetrics: () => structuredClone(http), info, warn, error, withRequest, currentRequestId, als, redactMeta };
+module.exports = { measureRequest, httpMetrics, info, warn, error, withRequest, currentRequestId, als, redactMeta };

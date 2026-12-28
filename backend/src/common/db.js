@@ -337,6 +337,7 @@ function activeTransaction() {
   return context?.active ? context : null;
 }
 let transactionRetries = 0;
+const mutationGuard = new (require('node:async_hooks').AsyncLocalStorage)();
 async function tx(fn, opts = {}) {
   const parent = activeTransaction();
   if (parent) return parent.savepoint(fn);
@@ -344,11 +345,23 @@ async function tx(fn, opts = {}) {
   // day la loi PostgreSQL bao "hay chay lai ca transaction", an toan de retry.
   const retries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
   const maxRetries = Number.isInteger(retries) ? Math.min(5, Math.max(0, retries)) : 2;
+  const budget = Number(opts.timeoutMs ?? process.env.PG_TX_TIMEOUT_MS);
+  const deadline = Date.now() + (Number.isSafeInteger(budget) && budget > 0 ? budget : 60000);
+  function checkDeadline() {
+    if (opts.signal?.aborted || Date.now() >= deadline)
+      throw new AppError('TX_TIMEOUT', 'Giao dịch đã hết thời gian.', 503);
+  }
   for (let attempt = 0; ; attempt++) {
+    checkDeadline();
     const client = await getPool().connect();
     // mot client = mot lan BEGIN/COMMIT/ROLLBACK va CHI 1 lan release. Khong
     // goi release o nhanh catch/retry (finally ben duoi da lo phan bo).
-    let released = false;
+    let released = false, committing = false;
+    const execute = (sql, params) => {
+      if (released || committing) throw new AppError('TX_CLOSED', 'Giao dịch đã đóng.', 409);
+      checkDeadline();
+      return client.query(sql, params);
+    };
     const releaseOnce = (err) => {
       if (released) return;
       released = true;
@@ -358,22 +371,22 @@ async function tx(fn, opts = {}) {
       await client.query('BEGIN');
       let spSeq = 0;
       const conn = {
-        query: (s, p = []) => client.query(qmarksToPg(s, p), p).then((r) => r.rows),
+        query: async (s, p = []) => (await execute(qmarksToPg(s, p), p)).rows,
         all: (s, p = []) => conn.query(s, p),
         get: async (s, p = []) => (await conn.query(s, p))[0] || null,
         run: async (s, p = []) => {
           const np = normalizeParamsForSql(s, p);
-          const r = await client.query(qmarksToPg(withReturning(s), np), np);
+          const r = await execute(qmarksToPg(withReturning(s), np), np);
           return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
         },
         lock: async (s, p = []) => {
-          const r = await client.query(qmarksToPg(withForUpdate(s), p), p);
+          const r = await execute(qmarksToPg(withForUpdate(s), p), p);
           return r.rows[0] || null;
         },
         /** Savepoint: 1 buoc loi khong lam abort ca transaction. */
         savepoint: async (inner) => {
           const sp = `sp_${Date.now().toString(36)}_${(spSeq++).toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`.replace(/[^a-zA-Z0-9_]/g, '_');
-          await client.query(`SAVEPOINT ${sp}`);
+          await execute(`SAVEPOINT ${sp}`);
           try {
             const out = await inner(conn);
             await client.query(`RELEASE SAVEPOINT ${sp}`);
@@ -394,12 +407,12 @@ async function tx(fn, opts = {}) {
           const returning = NO_ID_TABLES.has(String(table).toLowerCase()) ? '' : ' RETURNING id';
           const sql = qmarksToPg(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph}) ON CONFLICT(${keyCol}) DO NOTHING${returning}`);
           const np = normalizeParamsForSql(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph})`, vals);
-          const r = await client.query(sql, np);
+          const r = await execute(sql, np);
           if (r.rowCount === 1) {
             const id = asNumericId(r.rows[0]?.id);
             return { id, deduped: false, row: r.rows[0] || null };
           }
-          const sel = await client.query(`SELECT * FROM ${table} WHERE ${keyCol}=$1`, [row[keyCol]]);
+          const sel = await execute(`SELECT * FROM ${table} WHERE ${keyCol}=$1`, [row[keyCol]]);
           const found = sel.rows[0] || null;
           return { id: asNumericId(found?.id), deduped: true, row: found };
         },
@@ -407,17 +420,29 @@ async function tx(fn, opts = {}) {
       // Ham module-level trong tx phai dung cung client (khong lay connection khac).
       conn.active = true;
       let out;
-      try { out = await txStore.run(conn, () => fn(conn)); }
+      try {
+        const guard = mutationGuard.getStore();
+        if (guard) await guard(conn);
+        out = await txStore.run(conn, () => fn(conn));
+      }
       finally { conn.active = false; }
+      checkDeadline();
+      committing = true;
       const result = await client.query('COMMIT');
+      committing = false;
       if (result.command === 'ROLLBACK') throw new AppError('TX_ABORTED', 'Giao dịch đã bị hủy.', 500);
       return out;
     } catch (e) {
+      // A transport failure after COMMIT was sent is not evidence of rollback.
+      if (committing && (!/^[0-9A-Z]{5}$/.test(e.code || '') || /^(08|57P|40003)/.test(e.code))) {
+        releaseOnce(e);
+        throw new AppError('COMMIT_UNKNOWN', 'Chưa xác định kết quả. Kiểm tra lại bằng mã giao dịch cũ.', 503);
+      }
       let rollbackError = null;
       try { await client.query('ROLLBACK'); } catch (rbErr) { rollbackError = rbErr; }
       const sqlState = String((e && e.code) || '');
       const retryable = (sqlState === '40P01' || sqlState === '40001') && !rollbackError && attempt < maxRetries;
-      if (retryable) {
+      if (retryable && !opts.signal?.aborted && Date.now() + 10 * 2 ** attempt + 20 < deadline) {
         transactionRetries++;
         try { require('../common/logger').warn('pg tx retry', { attempt: attempt + 1, code: sqlState }); } catch (logErr) { void logErr; }
         releaseOnce();
@@ -433,6 +458,7 @@ async function tx(fn, opts = {}) {
 }
 
 module.exports = {
+  mutationGuard,
   query, get, all, run, tx, norm, insertedId,
   nowVN, todayVN, businessDayVN, sinceVN, nowPlusMinutesISO, nowISO,
   toSqlDateTime, toUtcDateTime, isExpired,
@@ -443,7 +469,9 @@ module.exports = {
   qmarksToPg,
   poolMetrics() {
     const pool = getPool();
-    return { total:pool.totalCount, idle:pool.idleCount, waiting:pool.waitingCount, max:pool.options.max, transactionRetries };
+    const max = pool.options.max;
+    return { total:pool.totalCount, idle:pool.idleCount, waiting:pool.waitingCount, max,
+      utilization:(pool.totalCount-pool.idleCount)/max, transactionRetries };
   },
   getPool, closePool,
 };

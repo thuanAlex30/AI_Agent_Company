@@ -185,6 +185,11 @@ async function reverseReceivable(conn, debt, order, actor) {
 async function postPayment(conn, { debt_id = null, expense_id = null, order_id = null, amount, method, actor = null, note = null, idempotency_key = null }) {
   return withTx(async (c) => {
   if ((debt_id && expense_id) || (!debt_id && !expense_id)) throw new AppError('VALIDATION', 'Payment phai gan dung 1 trong debt_id/expense_id', 400);
+  for (const id of [debt_id,expense_id,order_id]) {
+    if (id != null && !Number.isSafeInteger(require('../../common/db').asNumericId(id)))
+      throw new AppError('VALIDATION', 'Mã tham chiếu thanh toán không hợp lệ.', 400);
+  }
+  if (typeof amount === 'string' && !/^-?[0-9]+$/.test(amount)) throw new AppError('VALIDATION', 'Số tiền phải là số nguyên.', 400);
   if (!['number','string'].includes(typeof amount) || !Number.isSafeInteger(Number(amount)) || Number(amount) === 0) throw new AppError('VALIDATION', 'amount khac 0', 400);
   amount = Number(amount);
   if (expense_id && order_id != null) throw new AppError('VALIDATION', 'Chi phi khong gan don ban hang', 400);
@@ -199,7 +204,7 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
       const peek = await c.get('SELECT id, order_id, type FROM debts WHERE id=?', [debt_id]);
       if (!peek) throw new AppError('NOT_FOUND', 'Khong tim thay cong no', 404);
       // debts.order_id la NGUON SU THAT: client khong duoc tu khai order khac.
-      const debtOrderId = peek.order_id == null ? null : Number(peek.order_id);
+      const debtOrderId = peek.order_id == null ? null : reqIntPos(peek, 'order_id');
       const reqOrderId = order_id == null || order_id === '' ? null : Number(order_id);
       if (reqOrderId != null && reqOrderId !== debtOrderId) {
         // Gồm cả trường hợp debt không thuộc đơn nào mà client gắn vào một order.
@@ -213,7 +218,7 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
       const d = await lockDebt(c, debt_id);
       if (!d) throw new AppError('NOT_FOUND', 'Khong tim thay cong no', 404);
       // 4) DOC LAI va xac nhan quan he khong doi trong luc cho khoa.
-      const authOrderId = d.order_id == null ? null : Number(d.order_id);
+      const authOrderId = d.order_id == null ? null : reqIntPos(d, 'order_id');
       if (authOrderId !== debtOrderId) {
         throw new AppError('CONFLICT', 'Cong no vua doi quan he don hang — thu lai', 409);
       }
@@ -305,7 +310,7 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
       return { id: prior.id, deduped: true };
     }
   }
-  constGateExpense(await c.get('SELECT * FROM approvals WHERE ref_type=\'expense\' AND ref_id=? ORDER BY id DESC LIMIT 1', [expense_id]), e);
+  constGateExpense(await c.get('SELECT status FROM approvals WHERE ref_type=\'expense\' AND ref_id=? ORDER BY id DESC LIMIT 1 FOR SHARE', [expense_id]), e);
   const newPaid = Number(e.paid) + Number(amount);
   if (!Number.isSafeInteger(newPaid) || !Number.isSafeInteger(Number(e.amount)) || newPaid > Number(e.amount)) throw new AppError('VALIDATION', 'Vuot tong chi phi', 400);
   // PHASE 1C (C1): insert idempotent 1 cau lenh cho expense leg.
@@ -452,27 +457,30 @@ function scoreTx(txRow, debt, orderCode, custCode, tokens = codeTokens(txRow.con
   return s;
 }
 
-async function runReconciliation(conn, options = {}) {
-  if (!conn) return withTx(c => runReconciliation(c, options));
+async function runReconciliation(conn, options = {}, user = null) {
+  if (!conn) return withTx(c => runReconciliation(c, options, user));
   const afterId = reqIntPos(options, 'afterId', { optional:true, allowZero:true }) ?? 0;
   const limit = Math.min(200, reqIntPos(options, 'limit', { optional:true }) ??
     reqIntPos({ limit: process.env.RECONCILE_BATCH_SIZE ?? 100 }, 'limit'));
   const db = require('../../common/db');
   const c = dbConn(conn, db);
-  const txs = await c.query(`SELECT t.id,t.bank_ref,t.amount,t.trans_date,
+  const scope = require('../../common/scope');
+  const read = (table, sql, args) => user ? scope.scopedList(c,user,table,sql,args) : c.query(sql,args);
+  const txs = await read('transactions', `SELECT t.id,t.bank_ref,t.amount,t.trans_date,
       CASE WHEN length(t.content)<=2048 THEN t.content END AS content
     FROM transactions t WHERE t.status='unmatched' AND t.id>?
     AND NOT EXISTS (SELECT 1 FROM unallocated_payments u WHERE u.bank_ref=t.bank_ref)
     ORDER BY t.id LIMIT ?`, [afterId, limit+1]);
   let complete = txs.length <= limit;
   if (!complete) txs.pop();
-  if (!txs.length) return { matched:0,total:0,details:[],unmatched:[],complete:true,partial:false,next:null };
+  if (!txs.length) return { matched:0,total:0,details:[],unmatched:[],unresolved:0,complete:true,partial:false,next:null };
   // Never match from a truncated set. Reduce the page, or send one oversized
   // reference for manual review so following credits can still make progress.
   let debts;
   for (;;) {
     const tokens = [...new Set(txs.flatMap(t => [...codeTokens(t.content)]))];
-    debts = tokens.length ? await c.query(`SELECT d.*, o.code AS order_code, cu.code AS cust_code
+    debts = tokens.length ? await read('debts', `SELECT d.id,d.amount,d.paid,d.order_id,d.customer_id,d.created_at,
+      o.code AS order_code, cu.code AS cust_code
     FROM debts d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN customers cu ON cu.id=d.customer_id
     WHERE d.type='receivable' AND d.status IN ('open','overdue')
       AND (UPPER(o.code)=ANY(?::text[]) OR UPPER(cu.code)=ANY(?::text[])) ORDER BY d.id LIMIT 2001`, [tokens, tokens]) : [];
@@ -514,6 +522,12 @@ async function runReconciliation(conn, options = {}) {
           return;
         }
         const [best] = candidates;
+        if (user) {
+          await scope.assertBusinessScope(sp,user,'transactions',t.id);
+          await scope.assertBusinessScope(sp,user,'debts',best.id);
+          if (best.order_id) await scope.assertBusinessScope(sp,user,'orders',best.order_id);
+          if (best.customer_id) await scope.assertBusinessScope(sp,user,'customers',best.customer_id);
+        }
         const bestScore = scoreTx(t, best, best.order_code, best.cust_code, tokens);
         const pay = await recordPayment(sp, { debt_id: best.id, order_id: best.order_id, amount: Number(t.amount), method: 'bank', actor: 'reconcile', note: `Auto-match ${t.bank_ref}`, idempotency_key: `recon-${t.bank_ref}` });
         await linkBankCredit(sp, { bankRef: t.bank_ref, amount: Number(t.amount), actor: 'reconcile',
@@ -527,11 +541,13 @@ async function runReconciliation(conn, options = {}) {
       if (typeof c.savepoint === 'function') await c.savepoint(step);
       else await db.tx(step);
     } catch (oneErr) {
-      if (!(oneErr instanceof AppError) || oneErr.status >= 500) throw oneErr;
+      if (!(oneErr instanceof AppError) || ![400,409,422].includes(oneErr.status)) throw oneErr;
       unmatched.push({ bank_ref: t.bank_ref, reason: oneErr.code });
     }
   }
-  return { matched, total: txs.length, details, unmatched, complete, partial: !complete, next: complete ? null : txs.at(-1).id };
+  // The cursor describes this scan only. An earlier id can still commit later.
+  return { matched, total: txs.length, details, unmatched, complete, partial: !complete,
+    unresolved: unmatched.length, next: complete ? null : txs.at(-1).id };
 }
 
 /**

@@ -19,16 +19,19 @@ function ProductCard({ p, toast, highlight: query, priority = false, heading: He
   const url = `/san-pham/${encodeURIComponent(p.slug || p.sku)}`;
   const badge = badgeLabel(p.badge);
 
-  function handleAdd() {
+  async function handleAdd() {
     if (out) return;
+    const added = await addToCart(p.sku, 1, undefined, max);
+    if (added) {
+      toast.success(`Đã thêm ${p.name} vào giỏ.`);
+      return;
+    }
     const inCart = getCart().find(item => item.sku === p.sku)?.qty || 0;
     if (inCart >= max) {
       toast.error(`Mỗi đơn có thể chọn tối đa ${max} phần ${p.name}.`);
       return;
     }
-    const added = addToCart(p.sku, 1);
-    if (added) toast.success(`Đã thêm ${p.name} vào giỏ.`);
-    else toast.error(`Giỏ đã đủ ${MAX_LINES} món khác nhau.`);
+    toast.error(`Giỏ đã đủ ${MAX_LINES} món khác nhau.`);
   }
 
   return (

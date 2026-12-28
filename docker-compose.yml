@@ -68,6 +68,10 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       - PORT=3000
+      - PG_POOL_MAX=${BACKEND_PG_POOL_MAX:-10}
+      - BACKEND_REPLICAS=${BACKEND_REPLICAS:-1}
+      - AGENT_REPLICAS=${AGENT_REPLICAS:-1}
+      - AGENT_PG_POOL_MAX=${AGENT_PG_POOL_MAX:-10}
       - NODE_ENV=production
       - PG_HOST=postgres
       - PG_PORT=5432
@@ -140,6 +144,7 @@ services:
       - "3100"
     environment:
       - AGENT_PORT=3100
+      - PG_POOL_MAX=${AGENT_PG_POOL_MAX:-10}
       - NODE_ENV=production
       - PG_HOST=postgres
       - PG_PORT=5432

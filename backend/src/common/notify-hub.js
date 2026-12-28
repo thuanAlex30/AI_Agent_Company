@@ -67,6 +67,7 @@ function connectedUserIds() {
 
 /** Ghi 1 frame SSE cho 1 subscriber. Tra false neu ket noi da hong. */
 function writeFrame(sub, { id, event, data }) {
+  if (!sub.alive) return false;
   try {
     const res = sub.res;
     // Kiem tra TRUOC khi ghi: neu socket da dong thi write() nem/bo qua im lang
@@ -84,7 +85,12 @@ function writeFrame(sub, { id, event, data }) {
       sub.alive = false;
       return false;
     }
-    res.write(frame); // false accepts this frame but pauses subsequent writes.
+    if (res.write(frame) === false && !sub.replaying && !sub.drainWait) {
+      sub.drainWait = waitForDrain(res).then(ok => {
+        sub.drainWait = null;
+        if (!ok) removeSubscriber(sub);
+      });
+    }
     return true;
   } catch {
     sub.alive = false;
@@ -200,4 +206,23 @@ function invalidate(topic, permission, dept, ownerId) {
   }
 }
 
-module.exports = { invalidate, waitForDrain, createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };
+async function validateRoom(userId) {
+  const room = rooms.get(userId);
+  if (!room) return false;
+  const identities = new Set();
+  for (const sub of [...room]) {
+    if (!sub.user?.role) continue;
+    const key = JSON.stringify([sub.user.av, sub.user.role, sub.user.employee_code, sub.user.dept_code]);
+    if (identities.has(key)) continue;
+    const valid = await require('./auth').isSessionStillValid(userId, sub.user.av, sub.user);
+    if (rooms.get(userId) !== room) return false;
+    if (!valid) {
+      if (room.has(sub)) closeUser(userId);
+      return false;
+    }
+    identities.add(key);
+  }
+  return true;
+}
+
+module.exports = { validateRoom, invalidate, waitForDrain, createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };

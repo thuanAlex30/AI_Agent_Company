@@ -7,7 +7,7 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
-import { fmtNumber, normalizePhoneVN, isPhoneVN, friendlyOrderError } from '../utils/format.js';
+import { fmtVND, normalizePhoneVN, isPhoneVN, friendlyOrderError } from '../utils/format.js';
 const MST_RE = /^\d{10}(-\d{3})?$/;
 
 // Khung gio (chip) — chi kiem tra o client, server van la nguon quyet dinh
@@ -126,7 +126,7 @@ export default function Services({ toast }) {
               {s.description && <p className="svc-desc">{s.description}</p>}
               <div className="svc-meta">
                 <span className="svc-code">{s.code}</span>
-                {s.price ? <span className="svc-price">{fmtNumber(s.price)}đ<span>/{s.unit || 'gói'}</span></span> : null}
+                {s.price ? <span className="svc-price">{fmtVND(s.price)}<span>/{s.unit || 'gói'}</span></span> : null}
               </div>
             </div>
             <button

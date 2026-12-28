@@ -25,7 +25,9 @@ async function readOnhand(c, sku) {
     await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
   }
   const row = await c.get('SELECT COALESCE(SUM(qty),0) s FROM stock_moves WHERE product_sku=?', [sku]);
-  return Number(row?.s || 0);
+  const qty = Number(row?.s ?? 0);
+  if (!Number.isSafeInteger(qty)) throw new AppError('CONFLICT', 'Tồn kho vượt giới hạn số nguyên an toàn.', 409);
+  return qty;
 }
 
 // Phase 1 (P0-1): quy uoc moi cho signature:
@@ -102,7 +104,9 @@ async function issueStockForOrder(conn, { order_id, code, created_by = null, act
       if (!sku) throw new AppError('VALIDATION', `Combo ${ln.product_sku} chua cau hinh thanh phan`, 400);
       const qty = Number(ln.qty) * (ln.is_combo ? Number(ln.part_qty) : 1);
       if (!Number.isSafeInteger(qty) || qty <= 0) throw new AppError('VALIDATION', 'Số lượng xuất kho không hợp lệ.', 400);
-      agg.set(sku, (agg.get(sku) ?? 0) + qty);
+      const total = (agg.get(sku) ?? 0) + qty;
+      if (!Number.isSafeInteger(total)) throw new AppError('VALIDATION', 'Tổng số lượng quá lớn.', 400);
+      agg.set(sku, total);
     }
     // Sap xep alphabet => thu tu khoa on dinh (tranh deadlock).
     const sorted = [...agg.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));
@@ -321,7 +325,7 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     }
     if (['rejected', 'cancelled'].includes(po.status)) throw new AppError('CONFLICT', 'PO da dong', 409);
     if (po.status !== 'approved' && po.status !== 'sent') {
-      const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1", [id]);
+      const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1 FOR SHARE", [id]);
       if (!appr) throw new AppError('APPROVAL_REQUIRED', 'PO chua duyet (can approval approved)', 403);
     }
     for (const [i, it] of [...lines.entries()].sort((a, b) => a[1].sku.localeCompare(b[1].sku))) {
@@ -353,6 +357,6 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
 }
 
 module.exports = {
-  moveStock, createShipment, setShipment, createPO, receivePO, SHIP_FLOW,
+  readOnhand, moveStock, createShipment, setShipment, createPO, receivePO, SHIP_FLOW,
   issueStockForOrder, reverseStockForOrder, cancelShipmentsForOrder,
 };

@@ -39,7 +39,7 @@ async function renewEventLease(ev) {
     `UPDATE ai_events SET locked_until=clock_timestamp() + ? * INTERVAL '1 minute'
       WHERE id=? AND locked_by=? AND locked_generation=? AND status='processing'
         AND locked_until > clock_timestamp()`,
-    [EVENT_LEASE_MINUTES, ev.id, ev.locked_by, Number(ev.locked_generation)]
+    [EVENT_LEASE_MINUTES, ev.id, ev.locked_by, ev.locked_generation]
   );
   return Number(r?.changes || 0) > 0;
 }
@@ -132,20 +132,25 @@ async function emitEvent({ event_type, entity_type = null, entity_id = null, dep
  * Claim event nguyen tu co LEASE: event dang processing qua han duoc thu hoi
  * (process chet / restart khong de event ket vinh vien).
  */
-async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
+async function claimEvents(limit = MAX_EVENTS_PER_RUN, conn = db) {
   const batch = Math.min(200, Math.max(1, Math.trunc(Number(limit)) || 20));
   // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done'). Tang generation
   // de consumer cu (da treo) khong the ghi de sau khi tinh day.
-  await db.run(
-    `UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL,
+  await conn.run(
+    `UPDATE ai_events SET status=CASE WHEN attempts >= ? THEN 'dead' ELSE 'pending' END,
+            locked_until=NULL, locked_by=NULL,
             locked_generation=COALESCE(locked_generation,0)+1,
-            last_error=COALESCE(last_error,'lease het han')
+            last_error='lease het han'
       WHERE id IN (SELECT id FROM ai_events WHERE status='processing' AND locked_until <= NOW()
-                    ORDER BY locked_until, id LIMIT ? FOR UPDATE SKIP LOCKED)`, [batch]
+                    ORDER BY locked_until, id LIMIT ? FOR UPDATE SKIP LOCKED)`, [MAX_ATTEMPTS, batch]
   );
   // 2. Claim nguyen tu: UPDATE ... RETURNING de 2 instance khong cung xu ly 1 event.
   //    locked_generation tang moi lan => token cua lan chiem huu nay.
-  const rows = await db.query(
+  // A live owner blocks every other version. Pending unversioned rows are
+  // FIFO barriers: sort by version only up to the next barrier. Comparing
+  // mixed pairs by id alone can form a cycle (v3, NULL, v1). Retry delays
+  // retain their place. Dead rows are terminal and surfaced by backlog alerts.
+  const rows = await conn.query(
     `UPDATE ai_events SET status='processing', attempts=attempts+1,
             locked_until=clock_timestamp() + ? * INTERVAL '1 minute', locked_by=?,
             locked_generation=COALESCE(locked_generation,0)+1
@@ -154,12 +159,19 @@ async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
                      AND NOT EXISTS (
                        SELECT 1 FROM ai_events prior WHERE prior.entity_type=e.entity_type
                          AND prior.entity_id=e.entity_id AND prior.status IN ('pending','processing')
-                         AND (COALESCE(prior.aggregate_version,0),prior.id) < (COALESCE(e.aggregate_version,0),e.id))
+                         AND (prior.status='processing'
+                           OR (prior.id < e.id AND (prior.aggregate_version IS NULL OR e.aggregate_version IS NULL))
+                           OR ((prior.aggregate_version,prior.id) < (e.aggregate_version,e.id)
+                             AND NOT EXISTS (
+                               SELECT 1 FROM ai_events barrier
+                                WHERE barrier.entity_type=e.entity_type AND barrier.entity_id=e.entity_id
+                                  AND barrier.status='pending' AND barrier.aggregate_version IS NULL
+                                  AND barrier.id > e.id AND barrier.id < prior.id))))
                    ORDER BY e.id LIMIT ? FOR UPDATE OF e SKIP LOCKED)
       RETURNING *`,
     [EVENT_LEASE_MINUTES, CONSUMER_ID, batch]
   );
-  return (rows || []).sort((a, b) => Number(a.id) - Number(b.id));
+  return (rows || []).sort((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
 }
 
 /**
@@ -176,7 +188,7 @@ function eventFence(claim) {
   return {
     sql: ` AND status='processing' AND locked_by=? AND locked_generation=?
            AND locked_until IS NOT NULL AND locked_until > clock_timestamp()`,
-    params: [claim.locked_by, Number(claim.locked_generation)],
+    params: [claim.locked_by, claim.locked_generation],
   };
 }
 
@@ -215,7 +227,7 @@ async function finishEvent(id, options) {
   return !!await settleEvent(id, options);
 }
 
-async function settleEvent(id, { ok, error = null, claim = null, cancelled = false } = {}) {
+async function settleEvent(id, { ok, error = null, claim = null, cancelled = false, permanent = false } = {}) {
   // finishEvent luon yeu cau claim that (owner + generation). Khong co => tu choi.
   if (!claim || String(claim.id) !== String(id) || !claim.locked_by || claim.locked_generation == null) {
     logger.warn('finishEvent tu choi: thieu claim/fence', { event: id });
@@ -241,9 +253,9 @@ async function settleEvent(id, { ok, error = null, claim = null, cancelled = fal
       `UPDATE ai_events SET status=CASE WHEN attempts>=? THEN 'dead' ELSE 'pending' END,
               last_error=?, locked_by=NULL,
               locked_until=CASE WHEN attempts<? THEN clock_timestamp() +
-                LEAST(900, 5 * POWER(2, LEAST(attempts, 8))) * INTERVAL '1 second' END
+                LEAST(900, 5 * POWER(2, LEAST(attempts, 8))) * (0.75 + RANDOM() * 0.25) * INTERVAL '1 second' END
         WHERE id=?${fence.sql} RETURNING status`,
-      [MAX_ATTEMPTS, String(error || '').slice(0, 500), MAX_ATTEMPTS, id, ...fence.params]);
+      [permanent ? 0 : MAX_ATTEMPTS, String(error || '').slice(0, 500), permanent ? 0 : MAX_ATTEMPTS, id, ...fence.params]);
     if (!row) return false;
     if (row.status === 'dead') {
       await c.run("INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,'normal','open',?)",
@@ -369,7 +381,7 @@ async function handleEvent(ev) {
     // Fencing DAY DU: event_id + owner + generation + status + lease con song.
     const fence = eventFence(ev);
     const fp = [verdict.reason, ev.id, ...fence.params];
-    if (verdict.action === 'defer') {
+    if (verdict.action === 'defer' && Number(ev.attempts || 0) < MAX_ATTEMPTS) {
       // Producer moi hon consumer: tra event ve hang doi, xu ly sau khi nang cap.
       const r = await db.run(`UPDATE ai_events SET status='pending', locked_until=NOW()+INTERVAL '15 minutes', locked_by=NULL, last_error=? WHERE id=?${fence.sql}`, fp);
       if (!Number(r?.changes || 0)) return { stale: true, reason: 'consumer khong con giu event' };
@@ -676,11 +688,12 @@ async function processEvent(ev, signal) {
     return { ...result, status: outcome, outcome };
   }
   if (lost || result?.stale || failure?.code === 'STALE_CLAIM') return stale;
-  const cancelled = !!signal?.aborted;
+  const cancelled = !!signal?.aborted && !result;
   const error = failure && !cancelled ? String(failure.message || failure).slice(0, 200) : null;
   if (error) logger.error('ai event fail', { event_id: ev.id, code: failure.code });
   // Only the conditional UPDATE can confirm ownership at acknowledgement.
-  const settled = await settleEvent(ev.id, { ok: !!result && !failure, claim: ev, error, cancelled });
+  const permanent = ['AUTH', 'FORBIDDEN', 'VALIDATION', 'CONFLICT'].includes(failure?.code);
+  const settled = await settleEvent(ev.id, { ok: !!result && !failure, claim: ev, error, cancelled, permanent });
   if (!settled) return stale;
   if (settled !== 'completed') return { status: settled, outcome: settled, ...(error && { error }) };
   const outcome = result.waiting_human || result.status === 'needs_human' ? 'waiting_human'

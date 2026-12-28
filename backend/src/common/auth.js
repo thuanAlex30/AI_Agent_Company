@@ -28,19 +28,10 @@ const PAIR_THRESHOLD = Number(process.env.LOCK_PAIR_THRESHOLD || 5);
 const PAIR_LOCK_MINUTES = Number(process.env.LOCK_PAIR_MINUTES || 15);
 // Hash gia de login luon chay bcrypt.compare khi user khong ton tai (chong enumeration).
 const DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8aQ8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8';
-// PHASE 2 (B9): cache ngan auth_version+locked_until (TTL <=30s), invalidate khi bump.
-const AUTH_CACHE_TTL_MS = Math.min(Number(process.env.AUTH_CACHE_TTL_MS || 15000), 30000);
-const _authCache = new Map(); // userId -> { at, av, locked_until }
-function authCacheGet(uid) {
-  const e = _authCache.get(Number(uid));
-  if (!e) return null;
-  if (Date.now() - e.at > AUTH_CACHE_TTL_MS) { _authCache.delete(Number(uid)); return null; }
-  return e;
-}
-function authCacheSet(uid, row) {
-  _authCache.set(Number(uid), { at: Date.now(), av: Number(row.auth_version || 1), locked_until: row.locked_until || null, account_status: row.account_status || null, must_change_password: row.must_change_password === true });
-}
-function authCacheInvalidate(uid) { _authCache.delete(Number(uid)); }
+// Coalesce concurrent reads only. Completed authorization decisions cannot be
+// reused after another replica has changed the role or disabled the account.
+const _authCache = new Map();
+function authCacheInvalidate(uid) { _authCache.delete(String(uid)); }
 // UTC ISO cho khoa/thoi han (khong dung gio VN).
 // B1: PHAI co 'Z' — chuoi khong tz bi PG hieu theo timezone phien (VN, +7)
 // => moc luu bi lech 7h => khoa tai khoan vo hieu. ISO co Z dung ca 2 dialect.
@@ -492,32 +483,23 @@ async function bumpAuthVersion(userId) {
 }
 
 // PHASE 2 (B9): 1 truy van duy nhat cho authenticate (gom dept_code + auth_version).
-async function loadAuthContext(userId, employeeCode) {
+async function loadAuthContext(userId, employeeCode, role) {
   const db = require('./db');
-  const cached = authCacheGet(userId);
-  let av, lockedUntil, accountStatus, mustChangePassword;
-  if (cached) {
-    av = cached.av; lockedUntil = cached.locked_until; accountStatus = cached.account_status;
-    mustChangePassword = cached.must_change_password;
-  } else {
-    const u = await db.get('SELECT auth_version, locked_until, account_status, must_change_password FROM users WHERE id=?', [userId]);
-    if (!u) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
-    av = Number(u.auth_version || 1);
-    lockedUntil = u.locked_until || null;
-    accountStatus = u.account_status || null;
-    mustChangePassword = u.must_change_password === true;
-    authCacheSet(userId, u);
+  const key = String(userId);
+  let pending = _authCache.get(key);
+  if (!pending) {
+    pending = db.get(`SELECT u.auth_version,u.account_status,u.locked_until,u.must_change_password,
+      u.role,u.employee_code,e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code
+      WHERE u.id=?`, [userId]);
+    _authCache.set(key, pending);
   }
-  let deptCode = null;
-  if (employeeCode) {
-    try {
-      const emp = await db.get('SELECT dept_code FROM employees WHERE code=?', [employeeCode]);
-      if (emp) deptCode = emp.dept_code;
-    } catch (e) {
-      logger.warn('resolve dept_code that bai', { employee_code: employeeCode, msg: e.message });
-    }
-  }
-  return { av, lockedUntil, deptCode, accountStatus, mustChangePassword };
+  let u;
+  try { u = await pending; }
+  finally { if (_authCache.get(key) === pending) _authCache.delete(key); }
+  if (!u || (role && (u.role !== role || (u.employee_code ?? null) !== (employeeCode ?? null))))
+    throw new AppError('AUTH', 'Phiên làm việc không hợp lệ.', 401);
+  return { av:u.auth_version ?? 1, lockedUntil:u.locked_until, deptCode:u.dept_code,
+    accountStatus:u.account_status, mustChangePassword:u.must_change_password === true };
 }
 
 /**
@@ -529,21 +511,24 @@ async function loadAuthContext(userId, employeeCode) {
  *
  * @returns {Promise<boolean>} false => phai dong ket noi
  */
-async function isSessionStillValid(userId, tokenAv) {
+async function isSessionStillValid(userId, tokenAv, identity = null) {
   try {
     const db = require('./db');
     // Bo qua cache: kiem tra dinh ky 25s/lan nen di thang DB la chap nhan duoc,
     // va cache 15s co the lam stream song them 15s sau khi bi thu hoi.
-    const u = await db.get('SELECT auth_version, locked_until, account_status FROM users WHERE id=?', [Number(userId)]);
+    const u = await db.get(`SELECT u.auth_version,u.locked_until,u.account_status,u.role,u.employee_code,e.dept_code
+      FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?`, [userId]);
     if (!u) return false;                       // tai khoan da bi xoa
     if (u.locked_until && new Date(u.locked_until).getTime() > Date.now()) return false;
     // IAM-01: stream phai dong khi tai khoan bi vo hieu hoa/khoa.
     if (!ACCOUNT_STATUS_OK.has(String(u.account_status || '').trim().toLowerCase())) return false;
-    if (tokenAv != null && Number(u.auth_version || 1) !== Number(tokenAv)) return false;
+    if (tokenAv != null && String(u.auth_version ?? 1) !== String(tokenAv)) return false;
+    if (identity && (u.role !== identity.role || (u.employee_code ?? null) !== (identity.employee_code ?? null)
+        || (u.dept_code ?? null) !== (identity.dept_code ?? null))) return false;
     return true;
   } catch {
-    // Loi DB tam thoi KHONG duoc dong stream (se gay rot ket noi hang loat).
-    return true;
+    // On an unavailable identity store an SSE stream must reconnect and authenticate.
+    return false;
   }
 }
 
@@ -695,7 +680,7 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
   // Phase 2 (P1-13) + B9: auth_version — doi mat khau / doi role / khoa user
   // => token cu 401 NGAY. Fail-closed: loi DB => 503, khong next().
   try {
-    const ctx = await loadAuthContext(p.sub, req.user.employee_code);
+    const ctx = await loadAuthContext(p.sub, req.user.employee_code, p.role);
     if (ctx.deptCode) req.user.dept_code = ctx.deptCode;
     if (ctx.mustChangePassword === true) req.user.must_change_password = true;
     const lu = parseUtc(ctx.lockedUntil);
@@ -705,7 +690,7 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
     // IAM-01: access token dang song nhung tai khoan da bi `disabled`/`locked`/
     // `pending` => tu choi ngay (khong doi token het han).
     assertAccountUsable({ account_status: ctx.accountStatus });
-    if (p.av !== undefined && Number(p.av) !== Number(ctx.av)) {
+    if (p.av == null || String(p.av) !== String(ctx.av)) {
       logger.warn('access token bi vohieu hoa (auth_version thay doi)', { user_id: p.sub });
       return next(new AppError('AUTH', 'Token het han hoac khong hop le', 401));
     }
@@ -717,7 +702,26 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
     logger.warn('auth_version check fail (fail-closed 503)', { msg: e.message });
     return next(new AppError('INTERNAL', 'Khong xac thuc duoc phien (loi dich vu)', 503));
   }
+  if (!['GET','HEAD','OPTIONS'].includes(req.method) && !req.originalUrl?.startsWith('/api/auth/')) {
+    const identity = { ...req.user };
+    return require('./db').mutationGuard.run(c => verifyMutationIdentity(c, identity, req.tokenExpiresAt), next);
+  }
   return next();
+}
+
+async function verifyMutationIdentity(c, user, expiresAt) {
+  const row = await c.get(`SELECT role,employee_code,auth_version,account_status,locked_until,must_change_password
+    FROM users WHERE id=? FOR SHARE`, [user.id]);
+  if (!row || expiresAt <= Date.now() || row.role !== user.role || row.must_change_password ||
+      String(row.auth_version) !== String(user.av) || (row.employee_code ?? null) !== (user.employee_code ?? null) ||
+      (row.locked_until && parseUtc(row.locked_until) > new Date()))
+    throw new AppError('AUTH', 'Phiên làm việc đã thay đổi.', 401);
+  assertAccountUsable(row);
+  if (row.employee_code) {
+    const emp = await c.get('SELECT dept_code FROM employees WHERE code=? FOR SHARE', [row.employee_code]);
+    if (!emp || (emp.dept_code ?? null) !== (user.dept_code ?? null))
+      throw new AppError('FORBIDDEN', 'Phòng ban đã thay đổi.', 403);
+  }
 }
 
 let rolesCache = null;

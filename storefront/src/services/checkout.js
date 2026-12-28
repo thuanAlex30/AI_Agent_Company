@@ -92,7 +92,7 @@ export function clearCheckoutDraft(account) {
 
 // Serialize submissions across tabs. A lost response must be resolved before
 // accepting a different payload. The shared attempt contains only its proof and hashes.
-export async function checkout(account, payload, currentBasket, basketIsCurrent = () => true) {
+export async function checkout(account, payload, currentBasket, basketIsCurrent = () => true, accept) {
   const key = storageKey(account);
   const execute = async () => {
     const initial = currentBasket();
@@ -139,7 +139,10 @@ export async function checkout(account, payload, currentBasket, basketIsCurrent 
         }
         return forget();
       }
-      return {...data, unchanged, acknowledge};
+      const result = {...data, unchanged, acknowledge};
+      // Keep the attempt reserved until the UI has settled the cart and receipt.
+      if (accept) return {...result, receiptSaved: await accept(result)};
+      return result;
     } catch (e) {
       if (!recovery && REJECTED_ORDER.has(e.code)) forget();
       throw e;

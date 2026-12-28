@@ -43,6 +43,26 @@ describe('Workspace refresh', () => {
     expect(screen.queryByText('OLD')).toBeNull();
     expect(screen.getByText('LATEST')).toBeInTheDocument();
   });
+  it('replays the affected domains when a scoped reload interrupts an invalidation', async () => {
+    const pending = [];
+    const loader = vi.fn(args => new Promise(resolve => pending.push({ ...args, resolve })));
+    function ScopedWorkspace() {
+      const { reload } = useQuery(loader);
+      return <button onClick={() => reload('stock')}>Tải tồn kho</button>;
+    }
+    const tree = revision => <RefreshContext.Provider value={revision}><ScopedWorkspace /></RefreshContext.Provider>;
+    const view = render(tree(0));
+    await act(async () => pending[0].resolve({}));
+    view.rerender(tree({ background: true, events: new Set(['order.paid']) }));
+    await waitFor(() => expect(pending[1]?.events).toEqual(new Set(['order.paid'])));
+    view.rerender(tree({ background: true, events: new Set(['approval.updated']) }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tải tồn kho' }));
+    expect(pending[1].signal.aborted).toBe(true);
+    expect(pending[2].source).toBe('stock');
+    await act(async () => pending[2].resolve({}));
+    await waitFor(() => expect(pending[3]?.events).toEqual(new Set(['order.paid', 'approval.updated'])));
+    await act(async () => pending[3].resolve({}));
+  });
   it('retains only transient failures and ignores unrelated events and hidden values', async () => {
     const result = await readSections({a:Promise.reject({status:503}), b:Promise.reject({status:403})},{a:1,b:2});
     expect(result.a).toBe(1);

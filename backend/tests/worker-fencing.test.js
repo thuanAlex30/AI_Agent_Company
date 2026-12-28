@@ -48,6 +48,7 @@ async function cleanup(id) {
 }
 
 test('V26: recovery verifies an existing action without repeating its mutation', async () => {
+  await require('../src/modules/ai/orchestrator').ensureAgents();
   const target = await newTask('recovery-target');
   const args = { task_id: target.id, status: 'accepted' };
   const task = await tasks.createTask(db, {

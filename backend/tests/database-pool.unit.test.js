@@ -6,6 +6,33 @@ const logger = require('../src/common/logger');
 const { createPool } = require('../src/db/database');
 const { qmarksToPg } = require('../src/common/db');
 
+test('V27 diagnostic counters close once and scrub nested credentials', () => {
+  const input = { nested:[{ msg:'?proof=private&token=private', headers:{ cookie:'private' } }] };
+  assert.ok(!JSON.stringify(logger.redactMeta(input)).includes('private'));
+  const before = logger.httpMetrics();
+  const res = new (require('node:events').EventEmitter)();
+  logger.measureRequest({ method:'GET' },res,() => {});
+  res.emit('finish');
+  res.emit('close');
+  const after = logger.httpMetrics();
+  assert.equal(after.in_flight,before.in_flight);
+  assert.equal(after.requests,before.requests+1);
+  assert.equal(after.aborted,before.aborted);
+});
+
+test('V27 uncertain commit destroys the client without retrying the mutation', async t => {
+  const db = require('../src/common/db');
+  const pool = db.getPool();
+  const error = Object.assign(new Error('connection closed'), { code:'ECONNRESET' });
+  const release = t.mock.fn();
+  const client = { release, query:async sql => { if (sql === 'COMMIT') throw error; } };
+  const connect = t.mock.method(pool, 'connect', async () => client);
+  await assert.rejects(db.tx(async () => 1), {code:'COMMIT_UNKNOWN',status:503});
+  assert.equal(connect.mock.callCount(),1);
+  assert.equal(release.mock.callCount(),1);
+  assert.equal(release.mock.calls[0].arguments[0],error);
+});
+
 test('rejects bad bind counts without including values, preserves large decimal identifiers', () => {
   assert.throws(() => qmarksToPg("SELECT ?::text, $1 -- ?", ['private']), e =>
     e.code === 'DB_BIND_MISMATCH' && !e.message.includes('private'));

@@ -81,7 +81,8 @@ const TOOLS = {
 };
 
 function getToolSpec(name) {
-  const spec = TOOLS[String(name || '').trim()];
+  const key = String(name || '').trim();
+  const spec = Object.hasOwn(TOOLS, key) && TOOLS[key];
   if (!spec) {
     const { AppError } = require('../../common/errors');
     // Tool khong co trong registry => KHONG duoc phep (fail-closed).

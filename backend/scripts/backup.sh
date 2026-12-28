@@ -21,7 +21,7 @@ fi
 mkdir -p "$OUT_DIR"
 export PGPASSWORD="${PG_PASSWORD:-${PGPASSWORD:-}}"
 connection=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
-sql() { psql "${connection[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+sql() { timeout -k 10 "$deadline" psql "${connection[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
 
 # No database name supplied by the operator is ever used as a DDL identifier.
 run_id="$(node -p "require('node:crypto').randomBytes(16).toString('hex')")"
@@ -68,6 +68,7 @@ trap 'exit 143' TERM
 
 timeout -k 10 "$deadline" pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner --no-acl -f "$tmp"
 [[ -s $tmp ]]
+timeout -k 10 "$deadline" pg_restore --list "$tmp" >/dev/null
 mv -- "$tmp" "$pending"
 if [[ $VERIFY_MODE == skip ]]; then
   stage=VERIFY_SKIPPED

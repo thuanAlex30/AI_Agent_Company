@@ -78,6 +78,8 @@ app.get('/ready', async (req, res) => {
     time: new Date().toISOString(),
   });
 });
+app.use((req,res,next) => shuttingDown
+  ? res.set('Connection','close').status(503).json({ ok:false, status:'draining' }) : next());
 app.use('/', chatRoutes);
 app.get('/brief', internalLimiter, async (req, res) => {
   try {

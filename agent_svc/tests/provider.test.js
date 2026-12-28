@@ -333,7 +333,8 @@ test('pv18: abort signal huy request', async () => {
       ctrl.abort();
       const r = await p;
       assert.equal(r.ok, false);
-      assert.equal(r.error.kind, 'timeout', 'abort duoc bao la timeout/huy');
+      assert.equal(r.error.kind, 'cancelled', 'phai phan biet huy chu dong va timeout');
+      assert.equal(provider.getMetrics().by_error.cancelled, 1);
     });
   } finally { restore(); }
 });
@@ -355,7 +356,7 @@ test('V26: an aborted chat and stream leave the wait queue without starting HTTP
       assert.equal(provider.health().concurrency.queued, 2);
       ctrl.abort();
       await assert.rejects(stream, { code: 'ABORT_ERR' });
-      assert.equal((await second).error.kind, 'timeout');
+      assert.equal((await second).error.kind, 'cancelled');
       assert.equal(provider.health().concurrency.queued, 0);
       finish();
       assert.equal((await first).ok, true);
@@ -374,7 +375,7 @@ test('V26: cancellation interrupts rate-limit backoff and long Retry-After never
       const pending = provider.chat({ messages: [], signal: ctrl.signal });
       await new Promise((resolve) => setImmediate(resolve));
       ctrl.abort();
-      assert.equal((await pending).error.kind, 'timeout');
+      assert.equal((await pending).error.kind, 'cancelled');
       assert.equal(calls, 1);
       const next = await provider.chat({ messages: [] });
       assert.equal(next.error.kind, 'rate_limit');
@@ -390,6 +391,53 @@ test('V26: malformed SSE must fail even when followed by DONE and cannot expose 
     await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
       await assert.rejects(collect(provider.streamChat({ messages: [] })), { code: 'BAD_JSON', message: 'Invalid SSE JSON' });
       assert.equal(provider.getMetrics().by_error.invalid_response, 1);
+      assert.equal(provider.health().concurrency.active, 0);
+    });
+  } finally { restore(); }
+});
+
+test('V27: queue admission and timeout happen before reserving token budget', async () => {
+  let finish;
+  const restore = mockFetch(() => new Promise((resolve) => { finish = () => resolve(okResp('ok')); }));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_CONCURRENT: '1', OPENROUTER_MAX_QUEUE: '1', OPENROUTER_QUEUE_TIMEOUT_MS: '30' }, async () => {
+      const running = provider.chat({ messages: [] });
+      const waiting = provider.chat({ messages: [{ role: 'user', content: 'queued' }] });
+      await assert.rejects(provider.streamChat({ messages: [] }).next(), { code: 'QUEUE_FULL' });
+      assert.equal((await waiting).error.kind, 'queue_timeout');
+      assert.equal(budget.reserve.mock.callCount(), 1);
+      assert.equal(provider.health().concurrency.queued, 0);
+      finish();
+      assert.equal((await running).ok, true);
+      assert.equal(provider.health().concurrency.active, 0);
+    });
+  } finally { finish?.(); restore(); }
+});
+
+test('V27: oversized system instructions and cumulative body limits fail closed', async () => {
+  const restore = mockFetch(async () => new Response('a'.repeat(65)));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_INPUT_CHARS: '10', OPENROUTER_MAX_RESPONSE_BYTES: '64' }, async () => {
+      assert.equal((await provider.chat({ messages: [{ role: 'system', content: 'a'.repeat(11) }] })).error.kind, 'invalid_request');
+      assert.equal((await provider.chat({ messages: [] })).error.code, 'RESPONSE_TOO_LARGE');
+      provider._setFetch(async () => sseResp([':'.repeat(33), ':'.repeat(33)]));
+      await assert.rejects(collect(provider.streamChat()), { code: 'RESPONSE_TOO_LARGE' });
+      assert.equal(provider.health().concurrency.active, 0);
+    });
+  } finally { restore(); }
+});
+
+test('V27: an idle stream aborts transport and returns its slot', async () => {
+  const restore = mockFetch(async (_, { signal }) => ({
+    ok: true, body: (async function* () {
+      yield Buffer.from(': keepalive\n');
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    })(),
+  }));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_STREAM_IDLE_MS: '20' }, async () => {
+      await assert.rejects(collect(provider.streamChat()), { code: 'STREAM_IDLE' });
+      assert.equal(provider.getMetrics().by_error.stream_idle, 1);
       assert.equal(provider.health().concurrency.active, 0);
     });
   } finally { restore(); }
@@ -498,8 +546,9 @@ test('pv25: stream het body ma khong co [DONE] => KHONG tinh la thanh cong', asy
   ]));
   try {
     await withEnv({ OPENROUTER_API_KEY: 'k', AI_CIRCUIT_FAIL_THRESHOLD: '1' }, async () => {
-      const text = await collect(provider.streamChat({ messages: [{ role: 'user', content: 'x' }] }));
-      assert.equal(text, 'mot phan', 'phan da nhan van duoc tra ve');
+      const stream = provider.streamChat({ messages: [{ role: 'user', content: 'x' }] });
+      assert.deepEqual(await stream.next(), { value: 'mot phan', done: false });
+      await assert.rejects(stream.next(), { code: 'STREAM_TRUNCATED' });
       const m = provider.getMetrics();
       assert.equal(m.ok, 0, 'khong duoc ghi nhan thanh cong');
       assert.equal(m.failed, 1, 'ghi nhan truncated la that bai');

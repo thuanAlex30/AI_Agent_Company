@@ -5,6 +5,7 @@
 // - giu nguyên hop dong /api/public/* — khong doi ten ham cho phia goi
 import {mut, sessionGeneration} from './customer.js';
 import { request, clearCache } from './http.js';
+import { wholeVND } from '../utils/format.js';
 
 export { clearCache as clearPubCache };
 
@@ -18,13 +19,12 @@ export async function pub(path, opts = {}) {
 }
 
 function normalizeProduct(product) {
-  const price = Number(product?.price);
+  const price = wholeVND(product?.price);
   if (typeof product?.sku !== 'string' || !product.sku.trim() || typeof product.name !== 'string'
-    || !product.name.trim() || !['number', 'string'].includes(typeof product.price)
-    || !String(product.price).trim() || !Number.isFinite(price) || price < 0) {
+    || !product.name.trim() || price == null || price < 0n) {
     throw new Error('Thông tin sản phẩm không hợp lệ.');
   }
-  return { ...product, price };
+  return { ...product, price: price <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(price) : String(price) };
 }
 
 export async function getProducts(q = '', opts) {

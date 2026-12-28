@@ -192,17 +192,7 @@ async function updateIfUnchanged(c, table, setSql, setParams, id, col, oldVal) {
   return c.run(`UPDATE ${table} SET ${setSql} WHERE id=? AND ${col}=?`, [...setParams, id, oldVal]);
 }
 
-// TX-02: doc ton kho co khoa dong hang theo SKU (chi tiet: supply/service.js).
-//   - Buoc 1: khoa ROW product (FOR UPDATE tren PG) -> mutex theo SKU.
-//   - Buoc 2: cong stock_moves (append-only).
-//   - SQLite: tx serialize toan bo (TX-01) -> doc+ghi trong cung tx van atomic.
-async function readOnhand(c, sku) {
-  if (typeof c.lock === 'function') {
-    await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
-  }
-  const row = await c.get('SELECT COALESCE(SUM(qty),0) s FROM stock_moves WHERE product_sku=?', [sku]);
-  return Number(row?.s || 0);
-}
+const { readOnhand } = require('../supply/service');
 
 // Reordered lines and split quantities describe the same SKU totals.
 function skuTotals(lines) {
@@ -288,7 +278,9 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       }
       for (const nd of needs) {
         if (!Number.isSafeInteger(nd.qty) || nd.qty <= 0) throw new AppError('VALIDATION', 'So luong thanh phan khong hop le', 400);
-        reserved.set(nd.sku, (reserved.get(nd.sku) || 0) + nd.qty);
+        const total = (reserved.get(nd.sku) || 0) + nd.qty;
+        if (!Number.isSafeInteger(total)) throw new AppError('VALIDATION', 'Tổng số lượng quá lớn.', 400);
+        reserved.set(nd.sku, total);
       }
       amount += Number(p.price) * Number(it.qty);
     }
@@ -306,7 +298,7 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       const pre = await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
       if (pre) {
         await assertOrderRetry(c, pre, intent);
-        return { id: pre.id, amount: Number(pre.amount), status: pre.status, deduped: true };
+        return { id: pre.id, amount: pre.amount, status: pre.status, deduped: true };
       }
     }
     if (shortage) throw shortage;
@@ -330,7 +322,7 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       if (ins.deduped) {
         const dup = ins.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idempotency_key]);
         await assertOrderRetry(c, dup, intent);
-        return { id: Number(dup.id), amount: Number(dup.amount), status: dup.status, deduped: true };
+        return { id: dup.id, amount: dup.amount, status: dup.status, deduped: true };
       }
       r = { changes: 1, lastInsertRowid: ins.id };
     } else {

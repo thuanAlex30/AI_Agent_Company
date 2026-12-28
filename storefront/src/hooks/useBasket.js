@@ -2,7 +2,7 @@ import {useEffect, useState, useRef} from 'react';
 import {useCart, useCoupon, MAX_QTY, MAX_LINES} from '../store/cart.js';
 import {getProductsBySkus, quoteCart} from '../services/api.js';
 import {useAuth} from '../store/auth.js';
-import {friendlyOrderError} from '../utils/format.js';
+import {friendlyOrderError, wholeVND} from '../utils/format.js';
 
 export function useBasket(delivery = 'delivery', method = '', ready = true, shippingRevision = 0) {
   const items = useCart();
@@ -48,13 +48,16 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
       quoteCart(request).then(quote => {
         if (!live) return;
         const lines = new Map(quote.items.map(l => [l.sku,l]));
-        const money = value => value != null && Number.isFinite(Number(value)) && Number(value) >= 0;
+        const money = value => {
+          const amount = wholeVND(value);
+          return amount != null && amount >= 0n;
+        };
         if (quote.items.length !== lines.size || lines.size !== request.items.length || ![quote.total,quote.subtotal,quote.discount].every(money) ||
           (request.shipping_method && (request.shipping_method !== quote.shipping?.code || !money(quote.shipping.fee))) ||
           request.items.some(i => Number(lines.get(i.sku)?.qty) !== i.qty ||
             !money(lines.get(i.sku)?.unit_price) || !money(lines.get(i.sku)?.line_total))) throw Error();
-        const changed = quote.items.some(l => prices.current.has(l.sku) && prices.current.get(l.sku) !== l.unit_price);
-        prices.current = new Map(quote.items.map(l => [l.sku,l.unit_price]));
+        const changed = quote.items.some(l => prices.current.has(l.sku) && prices.current.get(l.sku) !== wholeVND(l.unit_price));
+        prices.current = new Map(quote.items.map(l => [l.sku,wholeVND(l.unit_price)]));
         setResponse({key, quote, lines, changed});
       }).catch(e => {
         if (live) setResponse({key, errorCode:e.code, message:e.code === 'OUT_OF_STOCK' ? e.message : e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
@@ -65,7 +68,7 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
   const result = key && response.key === key ? response : {};
   const {quote, lines, message} = result;
   const invalid = Boolean(code && quote && (!quote.promo?.applied || quote.promo.code !== code));
-  const changed = result.changed || rows.some(r => lines && Number(lines.get(r.sku).unit_price) !== Number(r.price));
+  const changed = result.changed || rows.some(r => lines && wholeVND(lines.get(r.sku).unit_price) !== wholeVND(r.price));
   return {items, rows, loading, error, retry, unavailable, code, quote, lines, message, invalid, changed,
     errorCode: result.errorCode,
     pending: refreshing || Boolean(key && !quote && !message), valid: Boolean(quote && !invalid)};

@@ -15,6 +15,25 @@ function normalizeBodyError(err, req, res, next) {
   }
 }
 
+function validateBody(req, res, next) {
+  if (!req.body || Buffer.isBuffer(req.body)) return next();
+  const stack = [[req.body, 0]];
+  let fields = 0;
+  while (stack.length) {
+    const [node, depth] = stack.pop();
+    const keys = Object.keys(node);
+    fields += keys.length;
+    if (depth > 24 || fields > 20000 || (Array.isArray(node) && node.length > 5000))
+      return next(new AppError('VALIDATION', 'Dữ liệu quá lớn hoặc lồng quá sâu.', 413));
+    for (const key of keys) {
+      if (['__proto__','constructor','prototype'].includes(key))
+        return next(new AppError('VALIDATION', 'Tên trường không hợp lệ.', 400));
+      if (node[key] && typeof node[key] === 'object') stack.push([node[key],depth+1]);
+    }
+  }
+  return next();
+}
+
 function reqStr(body, field, opts = {}) {
   const v = body?.[field];
   if (v != null && typeof v !== 'string' && typeof v !== 'number') {
@@ -67,4 +86,4 @@ async function employeeIdByCode(dbOrConn, employeeCode) {
   return row.id;
 }
 
-module.exports = { normalizeBodyError, reqStr, reqIntPos, reqCode, optionalDate, employeeIdByCode };
+module.exports = { normalizeBodyError, validateBody, reqStr, reqIntPos, reqCode, optionalDate, employeeIdByCode };

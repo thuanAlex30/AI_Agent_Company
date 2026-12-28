@@ -19,6 +19,8 @@ const { assertAiScope } = require('../src/modules/ai/scope-guard');
 const registry = require('../src/modules/ai/registry');
 const orchestrator = require('../src/modules/ai/orchestrator');
 
+test.before(async () => { await orchestrator.ensureAgents(); });
+
 const uniq = (p) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`.toUpperCase();
 
 async function aUser(role) {
@@ -182,6 +184,14 @@ test('exec3: reconcile KHONG lay lai viec nguoi da tiep quan', async () => {
   assert.equal(row.status, 'interrupted', 'khong lay lai task cua nguoi');
   assert.ok(out.keptHuman >= 1);
   await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [t.id]);
+});
+
+test('V27: gateway rechecks the live role and session even for reads', async () => {
+  const actor = await aUser('ceo');
+  const request = { agentKey: 'ceo', tool: 'agent.status', args: {} };
+  for (const stale of [{ ...actor, role: 'owner' }, { ...actor, av: -1 }]) {
+    await assert.rejects(gateway.execute({ ...request, actor: stale }), { code: 'FORBIDDEN' });
+  }
 });
 
 test('exec4: gateway khong cho agent thay the chu so huu nghiep vu', async () => {

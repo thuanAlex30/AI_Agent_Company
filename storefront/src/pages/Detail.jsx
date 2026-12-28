@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { getProduct, getProducts } from '../services/api.js';
-import { fmtVND } from '../utils/format.js';
+import { fmtVND, lineAmount } from '../utils/format.js';
 import { imageUrls } from '../utils/media.js';
 import { addToCart, getCart, useCart, MAX_LINES, MAX_QTY } from '../store/cart.js';
 import QuantityInput from '../components/ui/QuantityInput.jsx';
@@ -104,11 +104,14 @@ function Product({slug,toast}) {
   const gallery = imageUrls(p).filter(url => !failed.includes(url));
   const imageIndex = Math.max(0,gallery.indexOf(selectedImage));
   const count = Math.min(qty, Math.max(1, remaining));
-  function add(immediate = false) {
+  const estimate = fmtVND(lineAmount(p.price, count));
+  async function add(immediate = false) {
     if (out) return;
-    const inCart = getCart().find(i => i.sku === p.sku)?.qty || 0;
-    if (inCart + count > max) return toast.error('Mỗi đơn có thể chọn tối đa ' + max + ' phần của món này.');
-    if (!addToCart(p.sku, count)) return toast.error(`Giỏ đã đủ ${MAX_LINES} món khác nhau.`);
+    if (!await addToCart(p.sku, count, undefined, max)) {
+      const inCart = getCart().find(i => i.sku === p.sku)?.qty || 0;
+      if (inCart + count > max) return toast.error('Mỗi đơn có thể chọn tối đa ' + max + ' phần của món này.');
+      return toast.error(`Giỏ đã đủ ${MAX_LINES} món khác nhau.`);
+    }
     if (immediate === true) navigate('/thanh-toan');
     else toast.success('Đã thêm ' + count + ' × ' + p.name);
   }
@@ -170,7 +173,7 @@ function Product({slug,toast}) {
             {p.unit && <span className="pdp-unit">/ {p.unit}</span>}
           </div>
           <div ref={target} className="pdp-purchase">
-            {!out && <p className="pdp-price-note" role="status">{remaining ? `Tạm tính ${count} món · ${fmtVND(count * p.price)}` : 'Đã đạt giới hạn của món này.'}</p>}
+            {!out && <p className="pdp-price-note" role="status">{remaining ? `Tạm tính ${count} món · ${estimate}` : 'Đã đạt giới hạn của món này.'}</p>}
             <div className="pdp-buy">
               {!out && <QuantityInput value={count} max={Math.max(1,remaining)} onChange={setQty} disabled={!remaining}/>}
               <Button disabled={out || !remaining} icon="cart" onClick={add}>{out ? 'Hết hàng' : !remaining ? 'Đã đạt giới hạn' : 'Thêm vào giỏ'}</Button>
@@ -218,7 +221,7 @@ function Product({slug,toast}) {
       {/* Nut "Them vao gio" dinh day man hinh tren mobile */}
       {visible && <div ref={bar} className="sticky-cta">
         <div className="sticky-cta-inner">
-          <div className="sticky-cta-price"><small>Tạm tính · {count} món</small><strong>{fmtVND(count * p.price)}</strong></div>
+          <div className="sticky-cta-price"><small>Tạm tính · {count} món</small><strong>{estimate}</strong></div>
           <Button icon="cart" onClick={add}>Thêm vào giỏ</Button>
         </div>
       </div>}

@@ -35,8 +35,8 @@ export function Offers({compact = false, toast}) {
     if (current && current !== code) setReplacement(code);
     else applyCode(code);
   }
-  function applyCode(code) {
-    setCoupon(code);
+  async function applyCode(code) {
+    await setCoupon(code);
     setReplacement('');
     if (current !== code) toast.info('Đã chọn ' + code + '. Mã sẽ được kiểm tra trong giỏ hàng.');
     navigate(getCart().length ? '/gio' : '/san-pham');

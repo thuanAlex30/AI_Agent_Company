@@ -76,6 +76,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     //  - currency (neu provider gui) phai la VND.
     //  - tai khoan nhan (neu cau hinh VIETQR_ACCOUNT_NO) phai khop: webhook cua
     //    merchant khac khong duoc cong tien vao don cua minh.
+    if (typeof amount === 'string' && !/^[0-9]+$/.test(amount)) throw new AppError('VALIDATION', 'amount khong hop le', 400);
     const amountNum = Number(amount);
     if (!['number','string'].includes(typeof amount) || !Number.isSafeInteger(amountNum) || amountNum <= 0) throw new AppError('VALIDATION', 'amount khong hop le', 400);
     if (payload.currency != null && String(payload.currency).toUpperCase() !== 'VND') {

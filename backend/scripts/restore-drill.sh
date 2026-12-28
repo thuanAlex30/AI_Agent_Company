@@ -94,7 +94,7 @@ fi
 [[ $DRILL_DB =~ ^[a-z][a-z0-9_]{0,62}$ && -n ${PG_USER:-} ]] || die_unsafe "invalid role or database name"
 export PGPASSWORD="${PG_PASSWORD:-}"
 PSQL_OPTS=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
-sql() { psql "${PSQL_OPTS[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+sql() { timeout -k 10 "$deadline" psql "${PSQL_OPTS[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
 owned_oid=''
 cleanup() {
   local rc=$?

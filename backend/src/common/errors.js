@@ -23,6 +23,10 @@ const CODES = {
 function mapDbError(err) {
   if (!err || err instanceof AppError) return err;
   const code = String(err.code || '');
+  if (err.name === 'MulterError') return new AppError('VALIDATION', 'Tệp tải lên không hợp lệ hoặc quá lớn.', code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+  if (['57014','55P03','57P01','57P03','53300','40001','40P01','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(code) || /^08[0-9A-Z]{3}$/.test(code)) {
+    return new AppError('DB_UNAVAILABLE', 'Dịch vụ dữ liệu tạm thời không khả dụng.', 503);
+  }
   const msg = String(err.message || '');
   if (code === '23505' || code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 'SQLITE_CONSTRAINT_PRIMARYKEY'
     || /unique constraint|duplicate key|UNIQUE constraint failed/i.test(msg)) {
@@ -55,8 +59,8 @@ function fail(res, err) {
     (logger.error || console.error).call(logger, 'INTERNAL error', {
       request_id: rid,
       code: (err && err.code) || null,
-      msg: String((err && err.message) || err).slice(0, 500),
-      stack: String((err && err.stack) || '').slice(0, 2000),
+      name: err?.name || 'Error',
+      stack: String(err?.stack || '').split('\n').filter(line => /^\s+at /.test(line)).slice(0,8).join('\n'),
     });
     const body = { ok: false, error: { code: 'INTERNAL', message: 'Loi he thong' } };
     if (rid) body.error.request_id = rid;

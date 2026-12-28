@@ -1,4 +1,4 @@
-import { api, fmtVND } from '../api.js';
+import { api, fmtVND, formatDecimal, wholeVND } from '../api.js';
 import { focusForRole } from '../roleFocus.js';
 
 const dateFormat = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short' });
@@ -10,9 +10,9 @@ export const number = (value) => {
   const n = Number(value);
   return Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n)) ? n : null;
 };
-const integerText = value => typeof value === 'string' && /^-?\d+$/.test(value.trim());
-export const formatNumber = (value) => integerText(value) ? BigInt(value).toLocaleString('vi-VN')
-  : value == null ? '—' : value.toLocaleString('vi-VN');
+const decimalText = value => typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value.trim());
+const positiveVND = value => (wholeVND(value) ?? 0n) > 0n;
+export const formatNumber = formatDecimal;
 export const formatMoney = (value) => value == null ? '—' : fmtVND(value);
 const parseDate = (value) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
@@ -81,7 +81,7 @@ export function presentField(field, value) {
   if (variant === 'id') return `#${value}`;
   if (variant === 'enum') return field === 'level' && number(value) != null ? 'Cấp ' + value : enumLabel(value);
   if (variant === 'money') return formatMoney(value);
-  if (variant === 'number') return formatNumber(integerText(value) ? value : number(value));
+  if (variant === 'number') return formatNumber(value);
   if (variant === 'date' || variant === 'datetime') return formatDate(value, variant === 'datetime');
   return String(value);
 }
@@ -176,7 +176,7 @@ export function metricRecords(key, out) {
   const source = out.receivables ? 'receivables' : 'debts';
   if (['ar_total', 'ar_overdue'].includes(key) && Array.isArray(out[source])) {
     return { source, rows: out[source].filter(row =>
-      (source === 'receivables' || row.type === 'receivable') && number(row.remain) > 0 &&
+      (source === 'receivables' || row.type === 'receivable') && positiveVND(row.remain) &&
       !set(row.bucket, 'paid', 'cancelled') && (key !== 'ar_overdue' || overdue(row))) };
   }
   if (['open', 'p1_open', 'mttr_min'].includes(key) && Array.isArray(out.inc)) {
@@ -213,8 +213,7 @@ export const METRICS = {
 const projection = (row, fields) => Object.fromEntries(fields.map((key) => {
   const value = row[key];
   const type = FIELDS[key]?.[1];
-  if ((type === 'money' || type === 'number') && integerText(value) && number(value) == null) return [key, value];
-  if (type === 'money' && integerText(value)) return [key, value];
+  if ((type === 'money' || type === 'number') && decimalText(value)) return [key, value];
   if (type === 'number' || type === 'money') return [key, number(value)];
   return [key, typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? value : null];
 }));
@@ -247,7 +246,7 @@ function project(id, value) {
   if (!Array.isArray(list)) throw invalidResponse();
   return list.filter((row) => row && typeof row === 'object' && !Array.isArray(row))
     .filter(row => !DATASETS[id].include || DATASETS[id].include(row))
-    .filter((row) => id !== 'receivables' || (row.type === 'receivable' && number(row.remain) > 0 && !set(row.bucket, 'paid', 'cancelled')))
+    .filter((row) => id !== 'receivables' || (row.type === 'receivable' && positiveVND(row.remain) && !set(row.bucket, 'paid', 'cancelled')))
     .map((row) => {
       const augmented = { ...row };
       if (id === 'audit') augmented.record_id = row.record_key ?? row.record_id;
@@ -410,9 +409,8 @@ export function chartGroups(chart, rows, now, selection) {
     if (!groups.has(id)) groups.set(id, { id, label: id === 'unknown' ? 'Chưa xác định' : 'Khác', value: 0 });
     const group = groups.get(id);
     if (chart.metric === 'remain') {
-      const raw = row.remain;
-      group.value = group.value != null && (/^\d+$/.test(String(raw)) && (typeof raw === 'string' || Number.isSafeInteger(raw)))
-        ? String(BigInt(group.value) + BigInt(raw)) : null;
+      const amount = wholeVND(row.remain);
+      group.value = group.value != null && amount != null && amount >= 0n ? String(BigInt(group.value) + amount) : null;
     } else group.value++;
   }
   return [...groups.values()].filter(item => item.value !== 0);

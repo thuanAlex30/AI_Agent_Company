@@ -3,7 +3,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useFormIdentity} from '../hooks/useFormIdentity.js';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {lookupByToken, lookupOrder} from '../services/api.js';
-import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhoneVN, isPhoneVN} from '../utils/format.js';
+import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhoneVN, isPhoneVN, wholeVND} from '../utils/format.js';
 import Field, {Input} from '../components/ui/Field.jsx';
 import Button from '../components/ui/Button.jsx';
 import VietQrBox from '../components/VietQrBox.jsx';
@@ -20,16 +20,17 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
   const terminal = ['refunded','rejected','cancelled','closed'].find(s => states.includes(s));
   const closed = terminal || timeline?.cancelled || remain_reason;
   const waiting = data.awaiting_approval || states.includes('pending_approval') || states.includes('draft');
-  const held = Number(held_amount) > 0;
+  const held = (wholeVND(held_amount) ?? 0n) > 0n;
   const payment = payment_status || timeline?.payment_status;
-  const paid = payment === 'paid' && remain != null && Number(remain) === 0;
+  const balance = wholeVND(remain);
+  const paid = payment === 'paid' && balance === 0n;
   const shipmentStatus = data.shipment?.status;
   const title = terminal ? ORDER_STATUS_VN[terminal] : timeline?.cancelled ? 'Tiến trình đã dừng' : remain_reason || (waiting ? 'Đang chờ duyệt'
     : held ? 'Đang đối soát thanh toán' : timeline?.complete ? 'Hoàn tất'
     : timeline?.delivered ? (pickup ? 'Đã nhận tại quán' : 'Đã giao')
     : !pickup && ['shipping', 'failed'].includes(shipmentStatus) ? ORDER_STATUS_VN[shipmentStatus]
     : ORDER_STATUS_VN[fulfillment_status || status] || 'Chưa có cập nhật');
-  const payable = !closed && !waiting && remain > 0 && ['unpaid', 'partial'].includes(payment);
+  const payable = !closed && !waiting && balance != null && balance > 0n && ['unpaid', 'partial'].includes(payment);
   const paymentLabel = pickup && data.pay_method === 'cash' ? 'Thanh toán tại quầy' : PAY_METHOD_VN[data.pay_method];
   const orderInfo = [DELIVERY_TYPE_VN[data.delivery_type], paymentLabel].filter(Boolean).join(' · ');
   const labels = {received:'Đã đặt', approved:'Đã duyệt', making:'Chuẩn bị',
@@ -64,7 +65,7 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
     {waiting && !closed && <p className="alert">Vui lòng chờ cửa hàng xác nhận trước khi thanh toán.</p>}
     {!closed && !waiting && !held && paid && <p className="alert ok">Đã thanh toán đủ.</p>}
     {payable && !busy && !stale && <>
-      {data.pay_method === 'bank' && !held && (data.vietqr?.configured && Number(data.vietqr.amount) === Number(remain)
+      {data.pay_method === 'bank' && !held && (data.vietqr?.configured && wholeVND(data.vietqr.amount) === balance
         ? <VietQrBox vietqr={data.vietqr} code={data.code} amount={remain} onCopy={copy}/>
         : <p>Chưa có thông tin chuyển khoản cho đơn này. Hãy cập nhật trạng thái hoặc liên hệ hỗ trợ.</p>)}
       {data.pay_method === 'cash' && !held && !timeline?.delivered && DELIVERY_TYPE_VN[data.delivery_type] && <p>{pickup ? 'Thanh toán tại quầy khi nhận món.' : 'Thanh toán khi nhận hàng.'}</p>}

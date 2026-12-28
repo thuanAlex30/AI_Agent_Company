@@ -22,6 +22,37 @@ const orchestrator = require('../src/modules/ai/orchestrator');
 const S = Date.now();
 const uniq = (p) => `${p}-${S}-${Math.random().toString(36).slice(2, 8)}`;
 
+test('V27: pending legacy rows separate versioned runs, retry and a live owner block successors', async () => {
+  // Exercise the real claim SQL against a transaction-local queue, including
+  // its reclaim sweep, without touching any other consumer's fixtures.
+  const rollback = new Error('rollback isolated queue');
+  await assert.rejects(db.tx(async (c) => {
+    await c.query('CREATE TEMP TABLE ai_events AS SELECT * FROM ai_events WITH NO DATA');
+    await c.query(`INSERT INTO ai_events(id,entity_type,entity_id,status,attempts,aggregate_version)
+      VALUES (1,'order',7,'pending',0,5), (2,'order',7,'pending',0,4),
+             (3,'order',7,'pending',0,NULL), (4,'order',7,'pending',0,1),
+             (5,'order',8,'processing',?,1)`, [orchestrator.MAX_ATTEMPTS]);
+    await c.query("UPDATE ai_events SET locked_until=clock_timestamp()-interval '1 second' WHERE id=5");
+    const claim = async () => (await orchestrator.claimEvents(5, c)).map((r) => Number(r.id));
+    assert.deepEqual(await claim(), [2]);
+    assert.equal((await c.get('SELECT status FROM ai_events WHERE id=5')).status, 'dead');
+    await c.query("UPDATE ai_events SET status='pending',locked_until=clock_timestamp()+interval '1 hour' WHERE id=2");
+    assert.deepEqual(await claim(), []);
+    await c.query("UPDATE ai_events SET status='dead' WHERE id=2");
+    assert.deepEqual(await claim(), [1]);
+    await c.query("UPDATE ai_events SET aggregate_version=0 WHERE id=2");
+    await c.query("UPDATE ai_events SET status='pending',locked_until=NULL WHERE id=2");
+    assert.deepEqual(await claim(), []);
+    await c.query("UPDATE ai_events SET status='done' WHERE id=1");
+    assert.deepEqual(await claim(), [2]);
+    await c.query("UPDATE ai_events SET status='done' WHERE id=2");
+    assert.deepEqual(await claim(), [3]);
+    await c.query("UPDATE ai_events SET status='done' WHERE id=3");
+    assert.deepEqual(await claim(), [4]);
+    throw rollback;
+  }), (error) => error === rollback);
+});
+
 async function insertEvent({ type = 'test_event', status = 'pending', ageMinutes = 0, attempts = 0, version = 1 } = {}) {
   const key = uniq('EV');
   const created = new Date(Date.now() - ageMinutes * 60000).toISOString();

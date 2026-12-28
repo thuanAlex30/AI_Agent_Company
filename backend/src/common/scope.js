@@ -267,7 +267,7 @@ async function assertResourceScope(conn, user, table, id, { deptField } = {}) {
  */
 async function assertBusinessScope(conn, user, table, id) {
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
-  const rid = Number(id);
+  const rid = require('./db').asNumericId(id);
   if (!Number.isSafeInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'ID khong hop le', 400);
   const row = await db.get(
     'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?' + (conn ? ' FOR SHARE' : ''),
@@ -341,21 +341,54 @@ async function scopedList(conn, user, table, baseSql, params = []) {
   const tokens = [];
   const sql = adapter.qmarksToPg(baseSql.trim().replace(/;$/, ''), params, tokens);
   const source = tokens.some((word, i) => word === table && ['from', 'join'].includes(tokens[i-1]));
+  // Only server-owned query templates. Scope each business relation once,
+  // including those used in nested aggregates or a second UNION branch.
+  const resources = [...new Set(tokens.filter(t => Object.hasOwn(DEPT_RULES,t) && DEPT_RULES[t].fallback))];
+  const auxiliary = new Set(['products']);
+  const linked = [];
+  for (const [child,parent,foreign,primary] of [
+    ['unallocated_payments','transactions','bank_ref','bank_ref'],
+    ['bank_payment_allocations','payments','payment_id','id'],
+    ['v_campaign_roi','campaigns','campaign_id','id'],
+    ['v_sla_breach','tickets','id','id'],
+  ]) {
+    if (!tokens.includes(child) || !resources.includes(parent)) continue;
+    auxiliary.add(child);
+    linked.push(`${child} AS (SELECT x.* FROM public.${child} x
+      WHERE EXISTS (SELECT 1 FROM ${parent} p WHERE p.${primary}=x.${foreign}))`);
+  }
+  const ctes = new Set(tokens.filter((t,i) => tokens[i+1] === 'as' && tokens[i+2] === '(' &&
+    ['with',','].includes(tokens[i-1])));
+  // Comma joins and grouped relation expressions are outside the supported
+  // templates. A subquery must start with SELECT/WITH and use explicit JOINs.
+  const inFrom = [false];
   const unsafe = tokens.some((word, i) =>
-    [';', 'insert', 'delete', 'update', 'merge', 'only', 'recursive'].includes(word) ||
-    (word === '.' && [table, '"'].includes(tokens[i+1])) ||
-    (word === '"' && ['from', 'join'].includes(tokens[i-1])) ||
-    (word === table && tokens[i+1] === 'as' && tokens[i+2] === '('));
+    unsupportedSource(word,i) ||
+    [';', 'insert', 'delete', 'update', 'merge', 'only', 'recursive','into'].includes(word) ||
+    (word === '.' && (resources.includes(tokens[i+1]) || tokens[i+1] === '"')) ||
+    (['from','join'].includes(tokens[i-1]) && tokens[i-2] !== 'distinct' &&
+      (tokens[i+1] === '.' || !(word === '(' || resources.includes(word) || auxiliary.has(word) || ctes.has(word)))) ||
+    ((resources.includes(word) || auxiliary.has(word)) && ctes.has(word)));
+  function unsupportedSource(word,i) {
+    if (word === '(') {
+      inFrom.push(false);
+      return ['from','join'].includes(tokens[i-1]) && !['select','with'].includes(tokens[i+1]);
+    }
+    if (word === ')') { inFrom.pop(); return !inFrom.length; }
+    if (word === 'from' && tokens[i-1] !== 'distinct') inFrom[inFrom.length-1] = true;
+    if (['where','group','order','having','limit','union','offset'].includes(word)) inFrom[inFrom.length-1] = false;
+    return word === ',' && inFrom.at(-1);
+  }
   if (!source || unsafe || !/^(?:SELECT|WITH)\s/i.test(sql))
     throw new AppError('FORBIDDEN', 'Truy vấn chưa xác định được phạm vi an toàn.', 403);
-  const scoped = `${table} AS (
-    SELECT src.* FROM public.${table} src
+  const scoped = resources.map((name,i) => `${name} AS (
+    SELECT src.* FROM public.${name} src
     WHERE EXISTS (SELECT 1 FROM resource_dept rd
-      WHERE rd.table_name=$${params.length+1} AND rd.record_id=src.id
-        AND rd.dept_code=ANY($${params.length+2}::text[]))
-  )`;
+      WHERE rd.table_name=$${params.length+i+1} AND rd.record_id=src.id
+        AND rd.dept_code=ANY($${params.length+resources.length+1}::text[]))
+  )`).concat(linked).join(', ');
   const body = /^WITH\s/i.test(sql) ? sql.replace(/^WITH\s/i, ', ') : ' ' + sql;
-  return db.all('WITH ' + scoped + body, [...params, table, s.depts]);
+  return db.all('WITH ' + scoped + body, [...params, ...resources, s.depts]);
 }
 
 /**

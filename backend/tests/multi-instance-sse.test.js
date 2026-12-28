@@ -46,6 +46,24 @@ test('targeted notice reads only the subscribed recipient', async t => {
   assert.equal((await bridge.outboxHealth(users[0].id)).pending, 0);
 });
 
+test('V27 notice during a target read schedules a follow-up and disconnect clears the room', async t => {
+  const { id } = await makeUser();
+  const sub = hub.createSubscriber({ userId:id, res:fakeRes() });
+  t.after(() => hub.removeSubscriber(sub));
+  await bridge.watch(id);
+  const original = db.all;
+  let fresh = 0;
+  t.mock.method(db,'all', async (sql,args) => {
+    if (sql.includes('n.id>?') && ++fresh === 1) void bridge.onNotice(bridge.payloadFor(id,2));
+    return original(sql,args);
+  });
+  await bridge.onNotice(bridge.payloadFor(id,1));
+  assert.equal(fresh,2);
+  hub.removeSubscriber(sub);
+  await bridge.onNotice(bridge.payloadFor(id,3));
+  assert.equal(fresh,2);
+});
+
 function parseFrames(frames) {
   const out = [];
   for (const f of frames) {

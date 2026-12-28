@@ -21,6 +21,7 @@
 //   ngữ nghĩa bên dưới, đọc được bằng screen reader và không cần WebGL.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './icons.jsx';
+import { formatDecimal } from '../api.js';
 
 const prefersReduced = () => typeof window !== 'undefined'
   && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -137,7 +138,7 @@ export default function DeptConstellation({ items, height = 300, title }) {
             <span className="dcl-dot" aria-hidden="true" />
             <span className="dcl-name">{it.label}</span>
             <b className="dcl-val num">
-              {it.hidden ? 'Trong phạm vi khác' : (it.value != null ? Number(it.value).toLocaleString('vi-VN') + (it.unit ? ' ' + it.unit : '') : '—')}
+              {it.hidden ? 'Trong phạm vi khác' : (it.value != null ? formatDecimal(it.value) + (it.unit ? ' ' + it.unit : '') : '—')}
             </b>
             {it.hidden ? <Icon name="lock" size={11} /> : null}
           </li>

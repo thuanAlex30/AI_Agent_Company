@@ -216,17 +216,15 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
     const key = req.headers['idempotency-key'] || req.body.idempotency_key || null;
     // Phase 3: KHONG nhan employee_id bat ky tu client — chi dung cua chinh
     // user (hoac null => tu dong = user) => chong ghi don vao phong ban khac.
-    let employeeId = req.body.employee_id || null;
-    if (employeeId) {
-      const me = await get('SELECT id FROM employees WHERE code=?', [req.user.employee_code || '']);
-      if (!me || Number(me.id) !== Number(employeeId)) {
-        throw new AppError('FORBIDDEN', 'Chi duoc gan don cho chinh minh', 403);
-      }
-    }
+    const employeeId = reqIntPos(req.body, 'employee_id', { optional:true }) ?? null;
     // OUTBOX: event order_created phai CUNG TRANSACTION voi don. Neu event
     // khong ghi duoc thi don phai rollback (khong duoc mat event nghiep vu).
     // Thong bao cho nguoi la viec PHU TRO: chay sau commit, loi khong lam hong don.
     const created = await tx(async (c) => {
+      if (employeeId) {
+        const me = await c.get('SELECT id FROM employees WHERE code=? FOR SHARE', [req.user.employee_code || '']);
+        if (!me || me.id !== employeeId) throw new AppError('FORBIDDEN', 'Chi duoc gan don cho chinh minh', 403);
+      }
       const cid = reqIntPos(req.body, 'customer_id');
       await assertBusinessScope(c, req.user, 'customers', cid);
       const ctId = reqIntPos(req.body, 'contract_id', { optional: true }) ?? null;
@@ -303,9 +301,9 @@ router.get('/sales/kpi', requireScoped('sales.kpi.read'), async (req, res) => {
     // [L8] Doanh thu: dung CHUNG dinh nghia APPROVED_REVENUE_SQL (khong tu viet
     // dieu kien rieng) => don pending_approval khong vao KPI.
     const revenue = await salesService.revenue30d(null, req.user);
-    const won = await scopedList(null, req.user, 'leads', "SELECT l.id FROM leads l WHERE l.stage='won'");
-    const total = await scopedList(null, req.user, 'leads', 'SELECT l.id FROM leads l');
-    const winRate = total.length ? Math.round((won.length / total.length) * 1000) / 10 : 0;
+    const [stats] = await scopedList(null, req.user, 'leads',
+      "SELECT ROUND(1000.0 * COUNT(*) FILTER (WHERE stage='won') / NULLIF(COUNT(*),0)) AS tenths FROM leads");
+    const winRate = stats?.tenths == null ? null : Number(stats.tenths) / 10;
     // Header de audit: FE/ops biet pham vi du lieu duoc tinh.
     res.setHeader('X-Scope-Depts', s.allDepts ? 'ALL' : s.depts.join(','));
     return ok(res, { ...revenue, win_rate: winRate });

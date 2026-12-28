@@ -15,6 +15,27 @@ test.before(async () => {
   await ensureStockAll(['CF-SUA-01', 'BANH-01', 'TRA-DAO-01'], 500);
 });
 
+test('V27 statement imports distinguish duplicate from conflicting credits, reject corrupt CSV and scope reconciliation', async () => {
+  const request = require('supertest')(require('../src/server'));
+  const login = await request.post('/api/auth/login').send({ username:'ketoan', password:'User@123' }).expect(200);
+  const auth = 'Bearer ' + login.body.data.token;
+  const ref = 'V27' + S;
+  const upload = body => request.post('/api/transactions/import-csv').set('Authorization',auth)
+    .attach('file', Buffer.from(body), 'statement.csv');
+  const csv = 'bank_ref,trans_date,amount,content\n';
+  const credit = ref + ',2026-12-01,100,unknown\n';
+  const result = await upload(csv + credit + credit + credit.replace(',100,',',101,')).expect(200);
+  assert.equal(result.body.data.imported,1);
+  assert.equal(result.body.data.duplicate,1);
+  assert.equal(result.body.data.invalid,1);
+  await upload(csv+'bad\0binary').expect(400);
+  const { id } = await get('SELECT id FROM transactions WHERE bank_ref=?',[ref]);
+  const page = await request.post('/api/reconcile/run').set('Authorization',auth)
+    .send({afterId:id-1, limit:1}).expect(200);
+  assert.equal(page.body.data.unresolved,1);
+  assert.equal(page.body.data.matched,0);
+});
+
 test('pay1: Idempotency-Key chong double-click (bam dup khong dup payment)', async () => {
   const cust = await get("SELECT * FROM customers WHERE code='KH001'");
   const o = await salesService.createOrder(null, {

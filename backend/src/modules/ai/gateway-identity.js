@@ -15,6 +15,34 @@ const { canAccessDept } = require('../../common/scope');
 /** Quyen dieu khien toan doanh nghiep (duoc chay bat ky agent nao). */
 const GLOBAL_CONTROL = new Set(['owner', 'ceo']);
 
+// Shared row locks keep revocation and execution serialized without blocking
+// other tools delegated by the same user. Acquire after the action/task locks.
+async function lockExecutor(conn, actor, agent) {
+  const id = require('../../common/db').asNumericId(actor?.id);
+  if (!id) throw new AppError('FORBIDDEN', 'Thieu nguoi uy quyen', 403);
+  const user = await conn.get(
+    `SELECT id, username, role, employee_code, auth_version FROM users
+      WHERE id=? AND account_status='active' AND (locked_until IS NULL OR locked_until<=clock_timestamp())
+      FOR SHARE`, [id]);
+  if (!user || user.role !== actor.role || (actor.av != null && String(actor.av) !== String(user.auth_version))) {
+    throw new AppError('FORBIDDEN', 'Quyen thuc thi da thay doi', 403);
+  }
+  const emp = user.employee_code == null ? null : await conn.get(
+    'SELECT dept_code, status FROM employees WHERE code=? FOR SHARE', [user.employee_code]);
+  if (user.employee_code != null && (!emp || emp.status === 'off')) {
+    throw new AppError('FORBIDDEN', 'Nhan su khong con hoat dong', 403);
+  }
+  const fresh = { id: user.id, username: user.username, role: user.role, dept_code: emp?.dept_code ?? null };
+  if (!GLOBAL_CONTROL.has(user.role) && (actor.dept_code ?? null) !== fresh.dept_code) {
+    throw new AppError('FORBIDDEN', 'Phong ban da thay doi', 403);
+  }
+  const registered = await conn.get('SELECT department, status FROM ai_agents WHERE key=? FOR SHARE', [agent.key]);
+  if (!canAccessDept(fresh, agent.dept) || !registered || registered.department !== agent.dept || registered.status === 'disabled') {
+    throw new AppError('FORBIDDEN', 'Agent khong duoc phep thuc thi', 403);
+  }
+  return fresh;
+}
+
 /**
  * Xac dinh agent thuc thi tu ngu canh THAT (khong tu body).
  * @param {object} conn
@@ -37,7 +65,7 @@ async function resolveExecutorAgent(conn, user, opts = {}) {
     if (!['assigned', 'accepted', 'in_progress'].includes(task.status)) {
       throw new AppError('FORBIDDEN', 'Task khong o trang thai cho phep thuc thi', 403);
     }
-    if (task.assignee_user && Number(task.assignee_user) !== Number(user.id)) {
+    if (task.assignee_user && String(task.assignee_user) !== String(user.id)) {
       throw new AppError('FORBIDDEN', 'Task dang giao cho nguoi khac', 403);
     }
     const agentKey = task.assignee_agent ? String(task.assignee_agent) : null;
@@ -75,4 +103,4 @@ async function resolveExecutorAgent(conn, user, opts = {}) {
   return { agentKey: requested, dept, source: 'manual', task: null };
 }
 
-module.exports = { resolveExecutorAgent, GLOBAL_CONTROL };
+module.exports = { resolveExecutorAgent, lockExecutor, GLOBAL_CONTROL };

@@ -20,8 +20,8 @@ const REF_CODE_TABLES = {
 };
 // Bo sung ma chung tu + so tien + username nguoi de xuat (dung chung cho
 // /approvals va /approvals/mine — khong lap logic).
-async function enrichApprovals(rows) {
-  const byType = {};
+async function enrichApprovals(rows, user) {
+  const byType = Object.create(null);
   const requesterIds = [...new Set(rows.map((r) => r.requester).filter((v) => v != null))];
   for (const r of rows) {
     if (r.ref_type === 'leave') continue;
@@ -30,10 +30,10 @@ async function enrichApprovals(rows) {
   const refInfo = {};
   for (const [type, ids] of Object.entries(byType)) {
     const tbl = REF_CODE_TABLES[type];
-    if (!tbl || !ids.size) continue;
+    if (!Object.hasOwn(REF_CODE_TABLES, type) || !ids.size) continue;
     const list = [...ids];
     const ph = list.map(() => '?').join(',');
-    const found = await all(`SELECT id, code, amount FROM ${tbl} WHERE id IN (${ph})`, list);
+    const found = await scopedList(null, user, tbl, `SELECT id, code, amount FROM ${tbl} WHERE id IN (${ph})`, list);
     for (const f of found) refInfo[type + ':' + f.id] = f;
   }
   const usernames = {};
@@ -44,7 +44,7 @@ async function enrichApprovals(rows) {
   }
   return rows.map((r) => {
     const info = refInfo[r.ref_type + ':' + r.ref_id] || {};
-    return { ...r, ref_code: info.code || null, ref_amount: info.amount != null ? Number(info.amount) : null, requester_username: usernames[r.requester] || null };
+    return { ...r, ref_code: info.code || null, ref_amount: info.amount ?? null, requester_username: usernames[r.requester] || null };
   });
 }
 
@@ -60,7 +60,7 @@ router.get('/approvals/mine', requirePerm('approvals.request'), async (req, res)
       paginateSql('SELECT a.* FROM approvals a WHERE a.requester=? ORDER BY a.id DESC', pg),
       [req.user.id]
     );
-    return ok(res, await enrichApprovals(rows));
+    return ok(res, await enrichApprovals(rows, req.user));
   } catch (e) { return fail(res, e); }
 });
 
@@ -72,7 +72,7 @@ router.get('/approvals', requireScoped('approvals.read'), async (req, res) => {
     const where = status === 'pending' ? " WHERE a.status='pending'" : status === 'history' ? " WHERE a.status<>'pending'" : '';
     const rows = await scopedList(null, req.user, 'approvals',
       paginateSql('SELECT a.* FROM approvals a' + where + ' ORDER BY a.id DESC', pg));
-    const items = await enrichApprovals(rows);
+    const items = await enrichApprovals(rows, req.user);
     if (req.query.summary !== '1') return ok(res, items);
     // Count steps separately from documents. A two-level contract contributes its amount once.
     const totals = await scopedList(null, req.user, 'approvals', `
@@ -104,7 +104,7 @@ for (const [table, permission] of Object.entries({
       if (!Number.isSafeInteger(id) || id < 1) throw new AppError('VALIDATION', 'Mã bản ghi không hợp lệ', 400);
       let rows = await scopedList(null, req.user, table, 'SELECT x.* FROM ' + table + ' x WHERE x.id=?', [id]);
       if (!rows.length) throw new AppError('NOT_FOUND', 'Bản ghi không còn trong phạm vi truy cập.', 404);
-      if (table === 'approvals') rows = await enrichApprovals(rows);
+      if (table === 'approvals') rows = await enrichApprovals(rows, req.user);
       if (table === 'debts') rows = require('../modules/finance/service').classifyDebts(rows);
       return ok(res, rows[0]);
     } catch (e) { return fail(res, e); }

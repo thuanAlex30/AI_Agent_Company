@@ -40,7 +40,12 @@ const TIMEOUT_MS = () => Math.max(1000, Number(process.env.OPENROUTER_TIMEOUT_MS
 const MAX_ATTEMPTS = () => 1 + Math.min(8, Math.max(0, Math.trunc(Number(process.env.OPENROUTER_MAX_RETRIES ?? 2)) || 0));
 const BASE_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_BASE_MS || 500));
 const MAX_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_MAX_MS || 8000));
-const MAX_INPUT_CHARS = () => Number(process.env.OPENROUTER_MAX_INPUT_CHARS || 24000);
+const bounded = (value, fallback, max) => Math.min(max, Math.max(1, Math.trunc(Number(value)) || fallback));
+const MAX_INPUT_CHARS = () => bounded(process.env.OPENROUTER_MAX_INPUT_CHARS, 24000, 1000000);
+const MAX_RESPONSE_BYTES = () => bounded(process.env.OPENROUTER_MAX_RESPONSE_BYTES, 1048576, 16777216);
+const MAX_QUEUE = () => Math.min(4096, Math.max(0, Math.trunc(Number(process.env.OPENROUTER_MAX_QUEUE ?? 64)) || 0));
+const QUEUE_TIMEOUT_MS = () => bounded(process.env.OPENROUTER_QUEUE_TIMEOUT_MS, 10000, 3600000);
+const STREAM_IDLE_MS = () => bounded(process.env.OPENROUTER_STREAM_IDLE_MS, 15000, 3600000);
 const MAX_CONCURRENT = () => Math.min(128, Math.max(1, Math.trunc(Number(process.env.OPENROUTER_MAX_CONCURRENT || process.env.OPENROUTER_MAX_CONCURRENCY)) || 4));
 const CIRCUIT_THRESHOLD = () => Math.max(1, Number(process.env.AI_CIRCUIT_FAIL_THRESHOLD || 5));
 const CIRCUIT_RESET_MS = () => Math.max(1000, Number(process.env.AI_CIRCUIT_RESET_MS || 60000));
@@ -76,12 +81,12 @@ const TASK_BUDGET = Object.freeze({
 });
 
 function modelFor(task) {
-  const f = TASK_MODEL[task] || TASK_MODEL.reasoning;
+  const f = Object.hasOwn(TASK_MODEL, task) ? TASK_MODEL[task] : TASK_MODEL.reasoning;
   return f();
 }
 
 function budgetFor(task) {
-  return TASK_BUDGET[task] || TASK_BUDGET.reasoning;
+  return Object.hasOwn(TASK_BUDGET, task) ? TASK_BUDGET[task] : TASK_BUDGET.reasoning;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,11 +120,14 @@ function classifyError(e) {
   if (status === 401 || status === 403 || code === 'invalid_api_key') return 'auth';
   if (status === 429) return 'rate_limit';
   if (status === 408 || name === 'TimeoutError') return 'timeout';
-  if (code === 'BAD_JSON') return 'invalid_response';
+  if (['BAD_JSON', 'STREAM_ERROR', 'RESPONSE_TOO_LARGE'].includes(code)) return 'invalid_response';
+  if (code === 'STREAM_TRUNCATED') return 'truncated';
+  if (code === 'STREAM_IDLE') return 'stream_idle';
+  if (code === 'ABORT_ERR' || name === 'AbortError') return 'cancelled';
   if (status === 402) return 'quota'; // het credit: retry vo nghia
   if (status === 400 || status === 404 || status === 422) return 'invalid_request';
   if (status >= 500) return 'server';
-  if (code === 'ETIMEDOUT' || code === 'ABORT_ERR' || name === 'AbortError' || /timeout|timed out/i.test(String(e && e.message || ''))) return 'timeout';
+  if (code === 'ETIMEDOUT' || /timeout|timed out/i.test(String(e && e.message || ''))) return 'timeout';
   if (['ECONNRESET', 'ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN', 'EPIPE'].includes(code) || /fetch failed/i.test(String(e && e.message || ''))) return 'network';
   return 'unknown';
 }
@@ -185,19 +193,22 @@ function circuitFailure() {
 // ---------------------------------------------------------------------------
 let active = 0;
 const waiters = [];
-async function acquire(signal) {
-  if (signal.aborted) return false;
-  if (active < MAX_CONCURRENT()) { active++; return true; }
+async function acquire(signal, caller) {
+  if (signal.aborted) return caller?.aborted ? 'cancelled' : 'timeout';
+  if (active < MAX_CONCURRENT()) { active++; return null; }
+  if (waiters.length >= MAX_QUEUE()) return 'queue_full';
   return new Promise((resolve) => {
-    const take = () => {
+    const take = (error = null) => {
+      clearTimeout(timer);
       signal.removeEventListener('abort', cancel);
-      resolve(true);
+      resolve(error);
     };
     const cancel = () => {
       const index = waiters.indexOf(take);
       if (index !== -1) waiters.splice(index, 1);
-      resolve(false);
+      take(caller?.aborted ? 'cancelled' : 'queue_timeout');
     };
+    const timer = setTimeout(cancel, QUEUE_TIMEOUT_MS());
     signal.addEventListener('abort', cancel, { once: true });
     waiters.push(take);
   });
@@ -250,6 +261,7 @@ function emptyStats() {
 }
 let stats = emptyStats();
 function bumpTask(task) {
+  if (!Object.hasOwn(TASK_MODEL, task)) task = 'other';
   if (!stats.by_task[task]) stats.by_task[task] = emptyStats();
   return stats.by_task[task];
 }
@@ -295,6 +307,11 @@ function _reset() {
 // Cat bot input qua dai: khong gui toan bo lich su hoi thoai / database.
 // ---------------------------------------------------------------------------
 function clampInput(messages) {
+  if (!Array.isArray(messages) || messages.length > 512 || messages.some((m) =>
+    !['system', 'user', 'assistant'].includes(m?.role) || typeof m.content !== 'string')) {
+    throw Object.assign(new Error('Invalid provider messages'), { code: 'INVALID_INPUT' });
+  }
+  messages = messages.map(({ role, content }) => ({ role, content }));
   const max = MAX_INPUT_CHARS();
   let total = 0;
   const out = [];
@@ -308,7 +325,14 @@ function clampInput(messages) {
     if (total + len > max) break;
     kept.unshift(rest[i]); total += len;
   }
-  if (kept.length < rest.length) out.push({ role: 'system', content: `[da luoc ${rest.length - kept.length} message cu de tiet kiem token]` });
+  if (total > max || (rest.length && !kept.length)) {
+    throw Object.assign(new Error('Provider input too large'), { code: 'INVALID_INPUT' });
+  }
+  if (kept.length < rest.length) {
+    const content = `[da luoc ${rest.length - kept.length} message cu de tiet kiem token]`;
+    while (kept.length > 1 && total + content.length > max) total -= kept.shift().content.length;
+    if (total + content.length <= max) out.push({ role: 'system', content: `[da luoc ${rest.length - kept.length} message cu de tiet kiem token]` });
+  }
   return out.concat(kept);
 }
 
@@ -322,6 +346,28 @@ function retryAfterMs(res) {
   if (Number.isFinite(n)) return n * 1000;
   const d = Date.parse(v);
   return Number.isFinite(d) ? Math.max(0, d - Date.now()) : null;
+}
+
+async function* boundedBody(body, signal) {
+  let bytes = 0;
+  const limit = MAX_RESPONSE_BYTES();
+  for await (const chunk of body) {
+    signal.throwIfAborted();
+    bytes += chunk.byteLength;
+    if (bytes > limit) throw Object.assign(new Error('Provider response too large'), { code: 'RESPONSE_TOO_LARGE' });
+    yield chunk;
+  }
+}
+
+async function responseText(res, signal) {
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text) > MAX_RESPONSE_BYTES()) throw Object.assign(new Error('Provider response too large'), { code: 'RESPONSE_TOO_LARGE' });
+    return text;
+  }
+  const chunks = [];
+  for await (const chunk of boundedBody(res.body, signal)) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function postJson(path, body, { timeoutMs, signal } = {}) {
@@ -343,7 +389,7 @@ async function postJson(path, body, { timeoutMs, signal } = {}) {
     const res = await fetchImpl(BASE_URL() + path, {
       method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal,
     });
-    const text = await res.text();
+    const text = await responseText(res, ctrl.signal);
     ctrl.signal.throwIfAborted();
     if (!res.ok) {
       let code = '';
@@ -380,12 +426,14 @@ async function chat(opts = {}) {
   if (!API_KEY()) return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'not_configured' } };
 
   const model = modelFor(task);
-  const input = clampInput(messages || []);
+  let input;
+  try { input = clampInput(messages || []); }
+  catch { return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'invalid_request' } }; }
   const req = { model, messages: input, max_tokens: maxTokens, temperature };
   if (json) req.json = true;
-  if (signal?.aborted) return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'timeout' } };
+  if (signal?.aborted) return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'cancelled' } };
   // Cancellation and schema validation belong to one caller only.
-  const key = signal || responseSchema ? crypto.randomUUID() : task + ':' + requestKey(req);
+  const key = signal || responseSchema ? crypto.randomUUID() : task + ':' + timeoutMs + ':' + requestKey(req);
   const ledger = { requestKey: crypto.randomUUID(), model, task, messages: input, maxTokens };
 
   const cachedValue = cacheGet(key);
@@ -407,30 +455,40 @@ async function chat(opts = {}) {
   // giua), nen 2 caller cung prompt van chi goi provider 1 lan (pv16). Moi thu
   // ben trong (reserve -> goi -> settle) chay 1 lan cho ca nhom dedupe.
   const p = (async () => {
-    let reserved = null;
+    const started = Date.now();
+    const deadline = requestDeadline(timeoutMs, signal);
+    const rejected = await acquire(deadline, signal);
+    if (rejected) {
+      const latencyMs = Date.now() - started;
+      record({ task, model, latencyMs, errorKind: rejected });
+      return { ok: false, latencyMs, retries: 0, error: { kind: rejected } };
+    }
     try {
-      reserved = await budget.reserve({ ...ledger, inputTokens: budget.usageOf(null, input, maxTokens).input });
-      ledger.day = reserved.day;
-      if (!reserved.ok) {
-        record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_exceeded' });
-        return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_exceeded', used: reserved.used, limit: reserved.limit } };
+      let reserved = null;
+      try {
+        reserved = await budget.reserve({ ...ledger, inputTokens: budget.usageOf(null, input, maxTokens).input });
+        ledger.day = reserved.day;
+        if (!reserved.ok) {
+          record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_exceeded' });
+          return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_exceeded', used: reserved.used, limit: reserved.limit } };
+        }
+      } catch (e) {
+        record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_unavailable' });
+        return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
       }
-    } catch (e) {
-      record({ task, model, usage: null, latencyMs: 0, errorKind: 'budget_unavailable' });
-      return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
-    }
 
-    const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal: requestDeadline(timeoutMs, signal) });
-    if (out.ok && !signal && !responseSchema) cacheSet(key, out, cacheTtlMs);
-    // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
-    // tong thuc te, khong phai tong gia dinh luc reserve.
-    try {
-      if (out.ok || out.billable) await budget.settle({ ...ledger, usage: out.usage });
-      else if (reserved.inserted) await budget.release(ledger);
-    } catch (e) {
-      logger.warn('budget settle fail', { task });
-    }
-    return out;
+      const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal: deadline, caller: signal });
+      if (out.ok && !signal && !responseSchema) cacheSet(key, out, cacheTtlMs);
+      // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
+      // tong thuc te, khong phai tong gia dinh luc reserve.
+      try {
+        if (out.ok || out.billable) await budget.settle({ ...ledger, usage: out.usage });
+        else if (reserved.inserted) await budget.release(ledger);
+      } catch (e) {
+        logger.warn('budget settle fail', { task });
+      }
+      return out;
+    } finally { release(); }
   })();
   inflight.set(key, p);
   try {
@@ -440,64 +498,54 @@ async function chat(opts = {}) {
   }
 }
 
-async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
+async function doChat({ task, model, req, responseSchema, timeoutMs, signal, caller }) {
   const t0 = Date.now();
-  if (!await acquire(signal)) {
-    const latencyMs = Date.now() - t0;
-    record({ task, model, latencyMs, errorKind: 'timeout' });
-    return { ok: false, latencyMs, retries: 0, error: { kind: 'timeout' } };
-  }
   if (!circuitAllows()) {
-    release();
     record({ task, model, usage: null, latencyMs: 0, errorKind: 'circuit_open' });
     return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'circuit_open', code: circuit.state } };
   }
   let attempt = 0;
   let lastKind = 'unknown';
   let lastCode;
-  try {
-    while (attempt < MAX_ATTEMPTS()) {
-      attempt++;
+  while (attempt < MAX_ATTEMPTS()) {
+    attempt++;
+    try {
+      const body = { model, messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens };
+      if (req.json) body.response_format = { type: 'json_object' };
+      const r = await postJson('/chat/completions', body, { timeoutMs, signal });
+      const text = r?.choices?.[0]?.message?.content;
+      const usage = tokenUsage(r?.usage);
+      const latencyMs = Date.now() - t0;
+      let data = text;
       try {
-        const body = { model, messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens };
-        if (req.json) body.response_format = { type: 'json_object' };
-        const r = await postJson('/chat/completions', body, { timeoutMs, signal });
-        const text = r?.choices?.[0]?.message?.content;
-        const usage = tokenUsage(r?.usage);
-        const latencyMs = Date.now() - t0;
-        let data = text;
-        try {
-          if (typeof text !== 'string' || !text.trim() || r?.choices?.[0]?.finish_reason === 'length') throw new Error();
-          if (responseSchema) data = responseSchema.parse(text);
-          else if (req.json) JSON.parse(text);
-        } catch {
-          circuitFailure();
-          record({ task, model, usage, latencyMs, errorKind: 'invalid_response', retries: attempt - 1 });
-          return { ok: false, billable: true, usage, latencyMs, retries: attempt - 1, error: { kind: 'invalid_response' } };
-        }
-        circuitSuccess();
-        record({ task, model, usage, latencyMs, retries: attempt - 1 });
-        return { ok: true, data, text, model: r?.model || model, usage, latencyMs, retries: attempt - 1 };
-      } catch (e) {
-        if (signal?.aborted) {
-          lastKind = 'timeout';
-          if (circuit.state === 'half_open') circuitFailure();
-          break;
-        }
-        lastKind = classifyError(e);
-        lastCode = String((e && e.code) || (e && e.status) || '');
-        if (CIRCUIT_COUNTED.has(lastKind)) circuitFailure(); else circuitSuccess();
-        const retryable = circuit.state === 'closed' && RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
-        if (!retryable) break;
-        // Longer Retry-After values cannot be honored inside this budget.
-        if (e?.retryAfter > MAX_DELAY_MS()) break;
-        try { await delay(backoffMs(attempt, e?.retryAfter), undefined, { signal }); }
-        catch { lastKind = 'timeout'; break; }
-        if (circuit.state !== 'closed') break;
+        if (typeof text !== 'string' || !text.trim() || r?.choices?.[0]?.finish_reason === 'length') throw new Error();
+        if (responseSchema) data = responseSchema.parse(text);
+        else if (req.json) JSON.parse(text);
+      } catch {
+        circuitFailure();
+        record({ task, model, usage, latencyMs, errorKind: 'invalid_response', retries: attempt - 1 });
+        return { ok: false, billable: true, usage, latencyMs, retries: attempt - 1, error: { kind: 'invalid_response' } };
       }
+      circuitSuccess();
+      record({ task, model, usage, latencyMs, retries: attempt - 1 });
+      return { ok: true, data, text, model: r?.model || model, usage, latencyMs, retries: attempt - 1 };
+    } catch (e) {
+      if (signal?.aborted) {
+        lastKind = caller?.aborted ? 'cancelled' : 'timeout';
+        if (lastKind === 'timeout' || circuit.state === 'half_open') circuitFailure();
+        break;
+      }
+      lastKind = classifyError(e);
+      lastCode = String((e && e.code) || (e && e.status) || '');
+      if (CIRCUIT_COUNTED.has(lastKind)) circuitFailure(); else circuitSuccess();
+      const retryable = circuit.state === 'closed' && RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
+      if (!retryable) break;
+      // Longer Retry-After values cannot be honored inside this budget.
+      if (e?.retryAfter > MAX_DELAY_MS()) break;
+      try { await delay(backoffMs(attempt, e?.retryAfter), undefined, { signal }); }
+      catch { lastKind = caller?.aborted ? 'cancelled' : 'timeout'; break; }
+      if (circuit.state !== 'closed') break;
     }
-  } finally {
-    release();
   }
   const latencyMs = Date.now() - t0;
   record({ task, model, usage: null, latencyMs, errorKind: lastKind, retries: attempt - 1 });
@@ -519,31 +567,40 @@ async function* streamChat(opts = {}) {
   const messages = clampInput(opts.messages || []);
   const maxTokens = opts.maxTokens ?? budgetFor(task);
   const ledger = { requestKey: crypto.randomUUID(), model: modelFor(task), task, messages, maxTokens };
-  let reservation;
-  try {
-    reservation = await budget.reserve({ ...ledger, inputTokens: budget.usageOf(null, messages, maxTokens).input });
-  } catch {
-    throw Object.assign(new Error('AI budget unavailable'), { code: 'BUDGET_UNAVAILABLE' });
+  const deadline = requestDeadline(opts.timeoutMs ?? TIMEOUT_MS(), opts.signal);
+  const started = Date.now();
+  const rejected = await acquire(deadline, opts.signal);
+  if (rejected) {
+    record({ task, model: ledger.model, latencyMs: Date.now() - started, errorKind: rejected });
+    throw Object.assign(new Error(rejected), { code: rejected === 'cancelled' ? 'ABORT_ERR' : rejected.toUpperCase() });
   }
-  if (!reservation.ok) throw Object.assign(new Error('AI budget exceeded'), { code: 'BUDGET_EXCEEDED' });
-  ledger.day = reservation.day;
   try {
-    yield* streamReserved({ ...opts, task, maxTokens }, ledger);
-  } finally {
+    let reservation;
     try {
-      if (ledger.billable) await budget.settle(ledger);
-      else if (reservation.inserted) await budget.release(ledger);
+      reservation = await budget.reserve({ ...ledger, inputTokens: budget.usageOf(null, messages, maxTokens).input });
     } catch {
-      logger.warn('stream budget settle fail', { task });
+      throw Object.assign(new Error('AI budget unavailable'), { code: 'BUDGET_UNAVAILABLE' });
     }
-  }
+    if (!reservation.ok) throw Object.assign(new Error('AI budget exceeded'), { code: 'BUDGET_EXCEEDED' });
+    ledger.day = reservation.day;
+    try {
+      deadline.throwIfAborted();
+      yield* streamReserved({ ...opts, task, maxTokens, deadline }, ledger);
+    } finally {
+      try {
+        if (ledger.billable) await budget.settle(ledger);
+        else if (reservation.inserted) await budget.release(ledger);
+      } catch {
+        logger.warn('stream budget settle fail', { task });
+      }
+    }
+  } finally { release(); }
 }
 
 async function* streamPayloads(body, signal) {
   const decoder = new TextDecoder();
   let buffer = '';
-  for await (const chunk of body) {
-    signal.throwIfAborted();
+  for await (const chunk of boundedBody(body, signal)) {
     buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop();
@@ -558,27 +615,22 @@ async function* streamPayloads(body, signal) {
 }
 
 async function* streamReserved(opts, ledger) {
-  const { task = 'cskh', messages, maxTokens = budgetFor(task), temperature = 0, timeoutMs = TIMEOUT_MS(), signal = null } = opts;
+  const { task, maxTokens, temperature = 0, deadline, signal = null } = opts;
   if (!API_KEY()) throw Object.assign(new Error('provider chua cau hinh'), { code: 'NOT_CONFIGURED' });
   const model = modelFor(task);
-  const input = clampInput(messages || []);
+  const input = ledger.messages;
   const t0 = Date.now();
   const ctrl = new AbortController();
-  const deadline = requestDeadline(timeoutMs, signal);
   const streamSignal = AbortSignal.any([deadline, ctrl.signal]);
-  if (!await acquire(streamSignal)) {
-    const errorKind = signal?.aborted ? 'cancelled' : 'timeout';
-    record({ task, model, latencyMs: Date.now() - t0, errorKind });
-    throw Object.assign(new Error(errorKind), { code: 'ABORT_ERR' });
-  }
   if (!circuitAllows()) {
-    release();
     record({ task, model, latencyMs: Date.now() - t0, errorKind: 'circuit_open' });
     throw Object.assign(new Error('provider tam ngung (circuit open)'), { code: 'CIRCUIT_OPEN' });
   }
   let usage = null;
   let finished = false;
   let errorKind = null;
+  let idleTimer;
+  let terminal = false;
   try {
     let res;
     try {
@@ -608,15 +660,20 @@ async function* streamReserved(opts, ledger) {
     }
     ledger.billable = true;
     try {
+      idleTimer = setTimeout(() => ctrl.abort(Object.assign(new Error('Provider stream idle'), { code: 'STREAM_IDLE' })), STREAM_IDLE_MS());
       for await (const payload of streamPayloads(res.body, streamSignal)) {
         streamSignal.throwIfAborted();
+        idleTimer.refresh();
         if (payload === '[DONE]') { finished = true; return; }
         let frame;
         try { frame = JSON.parse(payload); }
         catch { throw Object.assign(new Error('Invalid SSE JSON'), { code: 'BAD_JSON' }); }
-        if (frame?.error || frame?.choices?.[0]?.finish_reason === 'length') {
+        const choice = frame?.choices?.[0];
+        if (frame?.error || (!choice && !frame?.usage) || (choice && terminal) ||
+            (choice?.finish_reason != null && choice.finish_reason !== 'stop')) {
           throw Object.assign(new Error('Provider stream error'), { code: 'STREAM_ERROR' });
         }
+        if (choice?.finish_reason === 'stop') terminal = true;
         if (frame?.usage) usage = tokenUsage(frame.usage);
         const content = frame?.choices?.[0]?.delta?.content;
         if (content != null && typeof content !== 'string') {
@@ -625,14 +682,15 @@ async function* streamReserved(opts, ledger) {
         if (content) yield content;
       }
       streamSignal.throwIfAborted();
-      errorKind = 'truncated';
-      circuitFailure();
+      throw Object.assign(new Error('Provider stream incomplete'), { code: 'STREAM_TRUNCATED' });
     } catch (e) {
-      errorKind = signal?.aborted ? 'cancelled' : classifyError(e);
+      const failure = streamSignal.aborted && !signal?.aborted ? streamSignal.reason : e;
+      errorKind = signal?.aborted ? 'cancelled' : classifyError(failure);
       if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure();
-      throw e;
+      throw failure;
     }
   } finally {
+    clearTimeout(idleTimer);
     ctrl.abort();
     ledger.usage = usage;
     if (!finished && !errorKind) {
@@ -641,7 +699,6 @@ async function* streamReserved(opts, ledger) {
     }
     // Chi success khi stream ket thuc hop le (da gap [DONE]).
     if (finished && !errorKind) circuitSuccess();
-    release();
     record({ task, model, usage, latencyMs: Date.now() - t0, errorKind });
   }
 }
@@ -683,7 +740,7 @@ function health() {
     },
     embedding: embeddings.info(),
     circuit: { state: circuit.state, failures: circuit.fails, opened_at: circuit.openedAt || null },
-    concurrency: { active, queued: waiters.length, max: MAX_CONCURRENT() },
+    concurrency: { active, queued: waiters.length, max: MAX_CONCURRENT(), max_queue: MAX_QUEUE() },
     metrics: getMetrics(),
   };
 }

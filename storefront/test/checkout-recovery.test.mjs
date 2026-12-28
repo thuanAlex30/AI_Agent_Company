@@ -15,6 +15,65 @@ function storage() {
 }
 const response = data => new Response(JSON.stringify({ok:true,data}));
 
+test('coordinated checkout retains the attempt until the confirmation is applied', async t => {
+  const original = globalThis.fetch;
+  globalThis.localStorage = storage();
+  globalThis.sessionStorage = storage();
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; delete globalThis.sessionStorage; });
+  let release, entered;
+  const settling = new Promise(resolve => { release = resolve; });
+  const applying = new Promise(resolve => { entered = resolve; });
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return response({code:'confirmed',lookup_token:'receipt'}); };
+  const confirmed = checkout(7, {expected_account:7}, () => 'cart', () => true, async result => {
+    entered();
+    await settling;
+    return result.acknowledge();
+  });
+  await applying;
+  assert.equal(pendingOrder(7), true);
+  await assert.rejects(checkout(7, null, () => 'cart'), {code:'OTHER_TAB'});
+  release();
+  assert.equal((await confirmed).receiptSaved, true);
+  assert.equal(pendingOrder(7), false);
+  assert.equal(calls, 1);
+});
+
+test('automatic cart cleanup preserves newer revisions and requires a cross-tab lock', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const navigator = { locks: { request: async (name, options, run) => run({ name }) } };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: navigator });
+  globalThis.window = new EventTarget();
+  globalThis.localStorage = storage();
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete globalThis.navigator;
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  });
+  const { addToCart, getCart, getCartVersion, clearCartIfUnchanged } = await import('../src/store/cart.js');
+  await addToCart('coffee');
+  const ordered = getCart(), revision = getCartVersion();
+  localStorage.setItem('bizops-cart-revision', 'new-tab-mutation');
+  assert.equal(await clearCartIfUnchanged(ordered, '', revision, () => true), false);
+  assert.deepEqual(getCart(), [{sku:'coffee',qty:1}]);
+  const latest = getCartVersion();
+  delete navigator.locks;
+  assert.equal(await clearCartIfUnchanged(ordered, '', latest, () => true), false);
+  navigator.locks = { request: async (name, options, run) => run({ name }) };
+  assert.equal(await clearCartIfUnchanged(ordered, '', latest, () => false), false);
+  assert.equal(await clearCartIfUnchanged(ordered, '', latest, () => true), true);
+  assert.deepEqual(getCart(), []);
+});
+
+test('storefront renders and multiplies whole đồng without rounding unsafe values', async () => {
+  const { fmtVND, lineAmount } = await import('../src/utils/format.js');
+  assert.equal(fmtVND(lineAmount('9007199254740993', 2)), '18.014.398.509.481.986đ');
+  assert.equal(fmtVND(9007199254740992), '—');
+  assert.equal(fmtVND('0'), '0đ');
+  assert.equal(fmtVND(null), '—');
+});
+
 test('checkout refresh restores a draft within its tab and current account', t => {
   globalThis.sessionStorage = storage();
   globalThis.localStorage = storage();

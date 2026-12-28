@@ -36,7 +36,7 @@ router.use(authenticate);
 /** Actor that su tu req.user (server da xac thuc) â€” khong tin body. */
 function actorOf(req) {
   const u = req.user || {};
-  return { id: u.id || null, username: u.username || null, role: u.role || null, dept_code: u.dept_code || null };
+  return { id: u.id || null, username: u.username || null, role: u.role || null, dept_code: u.dept_code || null, av: u.av };
 }
 
 // --- Control Tower: tong quan 1 lan goi ------------------------------------

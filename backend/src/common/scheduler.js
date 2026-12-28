@@ -76,11 +76,13 @@ async function runWindow(client, name, window, fn) {
     return;
   }
   const attempt = claim.rows[0].attempts;
+  const started = performance.now();
   const finish = async (status) => {
-    await client.query(
+    const result = await client.query(
       'UPDATE scheduler_runs SET status=$1,finished_at=NOW() WHERE job_name=$2 AND window_key=$3 AND attempts=$4',
       [status, name, window, attempt]);
-    last.set(name, { window, status, attempt, finished_at: new Date().toISOString() });
+    if (result.rowCount !== 1) throw new Error('Scheduler window ownership changed');
+    last.set(name, { window, status, attempt, duration_ms:Math.round(performance.now()-started), finished_at: new Date().toISOString() });
   };
   try {
     await fn();
@@ -99,6 +101,7 @@ function runJob(name, window, fn) {
     .catch((err) => {
       last.set(name, { window, status: 'failed', finished_at: new Date().toISOString() });
       logger.error('scheduler job failed', { name, window, code: err.code || 'JOB_FAILED' });
+      return false;
     })
     .finally(() => active.delete(name));
   active.set(name, work);
@@ -115,7 +118,7 @@ async function drainScheduler(timeoutMs = 10000) {
   let timer;
   try {
     return await Promise.race([
-      Promise.allSettled([...active.values()]).then(() => true),
+      Promise.allSettled([...active.values()]).then(results => results.every(r => r.status === 'fulfilled' && r.value !== false)),
       new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); }),
     ]);
   } finally { clearTimeout(timer); }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fmtVND } from '../utils/format.js';
+import { fmtVND, wholeVND } from '../utils/format.js';
 import Icon from './ui/Icon.jsx';
 
 /**
@@ -10,8 +10,8 @@ import Icon from './ui/Icon.jsx';
 export default function VietQrBox({ vietqr, code, amount, onCopy, copied }) {
   const [failedUrl, setFailedUrl] = useState('');
   if (!vietqr) return null;
-  const amt = Number(vietqr.amount ?? amount ?? 0);
-  if (!(amt > 0) || amt !== Number(amount) || !vietqr.configured) return null;
+  const amt = wholeVND(vietqr.amount ?? amount);
+  if (amt == null || amt <= 0n || amt !== wholeVND(amount) || !vietqr.configured) return null;
   const canShowQr = vietqr.qr_url && failedUrl !== vietqr.qr_url;
   const reference = vietqr.content || code;
   return (

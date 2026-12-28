@@ -1,11 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { api, apiUpload, resetSession, tryRefresh, readCsrf, writeCsrf } from './api.js';
+import { api, apiUpload, fmtVND, formatDecimal, resetSession, tryRefresh, readCsrf, writeCsrf } from './api.js';
 import { mockFetch, okBody } from './test/mockFetch.js';
 
 // api(): refresh token xoay vong khi 401, chi 1 lan refresh cho nhieu request
 // dong thoi, giu nguyen Idempotency-Key qua vong retry, gui CSRF header.
 
 describe('api client (ERP)', () => {
+  it('renders exact database amounts and decimal strings without a Number conversion', () => {
+    expect(fmtVND('9007199254740993')).toBe('9.007.199.254.740.993đ');
+    expect(formatDecimal('-9007199254740993.01234')).toBe('-9.007.199.254.740.993,01234');
+    expect(fmtVND(null)).toBe('—');
+    expect(fmtVND(0)).toBe('0đ');
+  });
   it('hủy GET khi người cuối rời trang và không dùng lại kết nối đã hủy', async () => {
     const calls = mockFetch({ '/api/read': () => ({ body: okBody(2) }) });
     const controller = new AbortController();
@@ -147,6 +153,46 @@ describe('api client (ERP)', () => {
     expect([ra, rb]).toEqual(['a', 'b']);
     expect(refreshCalls).toBe(1);
     expect(fetchFn).toHaveBeenCalled();
+  });
+
+  it('serializes token rotations between tabs and sends the current cookie', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    let tail = Promise.resolve();
+    const lock = vi.fn((name, { signal }, callback) => {
+      const result = tail.then(() => { signal.throwIfAborted(); return callback({ name }); });
+      tail = result.catch(() => {});
+      return result;
+    });
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: lock } });
+    let finishFirst;
+    let firstSent;
+    const sending = new Promise(resolve => { firstSent = resolve; });
+    const response = token => new Response(JSON.stringify(okBody({ csrf_token: token })));
+    const original = globalThis.fetch;
+    const fetch = vi.fn().mockImplementationOnce(() => new Promise(resolve => {
+      finishFirst = () => resolve(response('tab-one'));
+      firstSent();
+    })).mockImplementationOnce(async () => response('tab-two'));
+    globalThis.fetch = fetch;
+    try {
+      vi.resetModules();
+      const otherTab = await import('./api.js');
+      writeCsrf('initial');
+      const first = tryRefresh();
+      await sending;
+      const second = otherTab.tryRefresh();
+      expect(lock).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      finishFirst();
+      await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
+      expect(fetch.mock.calls[1][1].headers['X-CSRF-Token']).toBe('tab-one');
+      expect(readCsrf()).toBe('tab-two');
+    } finally {
+      finishFirst?.();
+      globalThis.fetch = original;
+      if (descriptor) Object.defineProperty(navigator, 'locks', descriptor);
+      else delete navigator.locks;
+    }
   });
 
   it('refresh that bai -> nem AUTH_EXPIRED va phat su kien auth:expired', async () => {

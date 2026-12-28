@@ -179,6 +179,7 @@ router.put('/notifications/preferences', async (req, res) => {
 // Rate-limit rieng cho stream: 1 ket noi / tab, nhung chan mo hang loat.
 const streams = new Map(); // userId -> so ket noi
 const MAX_STREAMS_PER_USER = Math.max(1, Math.trunc(Number(process.env.NOTIFY_MAX_STREAMS_PER_USER)) || 8);
+const MAX_STREAMS = Math.max(1, Math.trunc(Number(process.env.NOTIFY_MAX_STREAMS)) || 1000);
 
 // GET /notifications/stream  (SSE)
 // Luu y: EventSource KHONG gui duoc header tuy y, nen dung cookie phien
@@ -186,6 +187,11 @@ const MAX_STREAMS_PER_USER = Math.max(1, Math.trunc(Number(process.env.NOTIFY_MA
 router.get('/notifications/stream', async (req, res) => {
   try {
     const userId = Number(req.user.id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) throw new AppError('AUTH', 'Phiên không hợp lệ.', 401);
+    const valid = () => require('../common/auth').isSessionStillValid(userId, req.user.av, req.user);
+    if (!await valid()) throw new AppError('AUTH', 'Cần xác thực lại.', 401);
+    if (res.destroyed) return;
+    if (hub.totalConnections() >= MAX_STREAMS) throw new AppError('RATE_LIMITED', 'Đã đạt giới hạn kết nối.', 429);
     const current = streams.get(userId) || 0;
     if (current >= MAX_STREAMS_PER_USER) throw new AppError('RATE_LIMITED', 'Qua nhieu ket noi realtime cho tai khoan', 429);
 
@@ -280,6 +286,7 @@ router.get('/notifications/stream', async (req, res) => {
           'SELECT * FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT ?',
           [userId, replayedThrough, BATCH],
         );
+        if (!await valid()) return stop();
         if (cleanedUp) return;
         for (const n of missed) {
           if (!hub.writeFrame(sub, { id: n.id, event: 'notification', data: { ...notify.serialize(n), historical: true } })) return stop();
@@ -311,6 +318,10 @@ router.get('/notifications/stream', async (req, res) => {
     }
     sub.replaying = false;
     sub.pending = null;
+    // A NOTIFY can arrive between the last replay page and watch registration.
+    const bridge = require('../common/notify-bridge');
+    await bridge.scheduleUser(userId);
+    if (cleanedUp) return;
 
     // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
     // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".
@@ -322,7 +333,7 @@ router.get('/notifications/stream', async (req, res) => {
       // khoa => dong stream. Khong co buoc nay thi ket noi song mai mai va
       // tiep tuc nhan thong bao sau khi quyen da bi thu hoi.
       Promise.resolve()
-        .then(() => require('../common/auth').isSessionStillValid(userId, req.user && req.user.av))
+        .then(valid)
         .then((stillValid) => {
           if (cleanedUp) return;
           if (!stillValid) {

@@ -13,7 +13,8 @@
 export function readCsrf() {
   if (typeof document === 'undefined' || !document.cookie) return '';
   const m = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
-  return m ? decodeURIComponent(m[1]) : '';
+  try { return m ? decodeURIComponent(m[1]) : ''; }
+  catch { return ''; }
 }
 
 /** Ghi cookie `csrf_token` từ response body (sau login/refresh). */
@@ -56,6 +57,36 @@ async function untilAborted(signal, operation) {
     }), operation()]);
   } finally {
     signal.removeEventListener('abort', cancel);
+  }
+}
+
+async function withSessionLock(operation) {
+  const locks = globalThis.navigator?.locks;
+  if (!locks?.request) return operation();
+
+  const identity = session.signal;
+  const queue = new AbortController();
+  const cancel = () => queue.abort(identity.reason);
+  identity.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => queue.abort(new DOMException('Quá thời gian chờ.', 'TimeoutError')), 15000);
+  let entered = false;
+  try {
+    // Coordinate session mutations across tabs before sending a rotating cookie.
+    return await locks.request('bizops-erp-session', { signal: queue.signal }, () => {
+      entered = true;
+      clearTimeout(timer);
+      identity.throwIfAborted();
+      return operation();
+    });
+  } catch (error) {
+    if (queue.signal.reason?.name === 'TimeoutError') {
+      throw Object.assign(new Error('Quá thời gian chờ làm mới phiên.'), { code: 'TIMEOUT' });
+    }
+    if (entered || queue.signal.aborted) throw error;
+    return operation();
+  } finally {
+    clearTimeout(timer);
+    identity.removeEventListener('abort', cancel);
   }
 }
 
@@ -151,18 +182,18 @@ async function request(path, opts, epoch, retry, multipart) {
 export async function tryRefresh() {
   if (!refreshing) {
     const epoch = generation;
-    refreshing = request('/api/auth/refresh', { method: 'POST', body: '{}' }, epoch, false)
-      .then(data => {
+    refreshing = withSessionLock(async () => {
+      try {
+        const data = await request('/api/auth/refresh', { method: 'POST', body: '{}' }, epoch, false);
         if (epoch !== generation) return false;
         refreshSerial++;
         if (data?.csrf_token) writeCsrf(data.csrf_token);
         return true;
-      })
-      .catch(error => {
+      } catch (error) {
         if ([401, 403].includes(error.status)) return false;
         throw error;
-      })
-      .finally(() => { if (epoch === generation) refreshing = null; });
+      }
+    }).finally(() => { if (epoch === generation) refreshing = null; });
   }
   return refreshing;
 }
@@ -171,7 +202,11 @@ export async function api(path, opts = {}) {
   const { signal, requestScope = '', _retry = false, ...init } = opts;
   signal?.throwIfAborted();
   if (_retry || Object.keys(init).length || typeof path !== 'string') {
-    if (['/api/auth/login', '/api/auth/logout'].includes(path)) resetSession();
+    if (['/api/auth/login', '/api/auth/logout', '/api/auth/logout-all', '/api/auth/change-password'].includes(path)) {
+      resetSession();
+      const epoch = generation;
+      return withSessionLock(() => request(path, { ...init, signal }, epoch, false));
+    }
     return request(path, { ...init, signal }, generation, !_retry);
   }
   const epoch = generation;
@@ -220,13 +255,22 @@ export function sumVND(rows, amount) {
   return total;
 }
 
-export function fmtVND(n) {
-  if (typeof n === 'bigint' || (typeof n === 'string' && /^-?[0-9]+$/.test(n.trim()))) {
-    return BigInt(n).toLocaleString('vi-VN') + 'đ';
+const numberFormat = new Intl.NumberFormat('vi-VN');
+
+export function formatDecimal(value) {
+  if (typeof value === 'bigint') return numberFormat.format(value);
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER ? numberFormat.format(value) : '—';
   }
-  if (typeof n === 'number' && Number.isInteger(n) && !Number.isSafeInteger(n)) return '—';
-  if (n == null || typeof n === 'boolean' || String(n).trim() === '' || !Number.isFinite(Number(n))) return '—';
-  return Number(n).toLocaleString('vi-VN') + 'đ';
+  const decimal = typeof value === 'string' && /^(-?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!decimal) return '—';
+  const [, sign, whole, fraction] = decimal;
+  return sign + numberFormat.format(BigInt(whole)) + (fraction ? ',' + fraction : '');
+}
+
+export function fmtVND(value) {
+  const formatted = formatDecimal(value);
+  return formatted === '—' ? formatted : formatted + 'đ';
 }
 
 export function timeLeft(due) {

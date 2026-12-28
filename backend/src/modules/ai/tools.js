@@ -11,6 +11,27 @@
 //   - Tool doc: chi doc trong pham vi phong ban cua nguoi yeu cau (scope.js).
 
 const { AppError } = require('../../common/errors');
+const { asNumericId } = require('../../common/db');
+const { reqIntPos } = require('../../common/validate');
+
+function validateArguments(args) {
+  const invalid = () => { throw new AppError('VALIDATION', 'Tham so tool khong hop le', 400); };
+  function check(value, depth) {
+    if (depth > 16) invalid();
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value) && value.length > 500) invalid();
+    for (const [key, child] of Object.entries(value)) {
+      if (['__proto__', 'prototype', 'constructor'].includes(key)) invalid();
+      check(child, depth + 1);
+    }
+  }
+  check(args, 0);
+  for (const key of ['id','task_id','user_id','assignee_user','debt_id','supplier_id','order_id','approval_id','parent_task_id','plan_id']) {
+    if (args[key] != null && !Number.isSafeInteger(asNumericId(args[key]))) invalid();
+  }
+  if (args.user_ids != null && (!Array.isArray(args.user_ids) || args.user_ids.length > 100 ||
+      args.user_ids.some((id) => !Number.isSafeInteger(asNumericId(id))))) invalid();
+}
 
 /** Kiem tra tham so so don gian (khong them dependency schema). */
 function reqStr(v, name, max = 2000) {
@@ -19,6 +40,18 @@ function reqStr(v, name, max = 2000) {
   return s.slice(0, max);
 }
 function optStr(v, max = 2000) { return v == null || v === '' ? null : String(v).slice(0, max); }
+
+// An executable instruction will run under assignee_user (or the configured
+// service account). A tool may not select a more privileged executor.
+function checkDelegation(ctx, instructions, assignee, level) {
+  let parsed = instructions;
+  if (typeof parsed === 'string') {
+    try { parsed = JSON.parse(parsed); } catch { return; } // Free text is for human review.
+  }
+  if (parsed?.tool && (String(assignee ?? '') !== String(ctx.actor.id) || !(Number(level) <= ctx.level))) {
+    throw new AppError('FORBIDDEN', 'Khong duoc tu uy quyen thuc thi cho danh tinh khac hoac nang muc tu chu', 403);
+  }
+}
 
 /**
  * TOOLS: ten -> { run(ctx, args) }.
@@ -37,7 +70,7 @@ const TOOLS = {
   },
   'agent.status': {
     async run(ctx) {
-      return { output: await require('./orchestrator').agentStatus(ctx.conn), entity: { type: 'ai_agents', id: null } };
+      return { output: await require('./orchestrator').agentStatus(ctx.conn, ctx.actor), entity: { type: 'ai_agents', id: null } };
     },
   },
   'task.list': {
@@ -64,7 +97,7 @@ const TOOLS = {
       const { deptScopeWhere } = require('./scope-guard');
       const status = optStr(args.status, 20);
       const lim = Math.min(Math.max(Number(args.limit) || 50, 1), 200);
-      const cond = deptScopeWhere(ctx.actor, { includeNull: true });
+      const cond = deptScopeWhere(ctx.actor);
       const rows = await ctx.conn.query(
         `SELECT * FROM ai_events WHERE (?::text IS NULL OR status=?::text) AND ${cond.sql} ORDER BY id DESC LIMIT ${lim}`,
         [status, status, ...cond.params]);
@@ -85,7 +118,7 @@ const TOOLS = {
         ['orders', orderId]);
       if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
       // Khong duoc xem don ngoai pham vi phong ban cua nguoi yeu cau.
-      if (order.dept_code && !canAccessDept(ctx.actor, order.dept_code)) {
+      if (!canAccessDept(ctx.actor, order.dept_code)) {
         throw new AppError('FORBIDDEN', `Don ${order.code} thuoc phong ban ngoai pham vi`, 403);
       }
       const st = await require('./order-playbook').checkFulfillment(ctx.conn, orderId);
@@ -110,7 +143,7 @@ const TOOLS = {
         'SELECT o.id, o.code, rd.dept_code FROM orders o LEFT JOIN resource_dept rd ON rd.table_name=? AND rd.record_id=o.id WHERE o.id=?',
         ['orders', orderId]);
       if (!order) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
-      if (order.dept_code && !canAccessDept(ctx.actor, order.dept_code)) {
+      if (!canAccessDept(ctx.actor, order.dept_code)) {
         throw new AppError('FORBIDDEN', `Don ${order.code} thuoc phong ban ngoai pham vi`, 403);
       }
       const r = await require('./order-playbook').verifyOrderApproval(ctx.conn, orderId);
@@ -126,7 +159,15 @@ const TOOLS = {
       // Khong duoc tao viec ngoai pham vi phong ban minh dieu phoi.
       if (dept) enforceDept(ctx.actor, dept, 'dept_code');
       // Giao cho nguoi khac phai trong cung pham vi va la tai khoan that.
-      let assigneeUser = args.assignee_user ? Number(args.assignee_user) : null;
+      const assigneeUser = args.assignee_user ? Number(args.assignee_user) : null;
+      checkDelegation(ctx, args.instructions, assigneeUser, args.autonomy_level ?? 1);
+      if (args.plan_id != null) {
+        const plan = await ctx.conn.get('SELECT dept_code,status FROM ai_plans WHERE id=? FOR SHARE', [args.plan_id]);
+        if (!plan || !['proposed', 'running', 'needs_human'].includes(plan.status)) {
+          throw new AppError('CONFLICT', 'Ke hoach khong con mo', 409);
+        }
+        enforceDept(ctx.actor, plan.dept_code, 'ai_plans');
+      }
       if (assigneeUser) {
         const u = await ctx.conn.get('SELECT u.id, u.role, u.account_status, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?', [assigneeUser]);
         if (!u) throw new AppError('VALIDATION', 'assignee_user khong ton tai', 400);
@@ -149,7 +190,9 @@ const TOOLS = {
         autonomy_level: Number(args.autonomy_level || 1),
         requires_verification: true,
         verification_method: optStr(args.verification_method, 200),
-        idempotency_key: ctx.taskId ? `task:${ctx.taskId}:child` : optStr(args.idempotency_key, 200),
+        // Manual requests are already deduplicated by the gateway. A model
+        // supplied inner key must not retrieve an unrelated task's payload.
+        idempotency_key: ctx.taskId ? `task:${ctx.taskId}:child` : null,
         created_by_agent: ctx.agentKey,
       });
       return { output: t, entity: { type: 'ai_tasks', id: t.id } };
@@ -161,9 +204,11 @@ const TOOLS = {
       if (taskId === Number(ctx.taskId) || (!args.agent_key && !args.user_id)) {
         throw new AppError('VALIDATION', 'Can task dich khac va nguoi hoac agent nhan viec', 400);
       }
-      const target = await ctx.conn.get('SELECT id, dept_code FROM ai_tasks WHERE id=?', [taskId]);
+      const target = await ctx.conn.lock('SELECT id, dept_code, claimed_by, instructions, assignee_user, autonomy_level FROM ai_tasks WHERE id=?', [taskId]);
       if (!target) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
-      if (target.dept_code) require('../../common/scope').enforceDept(ctx.actor, target.dept_code, `ai_tasks#${taskId}`);
+      require('../../common/scope').enforceDept(ctx.actor, target.dept_code, `ai_tasks#${taskId}`);
+      if (target.claimed_by) throw new AppError('CONFLICT', 'Task dang co worker', 409);
+      checkDelegation(ctx, target.instructions, args.user_id ?? target.assignee_user, target.autonomy_level);
       if (args.user_id) {
         const u = await ctx.conn.get('SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?', [Number(args.user_id)]);
         if (!u) throw new AppError('VALIDATION', 'user_id khong ton tai', 400);
@@ -186,9 +231,10 @@ const TOOLS = {
         throw new AppError('VALIDATION', 'Can task dich khac va trang thai hoac bang chung', 400);
       }
       const tasks = require('./tasks');
-      const target = await ctx.conn.get('SELECT id, dept_code FROM ai_tasks WHERE id=?', [id]);
+      const target = await ctx.conn.lock('SELECT id, dept_code, claimed_by FROM ai_tasks WHERE id=?', [id]);
       if (!target) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
-      if (target.dept_code) require('../../common/scope').enforceDept(ctx.actor, target.dept_code, 'ai_tasks');
+      require('../../common/scope').enforceDept(ctx.actor, target.dept_code, 'ai_tasks');
+      if (target.claimed_by) throw new AppError('CONFLICT', 'Task dang co worker', 409);
       if (args.evidence && typeof args.evidence === 'object') {
         await tasks.addEvidence(ctx.conn, id, args.evidence, { actor: ctx.agentKey || 'orchestrator', actorType: 'ai' });
       }
@@ -262,7 +308,14 @@ const TOOLS = {
         return { output: r, entity: { type: 'reminder_log', id: r.log_id } };
       }
       if (!overdueOnly && args.scope !== 'all') throw new AppError('VALIDATION', 'Can debt_id hoac scope nhac no', 400);
-      const r = await fin.remindAll(ctx.conn, ctx.agentKey || 'ai', ctx.actor, { overdueOnly });
+      // A single action must never hold its task lock across an unlimited
+      // reminder sweep. Route oversized work to the paged finance workflow.
+      const extra = await require('../../common/scope').scopedList(ctx.conn, ctx.actor, 'debts',
+        "SELECT d.id FROM debts d WHERE d.type='receivable' AND d.status IN ('open','overdue') AND d.paid < d.amount"
+        + (overdueOnly ? ' AND d.due_date < ?' : '') + ' ORDER BY d.id LIMIT 1 OFFSET 100',
+        overdueOnly ? [require('../../common/db').todayVN()] : []);
+      if (extra.length) throw new AppError('VALIDATION', 'Qua 100 khoan no, can xu ly theo lo tai chinh', 400);
+      const r = await fin.remindAll(ctx.conn, ctx.agentKey || 'ai', ctx.actor, { overdueOnly, afterId: 0 });
       return { output: r, entity: { type: 'reminder_log', id: null } };
     },
   },
@@ -273,9 +326,7 @@ const TOOLS = {
     async run(ctx, args) {
       const supply = require('../supply/service');
       // Khong tao PO bang du lieu thieu hoac gia tu bia (§VI).
-      if (args.amount == null || args.amount === '') throw new AppError('VALIDATION', 'amount bat buoc (khong duoc null)', 400);
-      const amount = Number(args.amount);
-      if (!Number.isFinite(amount) || !(amount > 0)) throw new AppError('VALIDATION', 'amount phai la so > 0', 400);
+      const amount = reqIntPos(args, 'amount');
       // Nha cung cap phai ton tai that neu co chi dinh.
       if (args.supplier_id != null) {
         const sup = await ctx.conn.get('SELECT id FROM suppliers WHERE id=?', [Number(args.supplier_id)]);
@@ -295,7 +346,7 @@ const TOOLS = {
       const approvals = require('../governance/approvals');
       const r = await approvals.requestApproval(ctx.conn, {
         ref_type: reqStr(args.ref_type, 'ref_type', 40),
-        ref_id: Number(args.ref_id),
+        ref_id: reqIntPos(args, 'ref_id'),
         requester: ctx.actor?.id || null,
         requester_username: ctx.actor?.username || null,
         note: optStr(args.note, 500),
@@ -328,6 +379,7 @@ const TOOLS = {
       const { setBusinessScope } = require('../../common/scope');
       const dept = optStr(args.dept_code, 40);
       if (!dept) throw new AppError('VALIDATION', 'dept_code bat buoc', 400);
+      require('../../common/scope').enforceDept(ctx.actor, dept);
       const r = await ctx.conn.run(
         "INSERT INTO sop_tasks(dept_code,title,owner,due_date,status) VALUES(?,?,?,?,'todo')",
         [dept, reqStr(args.title, 'title', 300), ctx.actor?.id || null, args.due_date || null]
@@ -343,10 +395,10 @@ const TOOLS = {
       const { writeAudit } = require('../../common/audit');
       const { enforceDept } = require('../../common/scope');
       const id = Number(args.id);
-      const old = await ctx.conn.get('SELECT * FROM sop_tasks WHERE id=?', [id]);
+      const old = await ctx.conn.lock('SELECT * FROM sop_tasks WHERE id=?', [id]);
       if (!old) throw new AppError('NOT_FOUND', 'Khong tim thay SOP task', 404);
       // Khong cap nhat SOP cua phong ban ngoai pham vi.
-      if (old.dept_code) enforceDept(ctx.actor, old.dept_code, `sop_tasks#${id}`);
+      enforceDept(ctx.actor, old.dept_code, `sop_tasks#${id}`);
       const status = reqStr(args.status, 'status', 20);
       if (!['todo', 'doing', 'done', 'overdue'].includes(status)) throw new AppError('VALIDATION', 'status SOP khong hop le', 400);
       await ctx.conn.run('UPDATE sop_tasks SET status=?, updated_at=? WHERE id=?', [status, new Date().toISOString(), id]);
@@ -374,10 +426,11 @@ const TOOLS = {
 };
 
 function getTool(name) {
-  const t = TOOLS[String(name || '').trim()];
+  const key = String(name || '').trim();
+  const t = Object.hasOwn(TOOLS, key) && TOOLS[key];
   if (!t) throw new AppError('FORBIDDEN', `Tool "${name}" khong ton tai`, 403);
   return t;
 }
 function listTools() { return Object.keys(TOOLS).sort(); }
 
-module.exports = { TOOLS, getTool, listTools };
+module.exports = { TOOLS, getTool, listTools, validateArguments };

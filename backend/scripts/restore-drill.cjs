@@ -184,6 +184,20 @@ function check(name, value, okResult) {
       check('migration version', `${mig.n}/${srcMig.n}`, mig.n === srcMig.n && mig.n > 0);
       const ledger = 'SELECT version,checksum FROM schema_migrations ORDER BY version';
       check('migration checksums', mig.n, JSON.stringify((await src.query(ledger)).rows) === JSON.stringify((await dst.query(ledger)).rows));
+      const invariants = fs.readFileSync(path.join(__dirname, '../docs/contract/invariants.sql'), 'utf8');
+      const results = [await dst.query(invariants)].flat();
+      const violations = results.reduce((n, result) => n + result.rows.length, 0);
+      check('business invariants', violations, results.length > 0 && results.every(r => r.command === 'SELECT') && violations === 0);
+      // Both readers use the same logical snapshot exported for pg_dump.
+      for (const [name, sql] of [
+        ['payment totals','SELECT method,SUM(amount)::text AS total FROM payments GROUP BY method ORDER BY method'],
+        ['debt totals','SELECT type,SUM(amount)::text AS billed,SUM(paid)::text AS paid FROM debts GROUP BY type ORDER BY type'],
+        ['stock balances','SELECT product_sku,SUM(qty)::text AS qty FROM stock_moves GROUP BY product_sku ORDER BY product_sku'],
+      ]) {
+        const before = await src.query(sql);
+        const after = await dst.query(sql);
+        check(name, after.rowCount, JSON.stringify(before.rows) === JSON.stringify(after.rows));
+      }
 
       // So dong tung bang quan trong: phai bang nguon (cung thoi diem doc).
       for (const t of ['users', 'employees', 'orders', 'approvals', 'stock_moves', 'payments',

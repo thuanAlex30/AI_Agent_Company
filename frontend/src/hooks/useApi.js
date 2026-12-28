@@ -110,7 +110,7 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
 
   useEffect(() => {
     let active = true, current, timer, previous, failures = 0, next = 0, updated = null, queued = false, denied = false;
-    let pendingEvents = new Set(), rateLimitUntil = 0;
+    let pendingEvents = new Set(), runningEvents, rateLimitUntil = 0;
     const visible = () => !document.hidden && navigator.onLine !== false;
     function schedule() {
       clearTimeout(timer);
@@ -125,17 +125,27 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
       if (!active) return;
       if (Date.now() < rateLimitUntil || (reason === 'background' && (denied || !visible() || current || Date.now() < next))) {
         if (!denied) queued = true;
-        if (reason !== 'background') pendingEvents = null;
+        if (reason !== 'background' && !source) pendingEvents = null;
         schedule();
         return;
       }
       clearTimeout(timer);
+      if (source && current) {
+        // A scoped reload cannot satisfy invalidations already taken by the
+        // request it supersedes. Replay their union after the reload.
+        queued = true;
+        if (runningEvents === null) pendingEvents = null;
+        else for (const event of runningEvents) pendingEvents?.add(event);
+      }
       current?.abort();
       const controller = new AbortController();
       current = controller;
-      queued = false;
       const events = reason === 'background' && pendingEvents?.size ? pendingEvents : null;
-      pendingEvents = new Set();
+      runningEvents = source ? new Set() : events;
+      if (!source) {
+        queued = false;
+        pendingEvents = new Set();
+      }
       const lastAttempt = Date.now();
       setSnapshot(old => ({
         ...old, keys: deps, lastAttempt, lastUpdated: updated, loading: previous === undefined, refreshing: previous !== undefined,

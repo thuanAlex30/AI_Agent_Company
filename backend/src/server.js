@@ -25,10 +25,15 @@ const publicChat = require('./public/chat');
 
 const app = express();
 app.use(require('./common/logger').measureRequest);
+app.use((req,res,next) => {
+  if (!shuttingDown || ['/api/health','/api/ready'].includes(req.path)) return next();
+  return res.set('Connection','close').status(503).json({ ok:false, error:{ code:'DRAINING', message:'Dịch vụ đang dừng.' } });
+});
 // PAY-01 FIX v7: webhook ky tren BYTE THO — mount express.raw() RIENG cho duong nay TRUOC json toan cuc
 app.use('/api/public/payments/webhook', express.raw({ type: '*/*', limit: '100kb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(normalizeBodyError);
+app.use(require('./common/validate').validateBody);
 app.use(cookieParser());
 applySecurity(app);
 // Phase 6 (OPS-04): gan context `request_id` cho moi request => moi dong log
@@ -62,7 +67,13 @@ app.use('/api/', csrfGuard);
 const { APP_VERSION } = require('./config');
 app.get('/api/health', (req, res) => ok(res, { status: 'up', service: 'backend', version: APP_VERSION, time: new Date().toISOString() }));
 // A listening socket alone does not guarantee that the agent can query its database.
-async function agentReady() {
+let agentProbe;
+function agentReady() {
+  if (!agentProbe || Date.now() >= agentProbe.until)
+    agentProbe = { until:Date.now()+2000, result:probeAgent() };
+  return agentProbe.result;
+}
+async function probeAgent() {
   const endpoint = new URL('/ready', process.env.AGENT_URL || 'http://localhost:3100');
   const response = await fetch(endpoint, { signal: AbortSignal.timeout(1500), redirect: 'error' });
   if (!response.ok) { await response.body?.cancel(); return false; }
@@ -142,6 +153,17 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
+  // One dedicated LISTEN session per backend. Small pools also need a
+  // separate scheduler lock session. Workers share the normal backend pool.
+  const poolMax = require('./db/database').buildPoolConfig().max;
+  const copies = key => Number(process.env[key] || 1);
+  const needed = copies('BACKEND_REPLICAS') * (poolMax + 1 + Number(poolMax <= 2 && process.env.DISABLE_CRON !== '1'))
+    + copies('AGENT_REPLICAS') * Number(process.env.AGENT_PG_POOL_MAX || 10);
+  require('./common/db').get(`SELECT current_setting('max_connections')::int -
+    current_setting('superuser_reserved_connections')::int AS available`).then(({ available }) => {
+    if (!Number.isSafeInteger(needed) || needed <= 0 || needed >= available)
+      require('./common/logger').warn('PostgreSQL connection budget', { needed, available });
+  }).catch(err => require('./common/logger').warn('PostgreSQL budget unavailable', { code:err.code }));
   if (process.env.DISABLE_CRON !== '1') {
     try { require('./common/scheduler').initScheduler(); } catch (e) { schedulerFailed = true; console.error('scheduler fail', e.message); }
   }
@@ -150,6 +172,8 @@ if (require.main === module) {
     .then((r) => console.log('AI agents:', r))
     .catch((e) => console.error('AI agent register fail', e.message));
   const server = app.listen(PORT, () => console.log(`Backend chay tai http://localhost:${PORT}`));
+  server.headersTimeout = 15000;
+  server.requestTimeout = 60000;
   // Realtime da instance: LISTEN/NOTIFY chi de DANH THUC, outbox la nguon su that.
   // Khong bat duoc LISTEN => van chay che do quet dinh ky (degraded, khong mat thong bao).
   require('./common/notify-bridge').begin()

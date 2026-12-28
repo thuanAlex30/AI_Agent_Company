@@ -11,12 +11,21 @@
 //   `Intl.NumberFormat` la stateless & reusable -> dung chung an toan.
 const VND = new Intl.NumberFormat('vi-VN');
 
-export function fmtNumber(n) {
-  return VND.format(Number(n || 0));
+export function wholeVND(value) {
+  if (typeof value === 'bigint') return value;
+  if (Number.isSafeInteger(value) || (typeof value === 'string' && /^-?\d+$/.test(value.trim()))) return BigInt(value);
+  return null;
 }
 
 export function fmtVND(n) {
-  return fmtNumber(n) + 'đ';
+  const value = wholeVND(n);
+  return value == null ? '—' : VND.format(value) + 'đ';
+}
+
+export function lineAmount(price, qty) {
+  const amount = wholeVND(price);
+  const count = wholeVND(qty);
+  return amount == null || count == null ? null : amount * count;
 }
 
 // [U6] Chuẩn hoá SĐT VN: bỏ space/chấm/gạch/ngoặc, +84|84 -> 0

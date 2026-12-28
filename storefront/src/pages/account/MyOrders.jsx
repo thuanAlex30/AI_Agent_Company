@@ -5,7 +5,7 @@ import useOrderWatch, {ongoing, retryWindow} from '../../hooks/useOrderWatch.js'
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
-import { DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN } from '../../utils/format.js';
+import { DELIVERY_TYPE_VN, fmtVND, lineAmount, ORDER_STATUS_VN, PAY_METHOD_VN } from '../../utils/format.js';
 import { useAuth } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Badge from '../../components/ui/Badge.jsx';
@@ -267,7 +267,7 @@ function OrderDetail({code}) {
           {o.items.map((i, index) => (
             <li key={`${i.sku}-${index}`}>
               <span>{i.name} <span className="order-sheet-qty">× {i.qty}</span></span>
-              <span className="order-sheet-amt">{fmtVND(i.price * i.qty)}</span>
+              <span className="order-sheet-amt">{fmtVND(lineAmount(i.price, i.qty))}</span>
             </li>
           ))}
         </ul>

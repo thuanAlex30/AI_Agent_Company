@@ -14,6 +14,15 @@ const financeService = require('../modules/finance/service');
 const router = express.Router();
 router.use(authenticate);
 
+async function insertCredit(c, date, amount, content, ref) {
+  const result = await c.run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(?,?,?,?,'unmatched') ON CONFLICT(bank_ref) DO NOTHING",
+    [date, amount, content, ref]);
+  if (!result.changes && !await c.get(`SELECT 1 FROM transactions WHERE bank_ref=? AND trans_date=?::date
+      AND amount=? AND content IS NOT DISTINCT FROM ?::text`, [ref,date,amount,content]))
+    throw new AppError('CONFLICT', 'Mã giao dịch đã có nội dung khác.', 409);
+  return result;
+}
+
 // transactions
 router.get('/transactions', requireScoped('finance.read'), async (req, res) => {
   try {
@@ -42,8 +51,7 @@ router.post('/transactions', requirePerm('payments.write'), async (req, res) => 
     // duoc ghi hay khong -> dem `changes` de bao cao `skipped` chinh xac
     // (truoc day luon bao imported=1 ke ca khi trung).
     const out = await tx(async (c) => {
-      const r = await c.run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(?,?,?,?,'unmatched') ON CONFLICT(bank_ref) DO NOTHING",
-        [trans_date, amount, req.body.content || null, bank_ref]);
+      const r = await insertCredit(c, trans_date, amount, req.body.content || null, bank_ref);
       const written = Number(r?.changes || 0) === 1;
       if (written) {
         const id = insertedId(r, 'transactions');
@@ -60,7 +68,16 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
   try {
     if (!req.file) throw new AppError('VALIDATION', 'Thieu file CSV (field file)', 400);
     const { parse } = require('csv-parse/sync');
-    const records = parse(req.file.buffer.toString('utf8'), { columns: true, skip_empty_lines: true, trim: true });
+    let records;
+    try {
+      const input = new TextDecoder('utf-8', { fatal:true }).decode(req.file.buffer);
+      if (input.includes('\0')) throw new Error('binary');
+      records = parse(input, { columns: names => {
+        if (names.length > 64 || new Set(names).size !== names.length ||
+            names.some(n => !n || ['__proto__','prototype','constructor'].includes(n))) throw new Error('columns');
+        return names;
+      }, max_record_size:16384, skip_empty_lines:true, trim:true });
+    } catch { throw new AppError('VALIDATION', 'Dữ liệu CSV không hợp lệ.', 400); }
     // P1-14: MOT transaction cho CA LO (hoac tx/lô) + audit.
     // P2-20: dem `imported` theo `changes` (that su ghi moi), `skipped` theo
     // `duplicate` (trung bank_ref) vs `invalid` (du lieu sai) — 2 nhom rieng.
@@ -78,11 +95,11 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
         // SAVEPOINT: mot row loi khong lam abort cac row con lai trong cung tx.
         let res2;
         try {
-          res2 = await c.savepoint(async (sp) => sp.run(
-            "INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(?,?,?,?,'unmatched') ON CONFLICT(bank_ref) DO NOTHING",
-            [trans_date, amount, r.content || r.noi_dung || null, bank_ref]
-          ));
-        } catch { invalid++; continue; }
+          res2 = await c.savepoint(sp => insertCredit(sp, trans_date, amount, r.content || r.noi_dung || null, bank_ref));
+        } catch (err) {
+          if (err.code !== 'CONFLICT' && !/^22[0-9A-Z]{3}$/.test(err.code)) throw err;
+          invalid++; continue;
+        }
         if (Number(res2?.changes || 0) === 1) {
           imported++;
           const id = insertedId(res2, 'transactions');
@@ -109,7 +126,7 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
 router.post('/reconcile/run', requirePerm('payments.write'), async (req, res) => {
   try {
     enforceDept(req.user, 'finance', 'đối soát');
-    const out = await financeService.runReconciliation(null, req.body ?? {});
+    const out = await financeService.runReconciliation(null, req.body ?? {}, req.user);
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
@@ -151,25 +168,15 @@ router.post('/debts', requireScoped('debts.write'), async (req, res) => {
   try {
     const amount = reqIntPos(req.body, 'amount');
     const type = reqStr(req.body, 'type', { enum: ['receivable', 'payable'] });
-    // Phase 3 (P0-4): kiem tra scope cua KH/don truoc khi tao cong no
-    // (khong ghi cong no cho doi ngoai pham vi).
-    if (req.body.customer_id) {
-      await assertBusinessScope(null, req.user, 'customers', req.body.customer_id);
-    }
-    if (req.body.order_id) {
-      await assertBusinessScope(null, req.user, 'orders', req.body.order_id);
-    }
-    if (type === 'receivable') {
-      return ok(res, await financeService.createReceivable(null, {
-        customer_id: reqIntPos(req.body, 'customer_id'), order_id: req.body.order_id || null,
-        amount, due_date: req.body.due_date || null,
-        created_by: actorId(req.user), actor: req.user.username, note: req.body.note || null,
-      }));
-    }
-    return ok(res, await financeService.createPayable(null, {
-      order_id: req.body.order_id || null, amount,
-      due_date: req.body.due_date || null,
-      created_by: actorId(req.user), actor: req.user.username, note: req.body.note || null,
+    return ok(res, await tx(async c => {
+      const customer_id = reqIntPos(req.body, 'customer_id', { optional:type === 'payable' });
+      const order_id = reqIntPos(req.body, 'order_id', { optional:true }) ?? null;
+      if (customer_id) await assertBusinessScope(c, req.user, 'customers', customer_id);
+      if (order_id) await assertBusinessScope(c, req.user, 'orders', order_id);
+      const input = { order_id, amount, due_date:req.body.due_date || null,
+        created_by:actorId(req.user), actor:req.user.username, note:req.body.note || null };
+      return type === 'receivable' ? financeService.createReceivable(c, { ...input, customer_id })
+        : financeService.createPayable(c, input);
     }));
   } catch (e) { return fail(res, e); }
 });
@@ -183,37 +190,32 @@ router.post('/debts/:id/remind', requirePerm('debts.write'), async (req, res) =>
     // SEC-2 (Phase 2 IDOR): debts.write duoc cap cho accountant/cfo (theo phong
     // ban) => phai kiem tra cong no thuoc scope TRUOC khi nhac/no + ghi nhac.
     // Dong nhat voi /approvals/:id/decide, /cskh/tickets/:id, /purchase-orders/:id/receive.
-    await assertBusinessScope(null, req.user, 'debts', req.params.id);
-    return ok(res, await financeService.remindDebt(null, req.params.id, req.user.username));
+    return ok(res, await tx(async c => {
+      await assertBusinessScope(c, req.user, 'debts', req.params.id);
+      return financeService.remindDebt(c, req.params.id, req.user.username);
+    }));
   } catch (e) { return fail(res, e); }
 });
 
 // payments (ghi that, co Idempotency-Key)
 router.post('/payments', requireScoped('payments.write'), async (req, res) => {
   try {
-    // Phase 3 (P0-4): kiem tra scope don truoc khi ghi payment.
-    if (req.body.order_id) {
-      await assertBusinessScope(null, req.user, 'orders', req.body.order_id);
-    }
-    // IDOR: debt/expense duoc tra tien cung phai thuoc scope (truoc day chi
-    // kiem tra order_id => ke toan phong ban A tra tien cho cong no/chi phi
-    // cua phong ban B chi bang cach gui debt_id/expense_id).
-    if (req.body.debt_id) {
-      await assertBusinessScope(null, req.user, 'debts', req.body.debt_id);
-    }
-    if (req.body.expense_id) {
-      await assertBusinessScope(null, req.user, 'expenses', req.body.expense_id);
-    }
     const key = req.headers['idempotency-key'] || req.body.idempotency_key;
     if (typeof key !== 'string' || !key.trim() || key.length>128 || !/^[1-9][0-9]*$/.test(String(req.body.amount)) || !['string','number'].includes(typeof req.body.amount))
       throw new AppError('VALIDATION','Cần mã giao dịch và số tiền nguyên dương.',400);
-    const out = await tx((conn) => financeService.recordPayment(conn, {
-      debt_id: req.body.debt_id || null, expense_id: req.body.expense_id || null,
-      order_id: req.body.order_id || null, amount: Number(req.body.amount),
-      method: reqStr(req.body, 'method', { enum: ['cash', 'bank', 'ewallet'] }),
-      actor: req.user.username, note: req.body.note || null,
-      idempotency_key: key,
-    }));
+    const out = await tx(async conn => {
+      const order_id = reqIntPos(req.body, 'order_id', { optional:true }) ?? null;
+      const debt_id = reqIntPos(req.body, 'debt_id', { optional:true }) ?? null;
+      const expense_id = reqIntPos(req.body, 'expense_id', { optional:true }) ?? null;
+      if (order_id) await assertBusinessScope(conn, req.user, 'orders', order_id);
+      if (debt_id) await assertBusinessScope(conn, req.user, 'debts', debt_id);
+      if (expense_id) await assertBusinessScope(conn, req.user, 'expenses', expense_id);
+      return financeService.recordPayment(conn, {
+        debt_id, expense_id, order_id, amount:reqIntPos(req.body, 'amount'),
+        method: reqStr(req.body, 'method', { enum: ['cash', 'bank', 'ewallet'] }),
+        actor: req.user.username, note: req.body.note || null, idempotency_key:key,
+      });
+    });
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });

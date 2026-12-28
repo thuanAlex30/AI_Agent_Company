@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getShippingMethods } from '../services/api.js';
 import { fmtVND, normalizePhoneVN, isPhoneVN, DELIVERY_TYPE_VN } from '../utils/format.js';
-import { cartStorageMatches, getCart, getCoupon, clearCartIfUnchanged } from '../store/cart.js';
+import { cartStorageMatches, getCart, getCoupon, getCartVersion, clearCartIfUnchanged } from '../store/cart.js';
+import { sessionGeneration } from '../services/customer.js';
 import {
   checkout, checkoutState, storageKey, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../services/checkout.js';
@@ -252,10 +253,18 @@ function CheckoutForm({ toast, auth }) {
     submitLock.current = true;
     setBusy(true);
     setSubmitErr('');
+    const epoch = sessionGeneration();
+    const active = () => mounted.current && epoch === sessionGeneration();
+    const revision = getCartVersion();
     try {
-      const d = await checkout(account, payload, () => JSON.stringify([getCart(), getCoupon()]),
-        () => cartStorageMatches(items, code));
-      if (!mounted.current) return;
+      const d = await checkout(account, payload, () => JSON.stringify([getCart(), getCoupon(), getCartVersion()]),
+        () => cartStorageMatches(items, code, revision), async result => {
+          if (active() && !result.closed && result.unchanged) {
+            await clearCartIfUnchanged(items, code, revision, active).catch(() => false);
+          }
+          return active() && result.acknowledge();
+        });
+      if (!active()) return;
       if (d.missing) {
         setAttemptState(checkoutState(account));
         basket.retry();
@@ -263,19 +272,16 @@ function CheckoutForm({ toast, auth }) {
         return;
       }
       if (d.closed) {
-        d.acknowledge();
         setAttemptState(checkoutState(account));
         basket.retry();
         toast?.info('Lần đặt trước chưa tạo đơn. Hãy kiểm tra lại trước khi đặt.');
         return;
       }
-      const receiptSaved = d.acknowledge();
-      if (d.unchanged) clearCartIfUnchanged(items, code);
       draftEdited.current = false;
       clearCheckoutDraft(account);
-      nav('/xac-nhan?code=' + encodeURIComponent(d.code), { replace: true, state: { receiptNeedsRecovery: !receiptSaved } });
+      nav('/xac-nhan?code=' + encodeURIComponent(d.code), { replace: true, state: { receiptNeedsRecovery: !d.receiptSaved } });
     } catch (ex) {
-      if (!mounted.current) return;
+      if (!active()) return;
       const currentAttempt = checkoutState(account);
       setAttemptState(currentAttempt);
       if (ex.code === 'SHIPPING_UNAVAILABLE') {

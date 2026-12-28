@@ -469,9 +469,11 @@ async function reclaimExpiredLeases() {
     `UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL,
             claim_generation=COALESCE(claim_generation,0)+1,
             status=CASE WHEN status='in_progress' THEN 'assigned' ELSE status END, updated_at=?
-      WHERE claim_expires_at IS NOT NULL AND claim_expires_at < NOW()
-        AND status IN ${RUNNABLE}
-        AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))`,
+      WHERE id IN (SELECT t.id FROM ai_tasks t
+        WHERE t.claim_expires_at IS NOT NULL AND t.claim_expires_at < NOW()
+          AND t.status IN ${RUNNABLE}
+          AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=t.id AND f.status IN ('open','taken_over'))
+        ORDER BY t.claim_expires_at, t.id LIMIT 100 FOR UPDATE OF t SKIP LOCKED)`,
     [now]
   );
   return { reclaimed: Number(r?.changes || 0) };

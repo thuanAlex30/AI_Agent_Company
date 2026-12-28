@@ -62,6 +62,7 @@ let sweeping = false;
 let requested = 0;
 const targeted = new Set();
 let targetDrain = null;
+let sweepOffset = 0;
 const compacted = new Map();
 const pendingAfter = new Map();
 /** userId dang co stream mo tren instance nay. */
@@ -131,6 +132,7 @@ async function signal(conn, userId, outboxId = 0) {
 async function deliverIds(userId, ids) {
   if (!Array.isArray(ids) || !ids.length) return 0;
   const rows = await require('./db').all('SELECT * FROM notifications WHERE user_id=? AND id=ANY(?::bigint[]) ORDER BY id', [Number(userId), ids]);
+  if (!await require('./notify-hub').validateRoom(Number(userId))) return 0;
   return deliverBatch(Number(userId), rows);
 }
 
@@ -226,7 +228,13 @@ function scheduleUser(uid) {
     }
   }).finally(() => {
     targetDrain = null;
-    if (targeted.size && !stopped) setImmediate(() => scheduleUser(targeted.values().next().value));
+    if (targeted.size && !stopped) setImmediate(() => {
+      if (generation !== lifecycle || stopped || targetDrain) return;
+      for (const userId of targeted) {
+        if (watching.has(userId)) { scheduleUser(userId); break; }
+        targeted.delete(userId);
+      }
+    });
   });
   return targetDrain;
 }
@@ -237,7 +245,13 @@ async function doSweep({ limit, target }) {
   const t0 = Date.now();
   let delivered = 0;
   try {
-    for (const userId of target ? [target] : hub.connectedUserIds()) {
+    let users = target ? [target] : hub.connectedUserIds();
+    if (!target && users.length > 64) {
+      const start = sweepOffset % users.length;
+      sweepOffset = (start + 64) % users.length;
+      users = users.slice(start, start + 64).concat(users.slice(0, Math.max(0,start + 64 - users.length)));
+    }
+    for (const userId of users) {
       if (!watching.has(userId)) continue; // chua mo stream => khong doan mo
       // New commits have their own lane. Rotate through pending rows as well:
       // sequence order is not commit order, and delivery is not a read receipt.
@@ -249,8 +263,10 @@ async function doSweep({ limit, target }) {
       const fresh = await db.all(
         'SELECT n.* FROM notifications n JOIN notification_outbox o ON o.notification_id=n.id AND o.user_id=n.user_id WHERE n.user_id=? AND n.id>? ORDER BY n.id LIMIT ?',
         [userId, high, size]);
+      if (fresh.length && !await hub.validateRoom(userId)) continue;
       if (deliveredOn.get(userId) !== seen) continue;
       delivered += deliverBatch(userId, fresh);
+      if (deliveredOn.get(userId) !== seen) continue;
       // Evicted IDs must not cycle through toast delivery. Detect late commits
       // below the compacted boundary via a bounded-size inbox fingerprint.
       if (archive && !target) {
@@ -264,8 +280,10 @@ async function doSweep({ limit, target }) {
       const pending = await db.all(
         "SELECT n.* FROM notification_outbox o JOIN notifications n ON n.id=o.notification_id AND n.user_id=o.user_id WHERE o.user_id=? AND o.status='pending' AND o.notification_id>? AND o.notification_id<=? ORDER BY o.notification_id LIMIT ?",
         [userId, after, high, size]);
+      if (pending.some(n => !seen.has(Number(n.id))) && !await hub.validateRoom(userId)) continue;
       if (deliveredOn.get(userId) !== seen) continue;
       delivered += deliverBatch(userId, pending);
+      if (deliveredOn.get(userId) !== seen) continue;
       pendingAfter.set(userId, pending.length === size ? Number(pending.at(-1).id) : 0);
       if (fresh.length === size && lastDelivered.get(userId) > high) scheduleUser(userId);
     }
@@ -531,4 +549,4 @@ function getMetrics() { return { ...metrics }; }
 
 function acknowledge(count) { metrics.acknowledged += Number(count || 0); }
 
-module.exports = { acknowledge, CHANNEL, signal, sweep, deliverIds, watch, unwatch, onNotice, begin, stop, status, getMetrics, outboxHealth, payloadFor };
+module.exports = { acknowledge, CHANNEL, signal, sweep, scheduleUser, deliverIds, watch, unwatch, onNotice, begin, stop, status, getMetrics, outboxHealth, payloadFor };

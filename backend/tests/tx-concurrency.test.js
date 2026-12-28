@@ -31,6 +31,33 @@ test('scope is applied before CTE, FILTER, OR, nested reads and union, preservin
   await assert.rejects(scopedList(null,mgr,'orders','SELECT * FROM orders UNION ALL SELECT * FROM public.orders'),{code:'FORBIDDEN'});
 });
 
+test('V27 scopes joined and nested resources independently and rejects unknown sources', async () => {
+  const { scopedList } = require('../src/common/scope');
+  const user = { role:'manager', dept_code:'sales' };
+  const query = `SELECT COUNT(*) AS n, (SELECT COUNT(*) FROM debts) AS visible
+    FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE c.id IS NOT NULL`;
+  const expected = await db.get(`SELECT COUNT(*) AS n, (SELECT COUNT(*) FROM debts d JOIN resource_dept rd
+    ON rd.table_name='debts' AND rd.record_id=d.id AND rd.dept_code=ANY($1::text[])) AS visible
+    FROM orders o JOIN customers c ON c.id=o.customer_id
+    JOIN resource_dept a ON a.table_name='orders' AND a.record_id=o.id AND a.dept_code=ANY($1::text[])
+    JOIN resource_dept b ON b.table_name='customers' AND b.record_id=c.id AND b.dept_code=ANY($1::text[])`,
+    [['sales','marketing','cskh']]);
+  assert.deepEqual(await scopedList(null,user,'orders',query), [expected]);
+  for (const other of ['public.debts','users','employees','ai_tasks']) {
+    await assert.rejects(scopedList(null,user,'orders','SELECT * FROM orders CROSS JOIN '+other), {code:'FORBIDDEN'});
+    await assert.rejects(scopedList(null,user,'orders','SELECT * FROM orders, '+other), {code:'FORBIDDEN'});
+  }
+});
+
+test('V27 transaction deadline and abort roll back before commit', async () => {
+  const controller = new AbortController();
+  await assert.rejects(db.tx(async c => {
+    await c.get('SELECT 1');
+    controller.abort();
+  }, { signal:controller.signal }), {code:'TX_TIMEOUT'});
+  await assert.rejects(db.tx(c => c.get('SELECT pg_sleep(0.03)'), { timeoutMs:10 }), {code:'TX_TIMEOUT'});
+});
+
 test('SQLSTATE 40001 retries the entire transaction once and 40P01 stops at the budget', async () => {
   let calls = 0;
   const row = await db.tx(async c => {

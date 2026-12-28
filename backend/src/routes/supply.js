@@ -18,7 +18,7 @@ router.use(authenticate);
 // GET /products — catalog noi bo: doc TOAN BO la OK (chinh sach).
 router.get('/products', requireScoped('products.read'), async (req, res) => {
   try {
-    const rows = await all(`SELECT p.*, COALESCE(s.stock,0) AS stock FROM products p
+    const rows = await scopedList(null, req.user, 'stock_moves', `SELECT p.*, COALESCE(s.stock,0) AS stock FROM products p
       LEFT JOIN (SELECT product_sku, SUM(qty) AS stock FROM stock_moves GROUP BY product_sku) s
       ON s.product_sku=p.sku ORDER BY p.sku`);
     return ok(res, rows);
