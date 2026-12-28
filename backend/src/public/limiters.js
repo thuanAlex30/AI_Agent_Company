@@ -28,11 +28,17 @@ const publicLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false,
   keyGenerator: makeKey,
 });
-// Dat don: gioi han rieng (30/15p) — tranh spam don + ton kho.
-const publicOrderLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
+// Each route gets a separate store. Repricing cannot exhaust the write or recovery budget.
+const checkoutLimit = max => rateLimit({
+  windowMs: 15 * 60 * 1000, max, standardHeaders: true, legacyHeaders: false,
   keyGenerator: makeKey,
 });
+const publicOrderLimiter = checkoutLimit(30);
+const quoteLimiter = checkoutLimit(240);
+const shippingLimiter = checkoutLimit(120);
+const couponLimiter = checkoutLimit(60);
+const reconcileLimiter = checkoutLimit(60);
+const serviceRequestLimiter = checkoutLimit(30);
 // Chat public: 10/5p.
 const publicChatLimiter = rateLimit({
   windowMs: 5 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false,
@@ -52,4 +58,5 @@ const webhookLimiter = rateLimit({
 
 module.exports = {
   ensureFp, publicLimiter, publicOrderLimiter, publicChatLimiter, publicLookupLimiter, webhookLimiter,
+  quoteLimiter, shippingLimiter, couponLimiter, reconcileLimiter, serviceRequestLimiter,
 };

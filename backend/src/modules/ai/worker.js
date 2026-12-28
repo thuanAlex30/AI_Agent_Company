@@ -25,7 +25,7 @@ const { AppError } = require('../../common/errors');
 const gateway = require('./gateway');
 const tasks = require('./tasks');
 
-const RUNNABLE = "('assigned','accepted','in_progress')";
+const RUNNABLE = "('assigned','accepted','in_progress','verification_pending')";
 const LEASE_MINUTES = Number(process.env.AI_TASK_LEASE_MINUTES || 10);
 const MAX_ATTEMPTS = Number(process.env.AI_TASK_MAX_ATTEMPTS || 3);
 const INSTANCE = `${os.hostname()}:${process.pid}`;
@@ -160,11 +160,9 @@ async function hasOpenFallback(taskId) {
  * Khong reset ve 0 khi release/retry => token luon don dieu.
  */
 async function claimTask(id) {
-  const now = new Date().toISOString();
-  const until = new Date(Date.now() + LEASE_MINUTES * 60000).toISOString();
-  const r = await db.run(
-    `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=?, lease_heartbeat_at=?, claim_generation=COALESCE(claim_generation,0)+1,
-            attempts=COALESCE(attempts,0)+1, updated_at=?
+  return db.get(
+    `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=NOW() + ? * INTERVAL '1 minute', lease_heartbeat_at=NOW(), claim_generation=COALESCE(claim_generation,0)+1,
+            attempts=COALESCE(attempts,0)+1, updated_at=NOW()
       WHERE id=? AND status IN ${RUNNABLE}
         -- V19.3: task co human fallback DANG MO khong duoc worker claim lai
         -- (tranh hot loop: tao fallback -> retry -> tao fallback ...).
@@ -177,11 +175,9 @@ async function claimTask(id) {
         AND NOT EXISTS (
           SELECT 1 FROM ai_task_deps d JOIN ai_tasks dep ON dep.id=d.depends_on
            WHERE d.task_id=ai_tasks.id AND dep.status NOT IN ('completed','cancelled')
-        )`,
-    [INSTANCE, until, now, now, id]
+        ) RETURNING *`,
+    [INSTANCE, LEASE_MINUTES, id]
   );
-  if (!Number(r?.changes || 0)) return null;
-  return db.get('SELECT * FROM ai_tasks WHERE id=?', [id]);
 }
 
 /**
@@ -310,11 +306,42 @@ async function runTask(task) {
   const tool = ins && ins.tool ? String(ins.tool) : null;
   const args = (ins && ins.args && typeof ins.args === 'object') ? ins.args : {};
 
-  // Task khong mang hanh dong cu the (viec phan tich / con nguoi xu ly):
-  // khong doan bua, khong dong.
-  if (!tool) return { task_id: task.id, code: task.code, status: 'skipped', reason: 'task khong co tool de thuc thi' };
+  const { verifierForTool, LEGACY_METHODS } = require('./verification');
+  const vmethod = verifierForTool(tool);
+  const legacy = LEGACY_METHODS.has(task.verification_method) && task.created_by_agent === 'orchestrator'
+    && task.source === 'plan' && (ins?.kind == null || ins.kind === 'execution');
+  if (!vmethod || (vmethod !== task.verification_method && !legacy) || ['analysis','human'].includes(ins?.kind)) {
+    await noteFailure(task, 'Tool hoac verification_method khong hop le', { retryable: false });
+    return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'khong_co_verification_method' };
+  }
+  if (legacy) {
+    const updated = await db.tx(async (c) => {
+      const f = fenceOf(task);
+      if (!f) return false;
+      const changed = await c.run(
+        'UPDATE ai_tasks SET verification_method=?,updated_at=NOW() WHERE id=? AND claimed_by=? AND claim_generation=? AND verification_method=?',
+        [vmethod, task.id, f.owner, f.generation, task.verification_method]);
+      if (!changed.changes) return false;
+      await c.run(
+        "INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note,payload) VALUES(?,?,?,'worker','system','legacy verifier mapping',?)",
+        [task.id, task.status, task.status, JSON.stringify({ previous: task.verification_method, method: vmethod, tool })]);
+      return true;
+    });
+    if (!updated) return { task_id: task.id, status: 'stale' };
+    task = { ...task, verification_method: vmethod };
+  }
 
-  const actor = await executorFor(task);
+  // A pending verification can only resume the exact executed action. Never
+  // replay a missing action or use unrelated task evidence to authorize a write.
+  const prior = await db.get(
+    `SELECT id FROM ai_actions WHERE task_id=? AND tool=? AND status='executed'
+      AND (idempotency_key=? OR input=?::jsonb) ORDER BY id DESC LIMIT 1`,
+    [task.id, tool, `task:${task.id}:${tool}`, JSON.stringify(args)]);
+  if (task.status === 'verification_pending' && !prior) {
+    await noteFailure(task, 'Khong tim thay action da thuc thi de phuc hoi', { retryable: false });
+    return { task_id: task.id, status: 'needs_human', reason: 'missing_executed_action' };
+  }
+  const actor = prior ? null : await executorFor(task);
   if (actor && actor.invalid) {
     // Task da giao cho 1 nguoi cu the nhung nguoi do khong con hop le:
     // KHONG doi sang identity khac, KHONG lay quyen admin, KHONG chay side effect.
@@ -343,7 +370,7 @@ async function runTask(task) {
     });
     return { task_id: task.id, code: task.code, status: 'needs_human', reason: actor.reason };
   }
-  if (!actor) {
+  if (!actor && !prior) {
     // Khong co danh tinh uy quyen => KHONG tu mo quyen. Chuyen cho nguoi.
     await db.tx(async (c) => {
       // F-02: 1 fallback dang mo cho 1 task.
@@ -362,7 +389,7 @@ async function runTask(task) {
   // Task dang mo => bat dau lam viec (state machine: assigned/accepted -> in_progress).
   // FENCING: chuyen trang thai chi thanh cong khi con giu claim (worker cu khong
   // the day task cua worker moi sang in_progress).
-  if (task.status !== 'in_progress') {
+  if (!['in_progress','verification_pending'].includes(task.status)) {
     try {
       task = await fencedTransition(task, 'in_progress', {
         actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: `worker bat dau: ${tool}`,
@@ -376,13 +403,7 @@ async function runTask(task) {
     }
   }
 
-  // CRASH RECOVERY: neu action da thuc thi (worker chet truoc verification),
-  // KHONG goi tool lan 2. gateway se dedupe, nhung o day ta chuyen thang sang
-  // verification de tranh tang attempts that bai va tranh side effect trung.
-  const prior = await db.get(
-    "SELECT id FROM ai_actions WHERE task_id=? AND tool=? AND status='executed' AND idempotency_key=? LIMIT 1",
-    [task.id, tool, `task:${task.id}:${tool}`]);
-  if (prior) {
+  if (prior && task.status !== 'verification_pending') {
     // Worker chet giua action va verification: KHONG goi tool lan 2 (side effect
     // trung). Chuyen thang sang verification doc lai DB.
     logger.info('worker resume verification after prior execution', { task: task.id, action: prior.id });
@@ -402,12 +423,13 @@ async function runTask(task) {
 
   // F-06: trong khi tool chay (co the lau), lease duoc gia han dinh ky va co fence.
   const exec = prior
-    ? { out: { ok: true, actionId: prior.id, verification: { verified: true } }, lost: false }
+    ? { out: { ok: true, actionId: prior.id }, lost: false }
     : await withLeaseHeartbeat(task, () => gateway.execute({
       agentKey: task.assignee_agent || 'orchestrator',
       tool,
       args,
       taskId: task.id,
+      fence: fenceOf(task),
       actor,
       idempotencyKey: `task:${task.id}:${tool}`,
     }));
@@ -433,13 +455,6 @@ async function runTask(task) {
   // VERIFY: luon doc lai DB thong qua verification_method da luu trong task.
   // Khong tin output tool, khong tin `verified` do AI/gateway khai (gateway chi
   // kiem tra ton tai ban ghi, khong chung minh nghiep vu da xong).
-  const vmethod = String(task.verification_method || '');
-  const { VERIFIERS } = require('./verification');
-  if (!vmethod || !VERIFIERS.has(vmethod)) {
-    // noteFailure tu nha claim o cuoi (giu fence trong suot transition).
-    await noteFailure(task, 'task khong co verification_method hop le — tu choi xac minh', { retryable: false });
-    return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'khong_co_verification_method' };
-  }
   if (!prior && task.status !== 'verification_pending') {
     task = await fencedTransition(task, 'verification_pending', {
       actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'da thuc thi, cho xac minh DB',
@@ -448,7 +463,7 @@ async function runTask(task) {
   let done;
   let verification;
   try {
-    verification = await tasks.buildVerification(db, task.id, { actor });
+    verification = await tasks.buildVerification(db, task.id, { actor, actionId: out.actionId });
     done = await fencedTransition(task, 'completed', {
       actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
       note: `xac minh tu DB: ${verification.method}`, verification,
@@ -464,28 +479,20 @@ async function runTask(task) {
     // APPROVAL PENDING: chua co quyet dinh => KHONG duoc completed, nhung cung
     // khong phai loi: giu nguyen trang thai cho nguoi duyet, khong dot attempts
     // va khong day sang fallback (se retry vo han / leo thang sai).
-    if (outcome === 'pending') {
-      // Cap nhat TRUOC khi nha claim: neu mat quyen, khong duoc ghi de trang
-      // thai cua worker khac. Khong de task o verification_pending mai mai:
-      // chuyen ve in_progress va dat backoff de khong hot-loop luc cho duyet.
-      const next = new Date(Date.now() + 2 * 60000).toISOString();
+    if (outcome === 'pending' || outcome === 'waiting_child') {
+      const waitChild = outcome === 'waiting_child';
       const wrote = await fencedRun(task,
-        'UPDATE ai_tasks SET last_error=?, next_retry_at=?, updated_at=? WHERE id=?',
-        ['dang cho quyet dinh phe duyet', next, new Date().toISOString(), task.id]);
-      if (!Number(wrote?.changes || 0)) { await markStale(task, 'verification pending'); return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' }; }
-      const row = await db.get('SELECT status FROM ai_tasks WHERE id=?', [task.id]);
-      if (row?.status === 'verification_pending') {
-        try { await fencedTransition(task, 'in_progress', { actor: 'worker', actorType: 'system', note: 'cho quyet dinh phe duyet, se xac minh lai' }); }
-        catch (e2) { if (!isStaleError(e2)) throw e2; }
-      }
-      await releaseClaim(task.id, task);
-      return { task_id: task.id, code: task.code, status: 'awaiting_approval', action_id: out.actionId, reason: 'cho_phe_duyet' };
+        `UPDATE ai_tasks SET last_error=?, next_retry_at=NOW()+INTERVAL '2 minutes', updated_at=NOW(),
+            claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL,
+            attempts=GREATEST(0, attempts-1) WHERE id=?`,
+        [waitChild ? 'dang cho task con' : 'dang cho quyet dinh phe duyet', task.id]);
+      if (!wrote.changes) return { task_id: task.id, status: 'stale' };
+      return { task_id: task.id, code: task.code, status: waitChild ? 'waiting_child' : 'awaiting_approval', action_id: out.actionId };
     }
     // APPROVAL REJECTED: terminal outcome rieng. Khong retry vo han.
     // Khong nha claim truoc khi chuyen trang thai (fencing phai con hieu luc).
     if (outcome === 'rejected') {
       await noteFailure(task, 'phe duyet bi tu choi', { retryable: false });
-      await releaseClaim(task.id, task);
       return { task_id: task.id, code: task.code, status: 'rejected', action_id: out.actionId, reason: 'da_bi_tu_choi' };
     }
     // Retryable: noteFailure chuyen ve 'assigned' + next_retry_at => runnable.
@@ -493,7 +500,6 @@ async function runTask(task) {
     const r = await noteFailure({ ...task, attempts: Number(task.attempts || 0) },
       isDbError ? `verification_error: ${e.message}` : e.message,
       { retryable: true });
-    await releaseClaim(task.id, task);
     return {
       task_id: task.id, code: task.code,
       status: isDbError ? 'verification_error' : 'verification_failed',
@@ -551,6 +557,8 @@ async function runOnce({ limit = 10 } = {}) {
     `SELECT id FROM ai_tasks WHERE status IN ${RUNNABLE} AND assignee_agent IS NOT NULL
        AND (claim_expires_at IS NULL OR claim_expires_at < NOW())
        AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+       AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))
+       AND verification_method IS DISTINCT FROM 'human:evidence'
        -- V15: dependency bat buoc phai xong (completed/cancelled) truoc khi chay.
        AND NOT EXISTS (
          SELECT 1 FROM ai_task_deps d JOIN ai_tasks dep ON dep.id=d.depends_on

@@ -1,7 +1,7 @@
 # Dockerfile.backup — image rieng cho backup (OPS-04).
 # node:20-alpine mac dinh KHONG co bash/sqlite3/postgresql-client.
 # Backup chay trong container backend se fail ngay (execFile 'bash' -> ENOENT).
-# Image nay co dung tool: bash + postgresql-client (pg_dump/pg_restore) + sqlite.
+# PostgreSQL client and node-cron for scheduled, verified backups.
 FROM node:20-alpine
 WORKDIR /app
 
@@ -9,12 +9,13 @@ RUN apk add --no-cache \
       bash \
       tzdata \
       postgresql16-client \
-      sqlite \
+      findutils \
       coreutils
 
 COPY package*.json ./
 RUN npm ci --omit=dev
-COPY . .
+COPY scripts/backup-loop.sh scripts/backup.sh scripts/restore-drill.sh ./scripts/
+COPY docs/contract/invariants.sql ./docs/contract/
 
 # OPS-04 FIX: working tree Windows checkout CRLF (w/crlf) lam bash trong
 # Alpine loi `$'\r': command not found` -> backup restart loop.
@@ -25,6 +26,4 @@ RUN sed -i 's/\r$//' /app/scripts/backup-loop.sh /app/scripts/backup.sh /app/scr
 
 # TZ Asia/Ho_Chi_Minh cho ten file backup theo gio Viet
 ENV TZ=Asia/Ho_Chi_Minh
-# Lenh mac dinh: vong lap sleep 1 ngay, chay backup.sh moi lan.
-# Script tu lo cron (xem scripts/backup-loop.sh).
 CMD ["bash", "/app/scripts/backup-loop.sh"]

@@ -85,7 +85,7 @@ async function recordAction(c, row) {
       row.autonomy_level || 1,
       row.policy_decision ? JSON.stringify(row.policy_decision) : null,
       row.input ? JSON.stringify(row.input).slice(0, 20000) : null,
-      row.output ? JSON.stringify(row.output).slice(0, 20000) : null,
+      row.output ? JSON.stringify(row.output) : null,
       row.status, row.error ? String(row.error).slice(0, 1000) : null,
       row.idempotency_key, row.executed_at || null,
       row.initiated_by_user || null, row.actor_agent || null,
@@ -197,7 +197,7 @@ async function openFallback(c, { taskId, agentKey, reason, severity = 'high', pa
  * @param {boolean} [p.selfRequested]  DEPRECATED (AI-01): backend tu tinh provenance tu DB,
  *                                     gia tri tu caller bi bo qua
  */
-async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false, correlationId = null }) {
+async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false, correlationId = null, fence = null }) {
   const agent = registry.getAgent(agentKey);          // nem 404 neu agent la
   const name = String(tool || '').trim();
   const toolImpl = getTool(name);                      // nem 403 neu tool khong ton tai
@@ -295,8 +295,25 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
   // --- Thuc thi + ghi so cung 1 transaction --------------------------------
   const out = await db.tx(async (c) => {
     const prior = await c.get('SELECT * FROM ai_actions WHERE idempotency_key=?', [key]);
-    if (prior) return { deduped: true, actionId: prior.id, output: parseJson(prior.output), status: prior.status, verification: parseJson(prior.output)?.verification || null };
+    if (prior) {
+      if (prior.tool !== name || String(prior.task_id ?? '') !== String(taskId ?? '') || prior.agent_key !== agent.key) {
+        throw new AppError('CONFLICT', 'Idempotency key da duoc dung cho hanh dong khac', 409);
+      }
+      return { ok: prior.status === 'executed', deduped: true, actionId: prior.id, output: parseJson(prior.output),
+        status: prior.status, verification: parseJson(prior.output)?.verification || null, reason: prior.error };
+    }
 
+    if (taskId != null && spec.mutates) {
+      const current = await c.lock('SELECT status,verification_method,claimed_by,claim_generation,claim_expires_at > NOW() AS live FROM ai_tasks WHERE id=?', [taskId]);
+      if (fence && (!current?.live || current.claimed_by !== fence.owner || Number(current.claim_generation) !== fence.generation
+        || await c.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over') LIMIT 1", [taskId]))) {
+        throw new AppError('STALE_CLAIM', 'Worker khong con giu claim', 409);
+      }
+      if (!current || !['assigned','accepted','in_progress'].includes(current.status)
+        || current.verification_method !== name || !require('./verification').verifierForTool(name)) {
+        throw new AppError('VALIDATION', 'Task khong cho phep thuc thi tool hoac verifier khong khop', 400);
+      }
+    }
     const ctx = {
       conn: c, actor, agentKey: agent.key, taskId, level: decision.level,
       args: { ...args, idempotency_key: args.idempotency_key || key },

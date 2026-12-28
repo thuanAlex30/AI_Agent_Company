@@ -44,8 +44,8 @@ export const ROLE_FOCUS = {
   leader: {
     icon: 'team', primary: 'sla', action: 'Kiểm tra yêu cầu trễ hạn',
     label: 'Nhóm', title: 'Trưởng nhóm', keys: ['tasks', 'kpi'],
-    layout: 'queue', panels: ['sla', 't', 'ap', 'csat', 'sop'],
-    charts: { sla: 'slaAging', t: 'ticketStatus', ap: 'approvalStatus', sop: 'sopStatus' },
+    layout: 'queue', panels: ['sla', 't', 'ap', 'csat', 'ov'],
+    charts: { sla: 'slaAging', t: 'ticketStatus', ap: 'approvalStatus' },
     summary: 'Xử lý yêu cầu quá hạn và các việc đang chờ trong phạm vi của nhóm.',
   },
   sales: {
@@ -107,15 +107,15 @@ export const ROLE_FOCUS = {
   qa: {
     icon: 'qa', primary: 'qa', action: 'Xem các lần kiểm tra',
     label: 'Chất lượng', title: 'Chất lượng', keys: ['qa_checks', 'sop'],
-    layout: 'analysis', panels: ['qa', 'sop', 'pf'],
-    charts: { qa: 'qaResult', sop: 'sopStatus', pf: 'productStage' },
+    layout: 'analysis', panels: ['qa', 'defects', 'pf'],
+    charts: { qa: 'qaResult', defects: 'defectType', pf: 'productStage' },
     summary: 'Theo dõi lần kiểm tra không đạt và đối chiếu với tiến độ sản phẩm.',
   },
   product: {
     icon: 'product', primary: 'pf', action: 'Xem tiến độ tính năng',
     label: 'Sản phẩm', title: 'Sản phẩm', keys: ['features', 'roadmap'],
-    layout: 'board', panels: ['pf', 'qa'],
-    charts: { pf: 'productStage', qa: 'qaResult' },
+    layout: 'board', panels: ['pf', 'testing'],
+    charts: { pf: 'productStage', testing: 'testingAge' },
     summary: 'Theo dõi tính năng theo giai đoạn, ưu tiên những mục đang kiểm thử.',
   },
   staff: {

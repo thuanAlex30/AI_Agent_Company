@@ -20,6 +20,15 @@ router.get('/transactions', requireScoped('finance.read'), async (req, res) => {
     const pg = parsePagination(req, 500); setPaginationHeaders(res, pg);
     const rows = await scopedList(null, req.user, 'transactions',
       paginateSql('SELECT t.* FROM transactions t ORDER BY t.id DESC', pg));
+    if (rows.length) {
+      const allocations = await scopedList(null, req.user, 'payments',
+        `SELECT b.bank_ref,p.id AS payment_id,p.order_id,p.amount FROM payments p
+         JOIN bank_payment_allocations b ON b.payment_id=p.id
+         WHERE b.bank_ref=ANY(?::text[]) ORDER BY b.id`, [rows.map((row) => row.bank_ref)]);
+      const byRef = new Map(rows.map((row) => [row.bank_ref, []]));
+      for (const { bank_ref, ...payment } of allocations) byRef.get(bank_ref).push(payment);
+      for (const row of rows) row.allocations = byRef.get(row.bank_ref);
+    }
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -112,25 +121,17 @@ router.post('/transactions/:id/match', requireScoped('payments.write'), async (r
     await assertBusinessScope(null, req.user, 'transactions', req.params.id);
     await assertBusinessScope(null, req.user, 'orders', orderId);
     const out = await tx(async (c) => {
-      const { writeAudit } = require('../common/audit');
-      await c.lock('SELECT id FROM orders WHERE id=?',[orderId]);
-      const t = typeof c.lock === 'function'
-        ? await c.lock('SELECT * FROM transactions WHERE id=?', [req.params.id])
-        : await c.get('SELECT * FROM transactions WHERE id=?', [req.params.id]);
+      const order = await c.lock('SELECT * FROM orders WHERE id=?', [orderId]);
+      const t = await c.get('SELECT * FROM transactions WHERE id=?', [req.params.id]);
       if (!t) throw new AppError('NOT_FOUND', 'Không tìm thấy giao dịch', 404);
-      if (Number(t.amount)<=0 || await c.get('SELECT id FROM unallocated_payments WHERE bank_ref=?',[t.bank_ref]))
-        throw new AppError('CONFLICT','Chỉ ghép khoản thu chưa được giữ hoặc phân bổ.',409);
-      if (String(t.status) !== 'unmatched') throw new AppError('VALIDATION', 'Giao dịch đã được ghép', 400);
-      const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
-      if (!debt) throw new AppError('VALIDATION', 'Đơn đích chưa có công nợ phải thu', 400);
-      const pay = await financeService.recordPayment(c, {
-        debt_id: debt.id, order_id: orderId, amount: Number(t.amount), method: 'bank',
-        actor: req.user.username, note: `Ghép tay ${t.bank_ref}`, idempotency_key: `manual-match-${t.id}`,
+      if (Number(t.amount) <= 0 || t.status !== 'unmatched') {
+        throw new AppError('CONFLICT', 'Chỉ ghép khoản thu chưa được phân bổ.', 409);
+      }
+      const { payment_id, payment_ids } = await financeService.allocateBankCredit(c, order, {
+        bankRef: t.bank_ref, amount: Number(t.amount), method: 'bank', actor: req.user.username,
+        note: `Ghép tay ${t.bank_ref}`, key: `manual-match-${t.id}`, exact: true,
       });
-      const up = await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE id=? AND status='unmatched'", [orderId, t.id]);
-      if (Number(up?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Giao dịch vừa được xử lý bởi người khác', 409);
-      await writeAudit(c, req.user.username, 'update', 'transactions', t.id, { status: 'unmatched' }, { status: 'matched', order_id: orderId, payment_id: pay.id });
-      return { id: t.id, status: 'matched', order_id: orderId, payment_id: pay.id };
+      return { id: t.id, status: 'matched', order_id: orderId, payment_id, payment_ids };
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }
@@ -260,8 +261,7 @@ router.get('/finance/kpis', requirePerm('finance.read'), async (req, res) => {
 });
 router.get('/reminders', requireScoped('finance.read'), async (req, res) => {
   try {
-    // reminder_log khong co dept_code -> doc qua resource_dept? Log khong gan
-    // scope => chi role toan cuc thay duoc (fail-closed cho multi).
+    // New logs inherit the source debt's scope.
     const rows = await scopedList(null, req.user, 'reminder_log',
       'SELECT r.* FROM reminder_log r ORDER BY r.id DESC LIMIT 200');
     return ok(res, rows);
@@ -386,7 +386,7 @@ router.post('/unallocated-payments/:id/allocate', requireScoped('payments.write'
     const orderId = reqIntPos(req.body, 'order_id');
     await assertBusinessScope(null, req.user, 'orders', orderId);
     const out = await tx(async (c) => {
-      await c.lock('SELECT id FROM orders WHERE id=?',[orderId]);
+      const order = await c.lock('SELECT * FROM orders WHERE id=?', [orderId]);
       const { writeAudit } = require('../common/audit');
       const u = typeof c.lock === 'function'
         ? await c.lock('SELECT * FROM unallocated_payments WHERE id=?', [req.params.id])
@@ -395,26 +395,19 @@ router.post('/unallocated-payments/:id/allocate', requireScoped('payments.write'
       // IDOR: ca khoan tien NGUON lan don DICH deu phai thuoc scope nguoi goi.
       await assertUnallocatedScope(c, req.user, u);
       if (String(u.status) !== 'held') throw new AppError('VALIDATION', 'Chi phan bo duoc khoan dang giu (held)', 400);
-      const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
-      if (!debt) throw new AppError('VALIDATION', 'Don dich chua co cong no phai thu', 400);
-      const remain = Number(debt.amount) - Number(debt.paid);
-      if (remain <= 0) throw new AppError('VALIDATION', 'Cong no don dich da tra du', 400);
-      const amt = Math.min(Number(u.amount), remain);
-      const pay = await financeService.recordPayment(c, {
-        debt_id: debt.id, order_id: orderId, amount: amt, method: u.method,
-        actor: req.user.username, note: `Phan bo tay ${u.bank_ref}`, idempotency_key: `manual-alloc-${u.id}`,
+      const { allocated, excess, payment_id, payment_ids } = await financeService.allocateBankCredit(c, order, {
+        bankRef: u.bank_ref, amount: Number(u.amount), method: u.method, actor: req.user.username,
+        note: `Phan bo tay ${u.bank_ref}`, key: `manual-alloc-${u.id}`, held: true,
       });
-      const excess = Number(u.amount)-amt;
       const status = excess ? 'refund_queued' : 'allocated';
       const up = await c.run(
         "UPDATE unallocated_payments SET status=?, amount=?, payment_id=?, allocated_at=CURRENT_TIMESTAMP WHERE id=? AND status='held' AND amount=?",
-        [status, excess || amt, pay.id, u.id, u.amount]
+        [status, excess || allocated, payment_id, u.id, u.amount]
       );
       if (Number(up?.changes || 0) !== 1) throw new AppError('CONFLICT', 'Khoan tien vua bi xu ly boi giao dich khac', 409);
-      await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE bank_ref=?", [orderId, String(u.bank_ref)]);
       await writeAudit(c, req.user.username, 'update', 'unallocated_payments', u.id,
-        { status: 'held', amount:u.amount }, { status, order_id: orderId, allocated: amt, refund_queued:excess });
-      return { id: u.id, status, payment_id: pay.id, allocated: amt, refund_queued:excess };
+        { status: 'held', amount:u.amount }, { status, order_id: orderId, payment_ids, allocated, refund_queued: excess });
+      return { id: u.id, status, payment_id, payment_ids, allocated, refund_queued: excess };
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }

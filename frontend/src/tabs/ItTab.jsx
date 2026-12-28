@@ -6,7 +6,7 @@ import { Icon } from '../components/icons.jsx';
 
 export default function ItTab({ toast, permissions, scope }) {
   const canWrite = !permissions || permissions.includes('it.write');
-  const canViewHealth = !permissions || (permissions.includes('it.health.read') && (scope?.all_depts || scope?.depts === 'ALL'));
+  const canViewHealth = !permissions || (permissions.includes('it.health.read') && !scope?.denied);
   const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal, previous }) =>
     readSections({
       rows: api('/api/it-incidents', { signal }),
@@ -18,10 +18,10 @@ export default function ItTab({ toast, permissions, scope }) {
   const m = useMutation(async (kind, payload) => {
     if (kind === 'create') {
       await api('/api/it-incidents', { method: 'POST', body: JSON.stringify({ code: payload.code, title: payload.title, severity: payload.sev }) });
-      toast('Đã tạo incident', 'ok'); setCode(''); setTitle(''); reload();
+      toast('Đã ghi nhận sự cố', 'ok'); setCode(''); setTitle(''); reload();
     } else {
       await api('/api/it-incidents/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.status }) });
-      toast('Incident → ' + payload.status, 'ok'); reload();
+      toast('Đã cập nhật trạng thái sự cố', 'ok'); reload();
     }
   });
 

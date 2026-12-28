@@ -58,7 +58,12 @@
     scrollbar-width: thin; scroll-padding: 6px;
   }
   .tbl-block[data-layout=auto] .tbl { display: block; }
-  .tbl-block[data-layout=auto] .tbl thead { display: none; }
+  .tbl-block[data-layout=auto] .tbl thead {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .tbl-block[data-layout=auto] .tbl thead .th-btn { display: none; }
+  .tbl-block[data-layout=auto] .tbl thead th::after { content: attr(aria-label); }
   .tbl-block[data-layout=auto] .tbl caption { display: block; padding: 4px 0 8px; }
   .tbl-block[data-layout=auto] .tbl tbody { display: grid; gap: 10px; }
   .tbl-block[data-layout=auto] .tbl tbody tr {

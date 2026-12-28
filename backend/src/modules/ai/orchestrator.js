@@ -21,6 +21,7 @@ const registry = require('./registry');
 const diagnoseLib = require('./diagnose');
 const workforce = require('./workforce');
 const tasks = require('./tasks');
+const { verifierForTool } = require('./verification');
 
 const MAX_EVENTS_PER_RUN = Number(process.env.AI_MAX_EVENTS_PER_RUN || 20);
 const MAX_ATTEMPTS = Number(process.env.AI_EVENT_MAX_ATTEMPTS || 5);
@@ -287,12 +288,14 @@ async function delegatePlan(conn, plan, diagnosis) {
       );
       continue;
     }
+    const method = kind === 'execution' && !rc.needs_human && rc.confidence !== 'low'
+      ? verifierForTool(rc.tool) : null;
     const t = await tasks.createTask(conn, {
       objective: String(rc.cause || 'Xu ly nguyen nhan').slice(0, 2000),
       instructions: JSON.stringify({
         plan: plan.code, evidence: rc.evidence || null, confidence: rc.confidence || null,
-        tool: rc.tool || null, args: rc.args || null, kind,
-      }).slice(0, 8000),
+        tool: method, args: rc.args || null, kind: method ? 'execution' : 'human',
+      }),
       dept_code: dept,
       assignee_agent: assigneeAgent,
       assignee_user: assigneeUser,
@@ -301,11 +304,15 @@ async function delegatePlan(conn, plan, diagnosis) {
       source: 'plan',
       autonomy_level: rc.confidence === 'low' ? 2 : 1,
       requires_verification: true,
-      verification_method: rc.evidence ? 'du lieu nghiep vu doi chieu (xem instructions)' : 'xac minh thu cong co bang chung',
+      verification_method: method || 'human:evidence',
       idempotency_key: `plan:${plan.id}:cause:${crypto.createHash('sha1').update(String(rc.cause)).digest('hex').slice(0, 12)}`,
       created_by_agent: 'orchestrator',
     });
-    created.push({ task_id: t.id, code: t.code, dept, agent: assigneeAgent, user: assigneeUser, kind, cause: rc.cause });
+    if (!method && !assigneeUser) {
+      await tasks.openFallbackOnce(conn, { taskId: t.id, agentKey: assigneeAgent,
+        reason: 'Can nguoi danh gia va cung cap bang chung', payload: { plan: plan.code, tool: rc.tool || null } });
+    }
+    created.push({ task_id: t.id, code: t.code, dept, agent: assigneeAgent, user: assigneeUser, kind: method ? kind : 'human', cause: rc.cause });
   }
   return created;
 }
@@ -528,7 +535,6 @@ async function handleAgentFinding(ev) {
     const created = [];
     const humanQueued = [];
     const rejected = [];
-    const { TOOLS } = require('./tools');
     const { TOOL_OWNER_DEPT } = require('./gateway');
     for (const a of actions.slice(0, 5)) {
       if (a.requires_human) {
@@ -543,8 +549,8 @@ async function handleAgentFinding(ev) {
       // Tool phai co THAT trong registry; neu khong, task se chac chan bi tu choi
       // o gateway => chi tao viec rac roi vao retry/fallback. Ghi nhan de nguoi biet.
       const toolName = String(a.tool || '').trim();
-      if (!toolName || !Object.prototype.hasOwnProperty.call(TOOLS, toolName)) {
-        rejected.push({ tool: a.tool || null, reason: 'tool khong co trong registry' });
+      if (!verifierForTool(toolName)) {
+        rejected.push({ tool: a.tool || null, reason: 'tool hoac verifier khong co trong registry' });
         continue;
       }
       // Chu so huu nghiep vu: agent phong ban khac (va khong phai orchestrator)
@@ -560,14 +566,14 @@ async function handleAgentFinding(ev) {
       const assignee = agentKey ? registry.getAgent(agentKey) : registry.agentForDept(dept);
       const t = await tasks.createTask(c, {
         objective: String(a.why || `Thuc thi ${a.tool}`).slice(0, 2000),
-        instructions: JSON.stringify({ plan: plan.code, tool: toolName, args: a.args || null }).slice(0, 8000),
+        instructions: JSON.stringify({ plan: plan.code, tool: toolName, args: a.args || null }),
         dept_code: dept,
         assignee_agent: assignee ? assignee.key : null,
         priority: findings.some((f) => f.severity === 'critical' || f.severity === 'high') ? 'high' : 'normal',
         plan_id: plan.id, source: 'plan',
         autonomy_level: Number(a.level || 1),
         requires_verification: true,
-        verification_method: 'du lieu nghiep vu doi chieu sau thuc thi',
+        verification_method: toolName,
         idempotency_key: `agent_finding:${plan.id}:${toolName}:${crypto.createHash('sha1').update(JSON.stringify(a.args || {})).digest('hex').slice(0, 10)}`,
         created_by_agent: 'orchestrator',
       });
@@ -581,7 +587,7 @@ async function handleAgentFinding(ev) {
         [agentKey, String(findings[0]?.message || 'Agent phat hien van de khong co hanh dong').slice(0, 400),
           findings.some((f) => f.severity === 'critical') ? 'urgent' : 'normal', JSON.stringify({ plan: plan.code }).slice(0, 2000)]
       );
-    } else if (!created.length && rejected.length) {
+    } else if (rejected.length) {
       // Co de xuat nhung KHONG tao duoc viec nao (tool sai/ngoai mien) => phai co
       // nguoi biet, khong duoc dong plan trong im lang.
       await c.run(
@@ -675,7 +681,11 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
  * Tinh trang hang doi AI + danh tinh thuc thi (cho /api/ready va control-tower).
  * Doc tu DB that: pending events, event cu nhat dang cho, co executor hay khong.
  */
-async function queueStatus(conn = null) {
+async function queueStatus(conn = null, user = null) {
+  const scope = require('./scope-guard');
+  const all = !user || scope.scopeParams(user).all;
+  const events = user ? scope.deptScopeWhere(user) : { sql: 'TRUE', params: [] };
+  const fallback = user ? scope.fallbackScopeWhere(user) : { sql: 'TRUE', params: [] };
   const c = conn && typeof conn.get === 'function' ? conn : db;
   // Observability KHONG duoc lam hong /api/ready, nhung cung KHONG duoc bao
   // "0 event" khi thuc chat la loi DB: ghi lai db_error de nguoi van hanh phan biet
@@ -687,9 +697,9 @@ async function queueStatus(conn = null) {
       return null;
     }
   };
-  const pending = await safeGet("SELECT COUNT(*) c, MIN(created_at) oldest FROM ai_events WHERE status='pending'", [], 'ai_events.pending');
-  const processing = await safeGet("SELECT COUNT(*) c FROM ai_events WHERE status='processing'", [], 'ai_events.processing');
-  const fallbackOpen = await safeGet("SELECT COUNT(*) c FROM ai_fallback WHERE status IN ('open','taken_over')", [], 'ai_fallback.open');
+  const pending = await safeGet(`SELECT COUNT(*) c, MIN(created_at) oldest FROM ai_events WHERE status='pending' AND ${events.sql}`, events.params, 'ai_events.pending');
+  const processing = await safeGet(`SELECT COUNT(*) c FROM ai_events WHERE status='processing' AND ${events.sql}`, events.params, 'ai_events.processing');
+  const fallbackOpen = await safeGet(`SELECT COUNT(*) c FROM ai_fallback f WHERE status IN ('open','taken_over') AND ${fallback.sql}`, fallback.params, 'ai_fallback.open');
   // Executor: cau hinh tuong minh (AI_EXECUTOR_USER) va user do co hoat dong khong.
   const configured = Number(process.env.AI_EXECUTOR_USER || 0);
   let executor = null;
@@ -704,8 +714,8 @@ async function queueStatus(conn = null) {
   let alerts = [];
   try {
     const ev = require('./event-integrity');
-    backlog = await ev.measureBacklog(c);
-    alerts = await ev.openAlerts(c, { limit: 20 });
+    backlog = await ev.measureBacklog(c, { user });
+    if (all) alerts = await ev.openAlerts(c, { limit: 20 });
   } catch (e) {
     dbErrors.push({ query: 'event-integrity', error: String(e.message || e).slice(0, 200) });
   }
@@ -723,8 +733,8 @@ async function queueStatus(conn = null) {
     },
     alerts: alerts.map((a) => ({ id: a.id, key: a.alert_key, severity: a.severity, event_type: a.event_type, age_sec: a.age_sec, occurrences: a.occurrences })),
     executor: {
-      configured_user_id: configured || null,
-      username: executor ? executor.username : null,
+      configured_user_id: all ? configured || null : null,
+      username: all && executor ? executor.username : null,
       active: executorActive,
       // Khong co executor => task roi ai_fallback, can nguoi xu ly.
       fallback_reason: executorActive ? null : (configured ? 'AI_EXECUTOR_USER khong ton tai hoac khong hoat dong' : 'Chua cau hinh AI_EXECUTOR_USER'),
@@ -769,7 +779,7 @@ async function seedDailyEvents() {
   const seeds = [];
 
   // 1) Cong no qua han THAT SU (khong phai AR > 0).
-  const od = await db.get("SELECT COUNT(*) c, SUM(amount-paid) s FROM debts WHERE status='open' AND due_date IS NOT NULL AND due_date < ?", [day]);
+  const od = await db.get("SELECT COUNT(*) c, SUM(amount-paid) s FROM debts WHERE type='receivable' AND status IN ('open','overdue') AND amount > paid AND due_date < ?", [day]);
   if (Number(od?.c || 0) > 0) {
     seeds.push({ event_type: 'debt_overdue', entity_type: 'debts', entity_id: null, dept_code: 'finance',
       payload: { count: Number(od.c), amount: Number(od.s || 0) }, dedupe_key: `debt_overdue:${day}` });
@@ -810,7 +820,7 @@ async function seedDailyEvents() {
 
   let queued = 0;
   for (const s of seeds) {
-    const r = await emitEvent(s);
+    const r = await emitEvent({ ...s, required: true });
     if (r && r.queued) queued += 1;
   }
   return { seeded: seeds.length, queued };

@@ -100,7 +100,7 @@ export default function LegalTab({ toast, permissions }) {
               { key: 'actor', head: 'Người thực hiện' },
               { key: 'action', head: 'Thao tác', render: (r) => <StatusBadge value={r.action} dot={false} /> },
               { key: 'table_name', head: 'Bảng', render: (r) => <code>{r.table_name}</code> },
-              { key: 'record_id', head: 'Bản ghi', align: 'right' },
+              { key: 'record_id', head: 'Bản ghi', align: 'right', render: row => row.record_key ?? row.record_id ?? '—', searchValue: row => row.record_key ?? row.record_id },
               { key: 'diff', head: 'Thay đổi', render: (r) => <details style={{ minWidth: 140, maxWidth: 340 }}><summary style={{ cursor: 'pointer' }}>Xem thay đổi</summary><div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{fmtDiff(r)}</div></details> },
             ]}
               rows={audit || []} pageSize={PAGE_SIZE} pageInfo="Tối đa 500 bản ghi từ API" keyOf={r => r.id} empty={{ title: 'Chưa có nhật ký kiểm tra', icon: 'clock' }} />

@@ -58,6 +58,8 @@ function buildPoolConfig(env = process.env) {
     // Rieng NUMERIC tien te: xem ghi chu o docs/05-database.md.
     types: {
       getTypeParser: (oid, format) => {
+        // DATE is a calendar day, not a timestamp. Preserve the database day across time zones.
+        if (oid === 1082 && format !== 'binary') return value => value;
         // 20=int8, 21=int2, 23=int4, 1700=numeric, 700=float4, 701=float8
         if ([20, 21, 23, 1700, 700, 701].includes(oid)) {
           return (v) => (v === null ? null : Number(v));

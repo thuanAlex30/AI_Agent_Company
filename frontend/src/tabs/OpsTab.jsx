@@ -1,3 +1,4 @@
+import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import { useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
@@ -5,12 +6,12 @@ import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
-async function loadOps({ signal, previous, events } = {}) {
+async function loadOps(access, { signal, previous, events } = {}) {
   const sections = await readSections({
     stock: () => api('/api/products', { signal }),
-    ships: () => api('/api/shipments', { signal }),
-    pos: () => api('/api/purchase-orders', { signal }),
-  }, previous, events, {'stock':['order','stock','approval'],'ships':['order','shipment'],'pos':['approval','stock']});
+    ships: access.ships ? () => api('/api/shipments', { signal }) : null,
+    pos: access.pos ? () => api('/api/purchase-orders', { signal }) : null,
+  }, previous, events, {'stock':['order','stock','approval'],'ships':['order','shipment'],'pos':['approval','stock','purchase']});
   return {
     ...sections,
     stock: sections.stock ?? [],
@@ -66,7 +67,10 @@ function ReceiptDialog({ order, stock, available, busy, onCancel, onReceive }) {
 }
 
 export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
-  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadOps, []);
+  const shipsAllowed = !permissions || permissions.includes('shipments.read');
+  const posAllowed = !permissions || permissions.includes('purchase_orders.read');
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(params =>
+    loadOps({ ships: shipsAllowed, pos: posAllowed }, params), [shipsAllowed, posAllowed]);
   const [sku, setSku] = useState('');
   const [qty, setQty] = useState('');
   const [poCode, setPoCode] = useState('');
@@ -110,9 +114,10 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
     return top.map((p) => ({ label: p.sku, value: Number(p.stock) || 0 }));
   }, [stock]);
 
+  const ships = useLinkedRows('shipments', data?.ships, toast, lastUpdated);
   if (loading) return (<><PageHeader title="Kho & Vận hành" desc="Đang tải tồn kho, vận đơn và đơn mua…" /><LoadingState /></>);
   if (!data) return (<><PageHeader title="Kho & Vận hành" /><ErrorState error={error} onRetry={reload} /></>);
-  const { ships, pos, errors } = data;
+  const { pos, errors } = data;
   const [stockError, shipmentError, purchaseError] = errors;
   const low = stock.filter(isLow);
   const canReceive = p => canWritePo && !error && !stockError && !purchaseError && stock.length > 0
@@ -136,8 +141,8 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
         shortcuts={[
           ['ops-stock', 'Tồn kho'],
           canWriteStock && ['ops-movement', 'Nhập và xuất'],
-          ['ops-shipping', 'Vận đơn'],
-          ['ops-po', 'Đơn mua'],
+          shipsAllowed && ['ops-shipping', 'Vận đơn'],
+          posAllowed && ['ops-po', 'Đơn mua'],
           canWritePo && ['ops-create', 'Lập đơn mua'],
         ]}
         updatedAt={lastUpdated} stale={stale}
@@ -154,8 +159,8 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
       <div className="stat-strip" aria-label="Tóm tắt vận hành">
         <div className="stat-box"><span>SKU theo dõi</span><b>{stockError ? '—' : stock.length}</b><em>trong danh sách đã tải</em></div>
         <div className="stat-box"><span>Tồn thấp</span><b style={{ color: low.length ? 'var(--err)' : undefined }}>{stockError ? '—' : low.length}</b><em>≤ ngưỡng cảnh báo</em></div>
-        <div className="stat-box"><span>Vận đơn</span><b>{shipmentError ? '—' : ships.length}</b><em>{shipmentError ? 'Chưa tải được vận đơn' : `${ships.filter((s) => s.status === 'pending' || s.status === 'shipping').length} đang chạy`}</em></div>
-        <div className="stat-box"><span>Đơn mua</span><b>{purchaseError ? '—' : pos.length}</b><em>{purchaseError ? 'Chưa tải được đơn mua' : `${pos.filter((p) => p.status === 'draft' || p.status === 'pending_approval').length} chờ xử lý`}</em></div>
+        {shipsAllowed && <div className="stat-box"><span>Vận đơn</span><b>{shipmentError ? '—' : ships.length}</b><em>{shipmentError ? 'Chưa tải được vận đơn' : `${ships.filter((s) => s.status === 'pending' || s.status === 'shipping').length} đang chạy`}</em></div>}
+        {posAllowed && <div className="stat-box"><span>Đơn mua</span><b>{purchaseError ? '—' : pos.length}</b><em>{purchaseError ? 'Chưa tải được đơn mua' : `${pos.filter((p) => p.status === 'draft' || p.status === 'pending_approval').length} chờ xử lý`}</em></div>}
       </div>
 
       {!!low.length && (
@@ -205,8 +210,8 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
         </div>
       </div>
 
-      <div className="split-2">
-        <SectionCard id="ops-shipping" command="Theo dõi vận đơn" title="Vận đơn" desc="Bắt đầu giao khi đang chờ và xác nhận hoàn tất khi đã giao hàng.">
+      {(shipsAllowed || posAllowed) && <div className={shipsAllowed && posAllowed ? 'split-2' : 'stack'}>
+        {shipsAllowed && <SectionCard id="ops-shipping" command="Theo dõi vận đơn" title="Vận đơn" desc="Bắt đầu giao khi đang chờ và xác nhận hoàn tất khi đã giao hàng.">
           {shipmentError && !ships.length ? <ErrorState error={shipmentError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết giao hàng"
             columns={[
               { key: 'id', head: 'ID', align: 'right' },
@@ -220,9 +225,8 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
             breakdown={{ key: 'status', title: 'Tình trạng giao hàng', type: 'distribution', unit: 'vận đơn', updatedAt: data.synced?.ships ?? lastUpdated, stale }}
             entity="shipments" rows={ships} keyOf={(s) => s.id} pageSize={10}
             empty={{ title: 'Chưa có vận đơn' }} />}
-        </SectionCard>
-
-        <SectionCard id="ops-po" command="Xem đơn mua hàng" title="Đơn mua hàng" desc="Chỉ nhận hàng cho đơn đã duyệt hoặc đã gửi. Cần tải được danh sách sản phẩm.">
+        </SectionCard>}
+        {posAllowed && <SectionCard id="ops-po" command="Xem đơn mua hàng" title="Đơn mua hàng" desc="Chỉ nhận hàng cho đơn đã duyệt hoặc đã gửi. Cần tải được danh sách sản phẩm.">
           {purchaseError && !pos.length ? <ErrorState error={purchaseError} onRetry={reload} /> : <DataTable detailTitle="Chi tiết đơn mua"
             columns={[
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
@@ -233,8 +237,8 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
             breakdown={{ key: 'status', title: 'Tiến độ mua hàng', type: 'distribution', unit: 'đơn mua', updatedAt: data.synced?.pos ?? lastUpdated, stale }}
             entity="purchase_orders" rows={pos} keyOf={(p) => p.id} pageSize={10}
             empty={{ title: 'Chưa có đơn mua' }} />}
-        </SectionCard>
-      </div>
+        </SectionCard>}
+      </div>}
 
       {confirm?.kind === 'receive' ? (
         <ReceiptDialog order={confirm.payload} stock={stock} busy={m.busy}

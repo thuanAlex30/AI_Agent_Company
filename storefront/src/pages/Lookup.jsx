@@ -1,5 +1,6 @@
 import useOrderWatch, {ongoing, retryWindow} from '../hooks/useOrderWatch.js';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useFormIdentity} from '../hooks/useFormIdentity.js';
 import {Link, useSearchParams} from 'react-router-dom';
 import {lookupByToken, lookupOrder} from '../services/api.js';
 import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhoneVN, isPhoneVN} from '../utils/format.js';
@@ -67,6 +68,10 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
         ? <VietQrBox vietqr={data.vietqr} code={data.code} amount={remain} onCopy={copy}/>
         : <p>Chưa có thông tin chuyển khoản cho đơn này. Hãy cập nhật trạng thái hoặc liên hệ hỗ trợ.</p>)}
       {data.pay_method === 'cash' && !held && !timeline?.delivered && DELIVERY_TYPE_VN[data.delivery_type] && <p>{pickup ? 'Thanh toán tại quầy khi nhận món.' : 'Thanh toán khi nhận hàng.'}</p>}
+      {data.pay_method === 'ewallet' && !held && <div className="wallet-help">
+        <p>Hãy sao chép mã đơn và mở chat để hỏi cách thanh toán qua ví. Chỉ thanh toán khi cửa hàng xác nhận thông tin nhận tiền. Không gửi mã OTP hoặc mật khẩu.</p>
+        <Button icon="chat" onClick={() => window.dispatchEvent(new Event('bizops-open-chat'))}>Hỗ trợ thanh toán qua ví</Button>
+      </div>}
     </>}
     {!closed && timeline?.steps && <ol className="order-timeline" aria-label="Tiến trình đơn hàng">{timeline.steps.filter(step => labels[step.key]).map(step =>
       <li key={step.key} className={step.done ? 'is-done' : ''} aria-current={step.key === timeline.current ? 'step' : undefined}>
@@ -84,7 +89,8 @@ export default function Lookup(props) {
   const auth = useAuth();
   const initial = params.get('code')?.trim() || '';
   const account = auth.account?.id ?? null;
-  return <LookupForm {...props} key={JSON.stringify([props.confirmation, initial, auth.status, account])}
+  const identity = useFormIdentity(auth);
+  return <LookupForm {...props} key={JSON.stringify([props.confirmation, initial, identity])}
     initial={initial} account={account} authReady={auth.status !== 'unknown'}/>;
 }
 function LookupForm({initial, confirmation, toast, account, authReady}) {
@@ -101,10 +107,12 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
   const resultPanel = useRef(null);
   const lookupForm = useRef(null);
   const revealResult = useRef(false);
-  const [token] = useState(() => authReady && initial ? readOrderReceipt(account, initial) : '');
+  const token = useMemo(() => authReady && initial ? readOrderReceipt(account, initial) : '', [authReady, account, initial]);
+  const manual = useRef(false);
   const title = confirmation ? 'Xác nhận đơn hàng' : 'Tra cứu đơn hàng';
   usePageMeta(title, 'Kiểm tra tình trạng xử lý và thanh toán của đơn hàng BizOps Café.');
   function reset() {
+    manual.current = true;
     active.current?.abort();
     verified.current = null;
     setUpdated(null); setFailed(null);
@@ -142,9 +150,11 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
     } finally { if (!signal.aborted) { active.current = null; setBusy(false); } }
   }, []);
   useEffect(() => {
-    const timer = token && setTimeout(() => check(initial,token,true),0);
-    return () => {clearTimeout(timer); active.current?.abort();};
+    if (!token || manual.current) return;
+    const timer = setTimeout(() => { if (!manual.current) check(initial,token,true); },0);
+    return () => clearTimeout(timer);
   }, [check, initial, token]);
+  useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
     if (!data || !revealResult.current) return;
     revealResult.current = false;
@@ -156,6 +166,7 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
   });
   const refreshToken = () => check(initial, token, true);
   function refresh({ focus = false } = {}) {
+    manual.current = true;
     const orderCode = code.trim();
     const credential = contact.includes('@') ? contact.trim().toLowerCase() : normalizePhoneVN(contact);
     const nextFields = {};

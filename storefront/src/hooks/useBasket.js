@@ -4,7 +4,7 @@ import {getProductsBySkus, quoteCart} from '../services/api.js';
 import {useAuth} from '../store/auth.js';
 import {friendlyOrderError} from '../utils/format.js';
 
-export function useBasket(delivery = 'delivery', method = '', ready = true) {
+export function useBasket(delivery = 'delivery', method = '', ready = true, shippingRevision = 0) {
   const items = useCart();
   const code = useCoupon();
   const auth = useAuth();
@@ -32,7 +32,7 @@ export function useBasket(delivery = 'delivery', method = '', ready = true) {
   const body = JSON.stringify({items, promo_code:code || undefined,
     shipping_method: delivery === 'delivery' && method || undefined, delivery_type:delivery});
   const key = ready && auth.status !== 'unknown' && items.length && !unavailable && !loading && !error
-    ? JSON.stringify([body, attempt, auth.status, auth.account?.id]) : '';
+    ? JSON.stringify([body, attempt, shippingRevision, auth.status, auth.account?.id]) : '';
   const [response, setResponse] = useState({});
   const prices = useRef(new Map());
   useEffect(() => {
@@ -54,7 +54,7 @@ export function useBasket(delivery = 'delivery', method = '', ready = true) {
         prices.current = new Map(quote.items.map(l => [l.sku,l.unit_price]));
         setResponse({key, quote, lines, changed});
       }).catch(e => {
-        if (live) setResponse({key, message:e.code === 'OUT_OF_STOCK' ? e.message : e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
+        if (live) setResponse({key, errorCode:e.code, message:e.code === 'OUT_OF_STOCK' ? e.message : e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
       });
     }, 200);
     return () => { live = false; clearTimeout(timer); };
@@ -64,5 +64,6 @@ export function useBasket(delivery = 'delivery', method = '', ready = true) {
   const invalid = Boolean(code && quote && (!quote.promo?.applied || quote.promo.code !== code));
   const changed = result.changed || rows.some(r => lines && Number(lines.get(r.sku).unit_price) !== Number(r.price));
   return {items, rows, loading, error, retry, unavailable, code, quote, lines, message, invalid, changed,
+    errorCode: result.errorCode,
     pending: Boolean(key && !quote && !message), valid: Boolean(quote && !invalid)};
 }

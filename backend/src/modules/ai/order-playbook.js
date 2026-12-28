@@ -38,10 +38,9 @@ async function strictAll(c, sql, params) {
 async function checkFulfillment(c, orderId, sc = null) {
   const o = await strictGet(c, 'SELECT * FROM orders WHERE id=?', [Number(orderId)]);
   if (!o) return { found: false, order_id: Number(orderId) };
-  // Kho da tru chua: stock_moves xuat (qty<0) gan voi MA DON (ref_code).
-  // Bang stock_moves khong co ref_id — chi co ref_code, dung dung nhu supply ghi.
+  // Only movements whose ownership is proven by the ledger.
   const stockOutRows = await strictAll(c,
-    'SELECT product_sku, SUM(qty) q FROM stock_moves WHERE ref_code=? AND qty < 0 GROUP BY product_sku', [o.code]);
+    'SELECT product_sku, SUM(qty) q FROM order_stock_moves WHERE order_id=? AND qty < 0 GROUP BY product_sku', [Number(orderId)]);
   const shipments = await strictAll(c,
     'SELECT id, order_id, status, tracking_code FROM shipments WHERE order_id=?', [Number(orderId)]);
   const debts = await strictAll(c,

@@ -20,8 +20,8 @@ const rooms = new Map();
 let seq = 0;
 
 /** Tao 1 subscriber (1 ket noi SSE). */
-function createSubscriber({ userId, res }) {
-  const sub = { id: ++seq, userId: Number(userId), res, alive: true };
+function createSubscriber({ userId, res, user = null, replaying = false }) {
+  const sub = { id: ++seq, userId: Number(userId), res, user, alive: true, pending: replaying ? new Map() : null, replaying };
   if (!rooms.has(sub.userId)) rooms.set(sub.userId, new Set());
   rooms.get(sub.userId).add(sub);
   return sub;
@@ -100,6 +100,26 @@ function publish(userId, event, data) {
   let sent = 0;
   for (const sub of [...set]) {
     if (!sub.alive) { removeSubscriber(sub); continue; }
+    if (sub.replaying && event === 'notification') {
+      // The initial snapshot and concurrent delivery overlap. Drain once replay finishes.
+      if (sub.pending.size >= 1000) { sub.res.destroy?.(); removeSubscriber(sub); continue; }
+      sub.pending.set(data.id, data);
+      sent++;
+      continue;
+    }
+    if (event === 'notification' && data.id <= sub.historyThrough) {
+      // Already represented by this connection's REST snapshot. A late commit
+      // still warrants a fresh snapshot, but must not trigger sound or a badge increment.
+      if (!sub.syncQueued) {
+        sub.syncQueued = true;
+        queueMicrotask(() => {
+          sub.syncQueued = false;
+          if (sub.alive && !writeFrame(sub, { event: 'inbox-sync', data: {} })) removeSubscriber(sub);
+        });
+      }
+      sent++;
+      continue;
+    }
     if (writeFrame(sub, { id: data && data.id, event, data })) sent++;
     else removeSubscriber(sub);
   }
@@ -166,4 +186,15 @@ function waitForDrain(res, timeoutMs = 10000) {
   });
 }
 
-module.exports = { waitForDrain, createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };
+function invalidate(topic, permission, dept, ownerId) {
+  const { roleHas } = require('./notify');
+  const { canAccessDept } = require('./scope');
+  for (const set of rooms.values()) for (const sub of set) {
+    if (!sub.alive || !sub.user) continue;
+    const own = ownerId && Number(ownerId) === sub.userId;
+    if (!own && (!roleHas(sub.user.role, permission) || !canAccessDept(sub.user, dept))) continue;
+    if (!writeFrame(sub, { event: 'invalidate', data: { topic } })) removeSubscriber(sub);
+  }
+}
+
+module.exports = { invalidate, waitForDrain, createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };

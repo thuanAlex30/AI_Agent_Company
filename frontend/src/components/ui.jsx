@@ -485,7 +485,7 @@ export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, em
                 const active = sort && sort.key === c.key;
                 const thSortable = canSort && sortableColumn(c);
                 return (
-                  <th key={c.key} scope="col"
+                  <th key={c.key} scope="col" aria-label={c.head || c.label || (actionColumn(c) ? 'Thao tác' : c.key)}
                     aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
                     className={[c.align === 'right' ? 'num' : '', c.width ? 'col-fixed' : '', thSortable ? 'th-sortable' : ''].filter(Boolean).join(' ') || undefined}
                     style={c.width ? { width: c.width } : undefined}>

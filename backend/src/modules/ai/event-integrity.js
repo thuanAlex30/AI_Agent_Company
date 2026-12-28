@@ -41,7 +41,8 @@ function slaFor(eventType, cfg) {
  * Do backlog theo loai event.
  * @returns {{generated_at:string, groups:Array, totals:object}}
  */
-async function measureBacklog(conn = null, { now = new Date() } = {}) {
+async function measureBacklog(conn = null, { now = new Date(), user = null } = {}) {
+  const scope = user ? require('./scope-guard').deptScopeWhere(user) : { sql: 'TRUE', params: [] };
   const c = conn && typeof conn.query === 'function' ? conn : db;
   const cfg = slaMinutes();
   const rows = await c.query(
@@ -51,9 +52,9 @@ async function measureBacklog(conn = null, { now = new Date() } = {}) {
             COUNT(*) FILTER (WHERE status = 'failed') AS failed,
             MIN(created_at) FILTER (WHERE status IN ('pending','processing')) AS oldest,
             MAX(attempts) AS max_attempts
-       FROM ai_events
+       FROM ai_events WHERE ${scope.sql}
       GROUP BY event_type
-      ORDER BY event_type`
+      ORDER BY event_type`, scope.params
   );
   const groups = rows.map((r) => {
     const oldestMs = r.oldest ? new Date(r.oldest).getTime() : null;

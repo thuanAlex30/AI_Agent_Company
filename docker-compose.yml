@@ -108,11 +108,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      # PHASE 3 (D5): agent la phu thuoc MEM. Truoc day service_healthy =>
-      # agent chet la backend khong bao gio start (ca ERP/storefront sap theo).
-      # Gio chi doi agent da start; backend tu degrade qua /api/ready.
+      migrate:
+        condition: service_completed_successfully
+      # The API remains available in degraded mode without the agent.
       agent:
         condition: service_started
+        required: false
     healthcheck:
       # OPS-03: readiness — kiem tra DB thật, khong chi process con song.
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -168,6 +169,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3100/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -222,11 +225,14 @@ services:
       - BACKUP_DIR=/backups
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
       - BACKUP_CRON=${BACKUP_CRON:-0 3 * * *}
+      - BACKUP_VERIFY=${BACKUP_VERIFY:-required}
     volumes:
       - bizops-backups:/backups
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:

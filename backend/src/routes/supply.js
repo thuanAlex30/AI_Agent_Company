@@ -32,7 +32,7 @@ router.post('/products', requirePerm('products.write'), async (req, res) => {
       // BUG (PG-DB-01): `products` khoa chinh la `sku` (TEXT), KHONG co cot `id`.
       // `insertedId()` se nem loi fail-fast tren PG (adapter tra null vi
       // `RETURNING id` khong ap dung) => route 500 khong tao duoc san pham.
-      // Dinh danh cua ban ghi la `sku` => dung `sku` lam record_id cho audit.
+      // Audit stores the original SKU in record_key.
       const r = await c.run('INSERT INTO products(sku,name,price,cost) VALUES(?,?,?,?)', [sku, name, price, cost]);
       if (!r.changes) throw new AppError('VALIDATION', 'Khong tao duoc san pham', 400);
       await writeAudit(c, req.user.username, 'create', 'products', sku, null, { sku, name, price, cost });

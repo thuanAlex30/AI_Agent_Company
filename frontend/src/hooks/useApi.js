@@ -93,7 +93,12 @@ export const RefreshContext = createContext(0);
 // refresh, must never borrow the previous record's result.
 export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
   const revision = useContext(RefreshContext);
-  const [snapshot, setSnapshot] = useState({ data: null, loading: true, refreshing: false, error: null, lastUpdated: null, lastAttempt: null });
+  const empty = { data: null, loading: true, refreshing: false, error: null, lastUpdated: null, lastAttempt: null };
+  const [stored, setSnapshot] = useState(empty);
+  // An effect starts the next request after render. Do not expose the previous
+  // customer's data, date range or page even for that intermediate render.
+  const snapshot = stored.keys && (deps.length !== stored.keys.length || deps.some((v, i) => !Object.is(v, stored.keys[i])))
+    ? empty : stored;
   const loaderRef = useRef(loader);
   const run = useRef(null);
   const version = useRef(revision);
@@ -131,7 +136,7 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
       pendingEvents = new Set();
       const lastAttempt = Date.now();
       setSnapshot(old => ({
-        ...old, lastAttempt, lastUpdated: updated, loading: !updated, refreshing: !!updated,
+        ...old, keys: deps, lastAttempt, lastUpdated: updated, loading: !updated, refreshing: !!updated,
         data: updated ? old.data : null, error: updated ? old.error : null,
       }));
       try {
@@ -147,7 +152,7 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
         next = Date.now() + (failures ? retryDelay(transient, failures, pollMs) : pollMs);
         rateLimitUntil = Date.now() + 1000 * Math.max(0, ...errors.map(e => Number(e.retryAfter) || 0));
         if (failures) pendingEvents = null;
-        setSnapshot({ data: data ?? null, loading: false, refreshing: false, lastUpdated: updated, lastAttempt, error: null });
+        setSnapshot({ keys: deps, data: data ?? null, loading: false, refreshing: false, lastUpdated: updated, lastAttempt, error: null });
       } catch (error) {
         if (!active || controller.signal.aborted) return;
         denied = [401, 403].includes(error.status) || error.code === 'AUTH_EXPIRED';

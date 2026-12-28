@@ -5,32 +5,110 @@ const { execFile } = require('child_process');
 const path = require('path');
 const logger = require('./logger');
 
-/**
- * PHASE 8 (C6): LEADER ELECTION cho cron.
- *
- * Truoc day moi instance backend deu lap lich => 2 container = markOverdue/
- * remindAll/backup chay 2 lan (nhac no 2 tin, backup ghi de nhau).
- *
- * - PostgreSQL: `pg_try_advisory_lock(key)` — chi 1 session giu duoc khoa.
- *
- * Ham `run` chi thuc thi khi gianh duoc quyen; nho giai phong sau khi xong.
- */
-const CRON_LOCK_KEY = 918273645;
+const { businessDayVN, nowMinutesVN } = require('./time');
 
-async function withLeader(fn) {
-  const db = require('./db');
-  // FAIL-CLOSED: khong giu duoc advisory lock thi KHONG chay (khong duoc chay
-  // khong khoa, vi se lap lai dung loi "cron chay 2 lan" ma ham nay sinh ra de sua).
-  const client = await db.getPool().connect();
+// Stable, independent advisory keys. Realtime and cron share only the AI lock.
+const JOBS = { tick: 0, overdue: 1, reminders: 2, alerts: 3, sop: 4, brief: 5, plan: 6, cleanup: 7, backup: 8 };
+const handles = [];
+const active = new Map();
+const last = new Map();
+let stopping = false;
+let kickQueued = false;
+
+// A job holds one session for the advisory lock and borrows another for work.
+// Keep capacity for business queries even when several schedules coincide.
+const maxLeaders = Math.max(1, Math.floor(Number(process.env.PG_POOL_MAX || 10) / 2));
+const waiting = [];
+let leaders = 0;
+async function runWithCapacity(name, fn) {
+  if (leaders >= maxLeaders) await new Promise((resolve) => waiting.push(resolve));
+  else leaders += 1;
   try {
-    const r = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [CRON_LOCK_KEY]);
-    if (!r.rows[0] || !r.rows[0].ok) return null; // instance khac dang chay
+    if (!stopping) return await withLeader(fn, name);
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else leaders -= 1;
+  }
+}
+
+async function withLeader(fn, name = 'tick') {
+  if (!Object.hasOwn(JOBS, name)) throw new Error('Unknown cron job');
+  const key = 918273645 + JOBS[name];
+  const client = await require('./db').getPool().connect();
+  let held = false;
+  let destroy = false;
+  try {
+    const lock = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [key]);
+    held = !!lock.rows[0]?.ok;
+    if (!held) return null;
+    return await fn(client);
+  } finally {
     try {
-      return await fn();
-    } finally {
-      await client.query('SELECT pg_advisory_unlock($1)', [CRON_LOCK_KEY]).catch(() => {});
-    }
-  } finally { client.release(); }
+      if (held) await client.query('SELECT pg_advisory_unlock($1)', [key]);
+    } catch { destroy = true; }
+    client.release(destroy);
+  }
+}
+
+// A running record may be reclaimed only after obtaining that job's session
+// lock. A crash releases the lock. A completed window is never replayed.
+async function runWindow(client, name, window, fn) {
+  const claim = await client.query(
+    `INSERT INTO scheduler_runs(job_name,window_key) VALUES($1,$2)
+     ON CONFLICT(job_name,window_key) DO UPDATE
+        SET attempts=scheduler_runs.attempts+1,status='running',started_at=NOW(),finished_at=NULL
+      WHERE scheduler_runs.status='running' OR (scheduler_runs.status='failed' AND scheduler_runs.attempts < 5)
+     RETURNING attempts`, [name, window]);
+  if (!claim.rows.length) {
+    const row = await client.query('SELECT status FROM scheduler_runs WHERE job_name=$1 AND window_key=$2', [name, window]);
+    last.set(name, { window, status: row.rows[0]?.status || 'unknown' });
+    return;
+  }
+  const attempt = claim.rows[0].attempts;
+  const finish = async (status) => {
+    await client.query(
+      'UPDATE scheduler_runs SET status=$1,finished_at=NOW() WHERE job_name=$2 AND window_key=$3 AND attempts=$4',
+      [status, name, window, attempt]);
+    last.set(name, { window, status, attempt, finished_at: new Date().toISOString() });
+  };
+  try {
+    await fn();
+    await finish('completed');
+  } catch (err) {
+    await finish('failed');
+    throw err;
+  }
+}
+
+function runJob(name, window, fn) {
+  if (stopping || active.has(name)) return;
+  const previous = last.get(name);
+  if (window && previous?.window === window && previous.status === 'completed') return;
+  const work = runWithCapacity(name, (client) => window ? runWindow(client, name, window, fn) : fn())
+    .catch((err) => {
+      last.set(name, { window, status: 'failed', finished_at: new Date().toISOString() });
+      logger.error('scheduler job failed', { name, window, msg: String(err.message).slice(0, 180) });
+    })
+    .finally(() => active.delete(name));
+  active.set(name, work);
+  return work;
+}
+
+function schedulerStatus() {
+  return { enabled: handles.length > 0, stopping, active: [...active.keys()], last: Object.fromEntries(last) };
+}
+
+async function drainScheduler(timeoutMs = 10000) {
+  stopping = true;
+  for (const handle of handles.splice(0)) handle.stop();
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.allSettled([...active.values()]).then(() => true),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), timeoutMs); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 /**
@@ -72,36 +150,53 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
   const notify = require('./notify');
   const out = { debt_due: 0, debt_overdue: 0, stock_low: 0, flushed: 0 };
   const today = db.todayVN();
-  const soon = new Date(Date.now() + dueWindowDays * 86400000).toISOString().slice(0, 10);
+  const soon = db.businessDayVN(today, dueWindowDays);
 
-  await db.tx(async (c) => {
-    // 1) Cong no CON MO co han: qua han (< hom nay) hoac sap den han (<= hom nay+N).
-    const debts = await c.query(
-      `SELECT id, type, amount, paid, due_date, status, customer_id FROM debts
-        WHERE status IN ('open','overdue') AND due_date IS NOT NULL AND paid < amount AND due_date <= ?
-        ORDER BY due_date ASC LIMIT 200`, [soon]
-    );
-    for (const d of debts) {
-      const overdue = String(d.due_date).slice(0, 10) < today;
-      const kind = overdue ? 'overdue' : 'due_soon';
-      const r = await notify.onDebtDue(c, { debt: d, kind });
-      if (overdue) out.debt_overdue += r.ids.length; else out.debt_due += r.ids.length;
-    }
+  // Each page commits independently. The cursor advances only after commit.
+  let afterId = 0;
+  for (;;) {
+    const page = await db.tx(async (c) => {
+      const rows = await c.query(
+        `SELECT id, type, amount, paid, due_date, status, customer_id FROM debts
+          WHERE status IN ('open','overdue') AND paid < amount AND due_date <= ? AND id > ?
+          ORDER BY id LIMIT 200`, [soon, afterId]);
+      let due = 0, overdue = 0;
+      for (const debt of rows) {
+        const kind = debt.due_date < today ? 'overdue' : 'due_soon';
+        const r = await notify.onDebtDue(c, { debt, kind });
+        if (kind === 'overdue') overdue += r.ids.length;
+        else due += r.ids.length;
+      }
+      return { due, overdue, next: rows.length === 200 ? rows.at(-1).id : null };
+    });
+    out.debt_due += page.due;
+    out.debt_overdue += page.overdue;
+    if (page.next == null) break;
+    afterId = page.next;
+  }
 
-    // 2) Ton kho duoi nguong: ton = tong stock_moves, nguong = products.stock_alert.
-    const lows = await c.query(
-      `SELECT p.sku, p.name, p.stock_alert,
-              COALESCE((SELECT SUM(s.qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock
-         FROM products p
-        WHERE COALESCE((SELECT SUM(s2.qty) FROM stock_moves s2 WHERE s2.product_sku=p.sku),0) <= p.stock_alert
-        ORDER BY p.sku LIMIT 200`
-    );
-    for (const p of lows) {
-      // products khoa chinh la sku (khong co id) => entity_id de trong, danh theo SKU.
-      const r = await notify.onStockLow(c, { product: { id: null, sku: p.sku, name: p.name }, stock: Number(p.stock || 0), threshold: Number(p.stock_alert || 0) });
-      out.stock_low += r.ids.length;
-    }
-  });
+  let afterSku = null;
+  for (;;) {
+    const page = await db.tx(async (c) => {
+      const rows = await c.query(
+        `SELECT p.sku, p.name, p.stock_alert,
+                COALESCE((SELECT SUM(s.qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock
+           FROM products p
+          WHERE COALESCE((SELECT SUM(s2.qty) FROM stock_moves s2 WHERE s2.product_sku=p.sku),0) <= p.stock_alert
+            AND (?::text IS NULL OR p.sku > ?)
+          ORDER BY p.sku LIMIT 200`, [afterSku, afterSku]);
+      let count = 0;
+      for (const p of rows) {
+        const r = await notify.onStockLow(c, { product: { id: null, sku: p.sku, name: p.name },
+          stock: Number(p.stock), threshold: Number(p.stock_alert) });
+        count += r.ids.length;
+      }
+      return { count, next: rows.length === 200 ? rows.at(-1).sku : null };
+    });
+    out.stock_low += page.count;
+    if (page.next == null) break;
+    afterSku = page.next;
+  }
   out.flushed = await notify.flushOutbox();
   return out;
 }
@@ -123,7 +218,7 @@ async function step(name, fn, out = null) {
 
 /** Nhip AI day du, moi buoc doc lap. Dung chung cho cron 5 phut va realtime kick. */
 async function runAiTick({ limit = null } = {}) {
-  const out = { orchestrator: null, worker: null, sla: null, realtime: null, alerts: null, graph: null };
+  const out = { orchestrator: null, worker: null, sla: null, realtime: null, graph: null };
   await step('orchestrator', async () => {
     out.orchestrator = await require('../modules/ai/orchestrator').runOnce({
       limit: limit || Number(process.env.AI_MAX_EVENTS_PER_RUN || 20),
@@ -146,9 +241,6 @@ async function runAiTick({ limit = null } = {}) {
   await step('realtime', async () => {
     out.realtime = await require('../modules/ai/realtime').pumpAiNotifications();
   }, out);
-  await step('alerts', async () => {
-    out.alerts = await pumpBusinessAlerts();
-  }, out);
   await step('graph', async () => {
     out.graph = await require('../modules/ai/business-graph').syncIncremental();
   }, out);
@@ -163,125 +255,105 @@ async function runAiTick({ limit = null } = {}) {
  * - AI_REALTIME_KICK=0 de tat.
  */
 function kickAiRealtime(reason = 'event') {
-  if (String(process.env.AI_REALTIME_KICK || '1') === '0') return false;
+  if (stopping || kickQueued || active.has('tick') || process.env.AI_REALTIME_KICK === '0') return false;
+  kickQueued = true;
   setImmediate(() => {
-    withLeader(async () => {
+    kickQueued = false;
+    runJob('tick', null, async () => {
       const out = await runAiTick({ limit: 5 });
-      logger.info('realtime kick', { reason, claimed: out.orchestrator?.claimed ?? null, worked: out.worker?.claimed ?? null });
-    }).catch((e) => logger.warn('realtime kick fail', { reason, msg: String(e.message || e).slice(0, 200) }));
+      logger.info('realtime kick', { reason, claimed: out.orchestrator?.claimed, worked: out.worker?.claimed });
+    });
   });
   return true;
 }
 
-function initScheduler() {
-  cron.schedule('0 8 * * *', async () => {
-    try {
-      await withLeader(async () => {
-        const { tx } = require('./db');
-        const financeService = require('../modules/finance/service');
-        await tx(async (conn) => {
-          const m = await financeService.markOverdue(conn);
-          const r = await financeService.remindAll(conn, 'scheduler');
-          logger.info('cron 8h: markOverdue+remindAll', { ...m, ...r });
-        });
-      });
-    } catch (e) { logger.error('cron 8h fail', { msg: e.message }); }
-  }, { timezone: 'Asia/Ho_Chi_Minh' });
-
-  cron.schedule('*/5 * * * *', async () => {
-    try {
-      await withLeader(async () => {
-        const { run, businessDayVN } = require('./db');
-        const r = await run("UPDATE sop_tasks SET status='overdue' WHERE status IN ('todo','doing') AND due_date IS NOT NULL AND due_date < ?", [businessDayVN()]);
-        if (r.changes) logger.info('cron 5p: sop overdue', { changes: r.changes });
-        // AI TICK: moi buoc doc lap (xem runAiTick). Cron la LUOI AN TOAN cho
-        // event bi sot; duong chinh la realtime kick sau khi commit.
-        const out = await runAiTick();
-        const { orchestrator: orc, worker: work, sla, realtime: pushed, alerts, graph: graphSync, unowned } = out;
-        if ((orc && orc.claimed) || (work && work.claimed) || (sla && sla.checked)
-          || (pushed && (pushed.tasks || pushed.fallback || pushed.recovery))
-          || (alerts && (alerts.debt_due || alerts.debt_overdue || alerts.stock_low))
-          || (unowned && (unowned.recovered || unowned.escalated))
-          || (graphSync && !graphSync.skipped && (graphSync.nodes || graphSync.edges))) {
-          logger.info('cron AI tick', { orc, work, sla, pushed, alerts, unowned, graph: graphSync });
-        }
-      });
-    } catch (e) { logger.error('cron sop/AI tick fail', { msg: e.message }); }
-  }, { timezone: 'Asia/Ho_Chi_Minh' });
-
-  // OPS-04: backup KHONG chay trong container backend nua.
-  // node:20-alpine khong co bash/pg_dump -> execFile('bash') fail ngay.
-  // Backup chay bang service rieng (`backup` trong docker-compose) tren
-  // image co tool, luu vao volume persistent. O day chi ghi log de nho.
-  if (process.env.BACKUP_IN_BACKEND === '1') {
-    cron.schedule('0 2 * * *', async () => {
-      execFile('bash', [path.join(__dirname, '..', '..', 'scripts/backup.sh')], (err, stdout, stderr) => {
-        if (err) logger.error('cron backup fail', { msg: err.message });
-        else logger.info('cron 2h: backup xong');
-      });
-    }, { timezone: 'Asia/Ho_Chi_Minh' });
-    logger.warn('scheduler: backup cron bat trong backend (BACKUP_IN_BACKEND=1)');
-  } else {
-    logger.info('scheduler: backup chay boi service rieng (docker-compose: backup)');
+async function morningBrief(day) {
+  const url = process.env.AGENT_URL || 'http://localhost:3100';
+  const response = await fetch(url + '/brief?include_agents=1', {
+    signal: AbortSignal.timeout(90000),
+    headers: { 'x-agent-key': require('../config').AGENT_INTERNAL_KEY },
+  });
+  if (!response.ok) throw new Error(`Agent brief HTTP ${response.status}`);
+  const body = await response.json();
+  if (!body.ok || !body.data?.agents || !body.data.markdown) throw new Error('Incomplete agent brief');
+  const orc = require('../modules/ai/orchestrator');
+  let queued = 0;
+  for (const [key, a] of Object.entries(body.data.agents)) {
+    if (!a || !['critical', 'attention'].includes(a.status)) continue;
+    const ev = await orc.emitEvent({
+      event_type: 'agent_finding', entity_type: 'ai_agents', dept_code: a.dept || null, required: true,
+      payload: { agent: key, status: a.status, findings: (a.findings || []).slice(0, 5),
+        reasoning: a.reasoning || null, actions: (a.actions || []).slice(0, 5) },
+      dedupe_key: `agent_finding:${key}:${day}`,
+    });
+    if (ev?.queued) queued += 1;
   }
+  logger.info('cron 8h05: agent brief', { queued, length: body.data.markdown.length });
+}
 
-  cron.schedule('5 8 * * *', async () => {
-    const url = process.env.AGENT_URL || 'http://localhost:3100';
-    const key = require('./config').AGENT_INTERNAL_KEY;
-    try {
-      // brief qua agent_svc (HTTP) — backend khong giu rule/LLM, chi lap lich
-      const r = await fetch(url + '/brief', { headers: { 'x-agent-key': key } });
-      const body = await r.json().catch(() => ({}));
-      if (body.ok) logger.info('cron 8h05: brief tu agent', { len: String(body.data?.markdown || '').length });
-      else logger.error('cron brief agent fail', { status: r.status });
-    } catch (e) { logger.error('cron brief fail', { msg: e.message }); }
+function runBackup() {
+  return new Promise((resolve, reject) => {
+    execFile('bash', [path.join(__dirname, '..', '..', 'scripts/backup.sh')],
+      { timeout: 3600000, windowsHide: true }, (err) => err ? reject(err) : resolve());
+  });
+}
 
-    // P0-08: brief phai co HANH DONG, khong chi la van ban. Lay bao cao dieu
-    // hanh co cau truc (finding + hanh dong de xuat) va ghi thanh su kien
-    // dieu hanh de Central AI tao plan/task. Loi o day khong lam hong brief.
-    try {
-      const ar = await fetch(url + '/agents', { headers: { 'x-agent-key': key } });
-      const ab = await ar.json().catch(() => ({}));
-      if (!ab.ok) {
-        logger.error('cron agents brief fail', { status: ar.status });
-      } else {
-        const orc = require('../modules/ai/orchestrator');
-        const agents = ab.data?.agents || {};
-        let queued = 0;
-        for (const [k, a] of Object.entries(agents)) {
-          if (!a || !['critical', 'attention'].includes(a.status)) continue;
-          const ev = await orc.emitEvent({
-            event_type: 'agent_finding', entity_type: 'ai_agents', entity_id: null, dept_code: a.dept || null,
-            payload: { agent: k, status: a.status, findings: (a.findings || []).slice(0, 5), reasoning: a.reasoning || null, actions: (a.actions || []).slice(0, 5) },
-            dedupe_key: `agent_finding:${k}:${require('./db').todayVN()}`,
-          });
-          if (ev && ev.queued) queued += 1;
-        }
-        logger.info('cron 8h05: agent brief -> events', { queued, summary: ab.data?.summary || null });
-      }
-    } catch (e2) { logger.error('cron agents brief fail', { msg: e2.message }); }
+async function dailyJobs(now = new Date()) {
+  const db = require('./db');
+  const day = businessDayVN(now);
+  const minutes = nowMinutesVN(now);
+  const jobs = [];
+  if (minutes >= 120 && minutes < 180 && process.env.BACKUP_IN_BACKEND === '1') {
+    jobs.push(runJob('backup', day, runBackup));
+  }
+  if (minutes >= 210) jobs.push(runJob('cleanup', day, async () => {
+    await cleanupRefreshTokens();
+    await db.query("DELETE FROM scheduler_runs WHERE started_at < NOW() - INTERVAL '30 days'");
+  }));
+  if (minutes >= 480) {
+    const finance = require('../modules/finance/service');
+    jobs.push(runJob('overdue', day, () => db.tx((c) => finance.markOverdue(c))));
+    jobs.push(runJob('reminders', day, () => db.tx((c) =>
+      finance.remindAll(c, 'scheduler', null, { overdueOnly: true }))));
+  }
+  if (minutes >= 485) {
+    jobs.push(runJob('brief', day, () => morningBrief(day)));
+    jobs.push(runJob('plan', day, () => require('../modules/ai/orchestrator').seedDailyEvents()));
+  }
+  await Promise.all(jobs);
+}
 
-    // Central AI tao ke hoach dieu hanh va giao viec that (plan -> task).
-    try {
-      await withLeader(async () => {
-        const out = await require('../modules/ai/orchestrator').seedDailyEvents();
-        logger.info('cron 8h05: AI ke hoach dieu hanh', out);
-      });
-    } catch (e) { logger.error('cron AI plan fail', { msg: e.message }); }
-  }, { timezone: 'Asia/Ho_Chi_Minh' });
+async function periodicJobs(now = new Date()) {
+  const db = require('./db');
+  const day = businessDayVN(now);
+  const window = `${day}:${Math.floor(nowMinutesVN(now) / 5)}`;
+  // The sweep also catches up missed/failed daily work, including after restart.
+  await Promise.all([
+    dailyJobs(now),
+    runJob('sop', window, () => db.run(
+      "UPDATE sop_tasks SET status='overdue' WHERE status IN ('todo','doing') AND due_date < ?", [day])),
+    runJob('alerts', window, () => pumpBusinessAlerts()),
+    runJob('tick', window, async () => {
+      const out = await runAiTick();
+      if (Object.values(out).some((part) => part?.error)) throw new Error('AI tick failed in one or more steps');
+    }),
+  ]);
+}
 
-  // AI ORCHESTRATOR TICK (event-driven, khong chi dua vao cron): xu ly su kien
-  // dieu hanh + quet SLA. Cron chi la nhip; su kien duoc day tu nghiep vu.
-  // Da GOP vao cron 5 phut o tren de khong them cron moi (dung chung lich SOP).
-
-  // Phase 2 (P1-12) + Phase 8 (C6): don refresh_tokens (dieu kien dung chieu).
-  cron.schedule('30 3 * * *', async () => {
-    try {
-      await withLeader(cleanupRefreshTokens);
-    } catch (e) { logger.error('cron don refresh_tokens fail', { msg: e.message }); }
-  }, { timezone: 'Asia/Ho_Chi_Minh' });
-
+function initScheduler() {
+  if (handles.length) return;
+  stopping = false;
+  const options = { timezone: 'Asia/Ho_Chi_Minh' };
+  const daily = () => dailyJobs().catch((err) => logger.error('cron daily failed', { msg: err.message }));
+  const periodic = () => periodicJobs().catch((err) => logger.error('cron sweep failed', { msg: err.message }));
+  handles.push(cron.schedule('0 8 * * *', daily, options));
+  handles.push(cron.schedule('*/5 * * * *', periodic, options));
+  if (process.env.BACKUP_IN_BACKEND === '1') handles.push(cron.schedule('0 2 * * *', daily, options));
+  handles.push(cron.schedule('5 8 * * *', daily, options));
+  handles.push(cron.schedule('30 3 * * *', daily, options));
+  void periodic();
   logger.info('scheduler: cron VN active');
 }
 
-module.exports = { initScheduler, withLeader, cleanupRefreshTokens, pumpBusinessAlerts, runAiTick, kickAiRealtime };
+module.exports = { initScheduler, schedulerStatus, drainScheduler, withLeader, cleanupRefreshTokens,
+  pumpBusinessAlerts, runAiTick, kickAiRealtime, dailyJobs, periodicJobs };

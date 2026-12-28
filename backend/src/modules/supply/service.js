@@ -32,7 +32,7 @@ async function readOnhand(c, sku) {
 //   - `created_by` = ID NGUOI (SO) -> cot BIGINT
 //   - `actor`      = USERNAME (TEXT) -> audit_log.actor
 // Mac dinh created_by = null (nghiep vu tu dong: cron/webhook/storefront).
-async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = null, actor = null, idempotency_key = null, reversal_of = null }) {
+async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = null, actor = null, idempotency_key = null, reversal_of = null, order_id = null }) {
   return withTx(async (c) => {
     sku = reqStr({ sku }, 'sku');
     if (typeof qty === 'string' && /^-?[0-9]+$/.test(qty.trim())) qty = Number(qty);
@@ -46,7 +46,8 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
       const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [idempotency_key]);
       if (dup) {
         if (dup.product_sku !== sku || Number(dup.qty) !== qty || dup.type !== type ||
-            dup.ref_code !== ref_code || Number(dup.reversal_of) !== Number(reversal_of)) {
+            dup.ref_code !== ref_code || Number(dup.reversal_of) !== Number(reversal_of) ||
+            Number(dup.order_id) !== Number(order_id)) {
           throw new AppError('CONFLICT', 'Idempotency-Key da dung cho bien dong kho khac', 409);
         }
         return { id: dup.id, deduped: true };
@@ -68,13 +69,13 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
       if (typeof c.lock === 'function') await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
     }
     const r = await c.run(
-      'INSERT INTO stock_moves(product_sku,type,qty,ref_code,created_by,idempotency_key,reversal_of) VALUES(?,?,?,?,?,?,?)',
-      [sku, type, qty, ref_code, created_by, idempotency_key, reversal_of || null]
+      'INSERT INTO stock_moves(product_sku,type,qty,ref_code,created_by,idempotency_key,reversal_of,order_id) VALUES(?,?,?,?,?,?,?,?)',
+      [sku, type, qty, ref_code, created_by, idempotency_key, reversal_of || null, order_id]
     );
     const id = insertedId(r, 'stock_moves');
     // Phase 3: stock_moves thuoc phong ban supply.
     await setBusinessScope(c, 'stock_moves', id, 'supply');
-    await writeAudit(c, actor || 'system', 'create', 'stock_moves', id, null, { sku, type, qty, ref_code, reversal_of: reversal_of || null });
+    await writeAudit(c, actor || 'system', 'create', 'stock_moves', id, null, { sku, type, qty, ref_code, order_id, reversal_of: reversal_of || null });
     return { id };
   }, conn);
 }
@@ -113,7 +114,7 @@ async function issueStockForOrder(conn, { order_id, code, created_by = null, act
       if (qty <= 0) continue;
       const keyBase = idempotency_key || `ord-${order_id}`;
       await moveStock(c, {
-        sku, type: 'out', qty: -Math.abs(qty), ref_code: code,
+        sku, type: 'out', qty: -Math.abs(qty), ref_code: code, order_id,
         created_by, actor, idempotency_key: `stk-${keyBase}-${sku}-${lineNo}`,
       });
     }
@@ -128,13 +129,13 @@ async function issueStockForOrder(conn, { order_id, code, created_by = null, act
 async function reverseStockForOrder(conn, { order_id, code, actor = null, actor_id = null }) {
   return withTx(async (c) => {
     const rows = await c.query(
-      `SELECT m.* FROM stock_moves m
-       WHERE m.ref_code = ?
+      `SELECT m.* FROM order_stock_moves m
+       WHERE m.order_id = ?
          AND m.type='out' AND m.qty<0
          AND m.reversal_of IS NULL
          AND NOT EXISTS (SELECT 1 FROM stock_moves r WHERE r.reversal_of = m.id)
        ORDER BY m.id`,
-      [code]
+      [order_id]
     );
     let n = 0;
     for (const m of rows.sort((a,b) => String(a.product_sku).localeCompare(String(b.product_sku)))) {
@@ -144,7 +145,7 @@ async function reverseStockForOrder(conn, { order_id, code, actor = null, actor_
         sku: m.product_sku,
         type: revQty > 0 ? 'in' : 'out',
         qty: revQty,
-        ref_code: `REV-${code}`,
+        ref_code: `REV-${code}`, order_id,
         created_by: actor_id, actor,
         idempotency_key: `rev-${m.id}`,
         reversal_of: m.id,

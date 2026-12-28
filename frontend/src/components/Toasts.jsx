@@ -2,20 +2,27 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from './icons.jsx';
 
 const lifetime = 4500;
+function groupOf(n) {
+  if (!n.event_type && !n.entity_type && !n.id) return 'summary';
+  return [n.event_type, n.entity_type, n.entity_id ?? n.metadata?.sku ?? n.id, n.priority].join('|');
+}
 export function useToasts(onOpen) {
   const [items, setItems] = useState([]);
   const nextId = useRef(0);
-  const enqueue = useCallback((msg, kind, incoming, urgent = false) => {
+  const enqueue = useCallback((msg, kind, incoming, urgent = false, group = null) => {
     if (!msg) return;
     const id = ++nextId.current;
     const now = performance.now();
     setItems(current => {
       const same = current.find(t => t.kind === kind && t.incoming === incoming &&
-        (incoming ? kind === 'err' || now - t.started < 1200 : t.msg === msg));
+        (incoming ? now - t.started < 1400 && t.group === group : t.msg === msg));
       if (same) return current.map(t => t === same ? {
         ...t, msg: t.urgent && !urgent ? t.msg : msg, urgent: t.urgent || urgent, count: t.count + 1,
       } : t);
-      const next = [...current, { id, msg, kind, incoming, urgent, started: now, count: 1 }];
+      const next = [...current, { id, msg, kind, incoming, urgent, group, started: now, count: 1 }];
+      // Keep new alerts visible. Older priority entries remain in the inbox.
+      const alerts = next.filter(t => t.incoming && t.kind === 'err');
+      if (alerts.length > 3) return next.filter(t => t !== alerts[0]);
       const regular = next.filter(t => t.kind !== 'err');
       return regular.length > 3 ? next.filter(t => t !== regular[0]) : next;
     });
@@ -23,7 +30,7 @@ export function useToasts(onOpen) {
   const toast = useCallback((msg, kind = 'info') => enqueue(msg, kind, false), [enqueue]);
   const notify = useCallback(n => {
     const priority = n.priority === 'urgent' || n.priority === 'high';
-    enqueue(String(n.title || 'Thông báo mới'), priority ? 'err' : 'info', true, n.priority === 'urgent');
+    enqueue(String(n.title || 'Thông báo mới'), priority ? 'err' : 'info', true, n.priority === 'urgent', groupOf(n));
   }, [enqueue]);
   const clear = useCallback(() => setItems([]), []);
   const remove = useCallback(id => setItems(current => current.filter(t => t.id !== id)), []);

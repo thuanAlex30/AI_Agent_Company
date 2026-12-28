@@ -101,13 +101,15 @@
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace[data-tab]:not(:has(> .state-loading)) {
+  .workspace[data-tab] {
     animation: workspace-arrive 215ms cubic-bezier(.19,.83,.23,1);
   }
   .workspace > .state-loading { animation: bz-fade 135ms 95ms both; }
   .workspace > .page-head:has(+ .state-loading) { animation: bz-fade 140ms both; }
 
-  .erp-side { transition: inline-size 210ms var(--ease); }
+  /* The desktop rail changes width once, without resizing every chart on each frame. */
+  .erp-side .nav-label { animation: bz-fade 155ms ease-out; }
+  .workspace-tab-panel > .tbl-block { animation: bz-fade 145ms ease-out; }
   .nav-item .nav-icon { transition: color 160ms, transform 180ms var(--ease); }
   .nav-item:hover .nav-icon { transform: translateX(2px); }
   .top-search, .palette-trigger, .account-btn { transition: background-color 160ms, border-color 160ms, box-shadow 160ms; }
@@ -144,7 +146,7 @@
 /* Sparkline/đường: vẽ dần (stroke-dashoffset) — cảm giác "đang phân tích". */
 .spark path, .sparkline path {
   stroke-dasharray: 240;
-  animation: bz-draw 620ms var(--ease-out) both;
+  animation: bz-draw 320ms var(--ease-out) both;
 }
 @keyframes bz-draw {
   from { stroke-dashoffset: 240; }

@@ -176,16 +176,23 @@ router.patch('/me', meLimiter, iam.authenticateCustomer, iam.customerCsrf, async
 });
 
 // --- Dia chi ----------------------------------------------------------------
+function addressInput(body = {}) {
+  for (const [field, limit] of Object.entries({ address: 300, ward: 80, district: 80, city: 80 })) {
+    if (String(body[field] ?? '').trim().length > limit)
+      throw new AppError('VALIDATION', `Thành phần địa chỉ vượt quá ${limit} ký tự.`, 400, { fields: [field] });
+  }
+  return body;
+}
 router.get('/addresses', meLimiter, iam.authenticateCustomer, async (req, res) => {
   try { return ok(res, { items: await iam.listAddresses(req.customer.id) }); }
   catch (e) { return fail(res, e); }
 });
 router.post('/addresses', meLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {
-  try { return ok(res, await iam.createAddress(req.customer.id, req.body || {})); }
+  try { return ok(res, await iam.createAddress(req.customer.id, addressInput(req.body || {}))); }
   catch (e) { return fail(res, e); }
 });
 router.patch('/addresses/:id', meLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {
-  try { return ok(res, await iam.updateAddress(req.customer.id, req.params.id, req.body || {})); }
+  try { return ok(res, await iam.updateAddress(req.customer.id, req.params.id, addressInput(req.body || {}))); }
   catch (e) { return fail(res, e); }
 });
 router.delete('/addresses/:id', meLimiter, iam.authenticateCustomer, iam.customerCsrf, async (req, res) => {

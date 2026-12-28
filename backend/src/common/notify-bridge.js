@@ -21,6 +21,33 @@
 'use strict';
 
 const CHANNEL = 'bizops_notify';
+const WORKSPACE = 'bizops_workspace';
+const changes = {
+  orders: ['order', 'orders.read'], leads: ['lead','sales.leads.read'], customers: ['customer','sales.customers.read'],
+  quotes: ['quote','sales.quotes.read'], contracts: ['contract','sales.contracts.read'], approvals: ['approval','approvals.read'],
+  shipments: ['shipment','shipments.read'], tickets: ['ticket','cskh.tickets.read'], campaigns: ['campaign','marketing.reports.read'],
+  products: ['stock','products.read'], stock_moves: ['stock','products.read'], purchase_orders: ['purchase','purchase_orders.read'],
+  debts: ['debt','finance.read'], payments: ['payment','finance.read'], transactions: ['transaction','finance.read'],
+  unallocated_payments: ['transaction','finance.read'], employees: ['hr','hr.read'], attendance: ['hr','hr.read'],
+  recruitments: ['hr','hr.read'], sop_tasks: ['sop','sop.read'], qa_checks: ['qa','qa.checks.read'],
+  it_incidents: ['incident','it.incidents.read'], product_features: ['feature','product.features.read'], risks: ['risk','risks.read'],
+  ai_tasks: ['ai','ai.tasks.read'], ai_fallback: ['ai','ai.agents.read'], ai_events: ['ai','ai.agents.read'], ai_plans: ['ai','ai.agents.read'],
+};
+function invalidateWorkspace(payload) {
+  const hub = require('./notify-hub');
+  let change;
+  try { change = JSON.parse(payload); } catch { return; }
+  if (!change) return;
+  const { table, dept, recipient } = change;
+  if (table === 'notifications' && recipient) return hub.publish(Number(recipient), 'inbox-sync', {});
+  if (!Object.hasOwn(changes, table)) return;
+  const [topic, permission] = changes[table];
+  hub.invalidate(topic, permission, dept, table === 'approvals' ? recipient : null);
+  // Recompute scoped aggregates without publishing a record, amount or department.
+  if (table === 'orders' || table === 'leads') hub.invalidate('campaign', 'marketing.reports.read', 'marketing');
+  if (['orders','payments','debts','transactions','unallocated_payments'].includes(table))
+    hub.invalidate('payment', 'finance.read', 'finance');
+}
 
 /** Co che chay: 'listen' khi ket noi duoc, 'poll' khi khong (degraded). */
 let state = { mode: 'off', lastNotice: 0, received: 0, errors: 0 };
@@ -30,6 +57,8 @@ let reconnectTimer = null;
 let stopped = false;
 /** Chong chay chong lan giua NOTIFY, nhip dinh ky va route. */
 let sweeping = false;
+let requested = 0;
+const pendingAfter = new Map();
 /** userId dang co stream mo tren instance nay. */
 const watching = new Set();
 /**
@@ -90,21 +119,21 @@ async function signal(conn, userId, outboxId = 0) {
  * @returns {Promise<number>} so event da day
  */
 async function deliverIds(userId, ids) {
-  const db = require('./db');
+  if (!Array.isArray(ids) || !ids.length) return 0;
+  const rows = await require('./db').all('SELECT * FROM notifications WHERE user_id=? AND id=ANY(?::bigint[]) ORDER BY id', [Number(userId), ids]);
+  return deliverBatch(Number(userId), rows);
+}
+
+function deliverBatch(userId, rows) {
   const hub = require('./notify-hub');
   const uid = Number(userId);
-  if (!Array.isArray(ids) || !ids.length) return 0;
   if (!hub.connectionCount(uid)) return 0; // khong co ket noi => khong duoc mark sent
   if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
   const seen = deliveredOn.get(uid);
   let sent = 0;
-  for (const id of ids) {
-    const nid = Number(id);
-    if (seen.has(nid)) continue; // da gui tren instance nay
-    // Rang buoc user_id: khong bao gio day du lieu cua user khac.
-    const n = await db.get('SELECT * FROM notifications WHERE id=? AND user_id=?', [nid, uid]);
-    if (!n) continue;
-    if (seen.has(nid)) continue; // Another sweep may have dispatched during the read.
+  for (const n of rows) {
+    const nid = Number(n.id);
+    if (seen.has(nid) || Number(n.user_id) !== uid) continue;
     if (!hub.publish(uid, 'notification', require('./notify').serialize(n))) break;
     metrics.dispatched += 1;
     seen.add(nid);
@@ -115,7 +144,9 @@ async function deliverIds(userId, ids) {
     sent += 1;
   }
   // Giu bo nho co gioi han: id cu da qua con tro khong con duoc hoi lai.
-  if (seen.size > 2000) deliveredOn.set(uid, new Set([...seen].slice(-1000)));
+  if (seen.size > 2000) {
+    for (const id of seen) { seen.delete(id); if (seen.size <= 1000) break; }
+  }
   return sent;
 }
 
@@ -141,12 +172,19 @@ async function deliverIds(userId, ids) {
  */
 async function sweep({ limit = 200 } = {}) {
   // Chong chay chong lan: NOTIFY + nhip dinh ky + goi tu route co the trung nhau.
-  if (sweeping) return { delivered: 0, skipped: true };
+  if (sweeping) {
+    requested = Math.max(requested, Number(limit) || 200);
+    return { delivered: 0, skipped: true };
+  }
   sweeping = true;
   try {
     return await doSweep({ limit });
   } finally {
     sweeping = false;
+    if (requested && !stopped) {
+      const next = requested; requested = 0;
+      setImmediate(() => sweep({ limit: next }).catch(() => { state.errors++; }));
+    }
   }
 }
 
@@ -158,25 +196,24 @@ async function doSweep({ limit }) {
   try {
     for (const userId of hub.connectedUserIds()) {
       if (!watching.has(userId)) continue; // chua mo stream => khong doan mo
-      // I.3: consume all pending for this user in one tick (bounded). The old
-      // LIMIT 200 starved older rows whenever newer notifications kept arriving.
-      let left = Math.max(0, Number(limit));
-      let guard = 0;
-      while (left > 0 && guard++ < 20) {
-        const batch = await db.all(
-          `SELECT n.id AS notification_id
-             FROM notification_outbox o
-             JOIN notifications n ON n.id = o.notification_id
-            WHERE o.user_id = ? AND (o.status = 'pending' OR n.id > ?)
-            ORDER BY n.id ASC LIMIT ?`,
-          [userId, lastDelivered.get(userId) || 0, Math.min(left, 200)],
-        );
-        if (!batch.length) break;
-        const n = await deliverIds(userId, batch.map((r) => Number(r.notification_id)));
-        delivered += n;
-        if (!n) break; // no live connection / everything already dispatched here
-        left -= n;
-      }
+      // New commits have their own lane. Rotate through pending rows as well:
+      // sequence order is not commit order, and delivery is not a read receipt.
+      const seen = deliveredOn.get(userId);
+      const size = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 200)));
+      const high = lastDelivered.get(userId) || 0;
+      const after = pendingAfter.get(userId) || 0;
+      const fresh = await db.all(
+        'SELECT n.* FROM notifications n JOIN notification_outbox o ON o.notification_id=n.id AND o.user_id=n.user_id WHERE n.user_id=? AND n.id>? ORDER BY n.id LIMIT ?',
+        [userId, high, size]);
+      if (deliveredOn.get(userId) !== seen) continue;
+      delivered += deliverBatch(userId, fresh);
+      const pending = await db.all(
+        "SELECT n.* FROM notification_outbox o JOIN notifications n ON n.id=o.notification_id AND n.user_id=o.user_id WHERE o.user_id=? AND o.status='pending' AND o.notification_id>? AND o.notification_id<=? ORDER BY o.notification_id LIMIT ?",
+        [userId, after, high, size]);
+      if (deliveredOn.get(userId) !== seen) continue;
+      delivered += deliverBatch(userId, pending);
+      pendingAfter.set(userId, pending.length === size ? Number(pending.at(-1).id) : 0);
+      if (fresh.length === size && lastDelivered.get(userId) > high) requested = Math.max(requested, size);
     }
     metrics.sweeps += 1;
     metrics.sweepLastMs = Date.now() - t0;
@@ -214,6 +251,7 @@ async function doSweep({ limit }) {
 async function watch(userId, { replayedThrough = null, replayedIds = [] } = {}) {
   const db = require('./db');
   const uid = Number(userId);
+  if (watching.has(uid)) return lastDelivered.get(uid);
   watching.add(uid);
   if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
   const seen = deliveredOn.get(uid);
@@ -239,6 +277,7 @@ function unwatch(userId) {
   watching.delete(uid);
   deliveredOn.delete(uid);
   lastDelivered.delete(uid);
+  pendingAfter.delete(uid);
 }
 
 /**
@@ -277,7 +316,8 @@ async function start() {
   const { buildPoolConfig } = require('../db/database');
   try {
     listenClient = new Client(buildPoolConfig());
-    listenClient.on('notification', (m) => { if (m.channel === CHANNEL) onNotice(m.payload).catch(() => {}); });
+    listenClient.on('notification', (m) => { if (m.channel === WORKSPACE) invalidateWorkspace(m.payload);
+      else if (m.channel === CHANNEL) onNotice(m.payload).catch(() => { state.errors++; }); });
     listenClient.on('error', (e) => {
       state.errors += 1;
       state.mode = 'poll';
@@ -288,6 +328,9 @@ async function start() {
     });
     await listenClient.connect();
     await listenClient.query(`LISTEN ${CHANNEL}`);
+    await listenClient.query('LISTEN ' + WORKSPACE);
+    const hub = require('./notify-hub');
+    for (const uid of hub.connectedUserIds()) hub.publish(uid, 'invalidate', {});
     state.mode = 'listen';
     try { require('./logger').info('notify-bridge: LISTEN active', { channel: CHANNEL }); } catch { /* bo qua */ }
   } catch (e) {
@@ -323,6 +366,7 @@ async function begin({ sweepMs = Number(process.env.NOTIFY_SWEEP_MS || 15000) } 
 
 async function stop() {
   stopped = true;
+  requested = 0;
   if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (listenClient) {

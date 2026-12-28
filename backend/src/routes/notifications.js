@@ -34,6 +34,19 @@ router.get('/notifications', async (req, res) => {
     const where = ['user_id=?'];
     const params = [req.user.id];
     if (String(req.query.unread || '') === '1') where.push('read_at IS NULL');
+    if (String(req.query.read || '') === '1') where.push('read_at IS NOT NULL');
+    if (req.query.priority) {
+      const priority = String(req.query.priority);
+      if (!Object.hasOwn(notify.PRIORITY_RANK, priority)) throw new AppError('VALIDATION', 'Mức ưu tiên không hợp lệ', 400);
+      where.push('priority=?'); params.push(priority);
+    }
+    // Seek by immutable id. Deleting the last item on a page does not invalidate the cursor.
+    if (req.query.before) {
+      const before = Number(req.query.before);
+      if (!Number.isSafeInteger(before) || before < 1) throw new AppError('VALIDATION', 'Mốc không hợp lệ', 400);
+      where.push('id < ?');
+      params.push(before);
+    }
     const cat = String(req.query.category || '').trim();
     if (cat) {
       if (!VALID_CATEGORIES.includes(cat)) throw new AppError('VALIDATION', 'category khong hop le', 400);
@@ -48,8 +61,9 @@ router.get('/notifications', async (req, res) => {
       const since = new Date(String(req.query.since));
       if (!Number.isNaN(since.getTime())) { where.push('created_at >= ?'); params.push(since.toISOString()); }
     }
+    const order = req.query.sort === 'id' || req.query.before ? 'id DESC' : 'created_at DESC, id DESC';
     const rows = await all(
-      `SELECT * FROM notifications WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ${pg.limit} OFFSET ${pg.offset}`,
+      `SELECT * FROM notifications WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${pg.limit} OFFSET ${pg.offset}`,
       params
     );
     return ok(res, rows.map(notify.serialize));
@@ -59,8 +73,8 @@ router.get('/notifications', async (req, res) => {
 // GET /notifications/unread-count
 router.get('/notifications/unread-count', async (req, res) => {
   try {
-    const row = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [req.user.id]);
-    return ok(res, { unread: Number(row?.c || 0), connections: hub.connectionCount(req.user.id) });
+    const row = await get('SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS c, COALESCE(MAX(id),0) AS through FROM notifications WHERE user_id=?', [req.user.id]);
+    return ok(res, { unread: Number(row?.c || 0), through: Number(row?.through || 0), connections: hub.connectionCount(req.user.id) });
   } catch (e) { return fail(res, e); }
 });
 
@@ -153,9 +167,13 @@ router.put('/notifications/preferences', async (req, res) => {
       `INSERT INTO notification_preferences(user_id,category,enabled,sound,toast,min_priority,updated_at)
        VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
        ON CONFLICT(user_id, category) DO UPDATE SET
-         enabled=excluded.enabled, sound=excluded.sound, toast=excluded.toast,
-         min_priority=excluded.min_priority, updated_at=CURRENT_TIMESTAMP`,
-      [req.user.id, cat, bool(b.enabled, true), bool(b.sound, false), bool(b.toast, true), prio]
+         enabled=CASE WHEN ? THEN excluded.enabled ELSE notification_preferences.enabled END,
+         sound=CASE WHEN ? THEN excluded.sound ELSE notification_preferences.sound END,
+         toast=CASE WHEN ? THEN excluded.toast ELSE notification_preferences.toast END,
+         min_priority=CASE WHEN ? THEN excluded.min_priority ELSE notification_preferences.min_priority END,
+         updated_at=CURRENT_TIMESTAMP`,
+      [req.user.id, cat, bool(b.enabled, true), bool(b.sound, false), bool(b.toast, true), prio,
+       b.enabled != null, b.sound != null, b.toast != null, b.min_priority != null]
     );
     const row = await get('SELECT * FROM notification_preferences WHERE user_id=? AND category=?', [req.user.id, cat]);
     return ok(res, row);
@@ -184,7 +202,7 @@ router.get('/notifications/stream', async (req, res) => {
     res.write(': connected\n\n');
 
     streams.set(userId, current + 1);
-    const sub = hub.createSubscriber({ userId, res });
+    const sub = hub.createSubscriber({ userId, res, user: req.user, replaying: true });
     let heartbeat = null;
     let cleanedUp = false;
     /**
@@ -234,6 +252,7 @@ router.get('/notifications/stream', async (req, res) => {
     // sau) dam nhiem => khong con khoang trong.
     const lastId = Number(req.headers['last-event-id'] || req.query.lastEventId || 0);
     const replayedIds = [];
+    const replaySet = new Set();
     let replayedThrough = null;
     if (Number.isInteger(lastId) && lastId > 0) {
       replayedThrough = lastId;
@@ -247,10 +266,11 @@ router.get('/notifications/stream', async (req, res) => {
         );
         if (cleanedUp) return;
         for (const n of missed) {
-          if (!hub.writeFrame(sub, { id: n.id, event: 'notification', data: notify.serialize(n) })) return stop();
+          if (!hub.writeFrame(sub, { id: n.id, event: 'notification', data: { ...notify.serialize(n), historical: true } })) return stop();
           if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
           replayedThrough = Number(n.id);
           replayedIds.push(Number(n.id));
+          replaySet.add(Number(n.id));
         }
         more = missed.length === BATCH;
         // Client da nhan batch nay: cho socket day du lieu truoc khi doc tiep.
@@ -262,8 +282,15 @@ router.get('/notifications/stream', async (req, res) => {
     // `replayedThrough` chi la con tro cho delivery truc tiep; dong outbox con
     // 'pending' khong bi con tro chan (xem notify-bridge.sweep()).
     await require('../common/notify-bridge').watch(userId, { replayedThrough, replayedIds });
-    const unread = await get('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL', [userId]);
-    if (cleanedUp || !hub.writeFrame(sub, { event: 'ready', data: { unread: Number(unread?.c || 0) } })) return stop();
+    const snapshot = await get('SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS unread, COALESCE(MAX(id),0) AS last_id FROM notifications WHERE user_id=?', [userId]);
+    sub.historyThrough = Number(snapshot.last_id);
+    if (cleanedUp || !hub.writeFrame(sub, { event: 'ready', data: { unread: Number(snapshot.unread), through: sub.historyThrough } })) return stop();
+    sub.replaying = false;
+    for (const [id, data] of sub.pending) {
+      if (replaySet.has(id) || id <= sub.historyThrough) continue;
+      if (!hub.writeFrame(sub, { id, event: 'notification', data })) return stop();
+    }
+    sub.pending = null;
 
     // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
     // setInterval) de giu quy uoc "chi scheduler.js duoc lap lich dinh ky".

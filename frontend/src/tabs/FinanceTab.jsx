@@ -1,3 +1,4 @@
+import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import { useState } from 'react';
 import { api, fmtVND, wholeVND, sumVND, timeLeft, uuid, apiUpload } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
@@ -12,7 +13,7 @@ async function loadFinance({ signal, previous, events } = {}) {
     txs: () => api('/api/transactions', { signal }),
     held: () => api('/api/unallocated-payments', { signal }),
     kpi: () => api('/api/finance/kpis', { signal }),
-  }, previous, events, {'kpi':['order','approval','debt'],'debts':['debt','order','approval'],'txs':['order','approval'],'held':['order']});
+  }, previous, events, {kpi:['order','approval','debt','payment','transaction'], debts:['debt','order','approval','payment'], txs:['order','approval','payment','transaction'], held:['order','payment','transaction']});
   return {
     ...sections,
     debts: sections.debts ?? [],
@@ -92,12 +93,14 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
     } catch (err) { toast(friendlyErr(err), 'err'); } finally { setUploading(false); }
   }
 
+  const debts = useLinkedRows('debts', data?.debts, toast, lastUpdated);
   if (loading && !data) return (<><PageHeader title="Tài chính" desc="Đang tải công nợ và giao dịch…" /><LoadingState /></>);
   if (error && !data) return (<><PageHeader title="Tài chính" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
-  const { debts, txs, held } = data;
+  const { txs, held } = data;
   const recv = debts.filter((x) => x.type === 'receivable');
   const paya = debts.filter((x) => x.type === 'payable');
+  const allocations = txs.flatMap(row => (row.allocations || []).map(payment => ({ ...payment, bank_ref: row.bank_ref })));
   const unmatched = txs.filter((x) => x.status === 'unmatched');
   const heldList = (held || []).filter((h) => ['held', 'refund_queued'].includes(String(h.status)));
   const blocked = confirm && (refreshing || !!error ||
@@ -154,7 +157,11 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
         <div className="kpis">
           <KpiCard label="Công nợ phải thu (AR)" icon="finance" value={kpi.ar == null ? '—' : fmtVND(kpi.ar)} />
           <KpiCard label="DSO" icon="clock" value={kpi.dso != null ? kpi.dso + ' ngày' : '—'} />
-          <KpiCard label="Thu" icon="arrowDown" value={kpi.thu == null ? '—' : fmtVND(kpi.thu)} />
+          {kpi.grossRevenue30d != null && <KpiCard label="Doanh thu gộp" hint="Đơn đã duyệt từ 30 ngày trước" icon="sales" value={fmtVND(kpi.grossRevenue30d)} />}
+          {kpi.refundedRevenue30d != null && <KpiCard label="Giá trị đơn hoàn" hint="Giá trị điều chỉnh doanh thu cùng kỳ" icon="finance" value={fmtVND(kpi.refundedRevenue30d)} />}
+          {kpi.netRevenue30d != null && <KpiCard label="Doanh thu ròng" hint="Sau khi loại đơn hoàn cùng kỳ" icon="finance" value={fmtVND(kpi.netRevenue30d)} />}
+          {kpi.refunds != null && <KpiCard label="Hoàn ghi sổ" hint="Bút toán giảm thu, chưa xác nhận chuyển tiền" icon="arrowUp" value={fmtVND(kpi.refunds)} />}
+          <KpiCard label="Thu ròng đã ghi sổ" icon="arrowDown" value={kpi.thu == null ? '—' : fmtVND(kpi.thu)} />
           <KpiCard label="Chi" icon="arrowUp" value={kpi.chi == null ? '—' : fmtVND(kpi.chi)} />
         </div>
       )}
@@ -266,6 +273,18 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
             empty={data.errors[1] ? <ErrorState error={data.errors[1]} onRetry={reload} /> : { title: 'Không có giao dịch chưa đối soát', hint: 'Mọi giao dịch đã được đối soát.' }} />
         </SectionCard>
       </div>
+
+      {allocations.length > 0 && <SectionCard title="Lịch sử phân bổ sao kê"
+        desc="Một mã ngân hàng có thể thanh toán cho nhiều đơn. Mỗi dòng là một khoản đã ghi sổ trong phạm vi của bạn.">
+        <DataTable caption="Phân bổ theo mã ngân hàng" rows={allocations} pageSize={10}
+          keyOf={row => row.payment_id} detailTitle="Chi tiết phân bổ"
+          columns={[
+            { key: 'bank_ref', head: 'Mã ngân hàng' },
+            { key: 'order_id', head: 'Mã đơn' },
+            { key: 'payment_id', head: 'Bút toán' },
+            { key: 'amount', head: 'Đã phân bổ', align: 'right', render: row => fmtVND(row.amount) },
+          ]} />
+      </SectionCard>}
 
       <ConfirmDialog open={!!confirm} disabled={Boolean(blocked)}
         title={confirm?.kind === 'payment' ? 'Xác nhận ghi khoản thanh toán?' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ?' : confirm?.kind === 'match' ? 'Xác nhận ghép giao dịch?' : confirm?.kind === 'allocate-held' ? 'Xác nhận phân bổ tiền chờ?' : confirm?.kind === 'refund-held' ? 'Xác nhận đã hoàn tiền chờ?' : 'Xác nhận?'}

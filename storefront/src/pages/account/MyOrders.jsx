@@ -60,10 +60,12 @@ function LinkOrderCard({ onLinked }) {
     try {
       const d = await customerApi.requestLinkOtp(code.trim());
       if (d.already) { setStage('linked'); setInfo('Đơn này đã nằm trong tài khoản của bạn.'); onLinked && onLinked(); return; }
-      if (d.delivered) {
+      if (d.delivered || d.delivery === 'unknown') {
         setStage('sent');
         // Khong tiet lo dia chi cu the: chi noi kenh da gui.
-        setInfo(`Đã gửi mã xác minh tới ${d.channel === 'sms' ? 'số điện thoại' : 'email'} đã dùng khi đặt đơn.${d.expires_in_minutes ? ` Mã hết hạn sau ${d.expires_in_minutes} phút.` : ''}`);
+        setInfo(d.delivery === 'unknown'
+          ? 'Chưa xác nhận được việc gửi mã. Nếu đã nhận mã qua email hoặc SMS, bạn vẫn có thể nhập tại đây.'
+          : `Đã gửi mã xác minh tới ${d.channel === 'sms' ? 'số điện thoại' : 'email'} đã dùng khi đặt đơn.${d.expires_in_minutes ? ` Mã hết hạn sau ${d.expires_in_minutes} phút.` : ''}`);
         requestAnimationFrame(() => linkForm.current?.elements.otp?.focus());
       } else {
         setErr(d.reason === 'not_configured'
@@ -84,7 +86,10 @@ function LinkOrderCard({ onLinked }) {
       setStage('linked');
       setInfo(`Đã liên kết đơn ${d.code} vào tài khoản.`);
       onLinked && onLinked();
-    } catch (ex) { setErr((ex && ex.message) || 'Mã xác minh không đúng hoặc đã hết hạn'); }
+    } catch (ex) {
+      setErr(ex.status === 401 ? 'Mã hoặc phiên đăng nhập đã hết hạn. Hãy kiểm tra phiên và yêu cầu mã mới.'
+        : ex.status === 404 ? 'Mã xác minh không đúng hoặc đã hết hạn.' : ex.message || 'Chưa thể liên kết đơn.');
+    }
     finally { setBusy(false); }
   }
 
@@ -108,10 +113,15 @@ function LinkOrderCard({ onLinked }) {
       ) : null}
       {info ? <p className="purchase-note" role="status">{info}</p> : null}
       {err ? <p className="ui-error" role="alert">{err}</p> : null}
-      <div className="row">
+      <div className="purchase-actions">
         <Button type="submit" loading={busy} disabled={busy}>
           {stage === 'sent' ? 'Xác nhận liên kết' : 'Gửi mã xác minh'}
         </Button>
+        {stage === 'sent' ? (
+          <Button type="button" variant="ghost" disabled={busy} onClick={event => {
+            setOtp(''); setFieldError(''); sendOtp(event);
+          }}>Gửi lại mã</Button>
+        ) : null}
         {stage === 'sent' ? (
           <Button type="button" variant="ghost" onClick={() => { setStage('idle'); setOtp(''); setInfo(''); setErr(''); setFieldError(''); }} disabled={busy}>
             Đổi mã đơn

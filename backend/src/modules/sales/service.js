@@ -113,9 +113,31 @@ const ORDER_STATES = Object.keys(ORDER_FLOW);
  * Dung chung cho moi bao cao (1 nguon dieu kien, khong moi noi viet 1 kieu).
  * Fallback theo `status` cho dong cu chua backfill duoc fulfillment_status.
  */
-const APPROVED_REVENUE_SQL =
+const GROSS_REVENUE_SQL =
   "(fulfillment_status IN ('approved','in_progress','delivered')"
-  + " OR (fulfillment_status IS NULL AND status NOT IN ('cancelled','refunded','draft','pending_approval')))";
+  + " OR (fulfillment_status IS NULL AND status NOT IN ('cancelled','draft','pending_approval')))";
+const IS_REFUND_SQL = "(COALESCE(payment_status,'')='refunded' OR status='refunded')";
+const APPROVED_REVENUE_SQL = `(${GROSS_REVENUE_SQL} AND NOT ${IS_REFUND_SQL})`;
+const REFUNDED_REVENUE_SQL = `(${GROSS_REVENUE_SQL} AND ${IS_REFUND_SQL})`;
+
+// A refund cancels the sale even for a partly paid order. Cash returned
+// is measured separately, from the negative entries in the payment ledger.
+async function revenue30d(conn, user) {
+  const db = require('../../common/db');
+  const c = conn || db;
+  const sql = `SELECT o.amount, ${IS_REFUND_SQL} AS refunded FROM orders o
+               WHERE o.order_date >= ? AND ${GROSS_REVENUE_SQL}`;
+  const params = [db.sinceVN(30)];
+  const rows = user ? await require('../../common/scope').scopedList(c, user, 'orders', sql, params) : await c.query(sql, params);
+  let gross = 0, refunded = 0, orders = 0;
+  for (const row of rows) {
+    gross += Number(row.amount);
+    if (row.refunded) refunded += Number(row.amount);
+    else orders++;
+  }
+  return { revenue30d: gross - refunded, netRevenue30d: gross - refunded,
+    grossRevenue30d: gross, refundedRevenue30d: refunded, orders30d: orders };
+}
 
 async function withTx(fn, conn) {
   const db = require('../../common/db');
@@ -390,35 +412,27 @@ async function releaseOrder(conn, orderId, actor = null, actor_id = null) {
  * vao cong no cua don. Chay trong tx cua caller.
  */
 async function allocateUnallocated(c, orderId, actor = 'system') {
-  const rows = await c.query("SELECT * FROM unallocated_payments WHERE order_id=? AND status='held' ORDER BY id", [orderId]);
+  let order = await lockOrder(c, orderId);
+  if (!order) throw new AppError('NOT_FOUND', 'Không tìm thấy đơn hàng.', 404);
+  const rows = await c.query("SELECT * FROM unallocated_payments WHERE order_id=? AND status='held' ORDER BY id FOR UPDATE", [orderId]);
   if (!rows.length) return { allocated: 0 };
-  const debt = await c.get("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id LIMIT 1", [orderId]);
-  if (!debt) return { allocated: 0 };
   const financeService = require('../finance/service');
   let n = 0;
   for (const u of rows) {
-    const remain = Number(debt.amount) - Number((await c.get('SELECT paid FROM debts WHERE id=?', [debt.id])).paid);
-    if (remain <= 0) { await financeService.queueUnallocatedRefund(c, orderId, actor); break; }
-    const amt = Math.min(Number(u.amount), remain);
-    const pay = await financeService.recordPayment(c, {
-      debt_id: debt.id, order_id: orderId, amount: amt, method: u.method,
-      actor, note: `Phan bo ${u.bank_ref}`, idempotency_key: `alloc-${u.id}`,
+    if (n) order = await lockOrder(c, orderId);
+    if (order.payment_status === 'paid') {
+      await financeService.queueUnallocatedRefund(c, orderId, actor);
+      break;
+    }
+    const { allocated, excess, payment_id, payment_ids } = await financeService.allocateBankCredit(c, order, {
+      bankRef: u.bank_ref, amount: Number(u.amount), method: u.method, actor, held: true,
+      note: `Phan bo ${u.bank_ref}`, key: `alloc-${u.id}`, content: `Phan bo ${u.bank_ref}`,
     });
-    const excess = Number(u.amount) - amt;
+    const status = excess ? 'refund_queued' : 'allocated';
     const up = await c.run("UPDATE unallocated_payments SET status=?, amount=?, payment_id=?, allocated_at=? WHERE id=? AND status='held' AND amount=?",
-      [excess ? 'refund_queued' : 'allocated', excess || amt, pay.id, require('../../common/db').nowISO(), u.id, u.amount]);
+      [status, excess || allocated, payment_id, require('../../common/db').nowISO(), u.id, u.amount]);
     if (Number(up.changes) !== 1) throw new AppError('CONFLICT', 'Khoan cho phan bo da thay doi', 409);
-    if (excess) await writeAudit(c, actor, 'update', 'unallocated_payments', u.id, { amount: u.amount }, { allocated: amt, refund_queued: excess });
-    // I5 (khong double-count): giao dich ngan hang nguon phai duoc danh dau khop
-    // voi don khi tien da phan bo, neu khong se bi coi la "tien khong co giao dich".
-    // Neu chua co dong giao dich (tien ve qua duong khac/webhook cu) => tao ban ghi
-    // matched idempotent theo bank_ref, de moi payment bank deu co giao dich doi ung.
-    const { todayVN } = require('../../common/db');
-    await c.insertIdempotent('transactions',
-      { trans_date: todayVN(), amount: Number(u.amount), content: `Phan bo ${u.bank_ref}`, bank_ref: String(u.bank_ref), matched_order_id: orderId, status: 'matched' },
-      'bank_ref');
-    await c.run("UPDATE transactions SET status='matched', matched_order_id=? WHERE bank_ref=?",
-      [orderId, String(u.bank_ref)]);
+    await writeAudit(c, actor, 'update', 'unallocated_payments', u.id, { amount: u.amount }, { allocated, payment_ids, status, refund_queued: excess });
     n++;
   }
   return { allocated: n };
@@ -436,8 +450,7 @@ async function setOrderPaid(conn, orderId, actor) {
     // PHASE 4 (A2): tinh lai TU PAYMENTS (nguon su that) va cap nhat truc
     // thanh toan DOC LAP voi giao hang. Don da tra du TRUOC khi giao van
     // phai giao duoc (truoc day bi chan boi ORDER_FLOW cua cot status cu).
-    const s = await c.get('SELECT COALESCE(SUM(p.amount),0) sum FROM payments p JOIN debts d ON d.id=p.debt_id AND d.order_id=p.order_id WHERE p.order_id=? AND d.type=\'receivable\'', [orderId]);
-    const paidSum = Number(s?.sum || 0);
+    const { paid: paidSum } = await require('../finance/service').orderBalance(c, o);
     const oldPay = String(o.payment_status || 'unpaid');
     // Dong cu truoc backfill co the NULL => coi nhu 'unpaid'.
     const oldPayCol = o.payment_status == null ? null : o.payment_status;
@@ -694,5 +707,6 @@ module.exports = {
   releaseOrder, rejectOrder, allocateUnallocated, deriveLegacyStatus, assertOrderContract,
   advanceFulfillmentFromShipments,
   ORDER_FLOW, ORDER_STATES, assertOrderTransition, orderTransitionPath, APPROVED_REVENUE_SQL,
+  GROSS_REVENUE_SQL, REFUNDED_REVENUE_SQL, revenue30d,
   FULFILLMENT_FLOW, PAYMENT_FLOW, assertFulfillmentTransition, assertPaymentTransition,
 };

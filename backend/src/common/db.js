@@ -358,6 +358,7 @@ async function tx(fn, opts = {}) {
       let spSeq = 0;
       const conn = {
         query: (s, p = []) => client.query(qmarksToPg(s), p).then((r) => r.rows),
+        all: (s, p = []) => conn.query(s, p),
         get: async (s, p = []) => (await conn.query(s, p))[0] || null,
         run: async (s, p = []) => {
           const np = normalizeParamsForSql(s, p);

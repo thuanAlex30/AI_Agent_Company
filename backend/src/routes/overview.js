@@ -87,7 +87,7 @@ router.patch('/it-incidents/:id', requireScoped('it.write'), async (req, res) =>
 });
 router.get('/it/health', requireScoped('it.health.read'), async (req, res) => {
   try {
-    return ok(res, await itService.health(null));
+    return ok(res, await itService.health(null, req.user));
   } catch (e) { return fail(res, e); }
 });
 

@@ -104,7 +104,7 @@ const findings = {
  * loc theo ma that; `verified_facts` chi giu muc co evidence_code hop le.
  */
 const intelligence = {
-  parse(text, { allowedCodes = null } = {}) {
+  parse(text, { allowedCodes = null, findings = [] } = {}) {
     const v = parseJson(text);
     const summary = str(v.summary, 2000);
     const confidence = num01(v.confidence);
@@ -112,23 +112,39 @@ const intelligence = {
     const conflicts = strictStrArr(v.conflicts, 12, 300);
     const risks = strictStrArr(v.priority_risks, 12, 300);
     const recs = strictStrArr(v.strategic_recommendations, 12, 300);
-    const facts = strictStrArr(v.verified_facts, 20, 300);
+    if (!Array.isArray(v.verified_facts)) throw new SchemaError('verified_facts phai la mang');
+    const inferences = strictStrArr(v.inferences ?? [], 20, 300);
+    const calculations = strictStrArr(v.calculations ?? [], 20, 300);
     const assumptions = strictStrArr(v.assumptions, 20, 300);
     const approval = strictStrArr(v.needs_human_approval, 20, 300);
     if (!summary) throw new SchemaError('summary rong');
     if (confidence === null) throw new SchemaError('confidence phai la so 0..1');
     for (const [name, val] of [['cross_dependencies', deps], ['conflicts', conflicts], ['priority_risks', risks],
-      ['strategic_recommendations', recs], ['verified_facts', facts], ['assumptions', assumptions], ['needs_human_approval', approval]]) {
+      ['strategic_recommendations', recs], ['inferences', inferences], ['calculations', calculations], ['assumptions', assumptions], ['needs_human_approval', approval]]) {
       if (val === null) throw new SchemaError(`${name} phai la mang string`);
     }
     let codes = strArr(v.evidence_codes, 40, 80) || [];
     if (allowedCodes) codes = codes.filter((c) => allowedCodes.has(c));
-    // Chi muc duoc coi la FACT da kiem chung khi co it nhat 1 evidence code that.
+    // A code shared by the whole report proves nothing about a particular
+    // claim. Only reproduce a single matching source message. For old string
+    // responses the exact text must uniquely identify a cited finding.
+    const facts = [];
+    for (const item of v.verified_facts.slice(0, 20)) {
+      const text = typeof item === 'string' ? item.trim() : str(item?.claim, 300);
+      const cited = typeof item === 'string' ? codes : [item?.evidence_code];
+      const matches = findings.filter((f) => f.code && f.message === text && cited.includes(f.code)
+        && (!allowedCodes || allowedCodes.has(f.code)));
+      if (!text || matches.length !== 1) continue;
+      const found = matches[0];
+      if (!codes.includes(found.code)) codes.push(found.code);
+      facts.push({ claim: found.message, evidence_code: found.code, dept: found.dept });
+    }
     return {
       summary, confidence,
       cross_dependencies: deps, conflicts, priority_risks: risks,
       strategic_recommendations: recs,
-      verified_facts: codes.length ? facts : [],
+      verified_facts: facts.map((f) => f.claim), fact_evidence: facts,
+      calculations, inferences,
       assumptions, needs_human_approval: approval, evidence_codes: codes,
     };
   },

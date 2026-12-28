@@ -12,6 +12,7 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import {useBasket} from '../hooks/useBasket.js';
+import {useFormIdentity} from '../hooks/useFormIdentity.js';
 import {Totals} from '../components/Basket.jsx';
 import ProductMedia from '../components/ProductMedia.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
@@ -52,7 +53,8 @@ function CheckoutOptions({ name, label, options, value, onChange, error, pickup 
 
 export default function Checkout(props) {
   const auth = useAuth();
-  return <CheckoutForm key={auth.account?.id ?? auth.status} {...props}/>;
+  const identity = useFormIdentity(auth);
+  return <CheckoutForm key={identity} {...props}/>;
 }
 
 function CheckoutForm({ toast }) {
@@ -61,7 +63,8 @@ function CheckoutForm({ toast }) {
   const form = useRef(null);
   const summary = useRef(null);
   const [step, setStep] = useState(0);
-  const [f, setF] = useState({ name: auth.account?.name || '', phone: auth.account?.phone || '', email: auth.account?.email || '', address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
+  const [draft, setF] = useState({ address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
+  const f = { name: auth.account?.name || '', phone: auth.account?.phone || '', email: auth.account?.email || '', ...draft };
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
@@ -73,7 +76,9 @@ function CheckoutForm({ toast }) {
   const [addresses, setAddresses] = useState([]);
 
   const account = auth.account?.id ?? null;
-  const [pending, setPending] = useState(() => pendingOrder(account));
+  const [recovery, setRecovery] = useState(() => ({account, pending:pendingOrder(account)}));
+  if (recovery.account !== account) setRecovery({account, pending:pendingOrder(account)});
+  const setPending = pending => setRecovery({account, pending});
   const [previousTotal, setPreviousTotal] = useState(null);
   const mounted = useRef(false);
   useEffect(()=>{ mounted.current = true; return ()=>{ mounted.current = false; }; },[]);
@@ -81,7 +86,7 @@ function CheckoutForm({ toast }) {
   useEffect(() => {
     const sync = event => {
       if (!submitLock.current && (event.key === storageKey(account) || event.key === null)) {
-        setPending(pendingOrder(account));
+        setRecovery({account, pending:pendingOrder(account)});
       }
     };
     window.addEventListener('storage', sync);
@@ -91,6 +96,13 @@ function CheckoutForm({ toast }) {
   usePageMeta('Thanh toán', 'Xác nhận thông tin nhận hàng, phương thức thanh toán và đặt đơn.');
 
   // Phuong thuc giao hang lay tu DB (quan tri cau hinh), khong hardcode o FE.
+  function reloadShipping() {
+    setStep(0);
+    setShippingMethod('');
+    setShipState('loading');
+    setSubmitErr('');
+    retryShipping(n => n + 1);
+  }
   useEffect(() => {
     let alive = true;
     getShippingMethods()
@@ -115,9 +127,9 @@ function CheckoutForm({ toast }) {
   }, [auth.status, auth.account]);
 
   const pickup = f.delivery_type === 'pickup';
-  const basket = useBasket(f.delivery_type, shippingMethod, pickup || shipState === 'ready');
+  const basket = useBasket(f.delivery_type, shippingMethod, pickup || shipState === 'ready', shipAttempt);
   const {rows, quote, items, code, valid, loading, error} = basket;
-  const canSubmit = valid && quote?.complete && quote?.quote_id && (pickup || (quote?.shipping?.code === shippingMethod && quote?.shipping?.fee != null));
+  const canSubmit = valid && quote?.complete && quote.total > 0 && quote?.quote_id && (pickup || (quote?.shipping?.code === shippingMethod && quote?.shipping?.fee != null));
   const [expanded, setExpanded] = useState(false);
   const lastStep = useRef(0);
   const focusInvalid = useRef(false);
@@ -157,6 +169,7 @@ function CheckoutForm({ toast }) {
       else if (f.phone.trim() && !isPhoneVN(ph)) e.phone = 'SĐT chưa đúng. Ví dụ: 0901234567';
       if (f.email.trim() && !EMAIL_RE.test(f.email.trim())) e.email = 'Email chưa đúng';
       if (f.delivery_type === 'delivery' && f.address.trim().length < 10) e.address = 'Nhập địa chỉ giao hàng đầy đủ (số nhà, đường, quận/huyện)';
+      if (f.delivery_type === 'delivery' && f.address.trim().length > 546) e.address = 'Địa chỉ giao hàng tối đa 546 ký tự.';
     }
     if (s === 1) {
       if (!['cash', 'bank', 'ewallet'].includes(f.pay_method)) e.pay_method = 'Chọn phương thức thanh toán';
@@ -167,7 +180,7 @@ function CheckoutForm({ toast }) {
   }
 
   function next() {
-    if (!pickup && shipState !== 'ready') return;
+    if (!pickup && (shipState !== 'ready' || basket.errorCode === 'SHIPPING_UNAVAILABLE')) return;
     if (!validateStep(step)) return;
     setStep((s) => Math.min(2, s + 1));
   }
@@ -231,7 +244,10 @@ function CheckoutForm({ toast }) {
     } catch (ex) {
       if (!mounted.current) return;
       setPending(pendingOrder(account));
-      if (ex.code === 'QUOTE_CHANGED') {
+      if (ex.code === 'SHIPPING_UNAVAILABLE') {
+        reloadShipping();
+        toast?.info('Phương thức giao đã ngừng áp dụng. Hãy chọn lại cách nhận món.');
+      } else if (ex.code === 'QUOTE_CHANGED') {
         setPreviousTotal(quote?.total ?? null);
         basket.retry();
         setSubmitErr('Báo giá đã thay đổi. Hãy kiểm tra và xác nhận lại.');
@@ -249,7 +265,7 @@ function CheckoutForm({ toast }) {
     }
   }
 
-  if (pending && auth.status !== 'unknown') return (
+  if (recovery.pending && auth.status !== 'unknown') return (
     <section className="cf-page cafe-scope checkout-page">
       <div className="checkout-recovery">
         <h1>Kiểm tra lần đặt hàng trước</h1>
@@ -321,7 +337,7 @@ function CheckoutForm({ toast }) {
             {expanded ? 'Ẩn chi tiết đơn' : `Xem ${items.reduce((sum, item) => sum + item.qty, 0)} món và chi phí`}
             <Icon name="chevronDown" size={16} aria-hidden="true" />
           </button>
-          <Totals basket={basket} checkout detailsId="checkout-cost-details">
+          <Totals basket={basket} checkout detailsId="checkout-cost-details" reloadShipping={reloadShipping}>
             <ul className={'ck-lines' + (expanded ? ' expanded' : '')}>
               {rows.map(row => {
                 const line = basket.lines?.get(row.sku);
@@ -384,12 +400,12 @@ function CheckoutForm({ toast }) {
                   </Field>
                 ) : null}
               <Field label="Địa chỉ giao" required error={errs.address} hint="Số nhà, đường, quận/huyện">
-                <Textarea name="address" rows={2} maxLength={300} value={f.address} onChange={updateField} autoComplete="shipping street-address" />
+                <Textarea name="address" rows={3} maxLength={546} value={f.address} onChange={updateField} autoComplete="shipping street-address" />
               </Field>
               {shipState !== 'ready' ?
                 <div role="status">{shipState === 'loading' ? 'Đang tải hình thức giao…' : <>
                   {shipState === 'empty' ? 'Chưa có hình thức giao hàng. Bạn có thể nhận tại quán.' : 'Không tải được hình thức giao.'}
-                  <button type="button" className="ui-btn btn-ghost" onClick={() => {setShipState('loading'); retryShipping(n => n + 1);}}>Thử lại</button>
+                  <button type="button" className="ui-btn btn-ghost" onClick={reloadShipping}>Thử lại</button>
                 </>}</div> :
               <Field label="Phương thức giao">
                 <Select value={shippingMethod} onChange={(e) => setShippingMethod(e.target.value)}>
@@ -400,6 +416,10 @@ function CheckoutForm({ toast }) {
                   ))}
                 </Select>
               </Field>}
+              {shipState === 'ready' && <div className="purchase-actions">
+                {basket.errorCode === 'SHIPPING_UNAVAILABLE' && <span className="ui-error">Hãy chọn phương thức giao khác.</span>}
+                <Button variant="ghost" icon="refresh" onClick={reloadShipping}>Cập nhật phương thức giao</Button>
+              </div>}
               </>) : null}
               <Field label="Ghi chú">
                 <Textarea name="note" value={f.note} onChange={updateField} maxLength={500} rows={3} />
@@ -407,7 +427,7 @@ function CheckoutForm({ toast }) {
               </div>
 
               <div className="ck-actions">
-                <Button type="submit" size="lg" iconRight="chevronRight" disabled={!pickup && shipState !== 'ready'}>Tiếp tục</Button>
+                <Button type="submit" size="lg" iconRight="chevronRight" disabled={!pickup && (shipState !== 'ready' || basket.errorCode === 'SHIPPING_UNAVAILABLE')}>Tiếp tục</Button>
               </div>
             </>
           ) : null}
@@ -420,6 +440,7 @@ function CheckoutForm({ toast }) {
 
               {f.pay_method === 'bank' ? <div className="alert">Chỉ chuyển khoản khi đơn đã được duyệt và có hướng dẫn thanh toán.</div> : null}
               {f.pay_method === 'cash' ? <div className="alert">{pickup ? 'Thanh toán tại quầy khi nhận món.' : 'Thanh toán tiền mặt khi nhận hàng.'}</div> : null}
+              {f.pay_method === 'ewallet' && <div className="alert">Khi đơn được duyệt, hãy mở chat trên trang xác nhận để nhận hướng dẫn thanh toán qua ví.</div>}
               </div>
 
               <div className="ck-actions">
@@ -439,6 +460,7 @@ function CheckoutForm({ toast }) {
                 {f.email.trim() && <div><dt>Email</dt><dd>{f.email.trim()}</dd></div>}
                 <div><dt>Nhận hàng</dt><dd>{DELIVERY_TYPE_VN[f.delivery_type]}</dd></div>
                 {!pickup && <div><dt>Địa chỉ</dt><dd>{f.address}</dd></div>}
+                {!pickup && quote?.shipping?.name && <div><dt>Phương thức giao</dt><dd>{quote.shipping.name}</dd></div>}
                 {f.note && <div><dt>Ghi chú</dt><dd>{f.note}</dd></div>}
                 <div><dt>Thanh toán</dt><dd>{pickup && f.pay_method === 'cash' ? 'Thanh toán tại quầy' : PAY_METHODS.find(m => m.value === f.pay_method)?.label}</dd></div>
               </dl>

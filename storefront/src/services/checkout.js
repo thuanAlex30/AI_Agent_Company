@@ -5,7 +5,7 @@ async function digest(text) {
   return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))));
 }
 export const storageKey = account => 'bizops-checkout-v2:' + (account ?? 'guest');
-const REJECTED_ORDER = new Set(['VALIDATION', 'QUOTE_CHANGED', 'ATTEMPT_CLOSED']);
+const REJECTED_ORDER = new Set(['VALIDATION', 'QUOTE_CHANGED', 'SHIPPING_UNAVAILABLE', 'ATTEMPT_CLOSED']);
 export function pendingOrder(account) {
   try { return Boolean(localStorage.getItem(storageKey(account))); } catch { return false; }
 }

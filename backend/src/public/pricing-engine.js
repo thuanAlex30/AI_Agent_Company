@@ -54,7 +54,7 @@ async function resolveShipping(conn, { method = null, subtotal = 0, deliveryType
   if (!method) return { code: null, name: 'Chưa chọn phương thức giao', fee: null, free_over: null, eta_text: null, free_applied: false };
   const wantCode = String(method).trim();
   const m = await db.get('SELECT * FROM shipping_methods WHERE code=? AND is_active IS TRUE', [wantCode]);
-  if (!m || wantCode.toLowerCase() === 'pickup') throw new AppError('VALIDATION', 'Phuong thuc giao hang khong hop le', 400, { fields: ['shipping_method'] });
+  if (!m || wantCode.toLowerCase() === 'pickup') throw new AppError('SHIPPING_UNAVAILABLE', 'Phương thức giao này đã ngừng áp dụng. Vui lòng chọn lại.', 409, { fields: ['shipping_method'] });
   const sub = Math.max(0, Number(subtotal) || 0);
   const freeOver = m.free_over == null ? null : Number(m.free_over);
   const fee = freeOver != null && sub >= freeOver ? 0 : Number(m.fee || 0);
@@ -268,7 +268,10 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
   const total = Math.max(0, subtotal - discount) + Number(ship.fee || 0);
   if (![subtotal,discount,ship.fee ?? 0,total,...out.map(l=>l.unit_price)].every(n=>Number.isSafeInteger(n)&&n>=0))
     throw new AppError('INVALID_PRICE','Giá không hợp lệ.',409);
-  const complete = Boolean(ship.code && total>0 && (!promoCode || promo.ok));
+  // An estimate without a shipping choice can still acquire a delivery fee.
+  if (ship.code && total === 0)
+    throw new AppError('ZERO_TOTAL', 'Chưa hỗ trợ đơn có tổng thanh toán 0 đồng. Hãy thay đổi giỏ hàng hoặc gỡ mã ưu đãi.', 409);
+  const complete = Boolean(ship.code && (!promoCode || promo.ok));
   const quote_id = require('crypto').createHash('sha256').update(JSON.stringify([
     accountId, out.map(l=>[l.sku,l.qty,l.unit_price,available.get(l.sku)]), promo.code, promo.promo?.id, discount, deliveryType, ship.code, ship.fee, total
   ])).digest('hex');

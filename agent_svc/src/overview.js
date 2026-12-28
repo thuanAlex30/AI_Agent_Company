@@ -67,19 +67,17 @@ async function getOverview(conn) {
 
   out.finance = await safe(async () => {
     // P0-05: tach AR qua han / chua den han (truoc day gop lam mot so `ar`).
-    const rs = await c.query("SELECT amount, paid, due_date, status FROM debts WHERE type='receivable' AND status IN ('open','overdue')");
     const today = todayVN();
-    let arTotal = 0, arOverdue = 0, arDueSoon = 0, arNotDue = 0, arOverdueCount = 0;
-    for (const d of rs) {
-      const remain = Number(d.amount) - Number(d.paid);
-      if (!(remain > 0)) continue;
-      arTotal += remain;
-      const due = d.due_date ? String(d.due_date).slice(0, 10) : null;
-      if (due && due < today) { arOverdue += remain; arOverdueCount += 1; continue; }
-      const daysLeft = due ? Math.floor((new Date(due) - new Date(today)) / 86400000) : null;
-      if (daysLeft != null && daysLeft <= 7) arDueSoon += remain;
-      else arNotDue += remain;
-    }
+    const days = Number(process.env.AR_DUE_SOON_DAYS || 7);
+    const ar = await c.get(
+      `SELECT COALESCE(SUM(amount-paid),0) AS total,
+              COALESCE(SUM(amount-paid) FILTER (WHERE due_date < ?::date),0) AS overdue,
+              COUNT(*) FILTER (WHERE due_date < ?::date) AS overdue_count,
+              COALESCE(SUM(amount-paid) FILTER (WHERE due_date BETWEEN ?::date AND ?::date + ?::int),0) AS due_soon
+         FROM debts WHERE type='receivable' AND status IN ('open','overdue') AND paid < amount`,
+      [today, today, today, today, days]);
+    const arTotal = Number(ar.total), arOverdue = Number(ar.overdue), arDueSoon = Number(ar.due_soon);
+    const arOverdueCount = Number(ar.overdue_count), arNotDue = arTotal - arOverdue - arDueSoon;
     const rev = await c.get('SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
     const rev30 = Number(rev?.s || 0);
     // Khong biet DSO khi chua co doanh thu 30 ngay => null (khong tra 0).
@@ -137,12 +135,13 @@ async function getOverview(conn) {
   if (Number(out.marketing?.leads || 0) > 0) suggestions.push({ title: 'Cham lead moi', why: `${out.marketing.leads} leads can cham`, raci: { R: 'sales', A: 'manager' }, api: 'POST /api/leads/:id/convert', deadline: 'trong 24h' });
   out.agent_suggestion = suggestions.slice(0, 5);
   out.generated_at = new Date().toISOString();
+  out.business_day = todayVN();
   return out;
 }
 
 function dailyBrief(ov) {
   const L = [];
-  L.push(`# Daily Brief — ${String(ov.generated_at || '').slice(0, 10)}`);
+  L.push(`# Daily Brief — ${ov.business_day || todayVN()}`);
   L.push(``);
   L.push(`- Doanh thu 30d: ${Number(ov.sales?.revenue30d || 0).toLocaleString('vi-VN')}d | Don: ${ov.sales?.orders30d ?? 0} | Win-rate: ${ov.sales?.win_rate ?? 0}% | Retention: ${ov.sales?.retention ?? 0}%`);
   L.push(`- AR: ${Number(ov.finance?.ar_total ?? ov.finance?.ar ?? 0).toLocaleString('vi-VN')}d (qua han ${Number(ov.finance?.ar_overdue || 0).toLocaleString('vi-VN')}d) | DSO: ${ov.finance?.dso == null ? '—' : ov.finance.dso + ' ngay'} | Ton kho do: ${ov.ops?.stock_low ?? 0} | Ticket tre SLA: ${ov.cskh?.sla_breach ?? 0}`);

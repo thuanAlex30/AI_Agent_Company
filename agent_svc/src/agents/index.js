@@ -71,9 +71,13 @@ function aiStatus() {
 
 /** Markdown dieu hanh co cau truc (thay cho brief chi liet ke KPI). */
 async function briefMarkdown(conn, opts = {}) {
-  const out = await runAgents(conn, opts);
+  return renderBrief(await runAgents(conn, opts));
+}
+
+function renderBrief(out) {
   const L = [];
-  L.push(`# AI Operating Brief — ${out.generated_at.slice(0, 16).replace('T', ' ')}`);
+  const when = new Date(out.generated_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' });
+  L.push(`# AI Operating Brief — ${when} (VN)`);
   L.push('');
   L.push(`**Trang thai:** ${out.summary.agents} agent | critical: ${out.summary.critical.length} | attention: ${out.summary.attention.length} | chua du du lieu: ${out.summary.unknown.length}`);
   L.push(`**Viec cho xu ly:** ${out.summary.actions_pending} tu dong duoc | ${out.summary.actions_human} can nguoi | ${out.summary.data_gaps} diem thieu du lieu`);
@@ -82,12 +86,17 @@ async function briefMarkdown(conn, opts = {}) {
   if (intel) {
     L.push('');
     L.push(`## Ket luan dieu hanh (${intel.model || 'model'}, do tin cay ${Math.round((intel.confidence || 0) * 100)}%)`);
-    L.push(intel.summary);
+    L.push('**Nhan dinh cua mo hinh**', intel.summary);
     if (intel.cross_dependencies.length) { L.push('**Phu thuoc cheo:**'); for (const x of intel.cross_dependencies) L.push(`- ${x}`); }
     if (intel.priority_risks.length) { L.push('**Rui ro uu tien:**'); for (const x of intel.priority_risks) L.push(`- ${x}`); }
     if (intel.conflicts.length) { L.push('**Mau thuan:**'); for (const x of intel.conflicts) L.push(`- ${x}`); }
     if (intel.strategic_recommendations.length) { L.push('**Khuyen nghi:**'); for (const x of intel.strategic_recommendations) L.push(`- ${x}`); }
-    if (intel.verified_facts.length) { L.push(`**Da kiem chung (${intel.evidence_codes.join(', ') || 'khong co ma'}):**`); for (const x of intel.verified_facts) L.push(`- ${x}`); }
+    if (intel.fact_evidence?.length) {
+      L.push('**Du kien da doi chieu**');
+      for (const f of intel.fact_evidence) L.push(`- [${f.dept}/${f.evidence_code}] ${f.claim}`);
+    }
+    if (intel.calculations?.length) { L.push('**Phep tinh cua mo hinh (chua doi chieu)**'); for (const x of intel.calculations) L.push(`- ${x}`); }
+    if (intel.inferences?.length) { L.push('**Suy luan**'); for (const x of intel.inferences) L.push(`- ${x}`); }
     if (intel.assumptions.length) { L.push('**Gia dinh (chua kiem chung):**'); for (const x of intel.assumptions) L.push(`- ${x}`); }
     if (intel.needs_human_approval.length) { L.push('**Can nguoi quyet dinh:**'); for (const x of intel.needs_human_approval) L.push(`- ${x}`); }
   } else {
@@ -113,4 +122,4 @@ async function briefMarkdown(conn, opts = {}) {
   return L.join('\n');
 }
 
-module.exports = { runAgents, briefMarkdown, aiStatus, definitions };
+module.exports = { runAgents, briefMarkdown, renderBrief, aiStatus, definitions };

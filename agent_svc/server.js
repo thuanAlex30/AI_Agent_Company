@@ -82,6 +82,10 @@ app.get('/brief', internalLimiter, async (req, res) => {
     if (!cfg.checkInternalKey(req.headers['x-agent-key'])) {
       return res.status(401).json({ ok: false, error: { code: 'AUTH', message: 'Agent key khong hop le' } });
     }
+    if (req.query.include_agents === '1') {
+      const report = await agent.runAgents(null);
+      return ok(res, { ...report, markdown: require('./src/agents').renderBrief(report) });
+    }
     return ok(res, { markdown: await agent.brief(null) });
   } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
 });

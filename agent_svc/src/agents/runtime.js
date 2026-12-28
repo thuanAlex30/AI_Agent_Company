@@ -196,7 +196,9 @@ async function synthesizeIntelligence({ agents = {}, issue = null, maxTokens = p
           + 'Return JSON with: summary (string), confidence (number 0..1), cross_dependencies (array of strings: how one department problem feeds another), '
           + 'conflicts (array of strings: contradictory recommendations or numbers between departments), '
           + 'priority_risks (array of strings, most severe first), strategic_recommendations (array of strings, each actionable and tied to a finding), '
-          + 'verified_facts (array of strings: statements directly supported by finding codes), '
+          + 'verified_facts (array of {claim,evidence_code}, copy each claim verbatim from the corresponding finding message), '
+          + 'calculations (array of strings, show inputs, formula and source codes, separate from verified facts), '
+          + 'inferences (array of strings, cite the relevant finding codes), '
           + 'assumptions (array of strings: what you inferred but could not verify), '
           + 'needs_human_approval (array of strings: decisions a human must make, e.g. money, permissions, hiring), '
           + 'evidence_codes (array of finding codes you actually used). '
@@ -207,7 +209,7 @@ async function synthesizeIntelligence({ agents = {}, issue = null, maxTokens = p
       },
       { role: 'user', content: JSON.stringify({ issue, findings, proposed_actions: actions, verified_clusters: summarizeClusters(clusters) }).slice(0, 12000) },
     ],
-    responseSchema: { parse: (t) => schemas.intelligence.parse(t, { allowedCodes: new Set(findings.map((f) => f.code)) }) },
+    responseSchema: { parse: (t) => schemas.intelligence.parse(t, { findings, allowedCodes: new Set(findings.map((f) => f.code)) }) },
   });
   if (!out.ok) return null;
   // Cluster deterministic la NGUON SU THAT: tra ve ca khi LLM bo qua chung.

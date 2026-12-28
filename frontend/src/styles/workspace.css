@@ -509,3 +509,28 @@ body:has(.erp.open, .erp.dialog-open, .dlg-scrim, .drawer-scrim) { overflow-y: h
   .toast { padding-block: 6px; }
   .toast-subject { -webkit-line-clamp: 1; }
 }
+
+.trend-summary {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),1fr));
+  gap: 10px; margin-block: 12px 16px; font-variant-numeric: tabular-nums;
+}
+.trend-summary > span {
+  display: grid; gap: 4px; padding: 10px 14px; color: var(--text-secondary);
+  background: var(--surface-2); border-radius: var(--r-md); font-size: var(--fs-xs);
+}
+.trend-summary b { color: var(--text); font-size: 1rem; overflow-wrap: anywhere; }
+.trend-summary > span:last-child { background: var(--accent-soft); }
+.trend-summary > span:last-child b { color: var(--accent-ink); }
+.workspace[data-tab=notifications] .tbl-tools { align-items: end; flex-wrap: wrap; gap: 12px; margin-block-end: 16px; }
+.workspace[data-tab=notifications] .tbl-tools > * { min-inline-size: 0; max-inline-size: 100%; }
+.workspace[data-tab=notifications] .record-select { min-height: 42px; }
+#notif-list > button { display: block; margin: 12px auto 0; }
+@container workspace (width < 35rem) {
+  .workspace[data-tab=notifications] .tbl-tools > * { flex: 1 1 10rem; }
+  .workspace .tbl-tools :is(select,input), .workspace .tbl-tools button { min-block-size: 42px; }
+  .workspace :is(.input, .record-select):focus { font-size: max(16px,1rem); }
+}
+@media (max-height: 32rem) {
+  #toast { max-block-size: 42dvh; }
+  #notif-list .notif-list.full { max-block-size: 75dvh; }
+}

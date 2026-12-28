@@ -1,99 +1,101 @@
 #!/bin/bash
-# backup.sh — backup PostgreSQL, kem retention + verify (restore thu).
-#
-# Usage: backup.sh [OUT_DIR] [STAMP]
-#   OUT_DIR  mac dinh: $BACKUP_DIR (neu set) hoac ./backups
-#   STAMP    mac dinh: %F_%H%M%S
-#
-# OPS-04 yeu cau:
-#   - backup chay duoc trong Docker image (dung image rieng co bash + pg_dump)
-#   - file backup nam tren volume persistent, khong o writable layer
-#   - retention (xoa file cu) + verify (restore thu vao DB rieng)
-#   - canh bao that bai (exit code != 0 + ghi log loi)
-#
-# PostgreSQL la database DUY NHAT: khong con nhanh backup file SQLite.
-set -u
-
+# Only a restored and checked archive is published as *.dump.
+set -euo pipefail
+umask 077
+export TZ=Asia/Ho_Chi_Minh
 OUT_DIR="${1:-${BACKUP_DIR:-./backups}}"
 STAMP="${2:-$(date +%F_%H%M%S)}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
-
-mkdir -p "$OUT_DIR"
-
-if [ -z "${PG_HOST:-}" ]; then
-  echo "[backup] thieu PG_HOST (PostgreSQL la database duy nhat, khong co che do file)" >&2
+VERIFY_MODE="${BACKUP_VERIFY:-required}"
+INVARIANTS="$(dirname "$0")/../docs/contract/invariants.sql"
+if [[ -z ${PG_HOST:-} || -z ${PG_USER:-} || -z ${PG_DB:-} ||
+      ! $STAMP =~ ^[a-zA-Z0-9_-]{1,64}$ || ! $RETENTION_DAYS =~ ^[0-9]{1,5}$ ||
+      ! $VERIFY_MODE =~ ^(required|skip)$ ]]; then
+  echo '[backup] BACKUP_FAILED: invalid configuration' >&2
   exit 2
 fi
 
-# pg_dump/psql/pg_restore doc mat khau qua PGPASSWORD.
-# Compose chi cap PG_PASSWORD -> phai export, neu khong bao
-# "fe_sendauth: no password supplied" va backup FAIL vinh vien.
-export PGPASSWORD="${PG_PASSWORD:-}"
-PSQL_OPTS=(-h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
+mkdir -p "$OUT_DIR"
+export PGPASSWORD="${PG_PASSWORD:-${PGPASSWORD:-}}"
+connection=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
+sql() { psql "${connection[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
 
-OUT="${OUT_DIR}/bizops-${STAMP}.dump"
-echo "[backup] pg_dump ${PG_HOST}/${PG_DB} -> ${OUT}"
-# -F c = custom format (pg_restore), khong dump SQL text.
-# --no-owner: restore vao DB role khac duoc.
-if ! pg_dump "${PSQL_OPTS[@]}" -d "$PG_DB" -F c --no-owner --no-acl -f "${OUT}.tmp"; then
-  echo "[backup] pg_dump FAIL" >&2
-  rm -f "${OUT}.tmp"
-  exit 1
-fi
-mv "${OUT}.tmp" "$OUT"
+# No database name supplied by the operator is ever used as a DDL identifier.
+run_id="$(node -p "require('node:crypto').randomBytes(16).toString('hex')")"
+[[ $run_id =~ ^[0-9a-f]{32}$ ]] || exit 2
+verify_db="bizops_verify_$run_id"
+[[ $verify_db != "$PG_DB" ]] || exit 2
+out="$OUT_DIR/bizops-$STAMP-$run_id.dump"
+pending="$out.unverified"
+tmp="$(mktemp "$OUT_DIR/.backup.XXXXXXXX")"
+owned_oid=''
+stage=BACKUP_FAILED
 
-# VERIFY: restore thu vao database tam de chung minh file khong hong.
-#
-# LOI CU (da sua): khi khong drop/tao duoc DB verify, script chi in "bo qua
-# verify" roi DI TIEP va exit 0 => CI bao backup THANH CONG du chua he kiem
-# chung duoc file co restore duoc hay khong. Do la "xanh gia".
-#
-# CACH DUNG: phan biet ro 4 trang thai va exit code tuong ung.
-#   OK                — dump + restore verify thanh cong  -> exit 0
-#   VERIFY_SKIPPED    — thieu quyen tao DB (ghi ro, exit 3 de CI biet)
-#   VERIFY_FAILED     — restore loi                        -> exit 1
-#   BACKUP_FAILED     — pg_dump loi                        -> exit 1 (da co o tren)
-VERIFY_DB="${PG_DB}_restorecheck"
-VERIFY_MODE="${BACKUP_VERIFY:-required}"   # required | skip
-if [ "$VERIFY_MODE" = "skip" ]; then
-  echo "[backup] VERIFY_SKIPPED (BACKUP_VERIFY=skip) — file ${OUT} CHUA duoc kiem chung" >&2
-  echo "[backup] xong (chua verify): ${OUT}"
+# Match both the original object and the creating role. Never drop by name
+# alone, including after a failed CREATE or an interrupted verification.
+release_verify_db() {
+  [[ $owned_oid =~ ^[1-9][0-9]*$ ]] || return 1
+  local result
+  result="$(sql -d postgres -v target="$verify_db" -v owned="$owned_oid" <<'SQL'
+SELECT format('DROP DATABASE %I', datname)
+FROM pg_database WHERE datname = :'target' AND oid = :'owned'::oid
+  AND pg_get_userbyid(datdba) = current_user
+\gexec
+SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname = :'target' OR oid = :'owned'::oid);
+SQL
+)" || return 1
+  [[ $result == t ]] || return 1
+  owned_oid=''
+}
+
+finish() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n $owned_oid ]] && ! release_verify_db; then
+    echo "[backup] VERIFY_FAILED: could not safely remove $verify_db" >&2
+    rc=1
+  fi
+  rm -f -- "$tmp"
+  if (( rc != 0 )); then echo "[backup] $stage: $pending" >&2; fi
+  exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner --no-acl -f "$tmp"
+[[ -s $tmp ]]
+mv -- "$tmp" "$pending"
+if [[ $VERIFY_MODE == skip ]]; then
+  stage=VERIFY_SKIPPED
   exit 3
 fi
 
-echo "[backup] verify: restore thu vao ${VERIFY_DB}"
-if ! psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1; then
-  echo "[backup] VERIFY_FAILED: khong drop duoc ${VERIFY_DB} — khong the kiem chung ${OUT}" >&2
-  exit 1
-fi
-if ! psql "${PSQL_OPTS[@]}" -d postgres -c "CREATE DATABASE ${VERIFY_DB}" >/dev/null 2>&1; then
-  echo "[backup] VERIFY_FAILED: khong tao duoc ${VERIFY_DB} — thieu quyen tao DB?" >&2
-  echo "[backup] Backup DA TAO (${OUT}) nhung CHUA duoc kiem chung. Dat BACKUP_VERIFY=skip de chap nhan ro rang." >&2
-  exit 1
-fi
-if ! pg_restore "${PSQL_OPTS[@]}" -d "$VERIFY_DB" --no-owner --no-acl "${OUT}" >/dev/null 2>&1; then
-  echo "[backup] VERIFY_FAILED: khong restore duoc ${OUT}" >&2
-  psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1
-  exit 1
-fi
-# Kiem tra DU LIEU that su co sau restore (khong chi "pg_restore tra 0").
-VERIFY_TABLES=$(psql "${PSQL_OPTS[@]}" -d "$VERIFY_DB" -t -c \
-  "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'" 2>/dev/null | tr -d ' ')
-if [ -z "$VERIFY_TABLES" ] || [ "${VERIFY_TABLES}" -lt 10 ]; then
-  echo "[backup] VERIFY_FAILED: sau restore chi co ${VERIFY_TABLES:-0} bang (mong doi >=10)" >&2
-  psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1
-  exit 1
-fi
-echo "[backup] verify OK: ${OUT} restore duoc vao ${VERIFY_DB} (${VERIFY_TABLES} bang)"
-psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${VERIFY_DB}" >/dev/null 2>&1
+stage=VERIFY_FAILED
+[[ -s $INVARIANTS ]]
+# Block all connections until the default PUBLIC privileges are removed.
+sql -d postgres -c "CREATE DATABASE $verify_db TEMPLATE template0 ALLOW_CONNECTIONS false"
+owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$verify_db' AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user")"
+[[ $owned_oid =~ ^[1-9][0-9]*$ ]]
+sql -d postgres -c "REVOKE ALL ON DATABASE $verify_db FROM PUBLIC" \
+  -c "ALTER DATABASE $verify_db ALLOW_CONNECTIONS true"
+pg_restore "${connection[@]}" --exit-on-error --no-owner --no-acl -d "$verify_db" "$pending"
 
-# --- Retention: xoa file backup cu hon RETENTION_DAYS ------------------------
-if [ "$RETENTION_DAYS" -gt 0 ] 2>/dev/null; then
-  find "$OUT_DIR" -maxdepth 1 -type f \
-       -name 'bizops-*.dump' \
-       -mtime "+${RETENTION_DAYS}" -print -delete 2>/dev/null || true
-  echo "[backup] retention: giu ${RETENTION_DAYS} ngay"
-fi
+# Validate the actual migration ledger and all contract queries. SQL errors
+# and any rows returned by invariants.sql are failures, never empty success.
+ledger="SELECT version,checksum FROM public.schema_migrations ORDER BY version"
+expected="$(sql -d "$PG_DB" -c "$ledger")"
+actual="$(sql -d "$verify_db" -c "$ledger")"
+[[ -n $actual && $actual == "$expected" ]] || { echo '[backup] migration ledger mismatch' >&2; exit 1; }
+violations="$(sql -d "$verify_db" -f "$INVARIANTS")"
+[[ -z $violations ]] || { echo '[backup] restored data violates contract' >&2; exit 1; }
+release_verify_db
+mv -- "$pending" "$out"
+echo "[backup] VERIFIED: $out"
 
-echo "[backup] xong: ${OUT}"
-exit 0
+# Retention runs only after this new verified file exists. Never prune it.
+stage=RETENTION_FAILED
+if (( 10#$RETENTION_DAYS > 0 )); then
+  find "$OUT_DIR" -maxdepth 1 -type f -name 'bizops-*.dump' \
+    ! -name "${out##*/}" -mtime "+$RETENTION_DAYS" -delete
+fi

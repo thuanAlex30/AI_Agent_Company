@@ -67,11 +67,49 @@ router.get('/approvals/mine', requirePerm('approvals.request'), async (req, res)
 router.get('/approvals', requireScoped('approvals.read'), async (req, res) => {
   try {
     const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
+    const status = String(req.query.status || 'all');
+    if (!['pending','history','all'].includes(status)) throw new AppError('VALIDATION', 'Trạng thái không hợp lệ', 400);
+    const where = status === 'pending' ? " WHERE a.status='pending'" : status === 'history' ? " WHERE a.status<>'pending'" : '';
     const rows = await scopedList(null, req.user, 'approvals',
-      paginateSql('SELECT a.* FROM approvals a ORDER BY a.id DESC', pg));
-    return ok(res, await enrichApprovals(rows));
+      paginateSql('SELECT a.* FROM approvals a' + where + ' ORDER BY a.id DESC', pg));
+    const items = await enrichApprovals(rows);
+    if (req.query.summary !== '1') return ok(res, items);
+    // Count steps separately from documents. A two-level contract contributes its amount once.
+    const totals = await scopedList(null, req.user, 'approvals', `
+      WITH docs AS (
+        SELECT a.ref_type,a.ref_id,
+          COUNT(CASE WHEN a.status='pending' THEN 1 END) AS waiting,
+          COUNT(CASE WHEN a.status<>'pending' THEN 1 END) AS decided
+        FROM approvals a WHERE TRUE GROUP BY a.ref_type,a.ref_id
+      )
+      SELECT COALESCE(SUM(d.waiting),0)::text AS pending, COALESCE(SUM(d.decided),0)::text AS history,
+        COALESCE(SUM(CASE WHEN d.waiting>0 THEN COALESCE(o.amount,p.amount,e.amount,ct.amount,q.amount) END),0)::text AS pending_amount
+      FROM docs d
+      LEFT JOIN orders o ON d.ref_type='order' AND o.id=d.ref_id
+      LEFT JOIN purchase_orders p ON d.ref_type='purchase_order' AND p.id=d.ref_id
+      LEFT JOIN expenses e ON d.ref_type='expense' AND e.id=d.ref_id
+      LEFT JOIN contracts ct ON d.ref_type='contract' AND ct.id=d.ref_id
+      LEFT JOIN quotes q ON d.ref_type='discount' AND q.id=d.ref_id`);
+    return ok(res, { items, totals: totals[0] || { pending: 0, history: 0, pending_amount: '0' } });
   } catch (e) { return fail(res, e); }
 });
+// Detail links use the same read permission, scope and row shape as each list.
+for (const [table, permission] of Object.entries({
+  orders: 'orders.read', shipments: 'shipments.read', tickets: 'cskh.tickets.read',
+  debts: 'finance.read', approvals: 'approvals.read',
+})) {
+  router.get('/workspace/records/' + table + '/:id', requireScoped(permission), async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id < 1) throw new AppError('VALIDATION', 'Mã bản ghi không hợp lệ', 400);
+      let rows = await scopedList(null, req.user, table, 'SELECT x.* FROM ' + table + ' x WHERE x.id=?', [id]);
+      if (!rows.length) throw new AppError('NOT_FOUND', 'Bản ghi không còn trong phạm vi truy cập.', 404);
+      if (table === 'approvals') rows = await enrichApprovals(rows);
+      if (table === 'debts') rows = require('../modules/finance/service').classifyDebts(rows);
+      return ok(res, rows[0]);
+    } catch (e) { return fail(res, e); }
+  });
+}
 router.post('/approvals', requirePerm('approvals.request'), async (req, res) => {
   try {
     const refType = req.body.ref_type;
@@ -98,11 +136,11 @@ router.post('/approvals', requirePerm('approvals.request'), async (req, res) => 
       // (khong ghi de bang phong ban cua nguoi de xuat).
       // REALTIME: thong bao nguoi duyet hop le trong CUNG transaction (chi khi
       // approval that su duoc tao, khong phai khi deduped).
-      if (!ap.deduped) {
+      for (const step of (ap.steps || [ap]).filter(s => !s.deduped)) {
         const refRow = REF_TABLE[refType]
           ? await c.get(`SELECT amount FROM ${REF_TABLE[refType]} WHERE id=?`, [refId]) : null;
         await notify.onApprovalCreated(c, {
-          approval: ap, refCode: req.body.ref_code || null,
+          approval: { ...ap, ...step, ref_type: refType, ref_id: refId }, refCode: req.body.ref_code || null,
           amount: refRow ? refRow.amount : null, actorUsername: req.user.username,
         });
       }
@@ -150,10 +188,13 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
     if (s.allDepts) {
       let sql = 'SELECT * FROM audit_log ORDER BY id DESC';
       let params = [];
-      if (table && record) { sql = 'SELECT * FROM audit_log WHERE table_name=? AND record_id=? ORDER BY id DESC'; params = [table, record]; }
+      if (table === 'products' && record) {
+        sql = 'SELECT * FROM audit_log WHERE table_name=? AND (record_key=? OR (record_key IS NULL AND record_id::text=?)) ORDER BY id DESC';
+        params = [table, record, record];
+      } else if (table && record) { sql = 'SELECT * FROM audit_log WHERE table_name=? AND record_id=? ORDER BY id DESC'; params = [table, record]; }
       return ok(res, await all(paginateSql(sql, pg), params));
     }
-    if (s.denied || !s.depts.length) return ok(res, []);
+    if (s.denied || !s.depts.length || (table === 'products' && record)) return ok(res, []);
     // Loc theo resource_dept: audit cua ban ghi thuoc phong ban trong scope.
     const ph = s.depts.map(() => '?').join(',');
     let sql = `SELECT a.* FROM audit_log a

@@ -59,7 +59,7 @@ export const GROUPS = [
   {
     name: 'Kinh doanh',
     items: [
-      { id: 'sales', label: 'Sales', need: ['orders.read'] },
+      { id: 'sales', label: 'Kinh doanh', need: ['orders.read'] },
       // RBAC-06: moi module dung quyen DOC rieng, khong dung chung 'orders.read'.
       { id: 'marketing', label: 'Marketing', need: ['marketing.campaigns.read'] },
       { id: 'cskh', label: 'CSKH', need: ['cskh.tickets.read'] },
@@ -68,9 +68,9 @@ export const GROUPS = [
   {
     name: 'Vận hành',
     items: [
-      { id: 'ops', label: 'Ops / Kho', need: ['products.read'] },
-      { id: 'finance', label: 'Finance', need: ['finance.read'] },
-      { id: 'product', label: 'Product', need: ['product.features.read'] },
+      { id: 'ops', label: 'Kho và vận hành', need: ['products.read'] },
+      { id: 'finance', label: 'Tài chính', need: ['finance.read'] },
+      { id: 'product', label: 'Sản phẩm', need: ['product.features.read'] },
       { id: 'qa', label: 'QA', need: ['qa.checks.read'] },
     ],
   },
@@ -78,9 +78,9 @@ export const GROUPS = [
     name: 'Hỗ trợ & Quản trị',
     items: [
       { id: 'approvals', label: 'Phê duyệt', need: ['approvals.read'] },
-      { id: 'hr', label: 'HR', need: ['hr.read'] },
+      { id: 'hr', label: 'Nhân sự', need: ['hr.read'] },
       { id: 'it', label: 'IT', need: ['it.incidents.read'] },
-      { id: 'legal', label: 'Legal', need: ['audit.read'] },
+      { id: 'legal', label: 'Pháp chế', need: ['audit.read'] },
     ],
   },
 ];
@@ -195,6 +195,17 @@ export function orderGroupsForRole(groups, role) {
 export function affectsWorkspace(tab, event) {
   const type = event?.event_type;
   if (!type) return false;
+  const [topic, action] = type.split('.');
+  if (action === 'changed') {
+    const pages = {
+      order: ['sales','finance','ops','marketing'], shipment: ['sales','ops'], stock: ['ops','sales'], purchase: ['ops'],
+      payment: ['finance','sales'], transaction: ['finance'], debt: ['finance','ai'], lead: ['sales','marketing'],
+      customer: ['sales'], campaign: ['marketing'], quote: ['sales'], contract: ['sales','legal'],
+      ticket: ['cskh'], approval: ['approvals','finance','ops','sales','legal','ai'], hr: ['hr'],
+      sop: ['qa'], qa: ['qa'], feature: ['product'], incident: ['it'], risk: ['legal'], ai: ['ai'],
+    };
+    return Object.hasOwn(pages, topic) && (['role','ceo'].includes(tab) || pages[topic].includes(tab));
+  }
   const targets = {
     'approval.created': ['approvals', 'ceo', 'role'],
     'approval.approved': ['approvals', 'ceo', 'role', 'sales', 'finance', 'ops'],
@@ -207,8 +218,8 @@ export function affectsWorkspace(tab, event) {
     'ai.fallback.open': ['ai', 'role'],
     'ai.recovered': ['ai', 'role'],
   };
-  if (['order.created', 'order.paid', 'order.approved', 'order.rejected'].includes(type))
-    return ['sales', 'finance', 'ops', 'ceo', 'role'].includes(tab);
+  if (['order.created', 'order.paid', 'order.approved', 'order.rejected', 'order.cancelled', 'order.refunded'].includes(type))
+    return ['sales', 'finance', 'ops', 'marketing', 'ceo', 'role'].includes(tab);
   if (['shipment.completed', 'shipment.failed', 'shipment.status_changed'].includes(type))
     return ['sales', 'ops', 'ceo', 'role'].includes(tab);
   return Object.hasOwn(targets, type) && targets[type].includes(tab);
@@ -286,6 +297,50 @@ export default function App() {
   const [revision, setRevision] = useState(0);
   const batch = useRef(null);
   const memory = useMemo(() => createWorkspaceMemory(user, perms, scope), [user, perms, scope]);
+  useLayoutEffect(() => {
+    if (!tab || !user || booting) return;
+    const main = document.getElementById('main');
+    const page = document.scrollingElement;
+    if (!main || !page) return;
+    const key = 'scroll:' + tab;
+    const position = memory.get(key) || 0;
+    let restoring = true;
+    let frame, observer, expiry;
+    const save = () => { if (!restoring) memory.remember(key, page.scrollTop); };
+    const finish = () => {
+      restoring = false;
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+      clearTimeout(expiry);
+    };
+    const restore = () => {
+      if (!restoring) return;
+      page.scrollTop = position;
+      if (page.scrollTop >= position - 1) finish();
+    };
+    restore();
+    if (restoring) {
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(restore);
+        observer.observe(main);
+      }
+      frame = requestAnimationFrame(restore);
+      expiry = setTimeout(finish, 1800);
+    }
+    const focusFrame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement?.closest('.erp-side'))
+        main.focus({ preventScroll: true });
+    });
+    const gestures = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    for (const type of gestures) window.addEventListener(type, finish, { passive: true });
+    window.addEventListener('scroll', save, { passive: true });
+    return () => {
+      finish();
+      cancelAnimationFrame(focusFrame);
+      window.removeEventListener('scroll', save);
+      for (const type of gestures) window.removeEventListener(type, finish);
+    };
+  }, [tab, memory, booting, user]);
   const workspaceId = JSON.stringify([user?.id ?? user?.username, user?.role, tab, perms, scope]);
   useEffect(() => () => {
     clearTimeout(batch.current?.timer);
@@ -331,7 +386,7 @@ export default function App() {
     setSearch(memory.get('search:' + id) || '');
     setRouteNotice('');
     requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
-    if (tab !== id && document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    if (record && tab !== id) memory.remember('scroll:' + id, 0);
     return true;
   }, [memory, perms, role, tab]);
   const { toast, notify, clear: clearToasts, viewport: toastViewport } = useToasts(() => goto('notifications'));
@@ -351,11 +406,11 @@ export default function App() {
     // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
     identity: user ? String(user.id ?? user.username ?? '') : '',
     onNotify: n => {
-      if (!n.read_at && !document.hidden && tab !== 'notifications' &&
+      if (!n.silent && !n.read_at && !document.hidden && tab !== 'notifications' &&
           !document.querySelector('.notif-btn[aria-expanded="true"]')) notify(n);
       invalidateWorkspace(n);
     },
-    onReconnect: () => invalidateWorkspace(),
+    onReconnect: topic => invalidateWorkspace(topic ? { event_type: topic + '.changed' } : null),
     onError: (message) => toast(message, 'err'),
   });
 
@@ -601,7 +656,11 @@ export default function App() {
     const targets = { approvals: 'approvals', tickets: 'cskh', shipments: 'ops', orders: 'sales', debts: 'finance' };
     const record = allowed && targets[entity] === id && Number.isSafeInteger(recordId) && recordId > 0
       ? { entity, id: recordId } : null;
-    goto(allowed ? id : 'notifications', record);
+    if (!allowed || (entity === 'shipments' && !perms.includes('shipments.read'))) {
+      toast('Bạn không có quyền mở mục liên quan.', 'info');
+      return;
+    }
+    goto(id, record);
   }
 
   const visibleGroups = useMemo(

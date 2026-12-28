@@ -22,6 +22,8 @@ const NO_REFRESH = [
   '/api/public/customer/logout-all',
   '/api/public/customer/register',
   '/api/public/customer/reset-password',
+  // An expired OTP can itself return 401. Never replay a verification attempt.
+  '/api/public/customer/orders/link',
 ];
 
 export function csrfToken() {

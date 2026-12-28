@@ -60,58 +60,56 @@ app.use('/api/', csrfGuard);
 // Phase 5: version lay tu config.APP_VERSION (1 nguon) — FE doc /api/health.
 const { APP_VERSION } = require('./config');
 app.get('/api/health', (req, res) => ok(res, { status: 'up', service: 'backend', version: APP_VERSION, time: new Date().toISOString() }));
-// V19.3: public readiness PHAI tra trong thoi gian ngan. Probe TCP thay vi
-// fetch/undici (AbortSignal.timeout co the khong fires kieu goi nay trong moi
-// truong nostd) — khong lo URL/loi internal, chi mot boolean.
-function probeTcp(host, port, timeoutMs) {
-  return new Promise((resolve) => {
-    const net = require('net');
-    const socket = net.createConnection({ host, port });
-    let done = false;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      try { socket.destroy(); } catch { /* da dong */ }
-      resolve(v);
-    };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-  });
+// A listening socket alone does not guarantee that the agent can query its database.
+async function agentReady() {
+  const endpoint = new URL('/ready', process.env.AGENT_URL || 'http://localhost:3100');
+  const response = await fetch(endpoint, { signal: AbortSignal.timeout(1500), redirect: 'error' });
+  if (!response.ok) { await response.body?.cancel(); return false; }
+  const body = await response.json();
+  return body?.ok === true && body?.checks?.db === true;
 }
 
+let schedulerFailed = false;
 let shuttingDown = false;
 app.get('/api/ready', async (req, res) => {
   res.set('Cache-Control','no-store');
   if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
   const { get } = require('./common/db');
-  const checks = { db: false };
+  const checks = { db: false, schema: false, scheduler: !schedulerFailed };
   try {
-    await get('SELECT attempt_key FROM checkout_closed_attempts LIMIT 0');
+    await get('SELECT 1');
     checks.db = true;
+    const schema = await get(`SELECT to_regprocedure('bizops_workspace_changed()') IS NOT NULL AS events,
+      to_regclass('bank_payment_allocations') IS NOT NULL AS ledger,
+      to_regclass('scheduler_runs') IS NOT NULL AS jobs`);
+    await get('SELECT c.attempt_key, s.attempt_key, a.record_key, m.order_id FROM checkout_closed_attempts c, service_requests s, audit_log a, stock_moves m LIMIT 0');
+    checks.schema = !!(schema?.events && schema?.ledger && schema?.jobs);
   } catch (e) {
-    checks.db = false;
+    checks.schema = false;
     try { require('./common/logger').error('readiness db fail', { code: e.code || 'DB_UNAVAILABLE' }); } catch (logErr) { void logErr; }
   }
   // Phase 6 (OPS-04): agent_svc la dependency "soft" — offline => degraded
   // (van 200 de khong restart loop backend). Chi bao boolean, khong bao loi.
   try {
-    const u = new URL(process.env.AGENT_URL || 'http://localhost:3100');
-    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
-    checks.agent = await probeTcp(u.hostname, port, 1500);
+    checks.agent = await agentReady();
   } catch {
     checks.agent = false;
   }
   // DB la dependency BAT BUOC — backend khong the chay khong co DB.
   // Agent la dependency "soft" (degraded) — van ready de khong restart loop.
-  const ready = checks.db && !shuttingDown;
+  if (require.main === module && process.env.DISABLE_CRON !== '1' && !schedulerFailed) {
+    const state = require('./common/scheduler').schedulerStatus();
+    checks.scheduler = state.enabled && !state.stopping &&
+      !['overdue','reminders','alerts','tick','plan','sop'].some(job => state.last[job]?.status === 'failed');
+  }
+  // Preserve the ERP during a background job outage. Surface a degraded state.
+  const ready = checks.db && checks.schema && !shuttingDown;
   // V19.3: public readiness CHI thong tin tien trinh + dependency boolean.
   // Khong expose queue depth, executor username/user id, DB error hay alerts:
   // nhung thong tin nay chi co tai /api/ai/control-tower (requirePerm ai.agents.read).
   return res.status(ready ? 200 : 503).json({
     ok: ready,
-    status: ready ? (checks.agent ? 'ready' : 'degraded') : 'not_ready',
+    status: ready ? (checks.agent && checks.scheduler ? 'ready' : 'degraded') : 'not_ready',
     service: 'backend',
     version: APP_VERSION,
     checks,
@@ -144,7 +142,7 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
   if (process.env.DISABLE_CRON !== '1') {
-    try { require('./common/scheduler').initScheduler(); } catch (e) { console.error('scheduler fail', e.message); }
+    try { require('./common/scheduler').initScheduler(); } catch (e) { schedulerFailed = true; console.error('scheduler fail', e.message); }
   }
   // Dang ky 12 Department AI + Central Orchestrator vao ai_agents (idempotent).
   require('./modules/ai/orchestrator').ensureAgents()
@@ -182,13 +180,19 @@ if (require.main === module) {
     //
     // Dung: dong SSE TRUOC de giai phong socket, roi moi dong server.
     try { require('./common/notify-hub').closeAll(); } catch (e) { console.error('close notify hub fail', e.message); }
-    try { require('./common/notify-bridge').stop().catch(() => {}); } catch (e) { console.error('stop notify bridge fail', e.message); }
+    const background = Promise.allSettled([
+      require('./common/notify-bridge').stop(),
+      Promise.resolve().then(() => require('./common/scheduler').drainScheduler(Math.floor(GRACE_MS * .85))),
+    ]);
 
     server.close(async () => {
+      const results = await background;
+      const drained = results.every(r => r.status === 'fulfilled' && r.value !== false);
+      if (!drained) console.error('[shutdown] background jobs did not drain cleanly');
       try { await require('./db/database').closePool(); } catch (e) { console.error('closePool fail', e.message); }
       clearTimeout(force);
       console.log('[shutdown] da dong server + pool');
-      process.exit(0);
+      process.exit(drained ? 0 : 1);
     });
     // Chan cac ket noi dai han con lai (keep-alive / SSE cua instance khac
     // khong do hub quan ly) de callback tren chay ngay, khong cho het GRACE_MS.
@@ -198,7 +202,7 @@ if (require.main === module) {
         console.warn('[shutdown] con ket noi chua dong — dong cuong buc');
         server.closeAllConnections();
       }
-    }, Math.min(2000, Math.floor(GRACE_MS / 3)));
+    }, Math.floor(GRACE_MS * .9));
     drain.unref();
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

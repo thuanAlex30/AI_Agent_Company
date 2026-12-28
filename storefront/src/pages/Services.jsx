@@ -29,6 +29,11 @@ export default function Services({ toast }) {
   const sendingRef = useRef(false);
 
   usePageMeta('Teabreak văn phòng', 'Xem các gói teabreak và gửi yêu cầu báo giá tại BizOps Café.');
+  useEffect(() => {
+    if (!done) return;
+    done.acknowledge();
+    document.getElementById('service-receipt')?.focus();
+  }, [done]);
 
   useEffect(() => {
     let live = true;
@@ -63,8 +68,7 @@ export default function Services({ toast }) {
 
   async function submit(ev) {
     ev.preventDefault();
-    if (sendingRef.current) return;
-    setDone(null);
+    if (sendingRef.current || done) return;
     if (!validate()) {
       requestAnimationFrame(() => document.querySelector('.svc-form [aria-invalid=true]')?.focus());
       return;
@@ -83,7 +87,9 @@ export default function Services({ toast }) {
       setDone(d);
       toast && toast.success('Đã nhận yêu cầu ' + d.code);
     } catch (ex) {
-      setFerr({submit:friendlyOrderError(ex)});
+      setFerr({submit: !ex.status || ex.status >= 500
+        ? 'Chưa xác nhận được kết quả. Hãy giữ nguyên thông tin và gửi lại để nhận mã của cùng yêu cầu.'
+        : friendlyOrderError(ex)});
     } finally {
       sendingRef.current = false;
       setBusy(false);
@@ -126,11 +132,15 @@ export default function Services({ toast }) {
             <button
               type="button"
               className="ui-btn btn-ghost svc-pick"
+              disabled={busy}
               aria-label={`Chọn gói ${s.name}`}
               onClick={() => {
+                setDone(null);
                 setF((v) => ({ ...v, service_id: s.code }));
-                document.querySelector('.svc-form input')?.focus({preventScroll:true});
-                document.querySelector('.svc-form')?.scrollIntoView({block:'start'});
+                requestAnimationFrame(() => {
+                  document.querySelector('.svc-form input')?.focus({preventScroll:true});
+                  document.querySelector('.svc-form')?.scrollIntoView({block:'start'});
+                });
               }}
             >
               Chọn gói này
@@ -150,7 +160,16 @@ export default function Services({ toast }) {
           <p>Điền thông tin liên hệ và thời gian dự kiến. Sau khi gửi, bạn sẽ nhận được mã yêu cầu.</p>
         </div>
 
-        <form className="svc-form" onSubmit={submit} noValidate>
+        {done ? <div id="service-receipt" className="svc-receipt" role="status" tabIndex={-1}>
+          <h3>Đã nhận yêu cầu <strong>{done.code}</strong></h3>
+          <p>Phiếu hỗ trợ <strong>{done.ticket}</strong>. Hãy giữ hai mã này để liên hệ khi cần.</p>
+          <Button variant="ghost" onClick={() => {
+            setDone(null);
+            requestAnimationFrame(() => document.querySelector('.svc-form input')?.focus());
+          }}>Tạo yêu cầu mới</Button>
+        </div> :
+        <form className="svc-form" onSubmit={submit} noValidate aria-busy={busy}>
+        <fieldset disabled={busy} className="svc-fields">
         <Field label="Tên người đặt" required error={ferr.name}>
           <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} autoComplete="name" />
         </Field>
@@ -205,7 +224,7 @@ export default function Services({ toast }) {
         </Field>
 
         <Field label="Địa điểm giao/setup">
-          <Input value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder="tòa nhà, quận/huyện" />
+          <Input value={f.location} maxLength={300} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder="tòa nhà, quận/huyện" />
         </Field>
 
         <Field label="MST (nếu cần VAT)" error={ferr.tax_code}>
@@ -216,18 +235,13 @@ export default function Services({ toast }) {
           <Textarea value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} rows={3} placeholder="khẩu vị, dị ứng, giờ setup…" maxLength={500} />
         </Field>
 
+        </fieldset>
         <Button type="submit" loading={busy} disabled={busy} icon="check">
           {busy ? 'Đang gửi…' : 'Gửi yêu cầu báo giá'}
         </Button>
         {ferr.submit && <p role="alert" className="ui-error">{ferr.submit}</p>}
-        </form>
+        </form>}
       </div>}
-
-      {done ? (
-        <div className="alert ok" role="status">
-          Đã nhận yêu cầu <strong>{done.code}</strong>. Hãy giữ mã này để liên hệ khi cần.
-        </div>
-      ) : null}
     </div>
   );
 }

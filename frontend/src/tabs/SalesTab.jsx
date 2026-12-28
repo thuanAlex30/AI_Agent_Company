@@ -1,3 +1,4 @@
+import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import SalesTrend from '../components/SalesTrend.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { api, fmtVND, sumVND, uuid } from '../api.js';
@@ -9,13 +10,13 @@ import { Icon } from '../components/icons.jsx';
 
 const paymentOf = o => o.payment_status || (['paid', 'partial', 'refunded', 'unpaid'].includes(o.status) ? o.status : null);
 
-async function loadSales({ signal, previous, events } = {}) {
+async function loadSales(access, { signal, previous, events } = {}) {
   const sections = await readSections({
-    leads: () => api('/api/leads', { signal }),
+    leads: access.leads ? () => api('/api/leads', { signal }) : null,
     orders: () => api('/api/orders', { signal }),
-    customers: () => api('/api/customers', { signal }),
-    products: () => api('/api/products', { signal }),
-  }, previous, events, {'orders':['order','approval','shipment'],'leads':[],'customers':['order'],'products':['order','stock']});
+    customers: access.customers ? () => api('/api/customers', { signal }) : null,
+    products: access.products ? () => api('/api/products', { signal }) : null,
+  }, previous, events, {'orders':['order','approval','shipment','payment'],'leads':['lead'],'customers':['order','customer'],'products':['order','stock']});
   return {
     ...sections,
     leads: sections.leads ?? [],
@@ -113,9 +114,13 @@ function Combobox({ id, label, value, options, onPick, placeholder }) {
 const orderLine = (sku = null) => ({ key: uuid(), sku, qty: 1 });
 
 export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
-  const canWriteOrders = !permissions || permissions.includes('orders.write');
+  const canWriteOrders = !permissions || (permissions.includes('orders.write') && permissions.includes('sales.customers.read') && permissions.includes('products.read'));
   const canWriteLeads = !permissions || permissions.includes('leads.write');
-  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadSales, []);
+  const leadsAllowed = !permissions || permissions.includes('sales.leads.read');
+  const customersAllowed = !permissions || permissions.includes('sales.customers.read');
+  const productsAllowed = !permissions || permissions.includes('products.read');
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(params =>
+    loadSales({ leads: leadsAllowed, customers: customersAllowed, products: productsAllowed }, params), [leadsAllowed, customersAllowed, productsAllowed]);
   const [ln, setLn] = useState('');
   const [lp, setLp] = useState('');
   const [cust, setCust] = useState(null); // {id,label}
@@ -157,10 +162,11 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
     reload();
   });
 
+  const orders = useLinkedRows('orders', data?.orders, toast, lastUpdated);
   if (loading && !data) return (<><PageHeader title="Kinh doanh" desc="Đang tải khách hàng, đơn hàng và sản phẩm…" /><LoadingState /></>);
   if (error && !data) return (<><PageHeader title="Kinh doanh" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
-  const { leads, orders, customers, products } = data;
+  const { leads, customers, products } = data;
   const [leadError, orderError, customerError, productError] = data.errors;
   const ordersWritable = canWriteOrders && !orderError && !error;
   const custOptions = customers.map((c) => ({ value: String(c.id), label: `${c.name}${c.code ? ' (' + c.code + ')' : ''}${c.phone ? ' · ' + c.phone : ''}` }));
@@ -189,21 +195,21 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
       <PageHeader
         shortcuts={[
           ['sales-orders', 'Đơn gần nhất'],
-          ['sales-leads', 'Khách tiềm năng'],
+          leadsAllowed && ['sales-leads', 'Khách tiềm năng'],
           canWriteOrders && ['sales-create', 'Lập đơn'],
         ]}
         updatedAt={lastUpdated} stale={stale}
         title="Kinh doanh"
         eyebrow="Bán hàng và khách hàng"
-        desc="Theo dõi cơ hội và đơn hàng. Khi tạo đơn, hệ thống trừ tồn kho và ghi nhận công nợ."
+        desc={canWriteOrders ? "Theo dõi đơn hàng và lập đơn. Kho và công nợ được cập nhật sau khi đơn được duyệt." : "Tra cứu đơn hàng và trạng thái xử lý trong phạm vi của bạn."}
         actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt kinh doanh">
-        <div className="stat-box"><span>Cơ hội đang mở</span><b>{leadError ? '—' : openLeads}</b><em>{leadError ? 'Chưa tải được' : leads.length + ' khách tiềm năng'}</em></div>
+        {leadsAllowed && <div className="stat-box"><span>Cơ hội đang mở</span><b>{leadError ? '—' : openLeads}</b><em>{leadError ? 'Chưa tải được' : leads.length + ' khách tiềm năng'}</em></div>}
         <div className="stat-box"><span>Đơn hàng</span><b>{orderError ? '—' : orders.length}</b><em>trong danh sách đã tải</em></div>
         <div className="stat-box stat-amount"><span>Giá trị đơn hiển thị</span><b>{orderError ? '—' : fmtVND(orderValue)}</b><em>không phải doanh thu đã duyệt</em></div>
-        <div className="stat-box"><span>Khách hàng</span><b>{customerError ? '—' : customers.length}</b><em>trong danh bạ đã tải</em></div>
+        {customersAllowed && <div className="stat-box"><span>Khách hàng</span><b>{customerError ? '—' : customers.length}</b><em>trong danh bạ đã tải</em></div>}
       </div>
 
       {error && <ErrorState error={error} onRetry={reload} />}
@@ -216,7 +222,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
         </div>
       )}
 
-      <div className="split-main-side">
+      <div className={leadsAllowed ? "split-main-side" : "stack"}>
         <div className="stack">
           {canWriteOrders && <SectionCard id="sales-create" command="Mở biểu mẫu tạo đơn hàng" title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
             {order.pending && <div className="alert warn" role="status"><div className="alert-body">{order.sending ? 'Đang gửi đơn hàng…' : 'Chưa xác nhận kết quả tạo đơn. Có thể gửi lại đúng đơn trước đó.'}</div>
@@ -249,7 +255,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
             </form>
           </SectionCard>}
 
-          <SectionCard id="sales-orders" command="Xem danh sách đơn hàng" title="Đơn hàng gần nhất" desc="Có thể hủy đơn chưa thanh toán và hoàn tiền cho đơn đã thanh toán.">
+          <SectionCard id="sales-orders" command="Xem danh sách đơn hàng" title="Đơn hàng gần nhất" desc={canWriteOrders ? "Chọn đơn để xem các thao tác phù hợp với trạng thái thanh toán." : "Chọn một đơn để xem chi tiết."}>
             <DataTable detailTitle="Chi tiết đơn hàng" caption="Đơn hàng đã tải"
               renderDetail={o => {
                 const customer = o.customer_id == null ? null : customers.find(c => String(c.id) === String(o.customer_id));
@@ -282,7 +288,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
           {aiOrder && <OrderAiPanel order={aiOrder} onClose={() => setAiOrder(null)} />}
         </div>
 
-        <div className="stack">
+        {leadsAllowed && <div className="stack">
           <SectionCard id="sales-leads" command="Tìm khách hàng tiềm năng" title="Khách hàng tiềm năng" desc="Chuyển đổi sẽ tạo khách hàng mới.">
             {canWriteLeads && <form data-unsaved={!!(ln || lp) || undefined} onSubmit={(e) => { e.preventDefault(); if (!ln.trim()) { toast('Nhập tên khách hàng', 'err'); return; } m.run('lead', { name: ln.trim(), phone: lp.trim() }).then(() => { setLn(''); setLp(''); }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Tên khách hàng" htmlFor="lead-name"><input id="lead-name" className="input" value={ln} onChange={(e) => setLn(e.target.value)} placeholder="Tên khách hàng" autoComplete="off" /></FormField>
@@ -302,7 +308,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
             entity="leads" rows={leads} pageSize={30} keyOf={(l) => l.id}
               empty={leadError ? <ErrorState error={leadError} onRetry={reload} /> : { title: 'Chưa có khách tiềm năng' }} />
           </SectionCard>
-        </div>
+        </div>}
       </div>
 
       <ConfirmDialog open={!!confirm} danger={confirm?.kind === 'cancel' || confirm?.kind === 'refund'}

@@ -143,13 +143,13 @@ const TOOLS = {
         priority: args.priority || 'normal',
         due_at: args.due_at || null,
         plan_id: args.plan_id || ctx.planId || null,
-        parent_task_id: args.parent_task_id || null,
+        parent_task_id: ctx.taskId || args.parent_task_id || null,
         source: args.source || 'plan',
-        instructions: optStr(args.instructions, 8000),
+        instructions: args.instructions ?? null,
         autonomy_level: Number(args.autonomy_level || 1),
-        requires_verification: args.requires_verification !== false,
+        requires_verification: true,
         verification_method: optStr(args.verification_method, 200),
-        idempotency_key: optStr(args.idempotency_key, 200),
+        idempotency_key: ctx.taskId ? `task:${ctx.taskId}:child` : optStr(args.idempotency_key, 200),
         created_by_agent: ctx.agentKey,
       });
       return { output: t, entity: { type: 'ai_tasks', id: t.id } };
@@ -158,6 +158,9 @@ const TOOLS = {
   'task.assign': {
     async run(ctx, args) {
       const taskId = Number(args.task_id);
+      if (taskId === Number(ctx.taskId) || (!args.agent_key && !args.user_id)) {
+        throw new AppError('VALIDATION', 'Can task dich khac va nguoi hoac agent nhan viec', 400);
+      }
       const target = await ctx.conn.get('SELECT id, dept_code FROM ai_tasks WHERE id=?', [taskId]);
       if (!target) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
       if (target.dept_code) require('../../common/scope').enforceDept(ctx.actor, target.dept_code, `ai_tasks#${taskId}`);
@@ -179,7 +182,13 @@ const TOOLS = {
     async run(ctx, args) {
       const id = Number(args.task_id);
       if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
+      if (id === Number(ctx.taskId) || (!args.status && !require('./verification').hasRealEvidence(args.evidence))) {
+        throw new AppError('VALIDATION', 'Can task dich khac va trang thai hoac bang chung', 400);
+      }
       const tasks = require('./tasks');
+      const target = await ctx.conn.get('SELECT id, dept_code FROM ai_tasks WHERE id=?', [id]);
+      if (!target) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
+      if (target.dept_code) require('../../common/scope').enforceDept(ctx.actor, target.dept_code, 'ai_tasks');
       if (args.evidence && typeof args.evidence === 'object') {
         await tasks.addEvidence(ctx.conn, id, args.evidence, { actor: ctx.agentKey || 'orchestrator', actorType: 'ai' });
       }
@@ -239,13 +248,21 @@ const TOOLS = {
       const { canAccessDept } = require('../../common/scope');
       // Nhac no thuoc nghiep vu tai chinh: agent phai thuoc phong ban duoc phep.
       if (!canAccessDept(ctx.actor, 'finance')) throw new AppError('FORBIDDEN', 'Chi nguoi co pham vi tai chinh duoc nhac no', 403);
-      if (args.debt_id) {
-        const d = await ctx.conn.get('SELECT id FROM debts WHERE id=?', [Number(args.debt_id)]);
-        if (!d) throw new AppError('NOT_FOUND', 'Khong tim thay khoan no', 404);
-        const r = await fin.remindDebt(ctx.conn, Number(args.debt_id), ctx.agentKey || 'ai');
-        return { output: r, entity: { type: 'reminder_log', id: null } };
+      const overdueOnly = args.scope === 'overdue';
+      if (args.scope != null && !['overdue', 'all'].includes(args.scope)) throw new AppError('VALIDATION', 'scope khong hop le', 400);
+      if (Object.hasOwn(args, 'debt_id')) {
+        const debtId = Number(args.debt_id);
+        if (!Number.isSafeInteger(debtId) || debtId <= 0) throw new AppError('VALIDATION', 'debt_id khong hop le', 400);
+        await require('../../common/scope').assertBusinessScope(ctx.conn, ctx.actor, 'debts', debtId);
+        const d = await ctx.conn.lock(
+          `SELECT id FROM debts WHERE id=? AND type='receivable' AND status IN ('open','overdue') AND amount>paid
+           ${overdueOnly ? 'AND due_date < ?' : ''}`, overdueOnly ? [debtId, require('../../common/db').todayVN()] : [debtId]);
+        if (!d) throw new AppError('VALIDATION', 'Khoan no khong thuoc pham vi nhac', 400);
+        const r = await fin.remindDebt(ctx.conn, debtId, ctx.agentKey || 'ai');
+        return { output: r, entity: { type: 'reminder_log', id: r.log_id } };
       }
-      const r = await fin.remindAll(ctx.conn, ctx.agentKey || 'ai', ctx.actor);
+      if (!overdueOnly && args.scope !== 'all') throw new AppError('VALIDATION', 'Can debt_id hoac scope nhac no', 400);
+      const r = await fin.remindAll(ctx.conn, ctx.agentKey || 'ai', ctx.actor, { overdueOnly });
       return { output: r, entity: { type: 'reminder_log', id: null } };
     },
   },

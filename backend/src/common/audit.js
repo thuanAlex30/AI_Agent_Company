@@ -15,6 +15,14 @@ async function writeAudit(conn, actor, action, table, recordId, oldJson, newJson
   if (!conn || typeof conn.run !== 'function') {
     throw new AppError('GOV', 'writeAudit phai chay trong transaction (INV-2)', 500);
   }
+  // SKU is a text key, even when it consists entirely of digits.
+  if (table === 'products') {
+    await conn.run(
+      'INSERT INTO audit_log(actor,action,table_name,record_key,old_json,new_json) VALUES(?,?,?,?,?,?)',
+      [String(actor || 'system'), action, table, recordId, oldS, newS]
+    );
+    return true;
+  }
   await conn.run(
     'INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
     [String(actor || 'system'), action, table, recordId, oldS, newS]

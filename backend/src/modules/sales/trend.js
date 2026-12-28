@@ -4,7 +4,7 @@ const db = require('../../common/db');
 const { AppError } = require('../../common/errors');
 const { resolveScope } = require('../../common/scope');
 const { optionalDate, reqIntPos } = require('../../common/validate');
-const { APPROVED_REVENUE_SQL } = require('./service');
+const { APPROVED_REVENUE_SQL, GROSS_REVENUE_SQL, REFUNDED_REVENUE_SQL } = require('./service');
 
 function requiredDay(query, field) {
   const day = optionalDate(query, field);
@@ -16,7 +16,7 @@ function requiredDay(query, field) {
 
 // orders.order_date is already a Vietnamese business DATE (todayVN). Compare
 // dates directly so the index is usable and the session time zone is irrelevant.
-function approvedOrders(user, from, to) {
+function approvedOrders(user, from, to, predicate = APPROVED_REVENUE_SQL) {
   const scope = resolveScope(user);
   if (scope.denied || !['all', 'dept', 'own'].includes(scope.scopeRead) ||
       (!scope.allDepts && !scope.depts.length)) {
@@ -40,7 +40,7 @@ function approvedOrders(user, from, to) {
   }
   return {
     sql: `FROM orders o ${joins}
-          WHERE o.order_date BETWEEN ?::date AND ?::date AND ${APPROVED_REVENUE_SQL}`,
+          WHERE o.order_date BETWEEN ?::date AND ?::date AND ${predicate}`,
     params: [...params, from, to],
   };
 }
@@ -52,12 +52,13 @@ async function daily(user, query) {
   if (length < 1 || length > 366) {
     throw new AppError('VALIDATION', 'Khoảng ngày phải từ 1 đến 366 ngày', 400, { fields: ['from', 'to'] });
   }
-  const { sql, params } = approvedOrders(user, from, to);
+  const { sql, params } = approvedOrders(user, from, to, GROSS_REVENUE_SQL);
   // Generate zeroes only in the successful aggregate. Cast money to text before
   // the driver's BIGINT/NUMERIC parsers can round it through a JavaScript Number.
   const result = await db.get(
     `WITH daily AS (
-       SELECT o.order_date, SUM(o.amount) AS revenue, COUNT(*) AS orders
+       SELECT o.order_date, SUM(o.amount) FILTER (WHERE ${APPROVED_REVENUE_SQL}) AS revenue, COUNT(*) FILTER (WHERE ${APPROVED_REVENUE_SQL}) AS orders,
+              SUM(o.amount) AS gross, SUM(o.amount) FILTER (WHERE ${REFUNDED_REVENUE_SQL}) AS refunded
        ${sql} GROUP BY o.order_date
      ), calendar AS (
        SELECT ?::date + n AS day FROM generate_series(0, ?::int) AS series(n)
@@ -65,9 +66,15 @@ async function daily(user, query) {
      SELECT json_agg(json_build_object(
               'day', to_char(c.day, 'YYYY-MM-DD'),
               'revenue', COALESCE(d.revenue, 0)::text,
+              'netRevenue', COALESCE(d.revenue, 0)::text,
+              'grossRevenue', COALESCE(d.gross, 0)::text,
+              'refundedRevenue', COALESCE(d.refunded, 0)::text,
               'orders', COALESCE(d.orders, 0)
             ) ORDER BY c.day) AS days,
             COALESCE(SUM(d.revenue), 0)::text AS revenue,
+            COALESCE(SUM(d.revenue), 0)::text AS "netRevenue",
+            COALESCE(SUM(d.gross), 0)::text AS "grossRevenue",
+            COALESCE(SUM(d.refunded), 0)::text AS "refundedRevenue",
             COALESCE(SUM(d.orders), 0) AS orders
      FROM calendar c LEFT JOIN daily d ON d.order_date=c.day`,
     [...params, from, length - 1]

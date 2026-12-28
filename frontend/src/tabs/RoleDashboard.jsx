@@ -180,9 +180,10 @@ function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, cho
 }
 
 const aiTopics = ['ai'];
-const entities = { ap: 'approvals', orders: 'orders', debts: 'debts', receivables: 'debts', tx: 'transactions', inc: 'it_incidents', po: 'purchase_orders', shp: 'shipments', t: 'tickets', sla: 'tickets', qa: 'qa_checks', risks: 'risks', leads: 'leads' };
+const entities = { defects: 'qa_checks', testing: 'product_features', ap: 'approvals', orders: 'orders', debts: 'debts', receivables: 'debts', tx: 'transactions', inc: 'it_incidents', po: 'purchase_orders', shp: 'shipments', t: 'tickets', sla: 'tickets', qa: 'qa_checks', risks: 'risks', leads: 'leads' };
 export default function RoleDashboard({ user, permissions, scope, toast, onNavigate, notif }) {
   const role = user?.role;
+  const dashboardSearch = useSearch();
   const focus = focusForRole(role);
   const blocks = useMemo(() => blocksFor(role, permissions, scope), [role, permissions, scope]);
   const [section, setSection] = useWorkspaceValue('role-section:' + role, null);
@@ -227,8 +228,9 @@ export default function RoleDashboard({ user, permissions, scope, toast, onNavig
     requestAnimationFrame(() => jumpToSection('dataset-' + id));
   }
   const priorities = visible.flatMap(([id]) => {
-    const rows = data.out[id];
-    if (!Array.isArray(rows)) return [];
+    const sourceRows = data.out[id];
+    if (!Array.isArray(sourceRows)) return [];
+    const rows = filterRows(sourceRows, dashboardSearch, columnsFor(DATASETS[id].fields || [], sourceRows));
     return (DATASETS[id].queues || []).map((q, index) => ({
       ...q, id, index, total: rows.length, value: rows.filter(row => q.match(row, data.updated[id])).length,
     }));
@@ -241,7 +243,7 @@ export default function RoleDashboard({ user, permissions, scope, toast, onNavig
         aria-pressed={selected} onClick={() => showSource(q.id, selected ? null : q.index)}>
         <span className="queue-label">{q.label}</span><Icon name="arrowRight" size={15} />
         <strong>{q.value}</strong>
-        <small>{data.errors[q.id] ? 'Dữ liệu cũ' : 'trong ' + q.total + ' bản ghi đã tải'}</small>
+        <small>{data.errors[q.id] ? 'Dữ liệu cũ' : 'trong ' + q.total + (dashboardSearch ? ' bản ghi khớp tìm kiếm' : ' bản ghi đã tải')}</small>
         <span className="queue-track" aria-hidden="true"><i style={{ transform: 'scaleX(' + (q.total ? q.value / q.total : 0) + ')' }} /></span>
       </button>;
     })}

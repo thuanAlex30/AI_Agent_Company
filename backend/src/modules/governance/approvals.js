@@ -2,7 +2,7 @@ const { AppError } = require('../../common/errors');
 const fs = require('fs');
 const path = require('path');
 const { writeAudit } = require('../../common/audit');
-const { insertedId, nowISO } = require('../../common/db');
+const { insertedId, nowISO, norm } = require('../../common/db');
 
 let matrixCache = null;
 function loadMatrix() {
@@ -84,7 +84,8 @@ function contractExtraLegalApplies(amount, note, rule) {
   if (reMatch) {
     const src = reMatch[1].trim();
     try {
-      if (new RegExp(src, 'i').test(String(note || ''))) return true;
+      const re = new RegExp(src, 'i');
+      if (re.test(String(note || '')) || re.test(norm(note || ''))) return true;
     } catch { /* regex khong hop le -> bo qua */ }
   }
   return false;
@@ -149,9 +150,11 @@ function assertApprovable(refType, row) {
 
 // P1-6: KHONG tin `level` tu client - LUON tinh tu approval-matrix.json.
 // Client gui `level` khac cap that => 400 (khong throw 500).
-async function requestApproval(conn, { ref_type, ref_id, requester, requester_username = null, level = null, note = null }) {
+async function requestApproval(conn, input) {
   const db = require('../../common/db');
-  const c = (conn && conn.run) ? conn : db;
+  if (!conn) return db.tx((c) => requestApproval(c, input));
+  const c = conn;
+  const { ref_type, ref_id, requester, requester_username = null, level = null, note = null } = input;
   // PHASE 4 (A1): them 'order' (don hang can duyet truoc khi tru kho).
   if (!['contract', 'purchase_order', 'expense', 'leave', 'discount', 'order'].includes(ref_type)) {
     throw new AppError('VALIDATION', 'ref_type khong hop le', 400);
@@ -168,20 +171,19 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
   const row = (await lockDocument(c, ref_type, ref_id)) || await c.get(`SELECT * FROM ${tbl} WHERE id=?`, [ref_id]);
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
   assertApprovable(ref_type, row);
+  if (ref_type === 'contract') return requestContractApproval(c, row, input);
   // F-03: nguoi de xuat khong duoc de xuat buoc ma chinh ho (hoac dong nghiep cung
   // chung tu) se phai duyet — chi ghi nhan o day, chan o decideApproval.
 
   // P1-6 / INV-6: cap duyet LUON tu approval-matrix.json — KHONG tin client.
   const amount = Number(row.amount || 0);
-  const lv = levelForAmount(amount, ref_type === 'order' ? 'order' : (ref_type === 'contract' ? 'contract' : 'expense_po'));
+  const lv = levelForAmount(amount, ref_type);
 
-  if (level && level !== lv && !(extraLevelsFor(ref_type, amount, note) || []).includes(level)) {
+  if (level && level !== lv) {
     throw new AppError('VALIDATION', `Cap duyet bat buoc cho ${ref_type} la '${lv}', khong cho ep cap '${level}'`, 400);
   }
   if (lv === 'director/cfo') throw new AppError('VALIDATION', 'Level director/cfo gop bi cam (dung cfo)', 400);
-  // Cap duyet cuoi cung: cap chinh (tu matrix) hoac cap bo sung (legal).
-  const finalLevel = (level && level !== lv && (extraLevelsFor(ref_type, amount, note) || []).includes(level))
-    ? level : lv;
+  const finalLevel = lv;
   // PHASE 4 (A1): 1 don chi can 1 yeu cau duyet dang mo (idempotent khi retry).
   // Chi dedupe khi CUNG nguoi yeu cau + cung cap (khong lay approval cua nguoi khac
   // => giu dung quy tac "requester khong duoc tu duyet").
@@ -207,6 +209,59 @@ async function requestApproval(conn, { ref_type, ref_id, requester, requester_us
   await assignApprovalScope(c, id, tbl, ref_id);
   await writeAudit(c, String(requester_username || requester || 'system'), 'create', 'approvals', id, null, { ref_type, ref_id, level: finalLevel, note });
   return { id, level: finalLevel };
+}
+
+// A resubmission may add review requirements. Removing a risk note cannot
+// cancel legal review. Decisions on a superseded revision never sign a new one.
+function requiredContractLevels(contract, rows, note) {
+  const amount = Number(contract.amount);
+  const legal = needsLegal('contract', amount, note) || rows.some((row) =>
+    row.level === 'legal' || row.required_levels?.includes('legal') || needsLegal('contract', amount, row.note));
+  return [levelForContract(amount), ...(legal ? ['legal'] : [])];
+}
+
+async function requestContractApproval(c, contract, { requester, requester_username, level, note }) {
+  const rows = await lockDocumentApprovals(c, 'contract', contract.id);
+  const latest = rows.at(-1);
+  const current = rows.filter((row) => row.contract_revision === latest.contract_revision);
+  const nextNote = note == null ? latest?.note ?? null : String(note).trim() || null;
+  const required = requiredContractLevels(contract, current, nextNote);
+  const target = level || required[0];
+  if (!required.includes(target)) throw new AppError('VALIDATION', 'Cấp duyệt không hợp lệ cho hợp đồng.', 400);
+  const changed = !latest || nextNote !== latest.note || !current.some((row) => row.level === required[0]) ||
+    current.some((row) => !row.required_levels?.length);
+  const revision = Number(latest?.contract_revision || 0) + (changed ? 1 : 0);
+  const actor = String(requester_username || requester || 'system');
+  if (changed) {
+    for (const row of current.filter((r) => r.status === 'pending')) {
+      await c.run("UPDATE approvals SET status='rejected', decided_at=?, decision_note=? WHERE id=? AND status='pending'",
+        [nowISO(), 'Đã thay thế bằng lần trình duyệt mới', row.id]);
+      await writeAudit(c, actor, 'update', 'approvals', row.id, { status: 'pending' }, { status: 'rejected', superseded_by_revision: revision });
+    }
+  }
+  const steps = [];
+  for (const step of required) {
+    const existing = !changed && current.find((row) => row.level === step &&
+      ['pending','approved'].includes(row.status) && (step !== target || Number(row.requester) === Number(requester)));
+    if (existing) {
+      steps.push({ id: existing.id, level: step, deduped: true });
+      continue;
+    }
+    const r = await c.run(`INSERT INTO approvals(ref_type,ref_id,requester,level,status,note,contract_revision,required_levels)
+      VALUES('contract',?,?,?,'pending',?,?,?)`, [contract.id, requester, step, nextNote, revision, required]);
+    const id = insertedId(r, 'approvals');
+    await assignApprovalScope(c, id, 'contracts', contract.id);
+    await writeAudit(c, actor, 'create', 'approvals', id, null, {
+      ref_type: 'contract', ref_id: contract.id, level: step, note: nextNote, contract_revision: revision, required_levels: required,
+    });
+    steps.push({ id, level: step });
+  }
+  if (contract.status === 'draft') await c.run("UPDATE contracts SET status='pending_approval' WHERE id=?", [contract.id]);
+  if (contract.status === 'draft' || steps.some((step) => !step.deduped)) {
+    await writeAudit(c, actor, 'update', 'contracts', contract.id, { status: contract.status },
+      { status: 'pending_approval', contract_revision: revision, required_levels: required });
+  }
+  return { ...steps.find((step) => step.level === target), contract_revision: revision, required_levels: required, steps };
 }
 
 /**
@@ -311,6 +366,9 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
 
     if (document) assertApprovable(ap.ref_type, document);
+    if (ap.ref_type === 'contract' && ap.contract_revision !== docApprovals.at(-1).contract_revision) {
+      throw new AppError('CONFLICT', 'Yêu cầu đã được thay thế bằng lần trình duyệt mới.', 409);
+    }
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && Number(ap.requester) === Number(decider)) {
       await auditSodDenied(ap, decider, decider_username, { rule: 'self_approval', decider });
@@ -376,7 +434,13 @@ async function propagateApproval(c, ap, decision, actor) {
   };
   if (decision !== 'approved') {
     // rejected -> danh dau chung tu rejected/cancelled nhe
-    if (ap.ref_type === 'contract') await c.run("UPDATE contracts SET status='rejected' WHERE id=?", [ap.ref_id]);
+    if (ap.ref_type === 'contract') {
+      await c.run("UPDATE contracts SET status='rejected' WHERE id=?", [ap.ref_id]);
+      const closed = await c.query(`UPDATE approvals SET status='rejected', decided_at=?, decision_note=?
+        WHERE ref_type='contract' AND ref_id=? AND status='pending' RETURNING id`, [nowISO(), 'Hợp đồng bị từ chối', ap.ref_id]);
+      for (const row of closed) await writeAudit(c, actor, 'update', 'approvals', row.id, { status: 'pending' }, { status: 'rejected', rejected_by_step: ap.id });
+      await writeAudit(c, actor, 'update', 'contracts', ap.ref_id, null, { status: 'rejected' });
+    }
     if (ap.ref_type === 'purchase_order') await c.run("UPDATE purchase_orders SET status='rejected' WHERE id=?", [ap.ref_id]);
     // PHASE 4 (A1): tu choi don => rejected + hoan tac toan bo + tien vao hang doi hoan.
     if (ap.ref_type === 'order') {
@@ -415,17 +479,10 @@ async function propagateApproval(c, ap, decision, actor) {
       ? (await c.lock('SELECT * FROM contracts WHERE id=?', [ap.ref_id]))
       : await c.get('SELECT * FROM contracts WHERE id=?', [ap.ref_id]);
     if (!ct) return;
-    const rows = await c.query("SELECT * FROM approvals WHERE ref_type='contract' AND ref_id=? AND status='approved'", [ap.ref_id]);
-    const levels = rows.map((r) => r.level);
-    // P1-6: cap chinh dung theo matrix (contract routing).
-    const needMain = levelForContract(Number(ct.amount));
-    const matrix = loadMatrix();
-    const mainOk = levels.some((l) => ((matrix.levels[l] || {}).covers || []).includes(needMain));
-    // P1-6: note THAT cua approval (khong phai ma chung tu) quyet dinh legal.
-    const allNotes = rows.map((r) => r.note || '').join(' ');
-     const legalNeeded = needsLegal('contract', Number(ct.amount), allNotes);
-    const legalOk = legalNeeded ? levels.includes('legal') : true;
-    if (mainOk && legalOk && ct.status !== 'signed') {
+    const rows = await c.query("SELECT * FROM approvals WHERE ref_type='contract' AND ref_id=? AND contract_revision=?", [ap.ref_id, ap.contract_revision]);
+    const required = new Set([...requiredContractLevels(ct, rows), ...rows.flatMap((r) => r.required_levels || [])]);
+    if (rows.every((r) => r.status === 'approved') &&
+        [...required].every((level) => rows.some((r) => canDecide(r.level, level))) && ct.status !== 'signed') {
       // P1-6: set signed_date khi chuyen sang 'signed'.
       await c.run("UPDATE contracts SET status='signed', signed_date=? WHERE id=?", [nowISO().slice(0, 10), ap.ref_id]);
       await writeAudit(c, actor, 'update', 'contracts', ap.ref_id, { status: ct.status }, { status: 'signed' });
@@ -450,7 +507,7 @@ async function propagateApproval(c, ap, decision, actor) {
     } else if (ct.status === 'draft' || ct.status === 'pending_approval') {
       await c.run("UPDATE contracts SET status='pending_approval' WHERE id=?", [ap.ref_id]);
     }
-     }
+  }
   if (ap.ref_type === 'purchase_order') {
     const po = typeof c.lock === 'function'
       ? (await c.lock('SELECT * FROM purchase_orders WHERE id=?', [ap.ref_id]))

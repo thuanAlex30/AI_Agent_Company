@@ -49,7 +49,7 @@ function Coupon({basket}) {
       <button type="button" className="ui-btn btn-ghost" onClick={() => setCoupon('')}>Gỡ mã</button></div>}
   </>;
 }
-export function Totals({basket, checkout, showCoupon = true, onClose, detailsId, children}) {
+export function Totals({basket, checkout, showCoupon = true, onClose, detailsId, children, reloadShipping}) {
   const {quote, message, changed, pending, retry, unavailable, invalid} = basket;
   return <>
     <div id={detailsId} className="purchase-cost-details">
@@ -63,7 +63,13 @@ export function Totals({basket, checkout, showCoupon = true, onClose, detailsId,
     </div>
     {showCoupon && invalid && <p className="ui-error" role="alert">{couponReason(quote.promo?.reason)}</p>}
     {pending && <p className="purchase-note" role="status">Đang cập nhật giá…</p>}
-    {message && <div className="purchase-actions"><p className="ui-error" role="alert">{message}</p> <button type="button" className="ui-btn btn-ghost" onClick={retry}>Thử lại</button></div>}
+    {message && <div className="purchase-actions"><p className="ui-error" role="alert">{message}</p>
+      {basket.errorCode === 'SHIPPING_UNAVAILABLE' && reloadShipping
+        ? <button type="button" className="ui-btn btn-ghost" onClick={reloadShipping}>Tải lại phương thức giao</button>
+        : basket.errorCode === 'ZERO_TOTAL'
+          ? <Link className="ui-btn btn-ghost" to="/gio" onClick={onClose}>Sửa giỏ hàng</Link>
+          : <button type="button" className="ui-btn btn-ghost" onClick={retry}>Thử lại</button>}
+    </div>}
     {unavailable && <p role="alert">Vui lòng bỏ món hết hàng hoặc ngừng bán trong <Link to="/gio" onClick={onClose}>giỏ hàng</Link>.</p>}
     {changed && <p role="alert">Giá món đã thay đổi. Vui lòng kiểm tra lại đơn.</p>}
     {quote && <div className="purchase-totals purchase-grand-total">

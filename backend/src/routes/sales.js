@@ -190,24 +190,12 @@ router.post('/contracts/:id/submit-approval', requireScoped('quotes.write'), asy
       if (!['draft', 'pending_approval'].includes(ct.status)) {
         throw new AppError('CONFLICT', 'Hop dong khong con o buoc trinh duyet', 409);
       }
-      if (ct.status === 'draft') await c.run('UPDATE contracts SET status=? WHERE id=?', ['pending_approval', ct.id]);
       const ap = await gov.requestApproval(c, {
         ref_type: 'contract', ref_id: ct.id,
         requester: req.user.id, requester_username: req.user.username,
         note: req.body.note || null,
       });
-      // P1-6: cap duyet BO SUNG (legal) theo approval-matrix.json
-      // (`amount_routing.contract_extra_legal`) — 1 approval rieng biet.
-      for (const lv of gov.extraLevelsFor('contract', Number(ct.amount), req.body.note || '')) {
-        if (lv === ap.level) continue;
-        await gov.requestApproval(c, {
-          ref_type: 'contract', ref_id: ct.id,
-          requester: req.user.id, requester_username: req.user.username,
-          level: lv, note: req.body.note || null,
-        });
-      }
-      await writeAudit(c, req.user.username, 'update', 'contracts', ct.id, { status: ct.status }, { status: 'pending_approval', level: ap.level });
-      return { id: ct.id, status: 'pending_approval', level: ap.level };
+      return { id: ct.id, status: 'pending_approval', level: ap.level, required_levels: ap.required_levels, contract_revision: ap.contract_revision };
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }
@@ -309,22 +297,18 @@ router.get('/sales/trend/orders', requireScoped('sales.kpi.read'), requireScoped
 
 router.get('/sales/kpi', requireScoped('sales.kpi.read'), async (req, res) => {
   try {
-    const { sinceVN } = require('../common/db');
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
     // Phase 3: KPI tinh TRONG scope (khong lo du lieu toan cong ty).
     // [L8] Doanh thu: dung CHUNG dinh nghia APPROVED_REVENUE_SQL (khong tu viet
     // dieu kien rieng) => don pending_approval khong vao KPI.
-    const rows = await scopedList(null, req.user, 'orders',
-      `SELECT o.amount, o.status, o.order_date FROM orders o WHERE o.order_date >= ? AND ${salesService.APPROVED_REVENUE_SQL}`,
-      [sinceVN(30)]);
-    const rev = rows.reduce((a, r) => a + Number(r.amount || 0), 0);
+    const revenue = await salesService.revenue30d(null, req.user);
     const won = await scopedList(null, req.user, 'leads', "SELECT l.id FROM leads l WHERE l.stage='won'");
     const total = await scopedList(null, req.user, 'leads', 'SELECT l.id FROM leads l');
     const winRate = total.length ? Math.round((won.length / total.length) * 1000) / 10 : 0;
     // Header de audit: FE/ops biet pham vi du lieu duoc tinh.
     res.setHeader('X-Scope-Depts', s.allDepts ? 'ALL' : s.depts.join(','));
-    return ok(res, { revenue30d: rev, orders30d: rows.length, win_rate: winRate });
+    return ok(res, { ...revenue, win_rate: winRate });
   } catch (e) { return fail(res, e); }
 });
 

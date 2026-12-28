@@ -56,12 +56,14 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
     const scopePlan = planScopeWhere(req.user);
     const scopeDecision = decisionScopeWhere(req.user);
     const scopeFinding = findingScopeWhere(req.user);
-    const [agents, openTasks, overdue, fallbackOpen, recentActions, denied, plans, brief, pendingDecisions, riskFindings, learningMetrics, aiQueue] = await Promise.all([
+    const riskSince = new Date(Date.now() - 7 * 864e5).toISOString();
+    const [agents, openTasks, taskCounts, fallbackOpen, recentActions, denied, plans, brief, pendingDecisions, riskFindings, learningMetrics, aiQueue, decisionCounts, riskCounts] = await Promise.all([
       orchestrator.agentStatus(null, req.user),
       // Task chi trong pham vi nguoi xem (khong lo viec phong ban khac).
       db.query(`SELECT * FROM ai_tasks t WHERE ${scopeTask.sql} ORDER BY t.id DESC LIMIT 50`, scopeTask.params),
-      db.query(`SELECT COUNT(*) c FROM ai_tasks t WHERE ${scopeTask.sql} AND t.sla_due_at IS NOT NULL AND t.sla_due_at < ? AND t.status NOT IN ('completed','cancelled','failed')`,
-        [...scopeTask.params, new Date().toISOString()]),
+      db.get(`SELECT COUNT(*) FILTER (WHERE t.sla_due_at < NOW() AND t.status NOT IN ('completed','cancelled','failed')) AS overdue,
+                     COUNT(*) FILTER (WHERE t.status IN ('assigned','accepted','queued')) AS queue_depth
+                FROM ai_tasks t WHERE ${scopeTask.sql}`, scopeTask.params),
       // Fallback: khong co task/agent mapping => chi nguoi duoc giao xu ly thay.
       db.query(`SELECT f.* FROM ai_fallback f WHERE f.status IN ('open','taken_over') AND ${scopeFallback.sql}
                  ORDER BY f.id DESC LIMIT 50`, scopeFallback.params),
@@ -85,9 +87,14 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
                    AND (f.conflict_group IS NOT NULL OR f.kind IN ('hypothesis','unknown','weak_inference'))
                    AND ${scopeFinding.sql}
                  ORDER BY f.id DESC LIMIT 50`,
-        [new Date(Date.now() - 7 * 864e5).toISOString(), ...scopeFinding.params]),
+        [riskSince, ...scopeFinding.params]),
       require('../modules/ai/learning').metrics(db, { sc }),
-      orchestrator.queueStatus(),
+      orchestrator.queueStatus(db, req.user),
+      db.get(`SELECT COUNT(*) AS pending, COUNT(*) FILTER (WHERE d.required_approval) AS needs_approval
+                FROM ai_decisions d WHERE d.status IN ('proposed','needs_human') AND ${scopeDecision.sql}`, scopeDecision.params),
+      db.get(`SELECT COUNT(*) FILTER (WHERE f.conflict_group IS NOT NULL) AS conflicts,
+                     COUNT(*) FILTER (WHERE f.kind IN ('hypothesis','unknown','weak_inference')) AS low_evidence
+                FROM ai_findings f WHERE f.observed_at > ? AND ${scopeFinding.sql}`, [riskSince, ...scopeFinding.params]),
     ]);
     return ok(res, {
       generated_at: new Date().toISOString(),
@@ -98,7 +105,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
         sales: brief.sales || null, finance: brief.finance || null, ops: brief.ops || null,
         cskh: brief.cskh || null, hr: brief.hr || null, qa: brief.qa || null, it: brief.it || null,
       },
-      tasks: { recent: openTasks, overdue: Number(overdue?.[0]?.c || 0) },
+      tasks: { recent: openTasks, overdue: Number(taskCounts.overdue) },
       fallback: fallbackOpen,
       actions: { recent: recentActions, blocked: denied },
       plans,
@@ -108,12 +115,13 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
       // --- V15 Control Tower sections (deu doc tu DB that) ---
       decision_center: {
         pending: pendingDecisions,
-        needs_approval: pendingDecisions.filter((d) => d.required_approval).length,
+        pending_count: Number(decisionCounts.pending),
+        needs_approval: Number(decisionCounts.needs_approval),
       },
       risk_center: {
         items: riskFindings,
-        conflicts: riskFindings.filter((f) => f.conflict_group).length,
-        low_evidence: riskFindings.filter((f) => ['hypothesis', 'unknown', 'weak_inference'].includes(String(f.kind))).length,
+        conflicts: Number(riskCounts.conflicts),
+        low_evidence: Number(riskCounts.low_evidence),
         // Phoi nhiem tai chinh = AR qua han (so that tu overview), khong phai tong AR.
         financial_exposure: brief.finance ? { ar_overdue: brief.finance.ar_overdue ?? null, ar_overdue_count: brief.finance.ar_overdue_count ?? null, unit: 'VND' } : null,
       },
@@ -124,8 +132,8 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
           key: a.key, dept: a.dept, status: a.status, circuit_state: a.circuit_state,
           last_heartbeat_at: a.last_heartbeat_at, budget: a.budget,
         })),
-        escalation_open: fallbackOpen.length,
-        queue_depth: openTasks.filter((t) => ['assigned', 'accepted', 'queued'].includes(String(t.status))).length,
+        escalation_open: health.fallback.open + health.fallback.taken_over,
+        queue_depth: Number(taskCounts.queue_depth),
       },
       learning_center: learningMetrics,
       data_quality: {
@@ -182,7 +190,7 @@ router.get('/ai/tasks', requirePerm('ai.tasks.read'), async (req, res) => {
     if (req.query.assignee_agent) { where.push('assignee_agent=?'); params.push(req.query.assignee_agent); }
     if (req.query.assignee_user) { where.push('assignee_user=?'); params.push(Number(req.query.assignee_user)); }
     const lim = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
-    const rows = await db.query(`SELECT * FROM ai_tasks WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ${lim}`, params);
+    const rows = await db.query(`SELECT t.* FROM ai_tasks t WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ${lim}`, params);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -276,7 +284,7 @@ router.patch('/ai/tasks/:id', async (req, res) => {
       if (req.body.evidence) await tasks.addEvidence(c, t.id, req.body.evidence, { actor: req.user.username, actorType: 'human' });
       // verification do BACKEND tao tu DB that, KHONG nhan tu body.
       const verification = wanted === 'completed'
-        ? await tasks.buildVerification(c, t.id, { actor: actorOf(req) })
+        ? await tasks.buildVerification(c, t.id, { actor: actorOf(req), humanReview: true })
         : null;
       return tasks.transition(c, t.id, wanted, {
         actor: req.user.username, actorType: 'human', note: req.body.note || null, verification,

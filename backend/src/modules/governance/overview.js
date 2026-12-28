@@ -28,14 +28,21 @@ async function getOverview(conn, user) {
   const s = scopeMod.resolveScope(user || { role: 'owner' });
   const want = (dept) => (internal ? true : scopeMod.canAccessDept(user || {}, dept));
   const isGlobal = internal || s.allDepts;
+  // Scope the input to each aggregate, including nested customer counts.
+  const one = async (table, sql, args = []) => isGlobal
+    ? c.get(sql, args)
+    : (await scopeMod.scopedList(c, user, table, sql, args))[0];
+  const byDept = (sql, args = [], all = isGlobal) => all
+    ? c.get(sql, args)
+    : c.get(sql + ' AND dept_code = ANY(?::text[])', [...args, s.depts]);
 
   // --- CEO: chi owner/ceo/director (khoi) ---------------------------------
   if (isGlobal || want('ceo')) {
     out.ceo = await safe(async () => {
-      const emp = await c.get("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
+      const emp = await byDept("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
       // PHASE 4 (A10): doanh thu chi tinh don DA DUYET (khong tinh don cho duyet).
-      const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
-      const appr = await c.get("SELECT COUNT(*) c FROM approvals WHERE status='pending'");
+      const rev = await one('orders', `SELECT COALESCE(SUM(amount),0) s FROM orders o WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
+      const appr = await one('approvals', "SELECT COUNT(*) c FROM approvals a WHERE status='pending'");
       return { headcount: Number(emp?.c || 0), revenue30d: Number(rev?.s || 0), approvals_pending: Number(appr?.c || 0) };
     });
   } else {
@@ -46,16 +53,16 @@ async function getOverview(conn, user) {
   if (want('sales')) {
     out.sales = await safe(async () => {
       // PHASE 4 (A10): chi tinh don DA DUYET.
-      const rev = await c.get(`SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
-      const won = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='won'");
-      const lost = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='lost'");
+      const rev = await one('orders', `SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders o WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
+      const won = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='won'");
+      const lost = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='lost'");
       const w = Number(won?.c || 0), l = Number(lost?.c || 0);
       const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : 0;
       // retention = khach >=2 don / khach >=1 don (glossary v6.1)
       // PHASE 4 (A10): cung dieu kien "da duyet" cho retention.
       const revSql = require('../sales/service').APPROVED_REVENUE_SQL;
-      const r1 = await c.get(`SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE ${revSql}`);
-      const r2 = await c.get(`SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers`);
+      const r1 = await one('orders', `SELECT COUNT(DISTINCT customer_id) c FROM orders o WHERE ${revSql}`);
+      const r2 = await one('orders', `SELECT COUNT(*) c FROM (SELECT customer_id FROM orders o WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers`);
       const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : 0;
       return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
     });
@@ -66,7 +73,8 @@ async function getOverview(conn, user) {
   // --- MARKETING ----------------------------------------------------------
   if (want('marketing')) {
     out.marketing = await safe(async () => {
-      const rows = await c.query('SELECT * FROM v_campaign_roi');
+      const rows = isGlobal ? await c.query('SELECT * FROM v_campaign_roi')
+        : await scopeMod.scopedList(c, user, 'campaigns', 'SELECT v.* FROM campaigns m JOIN v_campaign_roi v ON v.campaign_id=m.id');
       const leads = rows.reduce((s, r) => s + Number(r.leads || 0), 0);
       const orders = rows.reduce((s, r) => s + Number(r.orders || 0), 0);
       const cost = rows.reduce((s, r) => s + Number(r.cost || 0), 0);
@@ -79,10 +87,11 @@ async function getOverview(conn, user) {
   // --- CSKH ---------------------------------------------------------------
   if (want('cskh')) {
     out.cskh = await safe(async () => {
-      const open = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing')");
-      const breach = await c.get('SELECT COUNT(*) c FROM v_sla_breach');
-      const csat = await c.get('SELECT AVG(stars) a, COUNT(*) c FROM ratings');
-      const res = await c.get("SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets WHERE status IN ('resolved','closed')");
+      const open = await one('tickets', "SELECT COUNT(*) c FROM tickets t WHERE status IN ('open','processing')");
+      const breach = await one('tickets', 'SELECT COUNT(*) c FROM tickets t JOIN v_sla_breach v ON v.id=t.id');
+      const csat = isGlobal ? await c.get('SELECT AVG(stars) a, COUNT(*) c FROM ratings')
+        : await one('tickets', 'SELECT AVG(r.stars) a, COUNT(*) c FROM tickets t JOIN ratings r ON r.ticket_id=t.id');
+      const res = await one('tickets', "SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets t WHERE status IN ('resolved','closed')");
       const rc = Number(res?.c || 0), rs = Number(res?.s || 0);
       const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : 100;
       return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a ? Math.round(Number(csat.a) * 100) / 100 : 0, fcr };
@@ -96,8 +105,8 @@ async function getOverview(conn, user) {
     out.ops = await safe(async () => {
       const alerts = await c.query('SELECT p.sku, COALESCE((SELECT SUM(qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock, p.stock_alert FROM products p');
       const low = alerts.filter((r) => Number(r.stock) <= Number(r.stock_alert)).length;
-      const ship = await c.get("SELECT COUNT(*) c FROM shipments WHERE status IN ('pending','shipping')");
-      const sop = await c.get("SELECT COUNT(*) c FROM sop_tasks WHERE status='overdue'");
+      const ship = await one('shipments', "SELECT COUNT(*) c FROM shipments sh WHERE status IN ('pending','shipping')");
+      const sop = await byDept("SELECT COUNT(*) c FROM sop_tasks WHERE status='overdue'");
       return { stock_low: low, shipments_open: Number(ship?.c || 0), sop_overdue: Number(sop?.c || 0) };
     });
   } else {
@@ -107,7 +116,7 @@ async function getOverview(conn, user) {
   // --- SUPPLY -------------------------------------------------------------
   if (want('supply')) {
     out.supply = await safe(async () => {
-      const po = await c.get("SELECT COUNT(*) c FROM purchase_orders WHERE status IN ('draft','pending_approval','approved','sent')");
+      const po = await one('purchase_orders', "SELECT COUNT(*) c FROM purchase_orders po WHERE status IN ('draft','pending_approval','approved','sent')");
       const sup = await c.get('SELECT COUNT(*) c FROM suppliers');
       return { po_open: Number(po?.c || 0), suppliers: Number(sup?.c || 0) };
     });
@@ -137,12 +146,13 @@ async function getOverview(conn, user) {
   const hrScopeAll = isGlobal || hrRole === 'hr' || want('hr');
   if (hrScopeAll) {
     out.hr = await safe(async () => {
-      const total = await c.get("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
-      const left = await c.get('SELECT COUNT(*) c FROM employees WHERE left_date IS NOT NULL AND left_date >= ?', [sinceVN(30)]);
+      const allHr = isGlobal || scopeMod.canReadAllDepts(user);
+      const total = await byDept("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')", [], allHr);
+      const left = await byDept('SELECT COUNT(*) c FROM employees WHERE left_date IS NOT NULL AND left_date >= ?', [sinceVN(30)], allHr);
       const t = Number(total?.c || 0);
       const turnover = t ? Math.round(Number(left?.c || 0) / t * 1000) / 10 : 0;
       const today = todayVN();
-      const present = await c.get("SELECT COUNT(*) c FROM attendance WHERE work_date=? AND status IN ('present','late')", [today]);
+      const present = await byDept("SELECT COUNT(*) c FROM attendance a JOIN employees e ON e.id=a.employee_id WHERE a.work_date=? AND a.status IN ('present','late')", [today], allHr);
       return { headcount: t, turnover_30d: turnover, present_today: Number(present?.c || 0) };
     });
   } else {
@@ -153,7 +163,7 @@ async function getOverview(conn, user) {
   if (want('it')) {
     out.it = await safe(async () => {
       const itService = require('../it/service');
-      return itService.health(c);
+      return itService.health(c, user);
     });
   } else {
     out.it = HIDDEN;
@@ -162,8 +172,8 @@ async function getOverview(conn, user) {
   // --- LEGAL --------------------------------------------------------------
   if (want('legal')) {
     out.legal = await safe(async () => {
-      const pend = await c.get("SELECT COUNT(*) c FROM contracts WHERE status IN ('pending_approval','legal_review')");
-      const risks = await c.get("SELECT COUNT(*) c FROM risks WHERE status='open'");
+      const pend = await one('contracts', "SELECT COUNT(*) c FROM contracts ct WHERE status IN ('pending_approval','legal_review')");
+      const risks = await one('risks', "SELECT COUNT(*) c FROM risks rk WHERE status='open'");
       return { contracts_pending: Number(pend?.c || 0), risks_open: Number(risks?.c || 0) };
     });
   } else {
@@ -174,7 +184,7 @@ async function getOverview(conn, user) {
   if (want('qa')) {
     out.qa = await safe(async () => {
       const qaService = require('../qa/service');
-      return qaService.stats(c);
+      return qaService.stats(c, user);
     });
   } else {
     out.qa = HIDDEN;
@@ -183,7 +193,8 @@ async function getOverview(conn, user) {
   // --- PRODUCT ------------------------------------------------------------
   if (want('product')) {
     out.product = await safe(async () => {
-      const rows = await c.query('SELECT stage, COUNT(*) c FROM product_features GROUP BY stage');
+      const sql = 'SELECT stage, COUNT(*) c FROM product_features pf GROUP BY stage';
+      const rows = isGlobal ? await c.query(sql) : await scopeMod.scopedList(c, user, 'product_features', sql);
       const byStage = {};
       for (const r of rows) byStage[r.stage] = Number(r.c);
       return { by_stage: byStage, total: rows.reduce((s, r) => s + Number(r.c), 0) };

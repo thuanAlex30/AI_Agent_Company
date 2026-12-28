@@ -1,13 +1,14 @@
+import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import { RecordIntent } from '../hooks/useWorkspaceValue.js';
 import { useContext, useState } from 'react';
-import { api, fmtVND, sumVND } from '../api.js';
+import { api, fmtVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, jumpToSection, PageHeader, RefreshButton, SectionCard, StatusBadge, Tabs, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // [U2] Tab Phê duyệt riêng: mã chứng từ, số tiền, người đề xuất, ngày; xác nhận + lý do trước khi quyết định.
 const PAGE_SIZE = 20;
-const APPROVAL_LIMIT = 500;
+const APPROVAL_LIMIT = 100;
 const fmtDate = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '—');
 const requesterName = (a) => a.requester_username || (a.requester != null ? 'Người dùng #' + a.requester : 'Hệ thống');
 const summaryColumns = [
@@ -20,13 +21,16 @@ const summaryColumns = [
 ];
 
 export default function ApprovalsTab({ toast, canDecide, user }) {
-  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(async ({ signal }) => {
-    const rows = await api(`/api/approvals?limit=${APPROVAL_LIMIT}`, { signal });
-    return rows || [];
-  }, []);
+  const [tab, changeTab] = useState('pending');
+  const [page, setPage] = useState(0);
+  function setTab(next) { setPage(0); changeTab(next); }
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal }) =>
+    api('/api/approvals?status=' + tab + '&summary=1&limit=' + APPROVAL_LIMIT + '&offset=' + page * APPROVAL_LIMIT, { signal }),
+    [tab, page]);
+  const rows = useLinkedRows('approvals', data?.items, toast, lastUpdated);
   const [confirm, setConfirm] = useState(null); // {approval, decision}
   const [note, setNote] = useState('');
-  const [tab, setTab] = useState('pending');
+
   const intent = useContext(RecordIntent);
   const [opened, setOpened] = useState(null);
 
@@ -43,16 +47,22 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   if (error && !data) {
     return (<><PageHeader title="Phê duyệt" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
   }
-  const pending = (data || []).filter((x) => x.status === 'pending');
-  const decided = (data || []).filter((x) => x.status !== 'pending');
-  if (intent?.entity === 'approvals' && intent !== opened) {
-    setTab(decided.some(a => String(a.id) === intent.id) ? 'history' : 'pending');
+  const pending = (rows || []).filter(x => x.status === 'pending');
+  const decided = (rows || []).filter(x => x.status !== 'pending');
+  const totals = data?.totals || {};
+  const waiting = Number(totals.pending || 0), history = Number(totals.history || 0);
+  const total = tab === 'pending' ? waiting : history;
+  const lastPage = Math.max(0, Math.ceil(total / APPROVAL_LIMIT) - 1);
+  if (data && page > lastPage) setPage(lastPage);
+  if (intent?.entity === 'approvals' && intent !== opened && rows?.some(a => String(a.id) === intent.id)) {
+    const next = decided.some(a => String(a.id) === intent.id) ? 'history' : 'pending';
+    if (next !== tab) setTab(next);
     setOpened(intent);
   }
   const current = confirm && pending.find(a => a.id === confirm.approval.id);
   const outdated = !!confirm && (!current || ['ref_id', 'ref_amount', 'level', 'requester', 'ref_code'].some(k => current[k] !== confirm.approval[k]));
   const openDecision = (a, decision) => { m.setError(null); setNote(''); setConfirm({ approval: a, decision }); };
-  const pendingValue = sumVND(pending, a => a.ref_amount);
+  const pendingValue = totals.pending_amount;
 
   return (
     <>
@@ -60,16 +70,16 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         eyebrow="Luồng quyết định"
         updatedAt={lastUpdated} stale={stale}
         title="Phê duyệt"
-        desc={`Xem và quyết định phê duyệt trong ${data.length} chứng từ đã tải theo phạm vi của bạn.`}
+        desc="Ưu tiên các đề xuất đang chờ trong phạm vi của bạn."
         actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt phê duyệt">
         <button type="button" className="stat-box" aria-controls="approvals-list"
-          onClick={() => { setTab('pending'); jumpToSection('approvals-list'); }}><span>Chờ quyết định</span><b>{pending.length}</b><em>trên {data ? data.length : 0} chứng từ</em></button>
-        <div className="stat-box stat-amount"><span>Giá trị chờ duyệt</span><b>{pendingValue == null ? '—' : pendingValue.toLocaleString('vi-VN') + ' VND'}</b><em>chứng từ đã tải</em></div>
+          onClick={() => { setTab('pending'); jumpToSection('approvals-list'); }}><span>Chờ quyết định</span><b>{waiting}</b><em>trên {waiting + history} bước duyệt</em></button>
+        <div className="stat-box stat-amount"><span>Giá trị chờ duyệt</span><b>{pendingValue == null ? '—' : fmtVND(pendingValue)}</b><em>mỗi chứng từ tính một lần</em></div>
         <button type="button" className="stat-box" aria-controls="approvals-list"
-          onClick={() => { setTab('history'); jumpToSection('approvals-list'); }}><span>Đã xử lý</span><b>{decided.length}</b><em>chứng từ đã tải</em></button>
+          onClick={() => { setTab('history'); jumpToSection('approvals-list'); }}><span>Đã xử lý</span><b>{history}</b><em>bước duyệt</em></button>
         <div className="stat-box"><span>Quyền quyết định</span><b>{canDecide ? 'Có' : 'Chỉ xem'}</b></div>
       </div>
 
@@ -82,9 +92,14 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
       )}
 
       <SectionCard id="approvals-list" command="Xem chứng từ phê duyệt" title="Chứng từ phê duyệt">
-        <Tabs items={[{ id: 'pending', label: 'Đang chờ', count: pending.length }, { id: 'history', label: 'Đã xử lý', count: decided.length }]}
+        <Tabs items={[{ id: 'pending', label: 'Đang chờ', count: waiting }, { id: 'history', label: 'Đã xử lý', count: history }]}
           value={tab} onChange={setTab} ariaLabel="Trạng thái phê duyệt" panelId="approval-list" />
         <div id="approval-list" role="tabpanel" aria-labelledby={`approval-list-tab-${tab}`} className="workspace-tab-panel">
+        {lastPage > 0 && <div className="tbl-tools" aria-label="Nhóm hồ sơ">
+          <button className="btn small ghost" disabled={page === 0 || refreshing} onClick={() => setPage(page - 1)}>Nhóm trước</button>
+          <span role="status">{page * APPROVAL_LIMIT + 1}–{Math.min((page + 1) * APPROVAL_LIMIT, total)} / {total} bước duyệt</span>
+          <button className="btn small ghost" disabled={page >= lastPage || refreshing} onClick={() => setPage(page + 1)}>Nhóm sau</button>
+        </div>}
         {tab === 'pending' ? <DataTable detailTitle="Chi tiết đề xuất" caption="Danh sách phê duyệt đang chờ"
           columns={[
             ...summaryColumns,

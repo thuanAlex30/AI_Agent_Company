@@ -104,6 +104,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   const onNotifyRef = useRef(onNotify);
   const onErrorRef = useRef(onError);
   const lastChime = useRef(-Infinity);
+  const refreshTimer = useRef(null);
+
   const cursorRef = useRef(0);
   const connectRef = useRef(() => {});
   const retryRef = useRef(0);
@@ -147,6 +149,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     const id = ++loadId.current;
     const initialRevision = revision.current;
     const known = new Set(itemsRef.current.map(n => n.id));
+    const liveAtStart = cursorRef.current;
     setLoading(true);
     setLoadError(null);
     try {
@@ -163,11 +166,11 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       setItems((cur) => {
         if (epochRef.current !== epoch) return cur;
         const fromApi = new Set(list.map((n) => n.id));
+        const through = Number(count?.through ?? Math.max(0, ...fromApi));
         const keep = cur.filter((n) => !fromApi.has(n.id));
-        // Only arrivals during this request belong ahead of the latest page.
-        const incoming = keep.filter(n => !known.has(n.id));
-        const older = keep.filter(n => known.has(n.id));
-        return [...incoming, ...list, ...older].slice(0, MAX_KEEP);
+        // A lagging snapshot must not discard a live event already on screen.
+        const incoming = keep.filter(n => !known.has(n.id) || (n.id > through && n.id <= liveAtStart));
+        return [...incoming, ...list].slice(0, MAX_KEEP);
       });
       if (epochRef.current !== epoch) return;
       for (const n of list) seenRef.current.add(n.id);
@@ -186,6 +189,15 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       if (epochRef.current === epoch && id === loadId.current) setLoading(false);
     }
   }, []);
+
+  const reconcile = useCallback(() => {
+    if (refreshTimer.current) return;
+    const epoch = epochRef.current;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      if (epoch === epochRef.current) reload();
+    }, 160);
+  }, [reload]);
 
   const loadPrefs = useCallback(async () => {
     const epoch = epochRef.current;
@@ -216,6 +228,15 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       }, wait);
     }
 
+    let through = 0;
+    es.addEventListener('inbox-sync', () => {
+      if (esRef.current === es && identityRef.current === identity) reconcile();
+    });
+    es.addEventListener('invalidate', event => {
+      if (esRef.current !== es || identityRef.current !== identity) return;
+      try { reconnectRef.current?.(JSON.parse(event.data || '{}').topic); }
+      catch { reconnectRef.current?.(); }
+    });
     es.addEventListener('ready', (ev) => {
       if (identityRef.current !== identity || esRef.current !== es) return;
       const refreshHistory = reconnecting;
@@ -224,6 +245,11 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       setState('live');
       try {
         const d = JSON.parse(ev.data || '{}');
+        if (Number.isSafeInteger(d.through)) {
+          through = d.through;
+          cursorRef.current = Math.max(cursorRef.current, through);
+          if (!refreshHistory) reconcile();
+        }
         if (Number.isFinite(d.unread)) { revision.current++; setUnread(d.unread); }
       } catch { /* bo qua */ }
       if (refreshHistory) { reload(); reconnectRef.current?.(); }
@@ -237,6 +263,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       if (!n) return;
       const lastId = Number(ev.lastEventId || n.id);
       if (Number.isSafeInteger(lastId) && lastId > cursorRef.current) cursorRef.current = lastId;
+      if (n.historical || (through && lastId <= through)) return;
       const fresh = remember(n);
       if (!fresh) return;              // da co => khong tang badge 2 lan
       revision.current++;
@@ -248,7 +275,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         lastChime.current = now;
         playChime();
       }
-      if (onNotifyRef.current) onNotifyRef.current(n);
+      if (onNotifyRef.current) onNotifyRef.current({ ...n, silent: pref?.toast === false });
     });
 
     es.addEventListener('session', (event) => {
@@ -296,7 +323,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       }
     };
     return es;
-  }, [enabled, remember, identity, reload]);
+  }, [enabled, remember, identity, reconcile, reload]);
 
   useEffect(() => { connectRef.current = connect; }, [connect]);
 
@@ -345,6 +372,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     // Dong bo da doc giua cac tab: ap dung trang thai tu tab khac, KHONG goi lai API.
     const unsub = syncRef.current.subscribe((msg) => {
       if (!msg || !msg.type || syncRef.current !== sync) return;
+      if (msg.type === 'preferences') { loadPrefs(); return; }
       if (msg.type !== 'resync') { loadId.current++; setLoading(false); }
       if (msg.type === 'read' && msg.id != null) {
         // Chi giam badge khi dong nay THUC SU chua doc o tab nay. Neu tab nay
@@ -353,8 +381,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         if (target && !target.read_at) setUnread((c) => Math.max(0, c - 1));
         setItems((cur) => cur.map((n) => (n.id === msg.id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n)));
       } else if (msg.type === 'read-all') {
-        setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
-        setUnread(0);
+        reconcile();
       } else if (msg.type === 'remove' && msg.id != null) {
         if (itemsRef.current.some(n => n.id === msg.id && !n.read_at)) setUnread(c => Math.max(0, c - 1));
         setItems((cur) => cur.filter((n) => n.id !== msg.id));
@@ -382,6 +409,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     // Dong ket noi khi unmount / logout (multi-tab: moi tab 1 ket noi rieng).
     return () => {
       clearTimeout(timerRef.current);
+      clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
       epochRef.current++;
       window.removeEventListener('offline', offline);
       window.removeEventListener('online', online);
@@ -394,20 +423,20 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
 
   const markRead = useCallback(async (id) => {
     const target = items.find((n) => n.id === id);
-    if (!target || target.read_at) return;
+    if (target?.read_at) return true;
     const epoch = epochRef.current;
     loadId.current++;
     setLoading(false);
     // Optimistic: badge giam ngay, quay lai neu API loi.
     setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
     setUnread((c) => Math.max(0, c - 1));
-    try { await api(`/api/notifications/${id}/read`, { method: 'POST', body: '{}' }); if (epoch === epochRef.current) syncRef.current?.post({ type: 'read', id }); } catch (error) {
+    try { await api(`/api/notifications/${id}/read`, { method: 'POST', body: '{}' }); if (epoch === epochRef.current) { syncRef.current?.post({ type: 'read', id }); reconcile(); return true; } } catch (error) {
       if (epoch !== epochRef.current) return;
       setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: null } : n)));
       setUnread((c) => c + 1);
       onErrorRef.current?.(friendlyErr(error));
     }
-  }, [items]);
+  }, [items, reconcile]);
 
   const markAllRead = useCallback(async () => {
     const epoch = epochRef.current;
@@ -417,14 +446,15 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     const prevUnread = unread;
     setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
     setUnread(0);
-    try { await api('/api/notifications/read-all', { method: 'POST', body: '{}' }); if (epoch === epochRef.current) syncRef.current?.post({ type: 'read-all' }); } catch (error) {
+    try { await api('/api/notifications/read-all', { method: 'POST', body: '{}' }); if (epoch === epochRef.current) { syncRef.current?.post({ type: 'resync' }); reconcile(); } } catch (error) {
       if (epoch !== epochRef.current) return;
       const before = new Map(snapshot.map(n => [n.id, n]));
       setItems(cur => cur.map(n => before.get(n.id) || n));
       setUnread(c => c + prevUnread);
+      reconcile();
       onErrorRef.current?.(friendlyErr(error));
     }
-  }, [items, unread]);
+  }, [items, unread, reconcile]);
 
   const remove = useCallback(async (id) => {
     const epoch = epochRef.current;
@@ -437,6 +467,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       await api(`/api/notifications/${id}`, { method: 'DELETE' });
       if (epoch !== epochRef.current) return false;
       syncRef.current?.post({ type: 'remove', id });
+      reconcile();
       return true;
     } catch (error) {
       if (epoch !== epochRef.current) return false;
@@ -445,17 +476,23 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       onErrorRef.current?.(friendlyErr(error));
       return false;
     }
-  }, [items]);
+  }, [items, reconcile]);
 
   const savePref = useCallback(async (patch) => {
     const epoch = epochRef.current;
-    const prev = prefs;
+    const prev = prefs.find(p => p.category === patch.category);
     setPrefs((cur) => cur.map((p) => (p.category === patch.category ? { ...p, ...patch } : p)));
     try {
       await api('/api/notifications/preferences', { method: 'PUT', body: JSON.stringify(patch) });
+      if (epoch === epochRef.current) syncRef.current?.post({ type: 'preferences' });
     } catch (error) {
       if (epoch !== epochRef.current) return;
-      setPrefs(prev);
+      if (prev) setPrefs(cur => cur.map(p => {
+        if (p.category !== patch.category) return p;
+        const restored = { ...p };
+        for (const field of Object.keys(patch)) if (p[field] === patch[field]) restored[field] = prev[field];
+        return restored;
+      }));
       onErrorRef.current?.(friendlyErr(error));
     }
   }, [prefs]);

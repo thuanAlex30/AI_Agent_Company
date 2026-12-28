@@ -62,13 +62,14 @@ async function create(conn, { ref_type, ref_id, result, defect = null, repeat_of
   await writeAudit(c, actor || checker || 'system', 'create', 'qa_checks', id, null, { ref_type, ref_id, result });
   return { id };
 }
-async function stats(conn) {
+async function stats(conn, user = null) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  const total = await c.get('SELECT COUNT(*) c FROM qa_checks');
-  const fail = await c.get("SELECT COUNT(*) c FROM qa_checks WHERE result='fail'");
-  const repeat = await c.get('SELECT COUNT(*) c FROM qa_checks WHERE repeat_of IS NOT NULL');
-  const t = Number(total?.c || 0);
-  return { total: t, fail: Number(fail?.c || 0), defect_rate: t ? Math.round(Number(fail?.c || 0) / t * 1000) / 10 : 0, repeat: Number(repeat?.c || 0) };
+  const sql = `SELECT COUNT(*) AS total, COUNT(CASE WHEN q.result='fail' THEN 1 END) AS failed,
+    COUNT(q.repeat_of) AS repeated FROM qa_checks q`;
+  const row = user ? (await require('../../common/scope').scopedList(c, user, 'qa_checks', sql))[0]
+    : await c.get(sql);
+  const total = Number(row?.total || 0), fail = Number(row?.failed || 0);
+  return { total, fail, defect_rate: total ? Math.round(fail / total * 1000) / 10 : 0, repeat: Number(row?.repeated || 0) };
 }
 module.exports = { list, create, stats };

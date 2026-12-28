@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { ok, fail, AppError } = require('../common/errors');
 const { tx, insertedId, findByIdOrCode } = require('../common/db');
 const { reqStr } = require('../common/validate');
-const { publicOrderLimiter } = require('./limiters');
+const { publicOrderLimiter, quoteLimiter, shippingLimiter, couponLimiter, reconcileLimiter, serviceRequestLimiter } = require('./limiters');
 const { optionalCustomer, customerCsrf } = require('./customer-iam');
 const pricing = require('./pricing-engine');
 // [L1] Moi ban ghi tao tu nguon ngoai ERP phai gan scope TRONG cung transaction.
@@ -117,7 +117,7 @@ async function createRecipient(c, { name, phone, email, address }) {
   const code = require('../common/codes').newBusinessCode('KHW', 6);
   const r = await c.run(
     'INSERT INTO customers(code,name,phone,email,address,type,contact_hash) VALUES(?,?,?,?,?,?,?)',
-    [code, sanitize(name, 120), ph || null, em || null, sanitize(address, 300), 'retail', hash]
+    [code, sanitize(name, 120), ph || null, em || null, address ?? '', 'retail', hash]
   );
   const id = insertedId(r, 'customers');
   // [L1] Gan scope cho KH moi tao (cung transaction).
@@ -128,7 +128,7 @@ async function createRecipient(c, { name, phone, email, address }) {
 
 // POST /api/public/orders/quote — bao gia gio hang (server la nguon su that)
 // Tra ve tung dong, subtotal, discount, phi ship, tong tien. KHONG tao don.
-router.post('/orders/quote', publicOrderLimiter, async (req, res) => {
+router.post('/orders/quote', quoteLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     const out = await pricing.quoteCart(null, {
@@ -143,16 +143,16 @@ router.post('/orders/quote', publicOrderLimiter, async (req, res) => {
 });
 
 // GET /api/public/shipping-methods — phuong thuc giao hang cau hinh trong DB.
-router.get('/shipping-methods', publicOrderLimiter, async (req, res) => {
+router.get('/shipping-methods', shippingLimiter, async (req, res) => {
   try {
     const items = await pricing.listShippingMethods();
-    res.set('Cache-Control', 'public, max-age=60');
+    res.set('Cache-Control', 'no-store');
     return ok(res, { items });
   } catch (e) { return fail(res, e); }
 });
 
 // POST /api/public/coupons/validate — kiem tra ma giam gia (khong tao don).
-router.post('/coupons/validate', publicOrderLimiter, async (req, res) => {
+router.post('/coupons/validate', couponLimiter, async (req, res) => {
   try {
     const body = req.body || {};
     const q = await pricing.quoteCart(null, {
@@ -185,7 +185,7 @@ async function lockAttempt(c,key) {
   return c.get('SELECT * FROM orders WHERE idempotency_key=? FOR UPDATE',[key]);
 }
 
-router.post('/orders/reconcile', publicOrderLimiter, customerCsrf, async (req,res) => {
+router.post('/orders/reconcile', reconcileLimiter, customerCsrf, async (req,res) => {
   try {
     const owner = await attemptIdentity(req,true);
     const result = await tx(async c => {
@@ -207,7 +207,9 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
     if (!isPhoneVN(phone) && !isEmail(email)) throw new AppError('VALIDATION', 'B\u1ea1n c\u1ea7n nh\u1eadp s\u1ed1 \u0111i\u1ec7n tho\u1ea1i Vi\u1ec7t Nam (0xxxxxxxxx) ho\u1eb7c email h\u1ee3p l\u1ec7', 400);
     if (phone && !isPhoneVN(phone)) throw new AppError('VALIDATION', 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ch\u01b0a \u0111\u00fang. V\u00ed d\u1ee5: 0901234567', 400);
     if (email && !isEmail(email)) throw new AppError('VALIDATION', 'Email ch\u01b0a \u0111\u00fang', 400);
-    const address = sanitize(body.address || '', 300);
+    // Street (300), ward/district/city (80 each) and three ", " separators.
+    const address = String(body.address ?? '').trim();
+    if (address.length > 546) throw new AppError('VALIDATION', 'Địa chỉ giao hàng tối đa 546 ký tự.', 400);
     const note = sanitize(body.note || '', 500);
     const payMethod = reqStr(body, 'pay_method', { max: 20 });
     if (!['cash', 'bank', 'ewallet'].includes(payMethod)) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn ph\u01b0\u01a1ng th\u1ee9c thanh to\u00e1n', 400);
@@ -233,7 +235,7 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
       try {
         quote = await pricing.quoteCart(c,{ lines:items, promoCode, shippingMethod, deliveryType, accountId:customerAccountId });
       } catch (e) {
-        if (!(e instanceof AppError)) throw e;
+        if (!(e instanceof AppError) || e.code === 'SHIPPING_UNAVAILABLE') throw e;
         throw new AppError('QUOTE_CHANGED',e.message,409);
       }
       if (!quote.complete || quote.quote_id !== body.quote_id)
@@ -339,27 +341,40 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
 });
 
 // POST /api/public/service-requests — đặt lịch/báo giá chi tiết (teabreak)
-router.post('/service-requests', publicOrderLimiter, async (req, res) => {
+router.post('/service-requests', serviceRequestLimiter, async (req, res) => {
   try {
     const body = req.body || {};
-    const serviceCode = reqStr(body, 'service_id', { max: 32 });
-    const name = sanitize(reqStr(body, 'name', { max: 120 }));
-    const phone = normalizePhoneVN(body.phone || '');
-    if (!isPhoneVN(phone)) throw new AppError('VALIDATION', 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ch\u01b0a \u0111\u00fang. V\u00ed d\u1ee5: 0901234567', 400);
-    const email = body.email ? String(body.email).trim() : null;
-    if (email && !isEmail(email)) throw new AppError('VALIDATION', 'Email khong hop le', 400);
-    const slotTime = body.slot_time ? String(body.slot_time).slice(0, 32) : null;
-    if (slotTime) {
-      const t = new Date(slotTime.replace(' ', 'T'));
-      if (isNaN(t.getTime()) || t.getTime() <= Date.now()) throw new AppError('VALIDATION', 'slot_time phai tuong lai', 400);
-    }
-    const partySize = body.party_size != null ? Number(body.party_size) : null;
-    if (partySize != null && (!Number.isInteger(partySize) || partySize <= 0 || partySize > 1000)) throw new AppError('VALIDATION', 'party_size 1-1000', 400);
-    const location = sanitize(body.location || '', 300);
-    const taxCode = body.tax_code ? String(body.tax_code).trim() : null;
-    if (taxCode && !/^\d{10}(-\d{3})?$/.test(taxCode)) throw new AppError('VALIDATION', 'MST 10 hoac 13 so', 400);
-    const note = sanitize(body.note || '', 500);
+    // Legacy callers can omit the header. Keep only a digest and the original public receipt.
+    const key = req.headers['idempotency-key'];
+    if (key !== undefined && (typeof key !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(key)))
+      throw new AppError('VALIDATION', 'Mã yêu cầu không hợp lệ.', 400);
+    const keyHash = key ? digest(key) : null;
+    const bodyHash = key ? digest(JSON.stringify(Object.keys(body).sort().map(k => [k,body[k]]))) : null;
     const out = await tx(async (c) => {
+      if (keyHash) {
+        await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['service:' + keyHash]);
+        const prior = await c.get('SELECT request_hash, receipt FROM service_requests WHERE attempt_key=?', [keyHash]);
+        if (prior) {
+          if (prior.request_hash !== bodyHash) throw new AppError('IDEMPOTENCY_CONFLICT', 'Thông tin đã thay đổi so với yêu cầu trước.', 409);
+          return prior.receipt;
+        }
+      }
+      const serviceCode = reqStr(body, 'service_id', { max: 32 });
+      const name = sanitize(reqStr(body, 'name', { max: 120 }));
+      const phone = normalizePhoneVN(body.phone || '');
+      if (!isPhoneVN(phone)) throw new AppError('VALIDATION', 'S\u1ed1 \u0111i\u1ec7n tho\u1ea1i ch\u01b0a \u0111\u00fang. V\u00ed d\u1ee5: 0901234567', 400);
+      const email = body.email ? String(body.email).trim() : null;
+      if (email && !isEmail(email)) throw new AppError('VALIDATION', 'Email khong hop le', 400);
+      const slotTime = body.slot_time ? String(body.slot_time).slice(0, 32) : null;
+      const partySize = body.party_size != null ? Number(body.party_size) : null;
+      if (partySize != null && (!Number.isInteger(partySize) || partySize <= 0 || partySize > 1000)) throw new AppError('VALIDATION', 'party_size 1-1000', 400);
+      const location = String(body.location ?? '').trim();
+      if (location.length > 300) throw new AppError('VALIDATION', 'Địa điểm tối đa 300 ký tự.', 400);
+      const taxCode = body.tax_code ? String(body.tax_code).trim() : null;
+      if (taxCode && !/^\d{10}(-\d{3})?$/.test(taxCode)) throw new AppError('VALIDATION', 'MST 10 hoac 13 so', 400);
+      const note = sanitize(body.note || '', 500);
+      if (slotTime && !(Date.parse(slotTime.replace(' ', 'T')) > Date.now()))
+        throw new AppError('VALIDATION', 'Vui lòng chọn giờ tổ chức trong tương lai.', 400);
       // PG-DB-07: `services.id` la BIGINT. Bind 'DV-TEABREAK' (ma dich vu,
       // TEXT) vao cot `id` -> PG nem "invalid input syntax for type bigint".
       // => tra cuu an toan theo id (so) HOAC code (chuoi).
@@ -387,7 +402,12 @@ router.post('/service-requests', publicOrderLimiter, async (req, res) => {
       const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'policy_inquiry', subject: `Dat lich ${svc.code} ${reqCode}`, content: `${name} ${phone} slot ${slotTime || 'lien he'} x${partySize || '?'} @${location || '?'} MST:${taxCode || '-'} — ${note}`.slice(0, 500), priority: 'normal', actor: 'storefront' });
       const { writeAudit } = require('../common/audit');
       await writeAudit(c, 'storefront', 'create', 'service_requests', id, null, { code: reqCode, service: svc.code });
-      return { id, code: reqCode, service: svc.code, ticket: tck.code };
+      const receipt = { id, code: reqCode, service: svc.code, ticket: tck.code };
+      if (keyHash) await c.run(
+        'UPDATE service_requests SET attempt_key=?, request_hash=?, receipt=?::jsonb WHERE id=?',
+        [keyHash, bodyHash, JSON.stringify(receipt), id]
+      );
+      return receipt;
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }

@@ -49,12 +49,12 @@ function PriceFilters({selected, select}) {
 
 export function ProductResults({query, toast, preview, onLoaded, changePage, clear}) {
   const [loaded, setLoaded] = useState(null);
-  const [failed, setFailed] = useState(null);
   const [attempt, retry] = useState(0);
   const request = new URLSearchParams(query);
   request.set('limit', preview ? '12' : String(LIMIT));
   const key = request.toString();
-  const data = loaded?.key === key ? loaded.result : null;
+  const current = loaded?.key === key && loaded.attempt === attempt;
+  const data = current ? loaded.result : null;
   const page = Number(query.get('page') || 1);
   const pages = Math.max(1, Math.ceil((data?.meta.total || 0) / LIMIT));
   useEffect(() => {
@@ -65,16 +65,16 @@ export function ProductResults({query, toast, preview, onLoaded, changePage, cle
       if (!Array.isArray(result.items) || !result.meta || !Number.isSafeInteger(result.meta.total) || result.meta.total < 0) {
         throw new Error('Invalid product catalog');
       }
-      setLoaded({key, result});
+      setLoaded({key, attempt, result});
       onLoaded?.(result.items.map(p => p.sku));
-    }).catch(() => {if (!signal.aborted) setFailed(key);});
+    }).catch(() => {if (!signal.aborted) setLoaded({key, attempt, failed:true});});
     return () => controller.abort();
   }, [key, attempt, onLoaded]);
   useEffect(() => {
     if (data && page > pages) changePage?.(pages, true);
   }, [data, page, pages, changePage]);
-  if (failed === key) return <ErrorState title="Chưa tải được thực đơn" description="Kiểm tra kết nối và thử lại." onRetry={() => {setFailed(null); retry(n => n + 1);}}/>;
-  if (!data && loaded?.result.items.length) return <>
+  if (current && loaded.failed) return <ErrorState title="Chưa tải được thực đơn" description="Kiểm tra kết nối và thử lại." onRetry={() => retry(n => n + 1)}/>;
+  if (!data && loaded?.result?.items.length) return <>
     <p className="catalog-result-count" role="status">Đang cập nhật · Tạm hiển thị thực đơn trước</p>
     <div className="commerce-grid catalog-pending" inert="" aria-hidden="true">
       {loaded.result.items.map(p => <ProductCard key={p.sku} p={p} toast={toast} heading={preview ? 'h3' : 'h2'}/>)}

@@ -7,8 +7,10 @@
 //
 // Quy tac: chi tinh don DA DUYET (fulfillment_status da qua pending_approval).
 // Fallback theo cot `status` cu cho dong chua backfill fulfillment_status.
-const APPROVED_REVENUE_SQL =
+const GROSS_REVENUE_SQL =
   "(fulfillment_status IN ('approved','in_progress','delivered')"
-  + " OR (fulfillment_status IS NULL AND status NOT IN ('cancelled','refunded','draft','pending_approval')))";
+  + " OR (fulfillment_status IS NULL AND status NOT IN ('cancelled','draft','pending_approval')))";
+const IS_REFUND_SQL = "(COALESCE(payment_status,'')='refunded' OR status='refunded')";
+const APPROVED_REVENUE_SQL = `(${GROSS_REVENUE_SQL} AND NOT ${IS_REFUND_SQL})`;
 
 module.exports = { APPROVED_REVENUE_SQL };

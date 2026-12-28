@@ -55,7 +55,7 @@ export const FIELDS = {
   id: ['Mã', 'id'], code: ['Mã'], ref_code: ['Chứng từ'], ref_type: ['Loại chứng từ', 'enum'],
   ref_id: ['Mã tham chiếu'], ref_amount: ['Số tiền', 'money'], level: ['Cấp duyệt', 'enum'],
   status: ['Trạng thái', 'enum'], created_at: ['Ngày tạo', 'datetime'], signed_date: ['Ngày ký', 'date'],
-  title: ['Tiêu đề'], employee_code: ['Mã nhân viên'], dept_code: ['Phòng ban'], department: ['Phòng ban'],
+  defect: ['Lỗi ghi nhận'], title: ['Tiêu đề'], employee_code: ['Mã nhân viên'], dept_code: ['Phòng ban'], department: ['Phòng ban'],
   name: ['Tên'], sku: ['SKU'], stock: ['Tồn thực tế', 'number'], stock_alert: ['Ngưỡng cảnh báo', 'number'],
   shortage: ['Thiếu so với ngưỡng', 'number'], priority: ['Ưu tiên', 'enum'], severity: ['Mức độ', 'enum'],
   sla_due: ['Hạn SLA', 'datetime'], risk_level: ['Mức độ', 'enum'], due_date: ['Hạn xử lý', 'date'],
@@ -69,6 +69,7 @@ export const FIELDS = {
   channel: ['Kênh', 'enum'], cost: ['Chi phí', 'money'], leads: ['Khách tiềm năng', 'number'], orders: ['Đơn quy đổi', 'number'],
   start_date: ['Bắt đầu', 'date'], end_date: ['Kết thúc', 'date'], cpo: ['Chi phí mỗi đơn', 'money'],
   headcount: ['Nhân sự', 'number'], orders30d: ['Đơn đã duyệt 30 ngày', 'number'], revenue30d: ['Doanh thu 30 ngày', 'money'],
+  workload: ['Chỉ số chính'], workloadValue: ['Số lượng', 'number'],
   pending: ['Chờ duyệt', 'number'],
 };
 
@@ -105,10 +106,10 @@ export const DATASETS = {
   sales: { title: 'Kinh doanh', url: '/api/sales/kpi', permission: 'sales.kpi.read', kind: 'kpi', ...salesRoute },
   fin: { title: 'Tài chính', url: '/api/finance/kpis', permission: 'finance.read', kind: 'kpi', ...financeRoute },
   csat: { title: 'Hài lòng (CSAT)', url: '/api/cskh/csat', permission: 'cskh.csat.read', kind: 'kv', ...cskhRoute },
-  health: { title: 'Sức khỏe hệ thống', url: '/api/it/health', permission: 'it.health.read', kind: 'kv', allDepts: true, ...itRoute },
-  ov: { title: 'Phòng ban', url: '/api/departments/overview', permission: 'departments.overview.read', kind: 'dept', allDepts: true,
-    fields: ['department', 'headcount', 'orders30d', 'revenue30d', 'pending'], events: ['approval.', 'order.'] },
-  ap: { title: 'Phiếu phê duyệt', url: '/api/approvals?limit=200', permission: 'approvals.read', kind: 'appr',
+  health: { title: 'Sức khỏe hệ thống', url: '/api/it/health', permission: 'it.health.read', kind: 'kv', ...itRoute },
+  ov: { title: 'Phòng ban', url: '/api/departments/overview', permission: 'departments.overview.read', kind: 'dept',
+    fields: ['department', 'workload', 'workloadValue', 'headcount', 'orders30d', 'revenue30d', 'pending'], events: ['approval.', 'order.'] },
+  ap: { title: 'Phiếu phê duyệt', url: '/api/approvals?status=pending&limit=200', permission: 'approvals.read', kind: 'appr',
     fields: approval, limit: 200, ...approvalRoute, queues: [queue('Phiếu đang chờ', (r) => r.status === 'pending')] },
   mine: { title: 'Đề xuất của tôi', url: '/api/approvals/mine?limit=50', permission: 'approvals.request', kind: 'appr',
     fields: approval, limit: 50, events: ['approval.'], queues: [queue('Đang chờ phản hồi', (r) => r.status === 'pending'), queue('Đề xuất bị từ chối', (r) => r.status === 'rejected', 'err'), queue('Đề xuất đã duyệt', r => r.status === 'approved', 'ok')] },
@@ -158,6 +159,16 @@ export const DATASETS = {
     queues: [queue('Khoản phải thu quá hạn', overdue, 'err')] },
 };
 
+// Derive focused queues from the same permitted response as the main panel.
+DATASETS.defects = {
+  ...DATASETS.qa, title: 'Cần khắc phục', fields: ['service_ref_type', 'ref_id', 'defect', 'created_at'],
+  queues: [], source: 'qa', include: row => (row.result ?? row.status) === 'fail',
+};
+DATASETS.testing = {
+  ...DATASETS.pf, title: 'Chờ hoàn tất kiểm thử', queues: [], source: 'pf',
+  include: row => row.stage === 'testing',
+};
+
 // Only link a KPI to records whose inclusion can be derived from the returned fields.
 export function metricRecords(key, out) {
   const source = out.receivables ? 'receivables' : 'debts';
@@ -179,7 +190,9 @@ export function metricRecords(key, out) {
 const moneyMetric = (key, label, hint) => ({ key, label, hint, format: formatMoney });
 const countMetric = (key, label, hint) => ({ key, label, hint, format: formatNumber });
 export const METRICS = {
-  sales: [moneyMetric('revenue30d', 'Doanh thu từ 30 ngày trước', 'Tổng giá trị đơn đã duyệt, tính cả ngày bắt đầu.'),
+  sales: [moneyMetric('grossRevenue30d', 'Doanh thu gộp', 'Giá trị đơn được duyệt từ 30 ngày trước.'),
+    moneyMetric('refundedRevenue30d', 'Giá trị đơn hoàn', 'Giá trị giảm trừ của đơn đã hoàn cùng kỳ.'),
+    moneyMetric('revenue30d', 'Doanh thu ròng', 'Giá trị đơn đã duyệt sau khi loại đơn hoàn tiền, tính cả ngày bắt đầu.'),
     countMetric('orders30d', 'Đơn đã duyệt', 'Từ 30 ngày trước, tính cả ngày bắt đầu.'),
     { key: 'win_rate', label: 'Tỷ lệ thắng', hint: 'Cơ hội đã thắng trên tổng cơ hội trong phạm vi.', format: (v) => v == null ? '—' : `${formatNumber(v)}%` }],
   fin: [moneyMetric('ar_total', 'Tổng phải thu', 'Số dư phải thu đang mở.'),
@@ -190,8 +203,8 @@ export const METRICS = {
     moneyMetric('chi', 'Chi đã ghi nhận', 'Thanh toán chi phí và khoản phải trả trong phạm vi.')],
   csat: [{ key: 'avg', label: 'Điểm hài lòng', hint: 'Điểm trung bình trên thang 5.', format: (v) => v == null ? '—' : String(v) },
     countMetric('count', 'Lượt đánh giá', 'Số lượt đánh giá trong phạm vi.')],
-  health: [countMetric('p1_open', 'Sự cố P1 chưa xử lý xong', 'Đang mở hoặc đang khắc phục trên toàn công ty.'),
-    countMetric('open', 'Tổng sự cố chưa xử lý xong', 'Đang mở hoặc đang khắc phục trên toàn công ty.'),
+  health: [countMetric('p1_open', 'Sự cố P1 chưa xử lý xong', 'Đang mở hoặc đang khắc phục trong phạm vi của bạn.'),
+    countMetric('open', 'Tổng sự cố chưa xử lý xong', 'Đang mở hoặc đang khắc phục trong phạm vi của bạn.'),
     countMetric('mttr_min', 'Thời gian xử lý trung bình (phút)', 'Tính trên sự cố đã ghi thời gian xử lý.')],
 };
 
@@ -203,7 +216,14 @@ const projection = (row, fields) => Object.fromEntries(fields.map((key) => {
   return [key, typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? value : null];
 }));
 
-const ovNames = { ceo: 'Toàn công ty', sales: 'Kinh doanh', hr: 'Nhân sự' };
+const overviewFields = {
+  ceo: ['Điều hành', 'Chờ duyệt', 'approvals_pending'], sales: ['Kinh doanh', 'Đơn ghi nhận', 'orders30d'],
+  hr: ['Nhân sự', 'Có mặt hôm nay', 'present_today'], cskh: ['Chăm sóc khách hàng', 'Yêu cầu đang mở', 'open'],
+  marketing: ['Marketing', 'Khách tiềm năng', 'leads'], ops: ['Vận hành', 'Vận đơn đang mở', 'shipments_open'],
+  supply: ['Kho', 'Đơn mua đang mở', 'po_open'], finance: ['Tài chính', 'Khoản phải thu quá hạn', 'ar_overdue_count'],
+  it: ['Công nghệ', 'Sự cố đang mở', 'open'], legal: ['Pháp chế', 'Rủi ro đang mở', 'risks_open'],
+  qa: ['Chất lượng', 'Lần kiểm tra không đạt', 'fail'], product: ['Sản phẩm', 'Tính năng', 'total'],
+};
 function project(id, value) {
   if (METRICS[id]) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
@@ -214,16 +234,18 @@ function project(id, value) {
   }
   if (id === 'ov') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
-    return Object.entries(ovNames).filter(([key]) => value[key] && !value[key].hidden && !value[key].error).map(([key, department]) =>
-      projection({ ...value[key], id: key, department, pending: value[key].approvals_pending }, ['id', ...DATASETS.ov.fields]));
+    return Object.entries(overviewFields).filter(([key]) => value[key] && !value[key].hidden && !value[key].error && value[key].status !== 'error').map(([key, [department, workload, metric]]) =>
+      projection({ ...value[key], id: key, department, workload, workloadValue: value[key][metric], pending: value[key].approvals_pending }, ['id', ...DATASETS.ov.fields]));
   }
   const list = id === 'roi' ? value?.rows : value;
   if (!Array.isArray(list)) throw invalidResponse();
   return list.filter((row) => row && typeof row === 'object' && !Array.isArray(row))
+    .filter(row => !DATASETS[id].include || DATASETS[id].include(row))
     .filter((row) => id !== 'receivables' || (row.type === 'receivable' && number(row.remain) > 0 && !set(row.bucket, 'paid', 'cancelled')))
     .map((row) => {
       const augmented = { ...row };
-      if (id === 'qa') Object.assign(augmented, { result: row.result ?? row.status, service_ref_type: row.ref_type });
+      if (id === 'audit') augmented.record_id = row.record_key ?? row.record_id;
+    if (id === 'qa' || id === 'defects') Object.assign(augmented, { result: row.result ?? row.status, service_ref_type: row.ref_type });
       if (id === 'risks') augmented.risk_level = row.level;
       if (id === 'roi') {
         augmented.id = row.campaign_id;
@@ -252,8 +274,23 @@ export const blocksFor = (role, permissions, scope) => focusForRole(role).panels
 
 export async function loadRoleDashboard(blocks, signal, { previous, events, source } = {}) {
   const targeted = previous && (source || (events instanceof Set && events.size > 0));
-  const requests = blocks.filter(([id]) => !targeted || (source ? id === source : DATASETS[id]?.events?.some(prefix => [...events].some(event => event.startsWith(prefix)))));
-  const settled = await Promise.allSettled(requests.map(async ([id, , url]) => project(id, await api(url, { signal }))));
+  const changes = {
+    sales: ['order','lead','payment'], leads: ['lead'], quotes: ['quote'], contracts: ['contract','approval'],
+    orders: ['order','payment','shipment'], fin: ['debt','payment','transaction','order'], debts: ['debt','payment'],
+    receivables: ['debt','payment'], tx: ['payment','transaction'], ops: ['stock','order'], prod: ['stock'], po: ['purchase'],
+    shp: ['shipment'], mk: ['campaign'], roi: ['campaign','order','lead'], inc: ['incident'], health: ['incident'],
+    today: ['hr'], hire: ['hr'], risks: ['risk'], sop: ['sop'], pf: ['feature'], qa: ['qa'], t: ['ticket'],
+    sla: ['ticket'], csat: ['ticket'], ap: ['approval'], mine: ['approval'],
+  };
+  const affected = id => id === 'ov' || id === 'audit' || [...events].some(event =>
+    (changes[id] || []).includes(event.split('.')[0]) || DATASETS[id]?.events?.some(prefix => event.startsWith(prefix)));
+  const origin = id => DATASETS[id]?.source || id;
+  const requests = blocks.filter(([id]) => !targeted || (source ? origin(id) === origin(source) : affected(origin(id))));
+  const loading = new Map();
+  const settled = await Promise.allSettled(requests.map(async ([id, , url]) => {
+    if (!loading.has(url)) loading.set(url, api(url, { signal }));
+    return project(id, await loading.get(url));
+  }));
   const out = targeted ? { ...previous.out } : {};
   const errors = targeted ? { ...previous.errors } : {};
   const updated = { ...previous?.updated };
@@ -327,6 +364,8 @@ export const CHARTS = {
   recruitment: categories('Nhu cầu tuyển theo trạng thái', 'column', 'status', 'open closed cancelled'),
   incidentSeverity: categories('Sự cố còn mở theo mức độ', 'bar', 'severity', 'p1 p2 p3 p4', { include: openIncident }),
   riskLevel: categories('Rủi ro còn mở theo mức độ', 'bar', 'risk_level', 'critical high medium low', { include: (row) => set(row.status, 'open', 'mitigating') }),
+  testingAge: aging('Tuổi tính năng đang kiểm thử', 'created_at'),
+  defectType: categories('Lỗi theo đối tượng kiểm tra', 'bar', 'service_ref_type', 'order product shipment'),
   qaResult: categories('Kết quả kiểm tra', 'distribution', 'result', 'fail pass'),
   sopStatus: categories('Công việc theo trạng thái', 'column', 'status', 'overdue todo doing done', { labels: { ...LABELS, overdue: 'Quá hạn' } }),
   productStage: categories('Lộ trình theo giai đoạn', 'column', 'stage', 'idea spec building testing released'),

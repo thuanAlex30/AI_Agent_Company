@@ -5,7 +5,7 @@ import { useWorkspaceValue } from '../hooks/useWorkspaceValue.js';
 import { AnalyticsChart } from './AnalyticsChart.jsx';
 import { DataTable, Drawer, ErrorState, LoadingState, Pager, SectionCard, StatusBadge } from './ui.jsx';
 
-const topics = ['order', 'approval'];
+const topics = ['order', 'approval', 'payment'];
 const dayMs = 86400000;
 const zone = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
 const dateOf = n => new Date(n).toISOString().slice(0, 10);
@@ -63,7 +63,8 @@ export default function SalesTrend({ canReadOrders }) {
     Date.parse(draft.to) - Date.parse(draft.from) <= 365 * dayMs;
   const { data, error, loading, refreshing, reload, lastUpdated, stale } = useQuery(({ signal }) =>
     api('/api/sales/trend?from=' + from + '&to=' + to, { signal }), [from, to], { topics });
-  const series = data?.from === from && data?.to === to && Array.isArray(data.days) ? data.days : [];
+  const currentPeriod = data?.from === from && data?.to === to;
+  const series = currentPeriod && Array.isArray(data.days) ? data.days : [];
   const days = series.filter(d => {
     if (typeof d?.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.day)) return false;
     const time = Date.parse(d.day);
@@ -97,8 +98,13 @@ export default function SalesTrend({ canReadOrders }) {
     {loading && <LoadingState label="Đang tải doanh thu…" />}
     {error && <ErrorState error={error} onRetry={reload} />}
     {days.length !== series.length && <p className="alert warn" role="status">Một số bản ghi thiếu ngày hợp lệ nên chưa thể hiển thị trên biểu đồ.</p>}
-    {data && <div className="trend-pair">
-      <AnalyticsChart title={'Doanh thu · ' + fmtVND(data.revenue)} type={days.length > 1 ? 'line' : 'column'}
+    {currentPeriod && data.grossRevenue != null && data.refundedRevenue != null && <div className="trend-summary">
+      <span>Gộp <b>{fmtVND(data.grossRevenue)}</b></span>
+      <span>Đơn hoàn <b>{fmtVND(data.refundedRevenue)}</b></span>
+      <span>Ròng <b>{fmtVND(data.netRevenue ?? data.revenue)}</b></span>
+    </div>}
+    {currentPeriod && <div className="trend-pair">
+      <AnalyticsChart title={'Doanh thu ròng · ' + fmtVND(data.revenue)} type={days.length > 1 ? 'line' : 'column'}
         items={days.map(d => ({ id: d.day, label: label(d.day), value: d.revenue }))}
         unit="VND" format={fmtVND} selected={selected} onSelect={choose} updatedAt={lastUpdated} stale={stale} />
       <AnalyticsChart title={'Số đơn · ' + (data.orders ?? '—')} type="column" unit="đơn"

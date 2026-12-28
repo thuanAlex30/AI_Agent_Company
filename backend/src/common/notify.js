@@ -321,11 +321,12 @@ async function onOrderEvent(conn, { order, event, actorUsername }) {
 /** Cong no den han / qua han => bao cho tai chinh trong scope. */
 async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
   // AI OS: qua han la tin hieu dieu hanh (Central AI se chan doan dong tien).
-  if (kind === 'overdue') {
+  const outstanding = Math.max(0, Number(debt.amount || 0) - Number(debt.paid || 0));
+  if (kind === 'overdue' && debt.type === 'receivable' && outstanding > 0) {
     try {
       require('../modules/ai/orchestrator').emitEvent({
         event_type: 'debt_overdue', entity_type: 'debts', entity_id: debt.id, dept_code: 'finance',
-        payload: { code: debt.code || null, amount: debt.amount ?? null },
+        payload: { code: debt.code || null, amount: outstanding },
         dedupe_key: `debt_overdue:${debt.id}`,
       }).catch(() => {});
     } catch { /* best-effort */ }
@@ -335,7 +336,7 @@ async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
     eventType: 'debt.' + kind, category: 'order',
     priority: kind === 'overdue' ? 'high' : 'normal',
     title: `Công nợ ${kind === 'overdue' ? 'quá hạn' : 'sắp đến hạn'}: #${debt.id}`,
-    body: `${Number(debt.amount || 0).toLocaleString('vi-VN')}đ · hạn ${String(debt.due_date || '').slice(0, 10) || 'không rõ'}`,
+    body: `${outstanding.toLocaleString('vi-VN')}đ · hạn ${String(debt.due_date || '').slice(0, 10) || 'không rõ'}`,
     entityType: 'debts', entityId: debt.id, link: '/finance',
     metadata: { debt_id: Number(debt.id), type: debt.type || null, due_date: debt.due_date || null },
     // Theo khoan no + moc han + loai: vong quet lap lai khong tao tin trung,

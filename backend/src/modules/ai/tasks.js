@@ -89,8 +89,28 @@ async function createTask(conn, {
 
   if (idempotency_key) {
     const dup = await c.get('SELECT * FROM ai_tasks WHERE idempotency_key=?', [idempotency_key]);
+    if (dup && parent_task_id && Number(dup.parent_task_id) !== Number(parent_task_id)) {
+      throw new AppError('CONFLICT', 'Task da thuoc ve yeu cau khac', 409);
+    }
     if (dup) return { ...dup, deduped: true };
   }
+  const { VERIFIERS, verifierForTool } = require('./verification');
+  if (instructions && typeof instructions === 'object') instructions = JSON.stringify(instructions);
+  let ins;
+  try { ins = JSON.parse(instructions); } catch { /* human instructions may be free text */ }
+  if (ins?.tool) {
+    const expected = verifierForTool(ins.tool);
+    if (!expected || (verification_method && verification_method !== expected)) {
+      throw new AppError('VALIDATION', 'Tool va verification_method khong khop', 400);
+    }
+    verification_method = expected;
+    requires_verification = true;
+  } else if (!VERIFIERS.has(verification_method)) {
+    // A goal in natural language is a review criterion, never an executable verifier.
+    if (verification_method) instructions = JSON.stringify({ instructions, review_criteria: verification_method });
+    verification_method = 'human:evidence';
+  }
+  if (instructions && instructions.length > 8000) throw new AppError('VALIDATION', 'instructions qua dai', 400);
   const code = newCode();
   const sla = sla_due_at || addHours(null, slaHoursFor(priority));
   const hasOwner = Boolean(assignee_agent || assignee_user);

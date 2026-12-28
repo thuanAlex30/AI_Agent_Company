@@ -19,6 +19,18 @@ const VERIFIERS = new Set([
   'task.create', 'task.assign', 'task.progress', 'human:evidence',
 ]);
 
+// Only these labels were emitted by the old planner. Never coerce an arbitrary
+// method, a mismatched registered verifier, or a human task into executable work.
+const LEGACY_METHODS = new Set([
+  'du lieu nghiep vu doi chieu (xem instructions)',
+  'du lieu nghiep vu doi chieu sau thuc thi',
+  'xac minh thu cong co bang chung',
+]);
+
+function verifierForTool(tool) {
+  return VERIFIERS.has(tool) && Object.hasOwn(require('./tools').TOOLS, tool) ? tool : null;
+}
+
 function parseJson(v) {
   if (v == null) return null;
   if (typeof v === 'object') return v;
@@ -83,15 +95,22 @@ async function verifyByTool(c, { tool, action, task }) {
         return { verified: !!row && statusOk, method: 'db:it_incidents', checks };
       }
       case 'reminder.send': {
-        // Phai la reminder cua CHINH action nay: loc theo debt/ref va id > id truoc action.
-        const since = action.executed_at || new Date(Date.now() - 3600000).toISOString();
-        const refId = input.debt_id || input.ref_id || input.id || null;
-        const beforeId = Number(action.before_max_id || 0);
-        const rows = await c.query(
-          'SELECT id, ref_type, ref_id, created_at FROM reminder_log WHERE created_at >= ? ORDER BY id DESC LIMIT 50', [since]);
-        const mine = rows.filter((r) => (refId == null || Number(r.ref_id) === Number(refId)) && Number(r.id) > beforeId);
-        checks.push({ check: 'reminder_log.cua_action_nay', ok: mine.length > 0, count: mine.length, ref_id: refId, since });
-        return { verified: mine.length > 0, method: 'db:reminder_log.action', checks };
+        const result = out.result || {};
+        const single = input.debt_id != null;
+        const ids = (single ? [result.log_id] : Array.isArray(result.log_ids) ? result.log_ids : []).map(Number);
+        const date = result.sent_date;
+        const valid = ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0)
+          && new Set(ids).size === ids.length && /^\d{4}-\d{2}-\d{2}$/.test(date)
+          && (single ? Number(result.debt_id) === Number(input.debt_id) : Number(result.sent) === ids.length);
+        const rows = valid ? await c.query(
+          `SELECT l.id, l.debt_id, l.sent_date FROM reminder_log l JOIN debts d ON d.id=l.debt_id
+            WHERE l.id = ANY(?::bigint[]) AND l.sent_date=? AND d.type='receivable'
+              ${input.scope === 'overdue' ? 'AND d.due_date < l.sent_date' : ''}`, [ids, date]) : [];
+        const matched = new Set(rows.filter((row) => String(row.sent_date) === date
+          && (!single || Number(row.debt_id) === Number(input.debt_id))).map((row) => Number(row.id)));
+        const ok = valid && ids.every((id) => matched.has(id));
+        checks.push({ check: 'reminder_log.cua_action_nay', ok, count: matched.size, sent_date: date, log_ids: ids });
+        return { verified: ok, method: 'db:reminder_log.action', checks };
       }
       case 'sop.create':
       case 'sop.update': {
@@ -148,13 +167,12 @@ async function verifyByTool(c, { tool, action, task }) {
         if (!o) return { verified: false, method: 'db:orders.reversal', checks: [{ check: 'orders.ton_tai', ok: false }], reason: 'don_khong_ton_tai' };
         const cancelled = ['cancelled', 'rejected', 'returned'].includes(String(o.fulfillment_status));
         const activeShipments = await c.get("SELECT COUNT(*) c FROM shipments WHERE order_id=? AND status NOT IN ('cancelled')", [orderId]);
-        // Hoan kho ghi theo LEDGER: move dao co ref_code 'REV-<ma don>' va
-        // reversal_of tro ve move goc cua don. Khong duoc tin COUNT cua move bat ky.
+        // A matching display reference alone does not prove order ownership.
         const reversal = await c.get(
           `SELECT COALESCE(SUM(r.qty),0) s, COUNT(*) n FROM stock_moves r
-            JOIN stock_moves m ON m.id = r.reversal_of
-           WHERE m.ref_code = ? AND r.qty > 0`, [o.code]);
-        const originalOut = await c.get('SELECT COALESCE(SUM(-qty),0) s FROM stock_moves WHERE ref_code=? AND qty < 0', [o.code]);
+            JOIN order_stock_moves m ON m.id = r.reversal_of
+           WHERE m.order_id = ? AND m.qty < 0 AND r.product_sku=m.product_sku AND r.qty > 0`, [orderId]);
+        const originalOut = await c.get('SELECT COALESCE(SUM(-qty),0) s FROM order_stock_moves WHERE order_id=? AND qty < 0', [orderId]);
         const needBack = Number(originalOut?.s || 0);
         const gotBack = Number(reversal?.s || 0);
         checks.push({ check: 'orders.trang_thai_dao', ok: cancelled, status: o.fulfillment_status });
@@ -218,30 +236,48 @@ async function verifyByTool(c, { tool, action, task }) {
         return { verified: changed && linkedOk, method: 'db:tickets.state', checks };
       }
       case 'notification.send': {
-        const key = input.idempotency_key || out.result?.idempotency_key || out.idempotency_key;
-        const row = key ? await c.get('SELECT id FROM notifications WHERE idempotency_key=? LIMIT 1', [key]) : null;
-        checks.push({ check: 'notifications.da_ghi', ok: !!row, key });
-        return { verified: !!row, method: 'db:notifications', checks };
+        const ids = out.result?.ids;
+        const rows = Array.isArray(ids) && ids.length ? await c.query(
+          'SELECT id, user_id FROM notifications WHERE id = ANY(?::bigint[])', [ids]) : [];
+        const recipients = new Set(rows.map((row) => Number(row.user_id)));
+        const ok = rows.length > 0 && rows.length === ids.length && Array.isArray(input.user_ids)
+          && input.user_ids.length > 0 && input.user_ids.every((id) => recipients.has(Number(id)));
+        checks.push({ check: 'notifications.da_ghi', ok, ids });
+        return { verified: ok, method: 'db:notifications', checks };
       }
-      case 'task.create':
+      case 'human:evidence': {
+        // Only a privileged human can request this check via the human route.
+        const event = await c.get(
+          "SELECT id,payload FROM ai_task_events WHERE task_id=? AND actor_type='human' AND payload IS NOT NULL ORDER BY id DESC LIMIT 1",
+          [task.id]);
+        const ok = hasRealEvidence(parseJson(event?.payload));
+        checks.push({ check: 'ai_task_events.human_evidence', ok, event_id: event?.id });
+        return { verified: ok, method: 'db:ai_task_events.human', checks };
+      }
+      case 'task.create': {
+        const child = await exists(c, 'ai_tasks', out.result?.id, 'id, parent_task_id, status');
+        const linked = !!child && Number(child.parent_task_id) === Number(task.id);
+        const ok = linked && child.status === 'completed';
+        checks.push({ check: 'ai_tasks.child_completed', ok, child_id: child?.id, linked, status: child?.status });
+        return { verified: ok, method: 'db:ai_tasks.children', checks,
+          outcome: linked && !['cancelled','failed','completed'].includes(child.status) ? 'waiting_child' : undefined };
+      }
       case 'task.assign':
       case 'task.progress': {
-        const children = await c.query('SELECT id, code, status FROM ai_tasks WHERE parent_task_id=?', [task.id]);
-        const open = children.filter((x) => !['completed', 'cancelled'].includes(String(x.status)));
-        if (children.length) {
-          checks.push({ check: 'khong_con_task_con_mo', ok: open.length === 0, children: children.length, open: open.length });
-          return { verified: open.length === 0, method: 'db:ai_tasks.children', checks };
+        const row = await exists(c, 'ai_tasks', input.task_id, 'id, assignee_agent, assignee_user, status, evidence');
+        let ok = !!row && Number(row.id) === Number(out.result?.id) && Number(row.id) !== Number(task.id);
+        if (tool === 'task.assign') {
+          ok = ok && Boolean(input.agent_key || input.user_id)
+            && (!input.agent_key || row.assignee_agent === input.agent_key)
+            && (!input.user_id || Number(row.assignee_user) === Number(input.user_id));
+        } else {
+          ok = ok && Boolean(input.status || hasRealEvidence(input.evidence))
+            && (!input.status || row.status === input.status)
+            && (!input.evidence || Object.entries(input.evidence).every(([k, v]) =>
+              require('node:util').isDeepStrictEqual(parseJson(row.evidence)?.[k], v)));
         }
-        // Task la: chi duoc xac minh bang verification_method rieng cua task,
-        // khong duoc tu "co evidence" => complete.
-        const vmethod = String(task.verification_method || '');
-        if (vmethod && vmethod !== tool && VERIFIERS.has(vmethod)) {
-          const delegated = await verifyByTool(c, { tool: vmethod, action, task });
-          return { ...delegated, method: `db:${vmethod}:delegated` };
-        }
-        // Khong co verifier rieng hop le => khong the tu "co evidence" => complete.
-        checks.push({ check: 'co_verifier_rieng', ok: false, method: vmethod });
-        return { verified: false, method: 'none', checks, reason: `Khong co verifier nghiep vu cho ${vmethod || tool}` };
+        checks.push({ check: tool, ok, task_id: input.task_id });
+        return { verified: ok, method: 'db:ai_tasks.' + tool.split('.')[1], checks };
       }
       default: {
         // FAIL-CLOSED: khong co verifier rieng => khong the tu danh dau xong.
@@ -261,14 +297,14 @@ async function verifyByTool(c, { tool, action, task }) {
  * tu client. verification_method duoc DOC TU ai_tasks (do backend ghi luc tao),
  * khong tin method do caller truyen vao.
  */
-async function buildVerification(c, taskOrId, { actor = null } = {}) {
+async function buildVerification(c, taskOrId, { actor = null, actionId = null, humanReview = false } = {}) {
   const task = typeof taskOrId === 'object' && taskOrId
     ? taskOrId
     : await c.get('SELECT * FROM ai_tasks WHERE id=?', [taskOrId]);
   if (!task) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
 
   const vmethod = String(task.verification_method || '');
-  if (!vmethod || !VERIFIERS.has(vmethod)) {
+  if (!vmethod || !VERIFIERS.has(vmethod) || (vmethod === 'human:evidence' && !humanReview)) {
     const err = new AppError('VALIDATION', 'Task khong co verification_method hop le — khong the xac minh', 400);
     err.details = { verification: { verified: false, reason: 'khong_co_verification_method_hop_le', method: vmethod } };
     throw err;
@@ -276,7 +312,10 @@ async function buildVerification(c, taskOrId, { actor = null } = {}) {
 
   const evidence = parseJson(task.evidence);
   const act = await c.get(
-    "SELECT * FROM ai_actions WHERE task_id=? AND status='executed' ORDER BY id DESC LIMIT 1", [task.id]);
+    `SELECT * FROM ai_actions WHERE task_id=? AND status='executed' AND tool=?
+       ${actionId != null ? 'AND id=?' : ''} ORDER BY id DESC LIMIT 1`,
+    actionId != null ? [task.id, vmethod, actionId] : [task.id, vmethod]);
+  if (actionId != null && !act) throw new AppError('VALIDATION', 'Khong tim thay action cua task', 400);
   // Task CHO NGUOI (approval) khong co action thuc thi: evidence la quyet dinh that
   // trong DB (approvals + audit). Van phai co verification_method hop le.
   if (!act && !hasRealEvidence(evidence)) {
@@ -317,4 +356,4 @@ async function buildVerification(c, taskOrId, { actor = null } = {}) {
   };
 }
 
-module.exports = { buildVerification, verifyByTool, hasRealEvidence, dbFailure, VERIFIERS };
+module.exports = { buildVerification, verifyByTool, hasRealEvidence, dbFailure, VERIFIERS, LEGACY_METHODS, verifierForTool };

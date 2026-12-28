@@ -1,3 +1,4 @@
+import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import { useState } from 'react';
 import { api, timeLeft } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
@@ -44,9 +45,10 @@ export default function CskhTab({ toast, permissions }) {
     }
   });
 
+  const tickets = useLinkedRows('tickets', data?.tickets, toast, lastUpdated);
   if (loading) return (<><PageHeader title="Chăm sóc khách hàng" desc="Đang tải ticket và CSAT…" /><LoadingState /></>);
   if (!data) return (<><PageHeader title="Chăm sóc khách hàng" /><ErrorState error={error} onRetry={reload} /></>);
-  const { tickets, csat, csatError } = data;
+  const { csat, csatError } = data;
   const slaCount = slaOpen && sla.data ? sla.data.length : null;
   const openTickets = tickets.filter((t) => t.status === 'open' || t.status === 'processing');
   const resolved = tickets.filter((t) => t.status === 'resolved' || t.status === 'closed');

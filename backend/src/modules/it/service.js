@@ -60,12 +60,13 @@ async function setStatus(conn, id, { status, mttr_min = null }, actor) {
   await writeAudit(c, actor || 'system', 'update', 'it_incidents', id, { status: old.status }, { status });
   return { id, status };
 }
-async function health(conn) {
+async function health(conn, user = null) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  const open = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE status IN ('open','fixing')");
-  const p1 = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE severity='p1' AND status IN ('open','fixing')");
-  const mttr = await c.get('SELECT AVG(mttr_min) a FROM it_incidents WHERE mttr_min IS NOT NULL');
+  const sql = `SELECT COUNT(CASE WHEN i.status IN ('open','fixing') THEN 1 END) AS open_count,
+    COUNT(CASE WHEN i.severity='p1' AND i.status IN ('open','fixing') THEN 1 END) AS p1_count,
+    AVG(i.mttr_min) AS minutes FROM it_incidents i`;
+  const health = user ? (await require('../../common/scope').scopedList(c, user, 'it_incidents', sql))[0] : await c.get(sql);
   // P0-05: KHONG bia nang luc he thong.
   //   Truoc day: `uptime = Math.max(90, 100 - p1*0.5 - open*0.05)` — cong thuc
   //   tuy tien, san 90%, khong do gi ca => mot con so trong nhu "uptime that".
@@ -73,11 +74,11 @@ async function health(conn) {
   //   monitoring/lich su downtime (khong co trong DB) => tra null + giai thich,
   //   de UI hien "—" thay vi mot so gia.
   return {
-    open: Number(open?.c || 0),
-    p1_open: Number(p1?.c || 0),
-    mttr_min: mttr?.a != null ? Math.round(Number(mttr.a)) : null,
+    open: Number(health?.open_count || 0),
+    p1_open: Number(health?.p1_count || 0),
+    mttr_min: health?.minutes != null ? Math.round(Number(health.minutes)) : null,
     uptime_estimate: null,
-    note: 'Chua co du lieu uptime that (can monitoring). Chi so "mo" dem tu incident dang open/fixing, MTTR tu mttr_min.',
+    note: 'Chưa có số liệu thời gian hoạt động. MTTR là thời gian khắc phục trung bình theo các sự cố đã có dữ liệu.',
   };
 }
 module.exports = { list, create, setStatus, health, IT_FLOW, assertIncidentTransition };

@@ -111,6 +111,17 @@
 .purchase-drawer-summary { padding: var(--s-3); border-radius: var(--r-md); background: var(--surface-2); }
 
 .purchase-order-page .lookup-form { gap: var(--s-2); }
+.purchase-order-page .wallet-help {
+  padding: var(--s-3);
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+  overflow-wrap: anywhere;
+}
+.purchase-order-page .wallet-help p { margin: 0 0 var(--s-2); max-width: 60ch; }
+.purchase-account-page .acc-addr { min-width: 0; overflow-wrap: anywhere; }
+.checkout-page :is(.ui-field,.ui-input,.purchase-actions) { min-inline-size: 0; max-inline-size: 100%; }
+.checkout-page textarea[name='address'] { resize: vertical; line-height: 1.5; }
+.checkout-page .purchase-actions .ui-error { flex-basis: 100%; margin: 0; }
 .purchase-order-page .lookup-result { margin-block-start: var(--s-5); }
 .purchase-order-page .lookup-result-head { justify-content: space-between; }
 .purchase-receipt-code { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
@@ -198,6 +209,13 @@
 }
 
 @media (max-width: 480px) {
+  .checkout-page .ck-form .ui-input { font-size: 1rem; }
+  .checkout-page .ck-actions { flex-wrap: wrap; }
+  :is(.checkout-page .ck-actions,.checkout-page .purchase-actions,.purchase-account-page .acc-link-form .purchase-actions,.purchase-order-page .wallet-help) > .ui-btn {
+    width: 100%;
+    min-height: 44px;
+    white-space: normal;
+  }
   :is(.cart-page,.purchase-account-page,.purchase-auth-page,.purchase-order-page) .ui-input { font-size: 1rem; }
   .purchase-order-page .lookup-form > .ui-btn { align-self: stretch; }
   .purchase-order-page .purchase-receipt-code h2 { font-size: var(--fs-md); }

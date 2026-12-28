@@ -38,8 +38,31 @@ export async function postOrder(body, key, reconcile = false) {
   clearCache();
   return result;
 }
-export const postServiceReq = (body) =>
-  pub('/api/public/service-requests', { method: 'POST', body: JSON.stringify(body) });
+// Retain the random key across a lost response or reload, without persisting
+// contact details. A confirmed receipt ends the intent even for identical inputs.
+const serviceAttempts = new Map();
+export async function postServiceReq(body) {
+  const payload = JSON.stringify(body);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  const slot = 'bizops-service:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  let key = serviceAttempts.get(slot);
+  try { key ||= sessionStorage.getItem(slot); } catch { /* Memory fallback for restricted storage. */ }
+  if (!key) key = crypto.randomUUID();
+  serviceAttempts.set(slot, key);
+  try { sessionStorage.setItem(slot, key); } catch { /* Retain in memory. */ }
+  const receipt = await pub('/api/public/service-requests', {
+    method: 'POST', headers: {'Idempotency-Key': key}, body: payload,
+  });
+  if (!receipt?.code || !receipt.ticket) throw new Error('Chưa nhận được mã yêu cầu.');
+  // Navigation can unmount the form while the server commits. Only the mounted
+  // confirmation may retire this key, after the receipt has been rendered.
+  return {...receipt, acknowledge() {
+    if (serviceAttempts.get(slot) === key) serviceAttempts.delete(slot);
+    try {
+      if (sessionStorage.getItem(slot) === key) sessionStorage.removeItem(slot);
+    } catch { /* Recovery will return the same receipt. */ }
+  }};
+}
 
 // --- Gia / giao hang / khuyen mai: server la nguon su that -------------------
 // Gio hang chi gui SKU + so luong + ma giam gia + phuong thuc giao; moi con so

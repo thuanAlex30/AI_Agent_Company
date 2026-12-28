@@ -454,6 +454,8 @@ jobs:
   # ---------------------------------------------------------------------
   docker-smoke:
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: bizops-ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
       - name: Tao file env cho compose
@@ -468,19 +470,12 @@ jobs:
           WEBHOOK_SECRET=ci-smoke-webhook-secret-32-chars-long
           CORS_ORIGIN=http://localhost:5173,http://localhost:5174
           EOF
-      - name: Build image backend + storefront (Docker build xanh)
-        run: docker compose build backend storefront
-      - name: Dung PostgreSQL + backend (Compose smoke)
+      - name: Build and start the isolated stack through the migration dependency
         run: |
-          docker compose up -d postgres
-          for i in $(seq 1 30); do
-            if docker compose exec -T postgres pg_isready -U bizops -d bizops > /dev/null 2>&1; then
-              echo "postgres san sang"; break
-            fi
-            sleep 2
-          done
-          docker compose run --rm migrate
-          docker compose up -d backend
+          docker compose config --quiet
+          docker compose build
+          docker compose up -d frontend storefront
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps -aq migrate)")" = 0
       - name: Readiness phai 200 (OPS-03)
         run: |
           for i in $(seq 1 30); do
@@ -491,6 +486,67 @@ jobs:
             sleep 2
           done
           echo "readiness khong bao 200 sau 60s"; docker compose logs backend; exit 1
+      - name: Exercise ERP and storefront Nginx proxies
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 10 http://127.0.0.1:5173/api/ready | jq -e '.ok and .checks.db and .service == "backend"'
+          curl -fsS --max-time 10 http://127.0.0.1:5174/api/public/products?limit=1 | jq -e '.ok and (.data.items | type == "array")'
+          test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:5174/api/notifications/stream)" = 404
+          test "$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:5173/api/notifications/stream)" = 401
+      - name: Require a live authenticated SSE ready frame through ERP
+        run: |
+          docker compose run -T --rm --no-deps migrate node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const {randomUUID} = require('node:crypto');
+          const {Client} = require('pg');
+          const {PG_HOST, PG_USER, PG_PASSWORD, PG_DB} = process.env;
+          async function smoke() {
+            const username = 'ci_' + randomUUID().slice(0, 12);
+            const password = randomUUID();
+            const db = new Client({host:PG_HOST, user:PG_USER, password:PG_PASSWORD, database:PG_DB});
+            await db.connect();
+            try {
+              await db.query("INSERT INTO users(username,password_hash,role) VALUES ($1,$2,'staff')",
+                [username, await require('bcryptjs').hash(password, 10)]);
+            } finally { await db.end(); }
+            const signal = AbortSignal.timeout(12000);
+            const login = await fetch('http://frontend/api/auth/login', {
+              method:'POST', signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({username,password})
+            });
+            assert.equal(login.status, 200);
+            const cookie = login.headers.getSetCookie().map(header => header.split(';')[0]).join('; ');
+            assert.ok(cookie);
+            const response = await fetch('http://frontend/api/notifications/stream', {
+              signal, headers:{cookie, Accept:'text/event-stream'}
+            });
+            assert.equal(response.status, 200);
+            assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+            let data = '';
+            for await (const part of response.body) {
+              data += Buffer.from(part).toString();
+              if (/^event: ready\r?\ndata: .+\r?\n\r?\n/m.test(data)) return;
+            }
+            throw Error('Stream closed before ready');
+          }
+          smoke().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+      - name: Verify backup and restore in disposable CI volumes
+        run: |
+          docker compose run -T --rm --no-deps backup bash -eu - <<'BASH'
+          export PGPASSWORD="$PG_PASSWORD"
+          sql() { psql -X -qAt -v ON_ERROR_STOP=1 -h "$PG_HOST" -U "$PG_USER" -d postgres "$@"; }
+          sql -c 'CREATE DATABASE bizops_restorecheck'
+          sentinel="$(sql -c "SELECT oid FROM pg_database WHERE datname='bizops_restorecheck'")"
+          [[ -n "$sentinel" ]]
+          bash scripts/backup.sh /backups ci
+          verified=(/backups/bizops-ci-*.dump)
+          [[ ${#verified[@]} == 1 && -s "${verified[0]}" ]]
+          rc=0
+          BACKUP_VERIFY=skip bash scripts/backup.sh /backups skipped || rc=$?
+          [[ "$rc" == 3 && -s "${verified[0]}" ]]
+          [[ "$(sql -c "SELECT oid FROM pg_database WHERE datname='bizops_restorecheck'")" == "$sentinel" ]]
+          [[ "$(sql -c "SELECT count(*) FROM pg_database WHERE datname ~ '^bizops_verify_'")" == 0 ]]
+          BASH
       - name: Docker compose down
         if: always()
         run: docker compose down -v
@@ -514,12 +570,11 @@ jobs:
             a="docs/contract/$f"
             b="backend/docs/contract/$f"
             c="agent_svc/docs/contract/$f"
-            if [ -f "$a" ] && [ -f "$b" ]; then
-              diff -q "$a" "$b" || { echo "LECH: $a vs $b"; exit 1; }
-            fi
-            if [ -f "$a" ] && [ -f "$c" ]; then
-              diff -q "$a" "$c" || { echo "LECH: $a vs $c"; exit 1; }
-            fi
+            for required in "$a" "$b" "$c"; do
+              test -s "$required" || { echo "Missing or empty contract: $required"; exit 1; }
+            done
+            diff -q "$a" "$b"
+            diff -q "$a" "$c"
             echo "OK: $f"
           done
       - name: Verify contract gates (mac dinh)

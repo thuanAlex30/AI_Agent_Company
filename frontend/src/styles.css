@@ -504,7 +504,7 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
    5. FEEDBACK: toast / dialog / drawer / command palette
    ========================================================================= */
 #toast {
-  position: fixed; inset-block-end: max(12px, env(safe-area-inset-bottom)); inset-inline-end: 14px;
+  position: fixed; inset-block-end: max(12px, env(safe-area-inset-bottom)); inset-inline-end: max(14px, env(safe-area-inset-right));
   inline-size: min(398px, calc(100vw - 28px)); z-index: var(--z-toast);
   display: flex; flex-direction: column-reverse; max-block-size: 54dvh;
   overflow: auto; overscroll-behavior: contain;
@@ -529,11 +529,11 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .toast .toast-close { flex: none; color: var(--text-secondary); margin-inline-end: -4px; }
 .toast-progress { position: absolute; inset: auto 0 0; height: 3px; background: var(--tone); transform-origin: left; }
 @keyframes toast-drain { to { transform: scaleX(0); } }
-@keyframes toast-arrive { from { opacity: 0; transform: translateY(10px) scale(.98); grid-template-rows: 0fr; } }
+@keyframes toast-arrive { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 @media (prefers-reduced-motion: no-preference) {
   .toast-progress { animation: toast-drain linear forwards; }
-  .toast-slot { animation: toast-arrive 235ms var(--ease); transition: grid-template-rows 185ms var(--ease), transform 150ms ease, opacity 140ms; }
-  .toast-slot[data-closing] { animation: none; opacity: 0; transform: translateX(10px); grid-template-rows: 0fr; pointer-events: none; }
+  .toast-slot { animation: toast-arrive 235ms var(--ease); transition: transform 180ms var(--ease), opacity 165ms; }
+  .toast-slot[data-closing] { animation: none; opacity: 0; transform: translateX(8px); pointer-events: none; }
 }
 @media (prefers-reduced-motion: reduce) { .toast-progress { display: none; } }
 
