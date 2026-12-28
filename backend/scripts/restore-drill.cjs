@@ -29,8 +29,12 @@ const { Client } = require('pg');
 const BIN = process.env.PG_BIN || '';
 const SOURCE_DB = process.env.PG_DB;
 const TIMEOUT_MS = Number(process.env.PG_DRILL_TIMEOUT_MS || 900000);
+if (!Number.isSafeInteger(TIMEOUT_MS) || TIMEOUT_MS <= 0 || TIMEOUT_MS > 2147483647) {
+  throw new Error('Invalid PG_DRILL_TIMEOUT_MS');
+}
 
 const conn = (db) => ({
+  connectionTimeoutMillis: Math.min(10000, TIMEOUT_MS), statement_timeout: TIMEOUT_MS,
   host: process.env.PG_HOST, port: Number(process.env.PG_PORT || 5432),
   user: process.env.PG_USER, password: process.env.PG_PASSWORD, database: db,
 });
@@ -125,8 +129,16 @@ function check(name, value, okResult) {
     console.log(`[drill] BACKUP OK ${(size / 1048576).toFixed(1)} MB trong ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
     // Khong duoc chua secret ro rang trong dump.
-    const buf = fs.readFileSync(DUMP);
-    const leaks = ['PG_PASSWORD', 'JWT_SECRET', '-----BEGIN'].filter((k) => buf.includes(Buffer.from(k)));
+    const markers = ['PG_PASSWORD', 'JWT_SECRET', '-----BEGIN'];
+    const overlap = Math.max(...markers.map(k => k.length)) - 1;
+    const found = new Set();
+    let tail = Buffer.alloc(0);
+    for await (const chunk of fs.createReadStream(DUMP)) {
+      const bytes = Buffer.concat([tail, chunk]);
+      for (const marker of markers) if (bytes.includes(marker)) found.add(marker);
+      tail = bytes.subarray(-overlap);
+    }
+    const leaks = [...found];
     check('dump khong chua secret ro rang', leaks.join(',') || 'khong', leaks.length === 0);
 
     // ---------- D. Tao database drill ----------
@@ -244,8 +256,14 @@ function check(name, value, okResult) {
         if (exitCode === 0) exitCode = 1;
       }
     }
-    try { fs.unlinkSync(DUMP); } catch { /* co the da xoa */ }
-    try { fs.rmdirSync(workDir); } catch { /* con file la: giu lai */ }
+    for (const clean of [() => fs.unlinkSync(DUMP), () => fs.rmdirSync(workDir)]) {
+      try { clean(); } catch (e) {
+        if (e.code !== 'ENOENT') {
+          console.error('[drill] cleanup failed', e.code);
+          exitCode = 1;
+        }
+      }
+    }
 
     // ---------- H. Ket luan ----------
     const failed = checks.filter((c) => !c.ok);

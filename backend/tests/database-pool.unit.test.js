@@ -6,6 +6,19 @@ const logger = require('../src/common/logger');
 const { createPool } = require('../src/db/database');
 const { qmarksToPg } = require('../src/common/db');
 
+test('rejects bad bind counts without including values, preserves large decimal identifiers', () => {
+  assert.throws(() => qmarksToPg("SELECT ?::text, $1 -- ?", ['private']), e =>
+    e.code === 'DB_BIND_MISMATCH' && !e.message.includes('private'));
+  const types = require('../src/db/database').buildPoolConfig({}).types;
+  for (const oid of [20,1700]) {
+    const parse = types.getTypeParser(oid, 'text');
+    assert.equal(parse('123'),123);
+    assert.equal(parse('9007199254740993'),'9007199254740993');
+  }
+  assert.equal(types.getTypeParser(1700,'text')('1.000000000000000001'),'1.000000000000000001');
+  assert.equal(require('../src/common/db').insertedId({lastInsertRowid:'9007199254740993'},'orders'),'9007199254740993');
+});
+
 test('binds FILTER and distinct comparisons while preserving PostgreSQL operators and quoted text', () => {
   const prefix = "WITH q AS (SELECT $1::jsonb AS doc, '?' AS \"?\", $$?$$, $tag$?$tag$, E'a\\'?' /* ? /* ? */ ? */) ";
   const sql = prefix + "SELECT COUNT(*) FILTER (WHERE x IS DISTINCT FROM /*?*/ ? AND y IS NOT DISTINCT FROM ?) OVER (), " +

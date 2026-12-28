@@ -307,11 +307,11 @@ async function assignToHuman(c, task, { dept, preferRole = null, excludeUserId =
  * Xu ly 1 su kien don hang: tao plan + cac task theo buoc.
  * @returns {Promise<{plan_id:number,status:string,steps:string[]}>}
  */
-async function handleOrderEvent(ev, { createPlan } = {}) {
-  const payload = (() => { try { return JSON.parse(ev.payload || '{}'); } catch { return {}; } })();
+async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
+  const payload = (() => { try { return typeof ev.payload === 'object' && ev.payload ? ev.payload : JSON.parse(ev.payload || '{}'); } catch { return {}; } })();
   const orderId = Number(payload.order_id || ev.entity_id || 0);
   if (!Number.isInteger(orderId) || orderId <= 0) {
-    return db.tx(async (c) => {
+    return transaction(async (c) => {
       const plan = await createPlan(c, {
         objective: `Su kien ${ev.event_type} thieu order_id — khong the xu ly`,
         diagnosis: { note: 'payload khong co order_id', event: ev.event_type },
@@ -322,7 +322,7 @@ async function handleOrderEvent(ev, { createPlan } = {}) {
     });
   }
 
-  return db.tx(async (c) => {
+  return transaction(async (c) => {
     // Idempotent theo EVENT: event bi retry (lease het han / loi tam) khong duoc
     // tao plan thu 2 cho cung 1 su kien.
     const existing = await c.get('SELECT id, status FROM ai_plans WHERE trigger_event_id=? ORDER BY id LIMIT 1', [ev.id]);

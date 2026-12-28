@@ -67,6 +67,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
                      COUNT(*) FILTER (WHERE t.status='failed') AS failed,
                      COUNT(*) FILTER (WHERE t.status='completed' AND t.verified_at IS NOT NULL) AS verified,
                      COUNT(*) FILTER (WHERE t.status IN ('assigned','accepted','in_progress') AND t.next_retry_at > NOW()) AS retry_waiting,
+                     COUNT(*) FILTER (WHERE t.claimed_by IS NOT NULL AND t.claim_expires_at > NOW()) AS active_claims,
                      COUNT(*) FILTER (WHERE t.claimed_by IS NOT NULL AND t.claim_expires_at <= NOW()) AS expired_claims,
                      MAX(t.lease_heartbeat_at) AS last_heartbeat_at,
                      AVG(EXTRACT(EPOCH FROM (t.completed_at-t.started_at))*1000)
@@ -107,6 +108,13 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
     return ok(res, {
       generated_at: new Date().toISOString(),
       health,
+      operations: ['owner','ceo'].includes(req.user.role) ? {
+        pool: db.poolMetrics(),
+        http: require('../common/logger').httpMetrics(),
+        scheduler: require('../common/scheduler').schedulerStatus(),
+        sse: require('../common/notify-hub').totalConnections(),
+        outbox: await require('../common/notify-bridge').outboxHealth(),
+      } : undefined,
       agents,
       enterprise: {
         // Nguon that: overview da scope theo nguoi xem.
@@ -115,6 +123,7 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
       },
       tasks: { recent: openTasks, overdue: Number(taskCounts.overdue),
         running: Number(taskCounts.running), failed: Number(taskCounts.failed), verified: Number(taskCounts.verified),
+        active_claims: Number(taskCounts.active_claims),
         retry_waiting: Number(taskCounts.retry_waiting), expired_claims: Number(taskCounts.expired_claims),
         last_heartbeat_at: taskCounts.last_heartbeat_at,
         average_execution_ms: taskCounts.average_execution_ms == null ? null : Math.round(taskCounts.average_execution_ms) },

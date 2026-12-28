@@ -73,6 +73,20 @@ describe('api client (ERP)', () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 
+  it('settles a hung request at its deadline and cancels custom requests on identity change', async () => {
+    const signals = [];
+    globalThis.fetch = (_, { signal }) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    };
+    await expect(api('/api/hung', { timeoutMs: 5 })).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(signals[0].aborted).toBe(true);
+    const old = api('/api/hung', { headers: { Accept: 'application/json' } });
+    resetSession();
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals[1].aborted).toBe(true);
+  });
+
   it('giữ mã 503 khi refresh gián đoạn', async () => {
     mockFetch({
       '/api/auth/refresh': () => ({ status: 503, body: {} }),

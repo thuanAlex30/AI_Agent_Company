@@ -46,11 +46,12 @@ function hasConfig(env = process.env) {
 }
 
 function buildPoolConfig(env = process.env) {
+  const positive = (raw, fallback) => Number.isSafeInteger(Number(raw)) && Number(raw) > 0 ? Number(raw) : fallback;
   const common = {
-    max: Number(env.PG_POOL_MAX || 10),
-    idleTimeoutMillis: Number(env.PG_IDLE_TIMEOUT_MS || 30000),
-    connectionTimeoutMillis: Number(env.PG_CONN_TIMEOUT_MS || 5000),
-    statement_timeout: Number(env.PG_STATEMENT_TIMEOUT_MS || 15000),
+    max: positive(env.PG_POOL_MAX, 10),
+    idleTimeoutMillis: positive(env.PG_IDLE_TIMEOUT_MS, 30000),
+    connectionTimeoutMillis: positive(env.PG_CONN_TIMEOUT_MS, 5000),
+    statement_timeout: positive(env.PG_STATEMENT_TIMEOUT_MS, 15000),
     // PG-TYPE-01: driver `pg` mac dinh tra BIGINT/NUMERIC/INT4/INT8 dang CHUOI
     // (de khong mat do chinh xac). Cac module nghiep vu lai so sanh bang so
     // (`r1.id === r2.id`, `Number(debt.amount)`), nen giu parser tra Number /
@@ -61,7 +62,14 @@ function buildPoolConfig(env = process.env) {
         // DATE is a calendar day, not a timestamp. Preserve the database day across time zones.
         if (oid === 1082 && format !== 'binary') return value => value;
         // 20=int8, 21=int2, 23=int4, 1700=numeric, 700=float4, 701=float8
-        if ([20, 21, 23, 1700, 700, 701].includes(oid)) {
+        if (format !== 'binary' && (oid === 20 || oid === 1700)) {
+          return value => {
+            if (value == null) return null;
+            const n = Number(value);
+            return Number.isSafeInteger(n) && /^-?\d+(?:\.0+)?$/.test(value) ? n : value;
+          };
+        }
+        if (format !== 'binary' && [21, 23, 700, 701].includes(oid)) {
           return (v) => (v === null ? null : Number(v));
         }
         // 16=bool

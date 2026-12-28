@@ -84,15 +84,11 @@ router.get('/notifications/status', async (req, res) => {
   try {
     const bridge = require('../common/notify-bridge');
     const me = Number(req.user.id);
-    const health = await bridge.outboxHealth();
-    const row = await get(
-      "SELECT COUNT(*)::int pending, COALESCE(EXTRACT(EPOCH FROM (now()-MIN(created_at))),0)::int oldest_age_s FROM notification_outbox WHERE status='pending' AND user_id=?",
-      [me],
-    );
+    const health = await bridge.outboxHealth(me);
     return ok(res, {
       connections: hub.connectionCount(me),
       total_connections: hub.totalConnections(),
-      outbox: { my_pending: row?.pending || 0, my_oldest_pending_age_s: row?.oldest_age_s || 0, health },
+      outbox: { my_pending: health.pending, my_oldest_pending_age_s: health.oldest_age_s, health },
       bridge: bridge.status(),
       metrics: bridge.getMetrics(),
     });

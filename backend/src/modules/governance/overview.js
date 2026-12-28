@@ -36,14 +36,16 @@ async function getOverview(conn, user) {
     ? c.get(sql, args)
     : c.get(sql + ' AND dept_code = ANY(?::text[])', [...args, s.depts]);
 
+  let salesTotals;
+  const revenue = () => (salesTotals ??= require('../sales/service').revenue30d(c, user));
   // --- CEO: chi owner/ceo/director (khoi) ---------------------------------
   if (isGlobal || want('ceo')) {
     out.ceo = await safe(async () => {
       const emp = await byDept("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
       // PHASE 4 (A10): doanh thu chi tinh don DA DUYET (khong tinh don cho duyet).
-      const rev = await one('orders', `SELECT COALESCE(SUM(amount),0) s FROM orders o WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
+      const rev = await revenue();
       const appr = await one('approvals', "SELECT COUNT(*) c FROM approvals a WHERE status='pending'");
-      return { headcount: Number(emp?.c || 0), revenue30d: Number(rev?.s || 0), approvals_pending: Number(appr?.c || 0) };
+      return { headcount: Number(emp?.c || 0), revenue30d: rev.revenue30d, approvals_pending: Number(appr?.c || 0) };
     });
   } else {
     out.ceo = HIDDEN;
@@ -53,7 +55,7 @@ async function getOverview(conn, user) {
   if (want('sales')) {
     out.sales = await safe(async () => {
       // PHASE 4 (A10): chi tinh don DA DUYET.
-      const rev = await one('orders', `SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders o WHERE order_date >= ? AND ${require('../sales/service').APPROVED_REVENUE_SQL}`, [sinceVN(30)]);
+      const rev = await revenue();
       const won = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='won'");
       const lost = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='lost'");
       const w = Number(won?.c || 0), l = Number(lost?.c || 0);
@@ -64,7 +66,7 @@ async function getOverview(conn, user) {
       const r1 = await one('orders', `SELECT COUNT(DISTINCT customer_id) c FROM orders o WHERE ${revSql}`);
       const r2 = await one('orders', `SELECT COUNT(*) c FROM (SELECT customer_id FROM orders o WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers`);
       const retention = Number(r1?.c) ? Math.round(Number(r2.c) / Number(r1.c) * 1000) / 10 : null;
-      return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
+      return { revenue30d: rev.revenue30d, orders30d: rev.orders30d, win_rate, retention };
     });
   } else {
     out.sales = HIDDEN;
@@ -233,7 +235,7 @@ function dailyBrief(ov) {
   const L = [];
   L.push(`# Daily Brief — ${String(ov.generated_at || '').slice(0, 10)}`);
   L.push(``);
-  L.push(`- Doanh thu 30d: ${Number(ov.sales?.revenue30d || 0).toLocaleString('vi-VN')}d | Don: ${ov.sales?.orders30d ?? 0} | Win-rate: ${ov.sales?.win_rate ?? 0}% | Retention: ${ov.sales?.retention ?? 0}%`);
+  L.push(`- Doanh thu 30d: ${ov.sales?.revenue30d?.toLocaleString('vi-VN') ?? '—'}d | Don: ${ov.sales?.orders30d ?? '—'} | Win-rate: ${ov.sales?.win_rate ?? '—'}% | Retention: ${ov.sales?.retention ?? '—'}%`);
   // P0-05: AR tong KHONG phai AR qua han. In ro tung phan de nguoi doc khong
   // tuong "con no" la "no xau". DSO khong biet (thieu doanh thu) in "—" thay vi 0.
   const f = ov.finance || {};

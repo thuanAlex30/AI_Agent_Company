@@ -9,21 +9,42 @@ import { focusForRole } from '../roleFocus.js';
 import DeptOverview, { DEPT_METRICS } from './DeptOverview.jsx';
 
 // [U1] Mỗi khối gọi API riêng bằng Promise.allSettled; khối 403 bị ẩn thay vì làm sập cả tab.
-async function loadCeo({ signal, previous, events }, permissions, scope) {
+const ceoEvents = {
+  kpi: ['order', 'approval', 'payment', 'lead'], fin: ['order', 'approval', 'debt', 'payment', 'transaction'],
+  appr: ['approval'], alerts: ['stock', 'order'],
+  overview: ['order', 'approval', 'stock', 'debt', 'ticket', 'shipment', 'payment', 'transaction', 'purchase', 'hr',
+    'lead', 'campaign', 'incident', 'risk', 'qa', 'feature', 'sop', 'contract'],
+};
+
+function retainDepartmentData(overview, previous) {
+  const updatedAt = overview?.generated_at || new Date().toISOString();
+  const departments = {};
+  for (const key of Object.keys(DEPT_METRICS)) {
+    const current = overview?.[key];
+    if (!current || current.hidden) continue;
+    const old = previous?.[key];
+    departments[key] = current.status === 'error' || current.error
+      ? { ...(old?.updatedAt && !old.hidden ? old : {}), status: 'error' }
+      : { ...current, updatedAt };
+  }
+  return { ...overview, ...departments };
+}
+
+async function loadCeo({ signal, previous, events, source }, permissions, scope) {
   const can = permission => !permissions || permissions.includes(permission);
   const requests = {
     kpi: () => api('/api/sales/kpi', { signal }),
     fin: () => api('/api/finance/kpis', { signal }),
     appr: () => api('/api/approvals?limit=200', { signal }),
     alerts: () => api('/api/ops/alerts', { signal }),
-    overview: () => api('/api/departments/overview', { signal }),
+    overview: async () => retainDepartmentData(await api('/api/departments/overview', { signal }), previous?.overview),
   };
   const needs = { kpi: 'sales.kpi.read', fin: 'finance.read', appr: 'approvals.read', alerts: 'ops.alerts.read', overview: 'departments.overview.read' };
   for (const key of Object.keys(requests)) {
     if (!can(needs[key]) || (key === 'overview' && scope && !fullScope(scope))) delete requests[key];
   }
   if (!Object.keys(requests).length) throw Object.assign(new Error('Không có quyền xem tổng quan'), { status: 403 });
-  const sections = await readSections(requests, previous, events, {'kpi':['order','approval'],'fin':['order','approval','debt'],'appr':['approval'],'alerts':['stock','order'],'overview':['order','approval','stock','debt','ticket','shipment']});
+  const sections = await readSections(requests, previous, events, ceoEvents, source);
   return {
     ...sections,
     kpi: sections.kpi ?? null,
@@ -46,7 +67,7 @@ function greetingVN() {
 const todayVN = () => new Date().toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export default function CeoTab({ toast, user, permissions, scope, onNavigate }) {
-  const { data, loading, refreshing, error, reload, stale } = useQuery(context => loadCeo(context, permissions, scope), [permissions, scope]);
+  const { data, loading, refreshing, error, reload, stale } = useQuery(context => loadCeo(context, permissions, scope), [permissions, scope, user?.id]);
 
 
   const activity = useMemo(() => {
@@ -117,7 +138,7 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
           <div className="exec-strip-item"><dt>Chờ duyệt · tối đa 200 đề xuất</dt><dd>{appr == null ? '—' : pending.length}</dd></div>
           <div className="exec-strip-item"><dt>Tồn thấp (SKU)</dt><dd>{alerts?.length ?? '—'}</dd></div>
           <div className="exec-strip-item"><dt>Nhân sự</dt><dd>{overview?.ceo?.headcount ?? overview?.hr?.headcount ?? '—'}</dd></div>
-          <div className="exec-strip-item"><dt>Phòng ban có dữ liệu</dt><dd>{overview ? Object.keys(overview).filter((k) => DEPT_METRICS[k] && overview[k] && !overview[k].hidden).length : '—'}</dd></div>
+          <div className="exec-strip-item"><dt>Phòng ban có dữ liệu</dt><dd>{overview ? Object.keys(overview).filter((k) => DEPT_METRICS[k] && overview[k] && !overview[k].hidden && overview[k].status !== 'error').length : '—'}</dd></div>
         </dl>
       </section>
 
@@ -154,7 +175,7 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
         ]} />
       <div className="exec-layout">
         <div className="exec-col stagger-1 bz-stagger">
-          <DeptOverview overview={overview} />
+          <DeptOverview overview={overview} busy={refreshing} onRetry={() => reload('overview')} />
 
           {appr != null && (
             <SectionCard id="ceo-pending" command="Mở Phê duyệt đang chờ"
@@ -175,7 +196,7 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
             </SectionCard>
           )}
 
-          {overview && overview.sales && !overview.sales.hidden && (
+          {overview && overview.sales && !overview.sales.hidden && overview.sales.status !== 'error' && (
             <SectionCard title="Hiệu quả kinh doanh" desc="Tỷ lệ chốt và khách hàng quay lại theo số liệu phòng kinh doanh.">
               <div className="split-2">
                 <div className="stack">

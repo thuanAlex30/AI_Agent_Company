@@ -63,20 +63,21 @@ async function markStale(task, what) {
  */
 async function withLeaseHeartbeat(task, fn) {
   const intervalMs = Math.max(1000, Math.floor((LEASE_MINUTES * 60000) / 3));
-  const state = { lost: false, renewing: false };
+  const state = { lost: false, renewing: null };
   const timer = setInterval(() => {
     if (state.lost || state.renewing) return;
-    state.renewing = true;
-    heartbeat(task).then((ok) => { if (!ok) state.lost = true; })
-      .catch(() => { state.lost = true; }).finally(() => { state.renewing = false; });
+    state.renewing = heartbeat(task).then((ok) => { if (!ok) state.lost = true; })
+      .catch(() => { state.lost = true; }).finally(() => { state.renewing = null; });
   }, intervalMs);
   if (typeof timer.unref === 'function') timer.unref();
+  let out;
   try {
-    const out = await fn();
-    return { out, lost: state.lost };
+    out = await fn();
   } finally {
     clearInterval(timer);
+    await state.renewing;
   }
+  return { out, lost: state.lost };
 }
 
 /** UPDATE co fence: chi thanh cong khi owner + generation con dung. */
@@ -159,11 +160,12 @@ async function executorFor(task) {
  * token cua lan chiem huu nay; moi ghi sau do phai kem token (xem fencedRun).
  * Khong reset ve 0 khi release/retry => token luon don dieu.
  */
-async function claimTask(id) {
+async function claimTask(id, { executable = false } = {}) {
   return db.get(
     `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=clock_timestamp() + ? * INTERVAL '1 minute', lease_heartbeat_at=clock_timestamp(), claim_generation=COALESCE(claim_generation,0)+1,
             attempts=COALESCE(attempts,0)+1, updated_at=NOW()
       WHERE id=? AND status IN ${RUNNABLE}
+        ${executable ? "AND assignee_agent IS NOT NULL AND verification_method IS DISTINCT FROM 'human:evidence'" : ''}
         -- V19.3: task co human fallback DANG MO khong duoc worker claim lai
         -- (tranh hot loop: tao fallback -> retry -> tao fallback ...).
         AND NOT EXISTS (SELECT 1 FROM ai_fallback f WHERE f.task_id=ai_tasks.id AND f.status IN ('open','taken_over'))
@@ -258,14 +260,27 @@ async function noteFailure(task, reason, { retryable = true } = {}) {
  * Thuc thi 1 task. Tra {task_id, code, status, action_id?, verification?, reason?}.
  */
 async function runTask(task, { signal } = {}) {
+  if (signal?.aborted && task.claimed_by == null) return { task_id: task.id, status: 'cancelled' };
   // Direct callers must acquire a real claim too. Never refresh a stale token.
-  const claimed = task.claimed_by == null ? await claimTask(task.id) : task;
+  const claimed = task.claimed_by == null ? await claimTask(task.id, { executable: true }) : task;
   if (!claimed || !await stillOwner(claimed)) return { task_id: task.id, code: task.code, status: 'stale' };
   const budget = Math.min(3600000, Math.max(1000, Number(process.env.AI_TASK_TIMEOUT_MS) || 300000));
   const timeout = AbortSignal.timeout(budget);
   try { return await runClaimedTask(claimed, signal ? AbortSignal.any([signal, timeout]) : timeout); }
   catch (e) {
-    if (!isStaleError(e)) throw e;
+    if (signal?.aborted) {
+      const cancelled = await fencedRun(claimed,
+        `UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL,
+             attempts=GREATEST(0, attempts-1) WHERE id=? AND status IN ${RUNNABLE}`, [task.id]);
+      return { task_id: task.id, status: cancelled.changes ? 'cancelled' : 'stale' };
+    }
+    if (!isStaleError(e)) {
+      const retryable = !['VALIDATION', 'FORBIDDEN', 'CONFLICT', 'NOT_FOUND'].includes(e.code);
+      const failed = await noteFailure(claimed, e.message, { retryable });
+      return { task_id: task.id, code: task.code, ...failed,
+        status: failed.stale ? 'stale' : failed.fallback ? 'needs_human' : 'retrying',
+        reason: timeout.aborted ? 'timeout' : String(e.message).slice(0, 200) };
+    }
     await markStale(claimed, 'runTask');
     return { task_id: task.id, code: task.code, status: 'stale' };
   }
@@ -273,6 +288,10 @@ async function runTask(task, { signal } = {}) {
 
 async function runClaimedTask(task, signal) {
   signal.throwIfAborted();
+  if (Number(task.attempts) > MAX_ATTEMPTS) {
+    const failed = await noteFailure(task, 'Vuot ngan sach thu lai', { retryable: false });
+    return { task_id: task.id, status: failed.stale ? 'stale' : 'needs_human' };
+  }
   const ins = parseInstructions(task.instructions);
   const tool = ins && ins.tool ? String(ins.tool) : null;
   const args = (ins && ins.args && typeof ins.args === 'object') ? ins.args : {};
@@ -282,7 +301,8 @@ async function runClaimedTask(task, signal) {
   const legacy = LEGACY_METHODS.has(task.verification_method) && task.created_by_agent === 'orchestrator'
     && task.source === 'plan' && (ins?.kind == null || ins.kind === 'execution');
   if (!vmethod || (vmethod !== task.verification_method && !legacy) || ['analysis','human'].includes(ins?.kind)) {
-    await noteFailure(task, 'Tool hoac verification_method khong hop le', { retryable: false });
+    const failed = await noteFailure(task, 'Tool hoac verification_method khong hop le', { retryable: false });
+    if (failed.stale) return { task_id: task.id, status: 'stale' };
     return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'khong_co_verification_method' };
   }
   if (legacy) {
@@ -303,18 +323,11 @@ async function runClaimedTask(task, signal) {
     task = { ...task, verification_method: vmethod };
   }
 
-  // A pending verification can only resume the exact executed action. Never
-  // replay a missing action or use unrelated task evidence to authorize a write.
-  const prior = await db.get(
-    `SELECT id FROM ai_actions WHERE task_id=? AND tool=? AND status='executed'
-      AND (idempotency_key=? OR input=?::jsonb) ORDER BY id DESC LIMIT 1`,
-    [task.id, tool, `task:${task.id}:${tool}`, JSON.stringify(args)]);
-  if (task.status === 'verification_pending' && !prior) {
-    await noteFailure(task, 'Khong tim thay action da thuc thi de phuc hoi', { retryable: false });
-    return { task_id: task.id, status: 'needs_human', reason: 'missing_executed_action' };
-  }
-  const actor = prior ? null : await executorFor(task);
-  if (actor?.invalid || (!actor && !prior)) {
+  // Re-resolve delegation on recovery too. The gateway checks the complete
+  // stored action under the task lock before any new execution.
+  const actor = await executorFor(task);
+  signal.throwIfAborted();
+  if (actor?.invalid || !actor) {
     const reason = actor?.invalid ? actor.reason : 'thieu danh tinh uy quyen';
     await db.tx(async (c) => {
       const current = await tasks.lockWorkerClaim(c, task.id, fenceOf(task));
@@ -350,43 +363,16 @@ async function runClaimedTask(task, signal) {
     }
   }
 
-  if (prior && task.status !== 'verification_pending') {
-    // Worker chet giua action va verification: KHONG goi tool lan 2 (side effect
-    // trung). Chuyen thang sang verification doc lai DB.
-    logger.info('worker resume verification after prior execution', { task: task.id, action: prior.id });
-    task = await fencedTransition(task, 'verification_pending', {
-      actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
-      note: `phuc hoi sau crash: action ${prior.id} da thuc thi, khong thuc thi lai`,
-    });
-  }
-
-  // FENCING TRUOC SIDE EFFECT: neu worker khac da claim lai task nay thi khong
-  // duoc goi tool (khong tao side effect khong the dao nguoc, khong phat su kien
-  // thanh cong gia). Doi soat lai tu DB ngay truoc khi thuc thi.
-  if (!(await stillOwner(task))) {
-    await markStale(task, 'truoc gateway.execute');
-    return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' };
-  }
-
-  // F-06: trong khi tool chay (co the lau), lease duoc gia han dinh ky va co fence.
-  const exec = prior
-    ? { out: { ok: true, actionId: prior.id }, lost: false }
-    : await withLeaseHeartbeat(task, () => gateway.execute({
-      agentKey: task.assignee_agent || 'orchestrator',
-      tool,
-      args,
-      taskId: task.id,
-      fence: fenceOf(task),
-      signal,
-      actor,
-      idempotencyKey: `task:${task.id}:${tool}`,
-    }));
-  const out = exec.out;
-  if (exec.lost) {
-    // Mat quyen so huu trong khi dang chay: ket qua khong con duoc ghi vao task.
-    await markStale(task, 'heartbeat trong khi thuc thi');
-    return { task_id: task.id, code: task.code, status: 'stale', reason: 'mat lease trong khi thuc thi' };
-  }
+  // Gateway writes are entirely transactional and lock the task. Renew
+  // before entry instead of blocking another pool connection behind that
+  // same lock. Gateway checks clock_timestamp() again before commit.
+  signal.throwIfAborted();
+  if (!await heartbeat(task)) return { task_id: task.id, status: 'stale' };
+  const out = await gateway.execute({
+    agentKey: task.assignee_agent || 'orchestrator', tool, args, taskId: task.id,
+    fence: fenceOf(task), signal, actor, idempotencyKey: `task:${task.id}:${tool}`,
+  });
+  signal.throwIfAborted();
 
   if (!out.ok) {
     // Bi chan boi policy / can nguoi: KHONG danh dau that bai gia, de hang doi nguoi.
@@ -401,7 +387,7 @@ async function runClaimedTask(task, signal) {
   // VERIFY: luon doc lai DB thong qua verification_method da luu trong task.
   // Khong tin output tool, khong tin `verified` do AI/gateway khai (gateway chi
   // kiem tra ton tai ban ghi, khong chung minh nghiep vu da xong).
-  if (!prior && task.status !== 'verification_pending') {
+  if (task.status !== 'verification_pending') {
     task = await fencedTransition(task, 'verification_pending', {
       actor: task.assignee_agent || 'orchestrator', actorType: 'ai', note: 'da thuc thi, cho xac minh DB',
     });
@@ -421,11 +407,12 @@ async function runClaimedTask(task, signal) {
         'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
         [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }),
           `Hoan thanh ${tool} va xac minh tu DB (${vmethod})`]);
-      signal.throwIfAborted();
       await finishClaim(c, task);
+      signal.throwIfAborted();
       return completed;
     });
   } catch (e) {
+    signal.throwIfAborted();
     // FENCING: worker cu khong duoc ghi ket qua len task da bi nguoi/worker khac tiep quan.
     if (isStaleError(e)) {
       await markStale(task, 'verification');
@@ -449,7 +436,8 @@ async function runClaimedTask(task, signal) {
     // APPROVAL REJECTED: terminal outcome rieng. Khong retry vo han.
     // Khong nha claim truoc khi chuyen trang thai (fencing phai con hieu luc).
     if (outcome === 'rejected') {
-      await noteFailure(task, 'phe duyet bi tu choi', { retryable: false });
+      const failed = await noteFailure(task, 'phe duyet bi tu choi', { retryable: false });
+      if (failed.stale) return { task_id: task.id, status: 'stale' };
       return { task_id: task.id, code: task.code, status: 'rejected', action_id: out.actionId, reason: 'da_bi_tu_choi' };
     }
     // Retryable: noteFailure chuyen ve 'assigned' + next_retry_at => runnable.
@@ -459,7 +447,7 @@ async function runClaimedTask(task, signal) {
       { retryable: true });
     return {
       task_id: task.id, code: task.code,
-      status: isDbError ? 'verification_error' : 'verification_failed',
+      status: r.stale ? 'stale' : isDbError ? 'verification_error' : 'verification_failed',
       action_id: out.actionId, reason: String(e.message).slice(0, 200), ...r,
     };
   }
@@ -504,17 +492,18 @@ async function runOnce({ limit = 10, signal } = {}) {
          SELECT 1 FROM ai_task_deps d JOIN ai_tasks dep ON dep.id=d.depends_on
           WHERE d.task_id=ai_tasks.id AND dep.status NOT IN ('completed','cancelled')
        )
-      ORDER BY CASE WHEN sla_due_at <= NOW() THEN -1 WHEN priority='urgent' THEN 0
+      -- Every task eventually joins the overdue queue even without an SLA.
+      ORDER BY CASE WHEN LEAST(sla_due_at, created_at + INTERVAL '24 hours') <= NOW() THEN -1 WHEN priority='urgent' THEN 0
                     WHEN priority='high' THEN 1 WHEN priority='normal' THEN 2 ELSE 3 END,
-               sla_due_at NULLS LAST, id
+               LEAST(sla_due_at, created_at + INTERVAL '24 hours'), id
       LIMIT ${Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), 50)}`
   );
   const results = [];
   const planIds = new Set();
   for (const cand of candidates) {
-    signal?.throwIfAborted();
+    if (signal?.aborted) break;
     // Claim truoc khi chay: 2 worker dong thoi khong the cung thuc thi 1 task.
-    const t = await claimTask(cand.id);
+    const t = await claimTask(cand.id, { executable: true });
     if (!t) continue;
     if (t.plan_id) planIds.add(Number(t.plan_id));
     try {
@@ -530,6 +519,7 @@ async function runOnce({ limit = 10, signal } = {}) {
       results.push({ task_id: t.id, code: t.code, status: 'error', reason: String(e.message).slice(0, 200), plan_id: t.plan_id || null });
     }
   }
+  if (signal?.aborted) return { claimed: results.length, reclaimed: reclaim.reclaimed, results, plans_settled: [], replanned: [] };
   // Plan khong duoc "running" mai: dong theo trang thai THAT cua cac task con.
   const settled = [];
   for (const planId of planIds) {

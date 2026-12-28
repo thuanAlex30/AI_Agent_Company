@@ -105,6 +105,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   const onErrorRef = useRef(onError);
   const lastChime = useRef(-Infinity);
   const refreshTimer = useRef(null);
+  const lifecycle = useRef(null);
+  const history = useRef(null);
 
   const cursorRef = useRef(0);
   const connectRef = useRef(() => {});
@@ -146,6 +148,10 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   /** Nap lai lich su tu API (nguon su that khi reconnect / sai lech). */
   const reload = useCallback(async () => {
     const epoch = epochRef.current;
+    if (!lifecycle.current || lifecycle.current.signal.aborted) return;
+    history.current?.abort();
+    const controller = new AbortController();
+    history.current = controller;
     const id = ++loadId.current;
     const initialRevision = revision.current;
     const known = new Set(itemsRef.current.map(n => n.id));
@@ -154,8 +160,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     setLoadError(null);
     try {
       const [rows, count] = await Promise.all([
-        api('/api/notifications?limit=30', { requestScope: identityRef.current }),
-        api('/api/notifications/unread-count', { requestScope: identityRef.current }),
+        api('/api/notifications?limit=30', { requestScope: identityRef.current, signal: controller.signal }),
+        api('/api/notifications/unread-count', { requestScope: identityRef.current, signal: controller.signal }),
     ]);
       if (epochRef.current !== epoch || id !== loadId.current) return; // response cua identity cu => bo
       setLastSynced(Date.now());
@@ -177,7 +183,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       if (seenRef.current.size > MAX_SEEN) seenRef.current = new Set([...seenRef.current].slice(-MAX_KEEP));
       if (revision.current === initialRevision && Number.isFinite(count?.unread)) setUnread(count.unread);
     } catch (error) {
-      if (epochRef.current !== epoch || id !== loadId.current) return;
+      if (controller.signal.aborted || epochRef.current !== epoch || id !== loadId.current) return;
       if (error.status === 401 || error.status === 403 || error.code === 'AUTH_EXPIRED') {
         setItems([]);
         setUnread(0);
@@ -186,6 +192,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       }
       setLoadError(error);
     } finally {
+      controller.abort();
+      if (history.current === controller) history.current = null;
       if (epochRef.current === epoch && id === loadId.current) setLoading(false);
     }
   }, []);
@@ -201,9 +209,11 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
 
   const loadPrefs = useCallback(async () => {
     const epoch = epochRef.current;
+    const signal = lifecycle.current?.signal;
+    if (!signal || signal.aborted) return;
     setPrefsError(null);
-    try { const p = await api('/api/notifications/preferences', { requestScope: identityRef.current }); if (epochRef.current === epoch) setPrefs(p || []); }
-    catch (error) { if (epochRef.current === epoch) setPrefsError(error); }
+    try { const p = await api('/api/notifications/preferences', { requestScope: identityRef.current, signal }); if (epochRef.current === epoch) setPrefs(p || []); }
+    catch (error) { if (!signal.aborted && epochRef.current === epoch) setPrefsError(error); }
   }, []);
 
   const connect = useCallback(() => {
@@ -234,8 +244,9 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     });
     es.addEventListener('invalidate', event => {
       if (esRef.current !== es || identityRef.current !== identity) return;
-      try { reconnectRef.current?.(JSON.parse(event.data || '{}').topic); }
-      catch { reconnectRef.current?.(); }
+      let topic;
+      try { topic = JSON.parse(event.data || '{}')?.topic; } catch { return; }
+      if (typeof topic === 'string' && topic) reconnectRef.current?.(topic);
     });
     es.addEventListener('ready', (ev) => {
       if (identityRef.current !== identity || esRef.current !== es) return;
@@ -252,7 +263,12 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         }
         if (Number.isFinite(d.unread)) { revision.current++; setUnread(d.unread); }
       } catch { /* bo qua */ }
-      if (refreshHistory) { reload(); reconnectRef.current?.(); }
+      if (refreshHistory) {
+        clearTimeout(refreshTimer.current);
+        refreshTimer.current = null;
+        reload();
+        reconnectRef.current?.();
+      }
     });
 
     es.addEventListener('notification', (ev) => {
@@ -294,6 +310,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       epochRef.current++;
       cursorRef.current = 0;
       clearTimeout(timerRef.current);
+      history.current?.abort();
+      lifecycle.current?.abort();
       syncRef.current?.close();
       syncRef.current = null;
       setPrefs([]);
@@ -362,6 +380,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       return undefined;
     }
     const sync = makeSync(identity);
+    const controller = new AbortController();
+    lifecycle.current = controller;
     syncRef.current = sync;
     // ESLint react-hooks/set-state-in-effect: reload()/loadPrefs() cap nhat
     // state tu API (he thong ngoai) ngay sau mount, khong phai cong thuc render.
@@ -378,16 +398,22 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         // Chi giam badge khi dong nay THUC SU chua doc o tab nay. Neu tab nay
         // da danh dau doc truoc do, giam lan nua se lam badge sai.
         const target = itemsRef.current.find((n) => n.id === msg.id);
-        if (target && !target.read_at) setUnread((c) => Math.max(0, c - 1));
-        setItems((cur) => cur.map((n) => (n.id === msg.id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n)));
+        if (!target) return reconcile();
+        if (target.read_at) return;
+        const readAt = new Date().toISOString();
+        itemsRef.current = itemsRef.current.map(n => n.id === msg.id ? { ...n, read_at: readAt } : n);
+        setUnread((c) => Math.max(0, c - 1));
+        setItems((cur) => cur.map(n => n.id === msg.id ? { ...n, read_at: n.read_at || readAt } : n));
       } else if (msg.type === 'read-all') {
         reconcile();
       } else if (msg.type === 'remove' && msg.id != null) {
-        if (itemsRef.current.some(n => n.id === msg.id && !n.read_at)) setUnread(c => Math.max(0, c - 1));
+        const target = itemsRef.current.find(n => n.id === msg.id);
+        if (target && !target.read_at) setUnread(c => Math.max(0, c - 1));
+        itemsRef.current = itemsRef.current.filter(n => n.id !== msg.id);
         setItems((cur) => cur.filter((n) => n.id !== msg.id));
       } else if (msg.type === 'resync') {
         // Trang thai co the lech => doc lai tu server (nguon su that).
-        reload();
+        reconcile();
       }
     });
     function offline() {
@@ -408,6 +434,8 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     window.addEventListener('online', online);
     // Dong ket noi khi unmount / logout (multi-tab: moi tab 1 ket noi rieng).
     return () => {
+      controller.abort();
+      history.current?.abort();
       clearTimeout(timerRef.current);
       clearTimeout(refreshTimer.current);
       refreshTimer.current = null;
@@ -499,12 +527,15 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
 
   // Khi khong dang nhap, hien that trang thai idle thay vi gia tri con ton
   // tu phien truoc (logout phan biet ro voi mat mang).
-  const shownState = enabled ? state : 'idle';
+  const show = enabled && identityRef.current === identity;
+  const shownState = show ? state : 'idle';
 
   return useMemo(() => ({
-    items, unread, state: shownState, prefs, lastEvent, lastSynced, loading, loadError, prefsError,
+    items: show ? items : [], unread: show ? unread : 0, state: shownState, prefs: show ? prefs : [],
+    lastEvent: show ? lastEvent : null, lastSynced: show ? lastSynced : null,
+    loading: show && loading, loadError: show ? loadError : null, prefsError: show ? prefsError : null,
     markRead, markAllRead, remove, savePref, reload, loadPrefs,
-  }), [items, unread, shownState, prefs, lastEvent, lastSynced, loading, loadError, prefsError, markRead, markAllRead, remove, savePref, reload, loadPrefs]);
+  }), [show, items, unread, shownState, prefs, lastEvent, lastSynced, loading, loadError, prefsError, markRead, markAllRead, remove, savePref, reload, loadPrefs]);
 }
 
 export default useNotifications;

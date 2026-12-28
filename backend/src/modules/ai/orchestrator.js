@@ -151,10 +151,10 @@ async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
             locked_generation=COALESCE(locked_generation,0)+1
       WHERE id IN (SELECT e.id FROM ai_events e WHERE e.status='pending'
                      AND (e.locked_until IS NULL OR e.locked_until <= NOW())
-                     AND (e.aggregate_version IS NULL OR NOT EXISTS (
+                     AND NOT EXISTS (
                        SELECT 1 FROM ai_events prior WHERE prior.entity_type=e.entity_type
                          AND prior.entity_id=e.entity_id AND prior.status IN ('pending','processing')
-                         AND (prior.aggregate_version,prior.id) < (e.aggregate_version,e.id)))
+                         AND (COALESCE(prior.aggregate_version,0),prior.id) < (COALESCE(e.aggregate_version,0),e.id))
                    ORDER BY e.id LIMIT ? FOR UPDATE OF e SKIP LOCKED)
       RETURNING *`,
     [EVENT_LEASE_MINUTES, CONSUMER_ID, batch]
@@ -211,19 +211,29 @@ async function stillEventOwner(ev) {
  * Ket thuc event CHI khi consumer van giu claim va lease con hieu luc.
  * Khong co claim => TU CHOI (khong co duong ghi khong fence).
  */
-async function finishEvent(id, { ok, error = null, claim = null } = {}) {
+async function finishEvent(id, options) {
+  return !!await settleEvent(id, options);
+}
+
+async function settleEvent(id, { ok, error = null, claim = null, cancelled = false } = {}) {
   // finishEvent luon yeu cau claim that (owner + generation). Khong co => tu choi.
   if (!claim || String(claim.id) !== String(id) || !claim.locked_by || claim.locked_generation == null) {
     logger.warn('finishEvent tu choi: thieu claim/fence', { event: id });
     return false;
   }
   const fence = eventFence(claim);
+  if (cancelled) {
+    const r = await db.run(
+      `UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL,
+         attempts=GREATEST(0, attempts-1) WHERE id=?${fence.sql}`, [id, ...fence.params]);
+    return r.changes ? 'cancelled' : false;
+  }
   if (ok) {
     const r = await db.run(
       `UPDATE ai_events SET status='done', processed_at=?, last_error=NULL, locked_until=NULL, locked_by=NULL WHERE id=?${fence.sql}`,
       [new Date().toISOString(), id, ...fence.params]
     );
-    return Number(r?.changes || 0) > 0;
+    return Number(r?.changes || 0) > 0 ? 'completed' : false;
   }
   return db.tx(async (c) => {
     // Pending rows share the existing deadline column as a retry-after time.
@@ -239,7 +249,7 @@ async function finishEvent(id, { ok, error = null, claim = null } = {}) {
       await c.run("INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,'normal','open',?)",
         ['orchestrator', 'Su kien dieu hanh bi loi qua so lan thu', JSON.stringify({ event_id: id, error: String(error || '').slice(0, 300) })]);
     }
-    return true;
+    return row.status === 'dead' ? 'dead_letter' : 'retrying';
   });
 }
 
@@ -533,7 +543,7 @@ async function handleEvent(ev) {
     // KHONG ghi learning o day: learning chi nhan ket qua SAU khi execution duoc
     // xac minh (worker) hoac plan dong that (reconcilePlanStatus). Viec mo plan la
     // du lieu dieu hanh, nam trong ai_plans / ai_decisions, khong phai ket qua.
-    return { plan_id: plan.id, status: 'running', tasks: assigned, decision: decisionRow ? { id: decisionRow.id, code: decisionRow.code, governance: decisionRow.governance_level, priority: decisionRow.priority_score } : null };
+    return { plan_id: plan.id, status: 'running', waiting_human: unknown || assigned.some((t) => t.kind === 'human'), tasks: assigned, decision: decisionRow ? { id: decisionRow.id, code: decisionRow.code, governance: decisionRow.governance_level, priority: decisionRow.priority_score } : null };
   });
 }
 
@@ -629,54 +639,73 @@ async function handleAgentFinding(ev) {
         JSON.stringify({ tasks: created.length, human: humanQueued.length, rejected: rejected.length }).slice(0, 4000),
         String(findings[0]?.message || '').slice(0, 1000)]
     );
-    return { plan_id: plan.id, status: 'running', tasks: created, human: humanQueued, rejected };
+    return { plan_id: plan.id, status: 'running', waiting_human: !actions.length || !!(humanQueued.length || rejected.length), tasks: created, human: humanQueued, rejected };
   });
 }
 
-/** 1 vong xu ly hang doi su kien (goi tu cron/worker, khong setInterval). */
-async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
-  const events = await claimEvents(limit);
+// Keep plan status for API clients. Outcome describes delivery, independently
+// of whether the new plan has already finished.
+async function processEvent(ev, signal) {
+  const stale = { status: 'stale', outcome: 'stale' };
+  let renewing = null;
+  let lost = false;
+  const timer = setInterval(() => {
+    if (lost || renewing) return;
+    renewing = renewEventLease(ev)
+      .then((ok) => { lost = !ok; })
+      .catch(() => { lost = true; })
+      .finally(() => { renewing = null; });
+  }, Math.max(1000, EVENT_LEASE_MINUTES * 20000));
+  timer.unref();
+  let result;
+  let failure;
+  try {
+    if (!await stillEventOwner(ev)) return stale;
+    signal?.throwIfAborted();
+    result = await handleEvent(ev);
+  } catch (err) {
+    failure = err;
+  } finally {
+    clearInterval(timer);
+    await renewing;
+  }
+  // The handler has already committed these fenced transitions and released
+  // the lease. A concurrent heartbeat can legitimately observe zero rows.
+  if (result?.deferred || result?.dead_letter) {
+    const outcome = result.deferred ? 'deferred' : 'dead_letter';
+    return { ...result, status: outcome, outcome };
+  }
+  if (lost || result?.stale || failure?.code === 'STALE_CLAIM') return stale;
+  const cancelled = !!signal?.aborted;
+  const error = failure && !cancelled ? String(failure.message || failure).slice(0, 200) : null;
+  if (error) logger.error('ai event fail', { event_id: ev.id, code: failure.code });
+  // Only the conditional UPDATE can confirm ownership at acknowledgement.
+  const settled = await settleEvent(ev.id, { ok: !!result && !failure, claim: ev, error, cancelled });
+  if (!settled) return stale;
+  if (settled !== 'completed') return { status: settled, outcome: settled, ...(error && { error }) };
+  const outcome = result.waiting_human || result.status === 'needs_human' ? 'waiting_human'
+    : ['cancelled', 'failed'].includes(result.status) ? result.status : 'completed';
+  return { ...result, outcome };
+}
+
+/** Claim only when this consumer is ready to start handling the next event. */
+async function runOnce({ limit = MAX_EVENTS_PER_RUN, signal } = {}) {
+  const batch = Math.min(200, Math.max(1, Math.trunc(Number(limit)) || 20));
   const results = [];
-  for (const ev of events) {
-    // Lease renewal trong khi handleEvent chay dai (tranh bi consumer khac
-    // thu hoi giua chung). Dung timer nho hon 1/3 lease, co fence.
-    const renewMs = Math.max(1000, Math.floor((EVENT_LEASE_MINUTES * 60000) / 3));
-    const timer = setInterval(() => {
-      renewEventLease(ev).catch((e) => {
-        logger.warn('ai event lease renew fail', { event: ev.id, msg: String(e.message || e).slice(0, 120) });
-      });
-    }, renewMs);
-    if (typeof timer.unref === 'function') timer.unref();
+  while (results.length < batch && !signal?.aborted) {
+    const [ev] = await claimEvents(1);
+    if (!ev) break;
+    const meta = { event_id: ev.id, type: ev.event_type };
     try {
-      if (!(await stillEventOwner(ev))) {
-        results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: 'consumer khac da chiem event' });
-        continue;
-      }
-      const r = await handleEvent(ev);
-      if (!(await stillEventOwner(ev))) {
-        // Khong ghi ket qua len event dang do consumer khac xu ly.
-        results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: 'mat lease trong khi xu ly' });
-        continue;
-      }
-      // F-09: event bi defer/dead-letter da duoc handleEvent tu dat trang thai.
-      // Truyen claim de finishEvent chi ghi khi con giu owner+generation.
-      // stale: handleEvent da tu xac nhan khong con giu lease — KHONG finish.
-      if (!r || (r.stale || (!r.deferred && !r.dead_letter))) {
-        if (r && r.stale) {
-          results.push({ event_id: ev.id, type: ev.event_type, status: 'stale', reason: r.reason });
-          continue;
-        }
-        await finishEvent(ev.id, { ok: true, claim: ev });
-      }
-      results.push({ event_id: ev.id, type: ev.event_type, ...r });
-    } catch (e) {
-      logger.error('ai event fail', { event_id: ev.id, msg: String(e.message).slice(0, 300) });
-      await finishEvent(ev.id, { ok: false, error: e.message, claim: ev });
-      results.push({ event_id: ev.id, type: ev.event_type, error: String(e.message).slice(0, 200) });
-    } finally {
-      clearInterval(timer);
+      results.push({ ...meta, ...await processEvent(ev, signal) });
+    } catch (err) {
+      // Unknown commit outcome: let the lease expire. Never ACK a second time.
+      logger.error('ai event settle fail', { event_id: ev.id, code: err.code });
+      results.push({ ...meta, status: 'failed', outcome: 'failed' });
+      break;
     }
   }
+  if (signal?.aborted) return { claimed: results.length, results, plans_settled: 0, replanned: 0, alerts: null };
   // Ke hoach khong con task mo thi phai duoc dong (khong de 'running' vinh vien).
   // Xu ly o day de ca plan chi-co-task-phan-tich (khong qua worker) cung duoc dong.
   let plansSettled = 0;
@@ -700,7 +729,7 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN } = {}) {
   // F-05: sinh canh bao backlog sau moi vong (dedupe, tu dong dong khi het van de).
   let alerts = null;
   try { alerts = await require('./event-integrity').raiseBacklogAlerts(db); } catch (e) { logger.warn('backlog alert fail', { msg: String(e.message).slice(0, 150) }); }
-  return { claimed: events.length, results, plans_settled: plansSettled, replanned, alerts };
+  return { claimed: results.length, results, plans_settled: plansSettled, replanned, alerts };
 }
 
 /**

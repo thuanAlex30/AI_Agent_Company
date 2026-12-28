@@ -66,7 +66,7 @@ function maskValue(v) {
   return s.slice(0, 3) + '***' + s.slice(-2);
 }
 
-const PRIVATE_KEY = /^(?:proof|fingerprint|password_hash|.*password|.*token|.*secret|otp(?:_hash)?|authorization|cookie|set_cookie|api_key|x_api_key|cust_access|cust_refresh|cust_csrf)$/i;
+const PRIVATE_KEY = /^(?:.*proof|bank_ref|bank_account|payment_info|payment_details|card_number|cvv|prompt|fingerprint|password_hash|.*password|.*token|.*secret|otp(?:_hash)?|authorization|cookie|set_cookie|api_key|x_api_key|cust_access|cust_refresh|cust_csrf)$/i;
 function redactText(text) {
   return text.replace(/\bBearer\s+[^\s,;]+/gi,'Bearer ***')
     .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,'***')
@@ -114,4 +114,21 @@ function info(msg, meta) { const l = line('INFO', msg, meta); console.log(l); ap
 function warn(msg, meta) { const l = line('WARN', msg, meta); console.warn(l); append(l); }
 function error(msg, meta) { const l = line('ERROR', msg, meta); console.error(l); append(l); }
 
-module.exports = { info, warn, error, withRequest, currentRequestId, als, redactMeta };
+const http = { requests:0, duration_ms:0, checkout_failures:{ validation:0, authorization:0, conflict:0, throttled:0, infrastructure:0 } };
+function measureRequest(req, res, next) {
+  const start = performance.now();
+  const checkout = req.method === 'POST' && req.path === '/api/public/orders';
+  res.once('finish', () => {
+    http.requests++;
+    http.duration_ms += Math.round(performance.now() - start);
+    const code = res.statusCode;
+    if (checkout && code >= 400) {
+      const category = code >= 500 ? 'infrastructure' : code === 429 ? 'throttled'
+        : code === 409 ? 'conflict' : [401,403].includes(code) ? 'authorization' : 'validation';
+      http.checkout_failures[category]++;
+    }
+  });
+  next();
+}
+
+module.exports = { measureRequest, httpMetrics: () => structuredClone(http), info, warn, error, withRequest, currentRequestId, als, redactMeta };

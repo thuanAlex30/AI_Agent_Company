@@ -118,6 +118,7 @@ function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, cho
   const updated = data.updated[id];
   const stale = !!data.errors[id];
   const rows = Array.isArray(value) ? value : [];
+  const unavailableDepartments = id === 'ov' ? rows.filter(row => row.unavailable) : [];
   const columns = columnsFor(source.fields || [], rows);
   const matches = filterRows(rows, useSearch(), columns);
   const selected = selection?.id === id ? selection : null;
@@ -141,6 +142,12 @@ function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, cho
       </>}>
       {stale && <div className="alert warn" role="status">{friendlyErr(data.errors[id])}
         <button className="btn small ghost" disabled={busy} onClick={retry}>Thử lại</button></div>}
+      {unavailableDepartments.length > 0 && <div className="alert warn" role="status">
+        <ul>{unavailableDepartments.map(row => <li key={row.id}>
+          {row.department} · {row.updatedAt ? 'Dữ liệu cũ lúc ' + row.updatedAt.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }) : 'Tạm thời không tải được dữ liệu'}
+        </li>)}</ul>
+        {!stale && <button className="btn small ghost" disabled={busy} onClick={retry}>Thử lại phòng ban</button>}
+      </div>}
       {value && METRICS[id] && <div className="role-metrics">
         {METRICS[id].filter(m => value[m.key] != null || ['avg','dso','win_rate'].includes(m.key)).map(metric =>
           <KpiCard key={metric.key} icon={id === 'fin' ? 'finance' : 'chart'}
@@ -190,13 +197,13 @@ export default function RoleDashboard({ user, permissions, scope, toast, onNavig
   const [selection, choose] = useWorkspaceValue('role-filter:' + role, null);
 
   const { data, loading, refreshing, error, reload } = useQuery(({ signal, previous, events, source }) =>
-    loadRoleDashboard(blocks, signal, { previous, events, source }), [blocks]);
+    loadRoleDashboard(blocks, signal, { previous, events, source }), [blocks, user?.id]);
   const canReadAI = !!user?.id && !!permissions?.length && !scope?.denied;
   const ai = useQuery(async ({ signal }) => {
     if (!canReadAI) return null;
     const result = await api('/api/ai/me', { signal });
     return role === 'staff' ? { tasks: result?.tasks } : result;
-  }, [canReadAI, role], { topics: aiTopics });
+  }, [canReadAI, role, user?.id], { topics: aiTopics });
   const [candidate, setCandidate] = useState(null);
   const task = ai.data?.takeover?.find(row => row.id === candidate);
   const takeover = useMutation(async id => {
@@ -212,7 +219,11 @@ export default function RoleDashboard({ user, permissions, scope, toast, onNavig
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const visible = blocks.filter(([id]) => data.out[id] != null || data.errors[id]);
   if (!visible.length && ai.loading) return <LoadingState label="Đang tải công việc…" />;
-  if (!visible.length && !ai.data?.tasks?.length) return <ErrorState error={{ status: 403, code: 'FORBIDDEN' }} onRetry={reload} />;
+  if (!visible.length && !ai.data?.tasks?.length) {
+    if (ai.error?.status !== 403 && ai.error) return <ErrorState error={ai.error} onRetry={ai.reload} />;
+    if (ai.data?.tasks) return <EmptyState title="Chưa có công việc được giao" />;
+    return <ErrorState error={{ status: 403, code: 'FORBIDDEN' }} onRetry={reload} />;
+  }
   const coverage = fullScope(scope) ? 'Toàn công ty' : Array.isArray(scope?.depts) ? scope.depts.join(', ') : scope?.dept_code;
   const active = visible.some(([id]) => id === section) ? section : null;
   const primary = visible.find(([id]) => id === focus.primary)?.[0] ?? visible[0]?.[0];

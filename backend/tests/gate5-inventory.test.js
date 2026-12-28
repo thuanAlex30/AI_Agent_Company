@@ -21,6 +21,22 @@ test.before(async () => {
 
 async function cust() { return get("SELECT * FROM customers WHERE code='KH001'"); }
 
+test('parallel PO creation and receipts are bound to a single request', async () => {
+  const input = {code:'PO26-'+S, amount:123400, idempotency_key:'PO26-create-'+S};
+  const [a,b] = await Promise.all([1,2].map(() => supplyService.createPO(null,input)));
+  assert.equal(a.id,b.id);
+  assert.equal([a,b].filter(r => r.deduped).length,1);
+  await assert.rejects(supplyService.createPO(null,{...input,amount:1}),{code:'CONFLICT'});
+  await run("UPDATE purchase_orders SET status='approved' WHERE id=?", [a.id]);
+  const receive = qty => supplyService.receivePO(null,a.id,{actor:'test',idempotency_key:'PO26-rec-'+S,
+    items:qty.map(n => ({sku:'BANH-01',qty:n}))});
+  const receipts = await Promise.all([receive([1,2]),receive([3])]);
+  assert.equal(receipts.filter(r => r.deduped).length,1);
+  await assert.rejects(receive([4]),{code:'CONFLICT'});
+  assert.equal((await get('SELECT COUNT(*) AS n FROM debts WHERE payable_key=?',['payable-po-'+a.id])).n,1);
+  assert.equal((await get('SELECT SUM(qty) AS n FROM stock_moves WHERE ref_code=?',[input.code])).n,3);
+});
+
 test('concurrent adjustments have one movement, a changed payload conflicts', async () => {
   const move = { sku: 'BANH-01', type: 'adjust', qty: 1, ref_code: 'count', idempotency_key: 'adjust-' + S };
   const [a, b] = await Promise.all([supplyService.moveStock(null, move), supplyService.moveStock(null, move)]);

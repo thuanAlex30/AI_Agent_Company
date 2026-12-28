@@ -129,6 +129,7 @@ test('PO creation accepts a replay only for the same buyer and purchase data', a
   const supply = require('../src/modules/supply/service');
   const input = { code: 'P1', amount: 100, supplier_id: 8, need_date: '2028-02-29', created_by: 5, idempotency_key: 'create-1' };
   const conn = {
+    async query(sql) { assert.match(sql, /pg_advisory_xact_lock/); return []; },
     async get() { return { ...input, id: 2, supplier_id: '8', amount: '100', created_by: '5' }; },
     run() { assert.fail('retry must not write'); },
   };
@@ -144,9 +145,9 @@ test('receipt validates all lines, forwards the request key and posts inventory 
   const moves = [];
   const po = { id: 2, code: 'P1', status: 'approved', amount: 100 };
   const conn = {
-    async get() { return null; },
+    async get(sql) { return sql.includes('FROM resource_dept') ? { dept_code:'supply' } : null; },
     async lock(sql) { return sql.includes('purchase_orders') ? { ...po } : { sku: 'A' }; },
-    async query() { return moves; },
+    async query(sql) { return sql.includes('FROM stock_moves') ? moves : []; },
     async run(sql, values) {
       writes.push({ sql, values });
       if (sql.startsWith('INSERT INTO stock_moves')) {
@@ -169,7 +170,9 @@ test('receipt validates all lines, forwards the request key and posts inventory 
   }
   assert.equal(writes.length, 0);
   const items = [first, { sku: 'A', qty: 3 }];
-  assert.equal((await receive(items)).body.data.status, 'received');
+  const posted = await receive(items);
+  assert.equal(posted.statusCode, 200, JSON.stringify(posted.body.error));
+  assert.equal(posted.body.data.status, 'received');
   assert.deepEqual(moves.map(m => [m.idempotency_key, m.qty]), [['po-retry-1-A-2', 3], ['po-retry-1-B-1', 2]]);
   const debts = writes.filter(w => w.sql.startsWith('INSERT INTO debts'));
   assert.equal(debts.length, 1);

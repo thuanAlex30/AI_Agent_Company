@@ -245,6 +245,7 @@ async function createPO(conn, { code, supplier_id = null, amount, need_date = nu
     supplier_id = reqIntPos({ supplier_id }, 'supplier_id', { optional: true }) ?? null;
     need_date = optionalDate({ need_date }, 'need_date');
     if (idempotency_key) {
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['po-create:' + idempotency_key]);
       const dup = await c.get('SELECT id, code, supplier_id, amount, need_date::text AS need_date, created_by FROM purchase_orders WHERE idempotency_key=?', [idempotency_key]);
       if (dup) {
         if (dup.code !== code || Number(dup.amount) !== amount || Number(dup.supplier_id) !== Number(supplier_id)
@@ -280,10 +281,27 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       throw new AppError('VALIDATION', 'Cần danh sách hàng nhận (items)', 400, { fields: ['items'] });
     }
     // Validate every line before looking up a retry or writing inventory.
-    const lines = items.map(item => ({ sku: reqStr(item, 'sku'), qty: reqIntPos(item, 'qty') }));
+    const totals = new Map();
+    for (const item of items) {
+      const sku = reqStr(item, 'sku');
+      const qty = (totals.get(sku) ?? 0) + reqIntPos(item, 'qty');
+      if (!Number.isSafeInteger(qty)) throw new AppError('VALIDATION', 'Tổng số lượng không hợp lệ.', 400);
+      totals.set(sku, qty);
+    }
+    const lines = Array.from(totals, ([sku, qty]) => ({ sku, qty }));
+    const receipt = { actor_id, items: [...totals].sort(([a], [b]) => a.localeCompare(b)) };
     // Kiem tra dedupe TRUOC khi ket luan 409: retry dung key cua lan dau (mang
     // dut giua chung) la hop le va phai tra lai ket qua cu.
     if (idempotency_key) {
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['po-receive:' + idempotency_key]);
+      const recorded = await c.get('SELECT id,status,receipt_request=?::jsonb AS same FROM purchase_orders WHERE receipt_key=?',
+        [JSON.stringify(receipt), idempotency_key]);
+      if (recorded) {
+        if (String(recorded.id) !== String(id) || recorded.status !== 'received' || !recorded.same)
+          throw new AppError('CONFLICT', 'Khóa nhận hàng đã dùng cho yêu cầu khác.', 409);
+        return { id, status: 'received', deduped:true };
+      }
+      if (po.receipt_key) throw new AppError('CONFLICT', 'Đơn mua đã được nhận.', 409);
       // Match the exact line keys and receipt, even when a key contains SQL wildcards.
       const keys = lines.map((it, i) => `po-${idempotency_key}-${it.sku}-${i + 1}`);
       const prior = await c.query("SELECT idempotency_key, ref_code, product_sku, qty FROM stock_moves WHERE idempotency_key=ANY(?::text[]) OR (ref_code=? AND type='in')", [keys, po.code]);
@@ -315,7 +333,8 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       });
     }
     // A7: chi chuyen received khi con dung trang thai da doc (CAS, khong ghi de).
-    const up = await c.run("UPDATE purchase_orders SET status='received' WHERE id=? AND status<>'received'", [id]);
+    const up = await c.run("UPDATE purchase_orders SET status='received',receipt_key=?,receipt_request=?::jsonb WHERE id=? AND status<>'received'",
+      [idempotency_key, JSON.stringify(receipt), id]);
     if (Number(up?.changes || 0) !== 1) {
       throw new AppError('CONFLICT', 'PO vua duoc nhan boi giao dich khac', 409);
     }

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { getShippingMethods } from '../services/api.js';
-import { fmtVND, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
-import { getCart, getCoupon, clearCartIfUnchanged } from '../store/cart.js';
+import { fmtVND, normalizePhoneVN, isPhoneVN, DELIVERY_TYPE_VN } from '../utils/format.js';
+import { cartStorageMatches, getCart, getCoupon, clearCartIfUnchanged } from '../store/cart.js';
 import {
-  checkout, pendingOrder, storageKey, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
+  checkout, checkoutState, storageKey, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../services/checkout.js';
 import { useAuth } from '../store/auth.js';
 import Stepper from '../components/ui/Stepper.jsx';
@@ -20,6 +20,21 @@ import usePageMeta from '../hooks/usePageMeta.js';
 import '../styles/checkout-account.css';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function checkoutError(error, attempt) {
+  if (error.code === 'CHECKOUT_STORAGE') return 'Hãy cho phép trình duyệt lưu dữ liệu trên thiết bị này, rồi kiểm tra lại. Nếu đã đặt, hãy tra cứu trước khi đặt tiếp.';
+  if (error.code === 'CHECKOUT_PROOF') return 'Không đọc được lần đặt trước. Hãy tra cứu bằng mã đơn hoặc liên hệ cửa hàng để xác minh trước khi đặt tiếp.';
+  if (error.status === 401 || ['SESSION_CHANGED','AUTH_EXPIRED'].includes(error.code)) return 'Phiên đăng nhập đã thay đổi. Hãy đăng nhập lại vào tài khoản đã dùng để kiểm tra đơn.';
+  if (['OTHER_TAB','CART_CHANGED'].includes(error.code)) return error.message;
+  if (attempt === 'pending') {
+    if (error.code === 'NETWORK') return 'Đã mất kết nối khi xác minh. Hãy kết nối lại và chọn Kiểm tra đơn hàng.';
+    if (error.code === 'TIMEOUT') return 'Quá thời gian chờ. Hãy chọn Kiểm tra đơn hàng để xác minh kết quả.';
+    return 'Kết quả đặt hàng đang chờ xác minh. Hãy chọn Kiểm tra đơn hàng sau ít phút.';
+  }
+  if (['NOT_FOUND','OUT_OF_STOCK','STOCK_SHORTAGE'].includes(error.code)) return 'Có món đã hết hoặc ngừng bán. Hãy kiểm tra lại giỏ hàng.';
+  if (error.code === 'VALIDATION') return 'Thông tin đặt hàng chưa hợp lệ. Hãy kiểm tra thông tin đã nhập.';
+  return 'Chưa thể xử lý yêu cầu. Hãy kiểm tra lại trước khi đặt tiếp.';
+}
 
 const STEPS = [
   { key: 'info', label: 'Thông tin' },
@@ -54,23 +69,20 @@ function CheckoutOptions({ name, label, options, value, onChange, error, pickup 
 
 export default function Checkout(props) {
   const auth = useAuth();
-  const location = useLocation();
   const account = auth.account?.id ?? null;
   if (auth.status === 'unknown') return <div className="cf-page cafe-scope"><p role="status">Đang tải thông tin thanh toán…</p></div>;
-  return <CheckoutForm key={account ?? 'guest'} auth={auth}
-    resumeGuest={account !== null && location.state?.resumeGuestCheckout === true} {...props}/>;
+  return <CheckoutForm key={account ?? 'guest'} auth={auth} {...props}/>;
 }
 
-function CheckoutForm({ toast, auth, resumeGuest }) {
+function CheckoutForm({ toast, auth }) {
   const nav = useNavigate();
   const account = auth.account?.id ?? null;
   const form = useRef(null);
   const summary = useRef(null);
   const [step, setStep] = useState(0);
-  const [guestDraft] = useState(() => resumeGuest ? readCheckoutDraft(null) : null);
   const [draft, setF] = useState(() => ({
     address: '', note: '', pay_method: 'bank', delivery_type: 'delivery', shipping_method: '',
-    ...(guestDraft ?? readCheckoutDraft(account)),
+    ...readCheckoutDraft(account),
   }));
   const f = { name: auth.account?.name || '', phone: auth.account?.phone || '', email: auth.account?.email || '', ...draft };
   const [errs, setErrs] = useState({});
@@ -83,7 +95,7 @@ function CheckoutForm({ toast, auth, resumeGuest }) {
   const [shipState, setShipState] = useState('loading');
   const [addresses, setAddresses] = useState([]);
 
-  const [pending, setPending] = useState(() => pendingOrder(account));
+  const [attemptState, setAttemptState] = useState(() => checkoutState(account));
   const [previousTotal, setPreviousTotal] = useState(null);
   const mounted = useRef(false);
   useLayoutEffect(() => {
@@ -91,15 +103,14 @@ function CheckoutForm({ toast, auth, resumeGuest }) {
     return () => { mounted.current = false; };
   }, []);
   const submitLock = useRef(false);
-  const draftEdited = useRef(Boolean(guestDraft));
+  const draftEdited = useRef(false);
   useEffect(() => {
     if (draftEdited.current) saveCheckoutDraft(account, draft);
-    if (guestDraft) clearCheckoutDraft(null);
-  }, [account, draft, guestDraft]);
+  }, [account, draft]);
   useEffect(() => {
     const sync = event => {
       if (!submitLock.current && (event.key === storageKey(account) || event.key === null)) {
-        setPending(pendingOrder(account));
+        setAttemptState(checkoutState(account));
       }
     };
     window.addEventListener('storage', sync);
@@ -242,28 +253,31 @@ function CheckoutForm({ toast, auth, resumeGuest }) {
     setBusy(true);
     setSubmitErr('');
     try {
-      const d = await checkout(account,payload,()=>JSON.stringify([getCart(),getCoupon()]));
+      const d = await checkout(account, payload, () => JSON.stringify([getCart(), getCoupon()]),
+        () => cartStorageMatches(items, code));
       if (!mounted.current) return;
-      setPending(false);
       if (d.missing) {
+        setAttemptState(checkoutState(account));
         basket.retry();
         toast?.info('Phiên đặt hàng đã thay đổi ở tab khác. Hãy kiểm tra biên nhận hoặc tra cứu trước khi đặt tiếp.');
         return;
       }
       if (d.closed) {
         d.acknowledge();
+        setAttemptState(checkoutState(account));
         basket.retry();
         toast?.info('Lần đặt trước chưa tạo đơn. Hãy kiểm tra lại trước khi đặt.');
         return;
       }
-      d.acknowledge();
+      const receiptSaved = d.acknowledge();
       if (d.unchanged) clearCartIfUnchanged(items, code);
       draftEdited.current = false;
       clearCheckoutDraft(account);
-      nav('/xac-nhan?code=' + encodeURIComponent(d.code), {replace:true});
+      nav('/xac-nhan?code=' + encodeURIComponent(d.code), { replace: true, state: { receiptNeedsRecovery: !receiptSaved } });
     } catch (ex) {
       if (!mounted.current) return;
-      setPending(pendingOrder(account));
+      const currentAttempt = checkoutState(account);
+      setAttemptState(currentAttempt);
       if (ex.code === 'SHIPPING_UNAVAILABLE') {
         reloadShipping();
         toast?.info('Phương thức giao đã ngừng áp dụng. Hãy chọn lại cách nhận món.');
@@ -272,12 +286,8 @@ function CheckoutForm({ toast, auth, resumeGuest }) {
         basket.retry();
         setSubmitErr('Báo giá đã thay đổi. Hãy kiểm tra và xác nhận lại.');
       } else {
-        const message = ['OTHER_TAB','CART_CHANGED'].includes(ex.code) ? ex.message
-          : ex.name === 'SecurityError' || ex.name === 'QuotaExceededError'
-            ? 'Không lưu được phiên đặt hàng. Hãy kiểm tra quyền lưu trữ của trình duyệt.'
-            : friendlyOrderError(ex);
+        const message = checkoutError(ex, currentAttempt);
         setSubmitErr(message);
-        toast?.error(message);
       }
     } finally {
       submitLock.current = false;
@@ -285,14 +295,18 @@ function CheckoutForm({ toast, auth, resumeGuest }) {
     }
   }
 
-  if (pending) return (
+  if (attemptState !== 'ready') return (
     <section className="cf-page cafe-scope checkout-page">
       <div className="checkout-recovery">
         <h1>Kiểm tra lần đặt hàng trước</h1>
-        <p role="status">{busy ? 'Đang kiểm tra đơn hàng…' : 'Chưa rõ kết quả của lần đặt trước. Bạn có thể kiểm tra xem đơn đã được tạo hay chưa.'}</p>
+        <p role="status">{busy ? 'Đang kiểm tra đơn hàng…' : attemptState === 'pending'
+          ? 'Chưa rõ kết quả của lần đặt trước. Hãy kiểm tra đơn trước khi đặt tiếp.'
+          : checkoutError({ code: attemptState === 'unreadable' ? 'CHECKOUT_PROOF' : 'CHECKOUT_STORAGE' }, attemptState)}</p>
         {submitErr && <p className="ui-error" role="alert">{submitErr}</p>}
         <div className="purchase-actions">
-          <Button loading={busy} onClick={()=>finish(null)}>Kiểm tra đơn hàng</Button>
+          {attemptState === 'pending' && <Button loading={busy} onClick={()=>finish(null)}>Kiểm tra đơn hàng</Button>}
+          {attemptState === 'unavailable' && <Button onClick={() => setAttemptState(checkoutState(account))}>Kiểm tra quyền lưu trữ</Button>}
+          <Link to="/tra-cuu" className="ui-btn btn-ghost">Tra cứu đơn hàng</Link>
           <Link to="/gio" className="ui-btn btn-ghost">Về giỏ hàng</Link>
         </div>
       </div>

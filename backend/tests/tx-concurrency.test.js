@@ -19,6 +19,18 @@ const db = require('../src/common/db');
 
 const ID_DDL = 'BIGSERIAL PRIMARY KEY';
 
+test('scope is applied before CTE, FILTER, OR, nested reads and union, preserving binds', async () => {
+  const { scopedList } = require('../src/common/scope');
+  const sql = `WITH picked AS (SELECT ?::int AS marker, o.* FROM orders o WHERE o.id>? OR TRUE)
+    SELECT COUNT(*) FILTER (WHERE marker=?) AS n FROM picked
+    UNION ALL SELECT COUNT(*) FROM (SELECT id FROM orders) x`;
+  const mgr = { role:'manager',dept_code:'sales' };
+  const expected = await db.get("SELECT COUNT(*) AS n FROM orders o JOIN resource_dept r ON r.table_name='orders' AND r.record_id=o.id WHERE r.dept_code=ANY(?::text[])", [['sales','marketing','cskh']]);
+  assert.deepEqual(await scopedList(null,mgr,'orders',sql,[7,0,7]),[expected,expected]);
+  assert.deepEqual(await scopedList(null,{role:'leader'},'orders',sql,[7,0,7]),[]);
+  await assert.rejects(scopedList(null,mgr,'orders','SELECT * FROM orders UNION ALL SELECT * FROM public.orders'),{code:'FORBIDDEN'});
+});
+
 test('SQLSTATE 40001 retries the entire transaction once and 40P01 stops at the budget', async () => {
   let calls = 0;
   const row = await db.tx(async c => {
@@ -33,6 +45,22 @@ test('SQLSTATE 40001 retries the entire transaction once and 40P01 stops at the 
     await c.query("DO $$ BEGIN RAISE EXCEPTION 'test' USING ERRCODE='40P01'; END $$");
   }, { retries: 1 }), { code: '40P01' });
   assert.equal(calls, 2);
+});
+
+test('aborted commit is reported and nested failure rolls back only its savepoint', async () => {
+  await assert.rejects(db.tx(async c => {
+    await assert.rejects(c.get('SELECT 1/0'), { code:'22012' });
+  }), { code:'TX_ABORTED' });
+  await db.tx(async c => {
+    await assert.rejects(db.tx(inner => inner.get('SELECT 1/0')), { code:'22012' });
+    assert.equal((await c.get('SELECT 1 AS n')).n, 1);
+  });
+});
+
+test('scheduler leader leaves a single pool slot available', async () => {
+  const scheduler = require('../src/common/scheduler');
+  const row = await scheduler.withLeader(() => db.get('SELECT 42 AS n'));
+  assert.equal(row.n, 42);
 });
 
 async function makeProbeTable(prefix) {

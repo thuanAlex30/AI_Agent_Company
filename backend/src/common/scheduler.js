@@ -17,7 +17,9 @@ let kickQueued = false;
 
 // A job holds one session for the advisory lock and borrows another for work.
 // Keep capacity for business queries even when several schedules coincide.
-const maxLeaders = Math.max(1, Math.floor(Number(process.env.PG_POOL_MAX || 10) / 2));
+const { buildPoolConfig } = require('../db/database');
+const capacity = buildPoolConfig().max;
+const maxLeaders = Math.max(1, Math.floor((capacity - 1) / 2));
 const waiting = [];
 let leaders = 0;
 async function runWithCapacity(name, fn) {
@@ -35,10 +37,17 @@ async function runWithCapacity(name, fn) {
 async function withLeader(fn, name = 'tick') {
   if (!Object.hasOwn(JOBS, name)) throw new Error('Unknown cron job');
   const key = 918273645 + JOBS[name];
-  const client = await require('./db').getPool().connect();
+  // With one or two pool slots the leader must never occupy the connection
+  // its job needs. runWithCapacity admits one job at a time on small pools.
+  const standalone = capacity <= 2;
+  const client = standalone ? new (require('pg').Client)(buildPoolConfig()) : await require('./db').getPool().connect();
   let held = false;
   let destroy = false;
   try {
+    if (standalone) {
+      client.on('error', () => { destroy = true; });
+      await client.connect();
+    }
     const lock = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [key]);
     held = !!lock.rows[0]?.ok;
     if (!held) return null;
@@ -47,7 +56,8 @@ async function withLeader(fn, name = 'tick') {
     try {
       if (held) await client.query('SELECT pg_advisory_unlock($1)', [key]);
     } catch { destroy = true; }
-    client.release(destroy);
+    if (standalone) await client.end();
+    else client.release(destroy);
   }
 }
 
@@ -88,7 +98,7 @@ function runJob(name, window, fn) {
   const work = runWithCapacity(name, (client) => window ? runWindow(client, name, window, fn) : fn())
     .catch((err) => {
       last.set(name, { window, status: 'failed', finished_at: new Date().toISOString() });
-      logger.error('scheduler job failed', { name, window, msg: String(err.message).slice(0, 180) });
+      logger.error('scheduler job failed', { name, window, code: err.code || 'JOB_FAILED' });
     })
     .finally(() => active.delete(name));
   active.set(name, work);

@@ -64,6 +64,7 @@ function buildConstellation(overview) {
       out.push({ key, label: DEPT_LABEL[key] || key, value: 0, unit: '', hidden: true });
       return;
     }
+    if (v.status === 'error' || v.error) return;
     const raw = v[mk];
     if (raw == null) return;
     const num = Number(raw);
@@ -74,7 +75,7 @@ function buildConstellation(overview) {
   return out.sort((a, b) => b.value - a.value);
 }
 
-export default function DeptOverview({ overview }) {
+export default function DeptOverview({ overview, busy, onRetry }) {
   const deptRows = overview
     ? Object.entries(overview).filter(([k, v]) => DEPT_METRICS[k] && v && typeof v === 'object' && !v.hidden)
     : [];
@@ -101,14 +102,18 @@ export default function DeptOverview({ overview }) {
               <span className="dept-card-icon"><Icon name={NAV_ICON[key] || 'building'} size={15} /></span>
               <b>{DEPT_LABEL[key] || key}</b>
             </div>
-            <div className="dept-card-metrics">
+            {(v.status === 'error' || v.error) && <p className="muted" role="status">
+              {v.updatedAt ? 'Dữ liệu cũ lúc ' + new Date(v.updatedAt).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }) : 'Tạm thời không tải được dữ liệu.'}
+              {onRetry && <button type="button" className="btn small ghost" disabled={busy} onClick={onRetry}>Thử lại</button>}
+            </p>}
+            {((v.status !== 'error' && !v.error) || v.updatedAt) && <div className="dept-card-metrics">
               {DEPT_METRICS[key].map(([mk, label, kind]) => (
                 <div className="dept-metric" key={mk}>
                   <span>{label}</span>
                   <b>{metricText(v[mk], kind)}</b>
                 </div>
               ))}
-            </div>
+            </div>}
           </article>
         ))}
         {hiddenDepts.map((key) => (

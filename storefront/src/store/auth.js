@@ -5,6 +5,7 @@
 // giu `account` (du lieu hien thi) va `status`.
 import { useSyncExternalStore } from 'react';
 import { csrfToken, customerApi, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
+import { readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft, clearOrderReceipts } from '../services/checkout.js';
 
 // status: 'unknown' (chua biet) | 'guest' | 'authed'
 let state = { status: 'unknown', account: null };
@@ -29,7 +30,19 @@ function snapshot() { return state; }
  * moi API deu 401. `booted` duoc reset de lan kiem tra sau hoi lai server.
  */
 const syncKey = 'bizops-auth-change';
-function transition(next) {
+function clearCheckoutIdentity() {
+  const account = state.account?.id ?? null;
+  clearCheckoutDraft(account);
+  clearOrderReceipts(account);
+  if (account !== null) {
+    clearCheckoutDraft(null);
+    clearOrderReceipts(null);
+  }
+}
+
+function transition(next, guestDraft) {
+  clearCheckoutIdentity();
+  if (guestDraft && next.account) saveCheckoutDraft(next.account.id, guestDraft);
   resetSession();
   booted = null;
   set(next);
@@ -37,12 +50,14 @@ function transition(next) {
 }
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
   if (event.key !== syncKey) return;
+  clearCheckoutIdentity();
   resetSession();
   booted = null;
   set({status:'unknown',account:null});
   bootAuth();
 });
 function sessionExpired() {
+  clearCheckoutIdentity();
   resetSession();
   booted = null;
   if (state.status !== 'guest' || state.account) set({ status: 'guest', account: null });
@@ -74,9 +89,10 @@ export function useAuth() {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-export async function loginCustomer(email, password) {
+export async function loginCustomer(email, password, { resumeCheckout = false } = {}) {
   const d = await customerApi.login(email, password);
-  transition({ status: 'authed', account: d.account });
+  const guestDraft = resumeCheckout && state.status === 'guest' ? readCheckoutDraft(null) : null;
+  transition({ status: 'authed', account: d.account }, guestDraft);
   return d.account;
 }
 
@@ -97,6 +113,7 @@ export async function logoutAllDevices() {
 
 export function updateAccount(account) {
   if (account && account.id !== state.account?.id) return;
+  if (!account) clearCheckoutIdentity();
   set({ account, status: account ? 'authed' : 'guest' });
 }
 

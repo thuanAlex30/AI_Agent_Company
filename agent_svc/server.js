@@ -53,8 +53,10 @@ app.get('/ai/status', internalLimiter, async (req, res) => {
   } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
 });
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
+let shuttingDown = false;
 app.get('/ready', async (req, res) => {
   res.set('Cache-Control', 'no-store');
+  if (shuttingDown) return res.status(503).json({ ok:false, status:'draining' });
   const { get } = require('./src/db');
   const checks = { db: false, ai: false };
   try {
@@ -117,7 +119,6 @@ if (require.main === module) {
   // Phase 3 (OPS): graceful shutdown giong backend - ngung nhan request moi,
   // cho request dang chay xong (toi da GRACE_MS), dong pool roi thoat.
   const GRACE_MS = Number(process.env.SHUTDOWN_GRACE_MS || 15000);
-  let shuttingDown = false;
   const shutdown = (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -125,7 +126,10 @@ if (require.main === module) {
     const force = setTimeout(() => { console.error('[shutdown] qua han - thoat'); process.exit(1); }, GRACE_MS);
     force.unref();
     server.close(async () => {
-      try { await require('./src/db').closePool(); } catch (e) { console.error('closePool fail', e.message); }
+      try { await require('./src/db').closePool(); } catch {
+        console.error('[shutdown] closePool failed');
+        return process.exit(1);
+      }
       clearTimeout(force);
       console.log('[shutdown] da dong server + pool');
       process.exit(0);

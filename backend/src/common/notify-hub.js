@@ -39,7 +39,10 @@ function removeSubscriber(sub) {
   const set = rooms.get(sub.userId);
   if (!set) return true;
   set.delete(sub);
-  if (!set.size) rooms.delete(sub.userId);
+  if (!set.size) {
+    rooms.delete(sub.userId);
+    require('./notify-bridge').unwatch(sub.userId);
+  }
   return true;
 }
 

@@ -89,22 +89,30 @@ async function createReceivable(conn, { customer_id, order_id = null, amount, du
 async function createPayable(conn, { order_id = null, amount, due_date = null, created_by = null, actor = null, note = null, idempotency_key = null }) {
   return withTx(async (c) => {
     amount = reqIntPos({ amount }, 'amount');
-    // PHASE 5 (A7): 1 PO chi duoc sinh 1 cong no phai tra (goi lap => deduped).
-    // `debts` khong co cot idempotency => dung marker on dinh trong `note`.
+    const request = { amount, order_id, due_date, created_by, note };
     const marker = idempotency_key ? `[${idempotency_key}]` : null;
     if (marker) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['payable:' + marker]);
-      const dup = await c.get("SELECT * FROM debts WHERE type='payable' AND strpos(note,?) > 0 ORDER BY id LIMIT 1", [marker]);
+      const dup = await c.get("SELECT id, payable_request=?::jsonb AS same FROM debts WHERE type='payable' AND payable_key=?", [JSON.stringify(request), idempotency_key]);
       if (dup) {
-        if (Number(dup.amount) !== amount || Number(dup.order_id) !== Number(order_id))
+        if (!dup.same)
           throw new AppError('CONFLICT', 'Khóa đã dùng cho khoản phải trả khác.', 409);
         return { id: dup.id, deduped: true };
       }
       if (!String(note ?? '').includes(marker)) note = [note, marker].filter(Boolean).join(' ');
+      // Never attach a key to historical financial data inferred from free text.
+      const legacy = await c.query("SELECT id,amount,order_id,created_by,due_date,note FROM debts WHERE type='payable' AND payable_key IS NULL AND strpos(note,?)>0 LIMIT 2", [marker]);
+      if (legacy.length) {
+        const [old] = legacy;
+        if (legacy.length !== 1 || old.note !== note || old.amount !== amount ||
+            old.order_id !== order_id || old.created_by !== created_by || (due_date && old.due_date !== due_date))
+          throw new AppError('CONFLICT','Cần đối chiếu khoản phải trả cũ.',409);
+        return { id: old.id, deduped: true };
+      }
     }
     const r = await c.run(
-      'INSERT INTO debts(customer_id,order_id,type,amount,paid,due_date,status,note,created_by) VALUES(NULL,?,\'payable\',?,0,?,\'open\',?,?)',
-      [order_id, amount, due_date || due7(), note, created_by]
+      "INSERT INTO debts(customer_id,order_id,type,amount,paid,due_date,status,note,created_by,payable_key,payable_request) VALUES(NULL,?,'payable',?,0,?,'open',?,?,?,?::jsonb)",
+      [order_id, amount, due_date ?? due7(), note, created_by, idempotency_key, marker ? JSON.stringify(request) : null]
     );
     const id = insertedId(r, 'debts');
     // Phase 3: payable thuoc phong ban finance.
@@ -416,6 +424,15 @@ function codeTokens(content) {
   return new Set(String(content || '').toUpperCase().match(/[\p{L}\p{N}_-]+/gu) || []);
 }
 
+function debtRemaining(debt) {
+  const amount = Number(debt.amount);
+  const paid = Number(debt.paid);
+  if (![amount, paid, amount - paid].every(Number.isSafeInteger)) {
+    throw new AppError('CONFLICT', 'Số dư công nợ vượt giới hạn số nguyên an toàn.', 409);
+  }
+  return amount - paid;
+}
+
 function scoreTx(txRow, debt, orderCode, custCode, tokens = codeTokens(txRow.content)) {
   let s = 0;
   for (const token of tokens) {
@@ -424,7 +441,7 @@ function scoreTx(txRow, debt, orderCode, custCode, tokens = codeTokens(txRow.con
   }
   if (orderCode && tokens.has(orderCode.toUpperCase())) s += 60;
   if (custCode && tokens.has(custCode.toUpperCase())) s += 40;
-  const remain = Number(debt.amount) - Number(debt.paid);
+  const remain = debtRemaining(debt);
   const diff = Math.abs(Number(txRow.amount) - remain);
   if (diff === 0) s += 40;
   else if (diff < Math.abs(remain) * 0.01) s += 20;
@@ -435,16 +452,41 @@ function scoreTx(txRow, debt, orderCode, custCode, tokens = codeTokens(txRow.con
   return s;
 }
 
-async function runReconciliation(conn) {
-  if (!conn) return withTx(runReconciliation);
+async function runReconciliation(conn, options = {}) {
+  if (!conn) return withTx(c => runReconciliation(c, options));
+  const afterId = reqIntPos(options, 'afterId', { optional:true, allowZero:true }) ?? 0;
+  const limit = Math.min(200, reqIntPos(options, 'limit', { optional:true }) ??
+    reqIntPos({ limit: process.env.RECONCILE_BATCH_SIZE ?? 100 }, 'limit'));
   const db = require('../../common/db');
   const c = dbConn(conn, db);
-  const txs = await c.query("SELECT t.* FROM transactions t WHERE t.status='unmatched' AND NOT EXISTS (SELECT 1 FROM unallocated_payments u WHERE u.bank_ref=t.bank_ref) ORDER BY t.id");
-  const tokens = [...new Set(txs.flatMap(t => [...codeTokens(t.content)]))];
-  const debts = tokens.length ? await c.query(`SELECT d.*, o.code AS order_code, cu.code AS cust_code
+  const txs = await c.query(`SELECT t.id,t.bank_ref,t.amount,t.trans_date,
+      CASE WHEN length(t.content)<=2048 THEN t.content END AS content
+    FROM transactions t WHERE t.status='unmatched' AND t.id>?
+    AND NOT EXISTS (SELECT 1 FROM unallocated_payments u WHERE u.bank_ref=t.bank_ref)
+    ORDER BY t.id LIMIT ?`, [afterId, limit+1]);
+  let complete = txs.length <= limit;
+  if (!complete) txs.pop();
+  if (!txs.length) return { matched:0,total:0,details:[],unmatched:[],complete:true,partial:false,next:null };
+  // Never match from a truncated set. Reduce the page, or send one oversized
+  // reference for manual review so following credits can still make progress.
+  let debts;
+  for (;;) {
+    const tokens = [...new Set(txs.flatMap(t => [...codeTokens(t.content)]))];
+    debts = tokens.length ? await c.query(`SELECT d.*, o.code AS order_code, cu.code AS cust_code
     FROM debts d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN customers cu ON cu.id=d.customer_id
     WHERE d.type='receivable' AND d.status IN ('open','overdue')
-      AND (UPPER(o.code)=ANY(?::text[]) OR UPPER(cu.code)=ANY(?::text[]))`, [tokens, tokens]) : [];
+      AND (UPPER(o.code)=ANY(?::text[]) OR UPPER(cu.code)=ANY(?::text[])) ORDER BY d.id LIMIT 2001`, [tokens, tokens]) : [];
+    if (debts.length <= 2000 || txs.length === 1) break;
+    txs.length = Math.ceil(txs.length / 2);
+    complete = false;
+  }
+  const byCode = new Map();
+  for (const d of debts) for (const code of [d.order_code, d.cust_code]) {
+    if (!code) continue;
+    const key = code.toUpperCase();
+    if (!byCode.has(key)) byCode.set(key, []);
+    byCode.get(key).push(d);
+  }
   let matched = 0;
   const details = [];
   const unmatched = [];
@@ -458,15 +500,16 @@ async function runReconciliation(conn) {
           return;
         }
         const tokens = codeTokens(t.content);
-        const namedOrders = new Set(debts.filter((d) => tokens.has(d.order_code?.toUpperCase())).map((d) => d.order_id));
-        const namedCustomers = new Set(debts.filter((d) => tokens.has(d.cust_code?.toUpperCase())).map((d) => d.customer_id));
-        const candidates = debts.filter((d) => Number(d.paid) < Number(d.amount) &&
+        const pool = [...new Set([...tokens].flatMap(code => byCode.get(code) ?? []))];
+        const namedOrders = new Set(pool.filter((d) => tokens.has(d.order_code?.toUpperCase())).map((d) => d.order_id));
+        const namedCustomers = new Set(pool.filter((d) => tokens.has(d.cust_code?.toUpperCase())).map((d) => d.customer_id));
+        const candidates = pool.filter((d) => Number(d.paid) < Number(d.amount) &&
           (!namedOrders.size || namedOrders.has(d.order_id)) &&
           (!namedCustomers.size || namedCustomers.has(d.customer_id)) &&
           (scoreTx(t, d, d.order_code, d.cust_code, tokens) >= 80 ||
-           (namedOrders.size === 1 && Number(t.amount) < Number(d.amount) - Number(d.paid) &&
+           (namedOrders.size === 1 && Number(t.amount) < debtRemaining(d) &&
             scoreTx(t, d, d.order_code, d.cust_code, tokens) >= 60)));
-        if (namedOrders.size > 1 || namedCustomers.size > 1 || candidates.length !== 1) {
+        if (debts.length > 2000 || namedOrders.size > 1 || namedCustomers.size > 1 || candidates.length !== 1) {
           unmatched.push({ bank_ref: t.bank_ref, reason: candidates.length === 0 ? 'low-score' : 'tie' });
           return;
         }
@@ -484,11 +527,11 @@ async function runReconciliation(conn) {
       if (typeof c.savepoint === 'function') await c.savepoint(step);
       else await db.tx(step);
     } catch (oneErr) {
-      unmatched.push({ bank_ref: t.bank_ref, reason: String((oneErr && oneErr.code) || (oneErr && oneErr.message) || oneErr).slice(0, 120) });
-      try { require('../../common/logger').warn('reconcile skip tx', { bank_ref: t.bank_ref, msg: String((oneErr && oneErr.message) || oneErr).slice(0, 200) }); } catch (logErr) { void logErr; }
+      if (!(oneErr instanceof AppError) || oneErr.status >= 500) throw oneErr;
+      unmatched.push({ bank_ref: t.bank_ref, reason: oneErr.code });
     }
   }
-  return { matched, total: txs.length, details, unmatched };
+  return { matched, total: txs.length, details, unmatched, complete, partial: !complete, next: complete ? null : txs.at(-1).id };
 }
 
 /**
@@ -502,7 +545,7 @@ async function runReconciliation(conn) {
  */
 function classifyDebts(rows, today = todayVN()) {
   return rows.map((d) => {
-    const remain = Number(d.amount) - Number(d.paid);
+    const remain = debtRemaining(d);
     const st = String(d.status || '');
     let bucket;
     if (st === 'cancelled') bucket = 'cancelled';
@@ -524,7 +567,7 @@ function classifyDebts(rows, today = todayVN()) {
 
 // [L13] Khach chi biet MA DON (orders.code), khong biet id noi bo. Dung "đ".
 function buildReminderMessage(debt, customerName, orderCode = null) {
-  const remain = Number(debt.amount) - Number(debt.paid);
+  const remain = debtRemaining(debt);
   const ref = orderCode || debt.order_code || (debt.order_id ? `#${debt.order_id}` : '');
   return `[Nhac no] Kinh gui ${customerName || 'Quy khach'}, don ${ref} con lai ${remain.toLocaleString('vi-VN')}đ, han ${debt.due_date || 'sap toi'}. Vui long thanh toan. LH CSKH.`;
 }
@@ -557,7 +600,7 @@ async function logReminder(c, debtId, actor, today, overdueOnly = false) {
 }
 
 async function remindAll(conn, actor, user = null, { overdueOnly = false, afterId = null } = {}) {
-  if (!conn) return withTx((c) => remindAll(c, actor, user, { overdueOnly }));
+  if (!conn) return withTx((c) => remindAll(c, actor, user, { overdueOnly, afterId }));
   const c = conn;
   const today = todayVN();
   // PHAM VI: khi nguoi dung bam "Nhac tat ca", chi nhac no thuoc scope cua ho.
@@ -627,6 +670,7 @@ async function financeKpis(conn, user = null) {
     const remain = Number(d.remain) || 0;
     if (remain <= 0) continue;
     arTotal += remain;
+    if (!Number.isSafeInteger(arTotal)) throw new AppError('CONFLICT', 'Tổng phải thu vượt giới hạn số nguyên an toàn.', 409);
     if (String(d.bucket).startsWith('overdue')) { arOverdue += remain; arOverdueCount += 1; continue; }
     const due = d.due_date ? String(d.due_date).slice(0, 10) : null;
     const daysLeft = due ? Math.floor((new Date(due) - new Date(String(today).slice(0, 10))) / 86400000) : null;

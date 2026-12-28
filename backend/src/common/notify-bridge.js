@@ -60,6 +60,9 @@ let stopped = false;
 /** Chong chay chong lan giua NOTIFY, nhip dinh ky va route. */
 let sweeping = false;
 let requested = 0;
+const targeted = new Set();
+let targetDrain = null;
+const compacted = new Map();
 const pendingAfter = new Map();
 /** userId dang co stream mo tren instance nay. */
 const watching = new Set();
@@ -73,6 +76,7 @@ const lastDelivered = new Map();
 const deliveredOn = new Map();
 /** Metric van hanh (khong chua noi dung thong bao / du lieu nhay cam). */
 const metrics = {
+  duplicatesSuppressed: 0, replayed: 0, targetedSweeps: 0, lastDispatchLagMs: null,
   notices: 0, sweeps: 0, sweepErrors: 0, sweepLastMs: 0, sweepLastDelivered: 0,
   dispatched: 0, acknowledged: 0, delivered: 0, listenReconnects: 0, listenLastOkAt: 0,
 };
@@ -139,9 +143,12 @@ function deliverBatch(userId, rows) {
   let sent = 0;
   for (const n of rows) {
     const nid = Number(n.id);
-    if (seen.has(nid) || Number(n.user_id) !== uid) continue;
+    if (Number(n.user_id) !== uid) continue;
+    if (seen.has(nid)) { metrics.duplicatesSuppressed++; continue; }
     if (!hub.publish(uid, 'notification', require('./notify').serialize(n))) break;
     metrics.dispatched += 1;
+    const created = Date.parse(n.created_at);
+    if (Number.isFinite(created)) metrics.lastDispatchLagMs = Math.max(0, Date.now() - created);
     seen.add(nid);
     // I.2: transport accepted the payload, NOT client receipt. Keep the outbox
     // row pending; the client's read ack promotes it to acknowledged/sent.
@@ -151,7 +158,9 @@ function deliverBatch(userId, rows) {
   }
   // Giu bo nho co gioi han: id cu da qua con tro khong con duoc hoi lai.
   if (seen.size > 2000) {
-    for (const id of seen) { seen.delete(id); if (seen.size <= 1000) break; }
+    const oldest = [...seen].sort((a,b) => a-b).slice(0, seen.size - 1000);
+    for (const id of oldest) seen.delete(id);
+    compacted.set(uid, { through: Math.max(compacted.get(uid)?.through ?? 0, oldest.at(-1)) });
   }
   return sent;
 }
@@ -197,32 +206,68 @@ async function sweep({ limit = 200 } = {}) {
   }
 }
 
-async function doSweep({ limit }) {
+// A single bounded drain coalesces bursts. A new notice during a read
+// schedules one follow-up for that user, never a sweep of every connection.
+function scheduleUser(uid) {
+  if (!watching.has(uid) || stopped) return;
+  targeted.add(uid);
+  if (targetDrain) return targetDrain;
+  const generation = lifecycle;
+  targetDrain = Promise.resolve().then(async () => {
+    for (let i = 0; i < 32 && targeted.size && generation === lifecycle; i++) {
+      const userId = targeted.values().next().value;
+      targeted.delete(userId);
+      metrics.targetedSweeps++;
+      try { await doSweep({ limit: 50, target: userId }); }
+      catch (e) {
+        state.errors++;
+        require('./logger').warn('targeted delivery failed', { code: e.code || 'OUTBOX_READ' });
+      }
+    }
+  }).finally(() => {
+    targetDrain = null;
+    if (targeted.size && !stopped) setImmediate(() => scheduleUser(targeted.values().next().value));
+  });
+  return targetDrain;
+}
+
+async function doSweep({ limit, target }) {
   const db = require('./db');
   const hub = require('./notify-hub');
   const t0 = Date.now();
   let delivered = 0;
   try {
-    for (const userId of hub.connectedUserIds()) {
+    for (const userId of target ? [target] : hub.connectedUserIds()) {
       if (!watching.has(userId)) continue; // chua mo stream => khong doan mo
       // New commits have their own lane. Rotate through pending rows as well:
       // sequence order is not commit order, and delivery is not a read receipt.
       const seen = deliveredOn.get(userId);
       const size = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 200)));
       const high = lastDelivered.get(userId) || 0;
-      const after = pendingAfter.get(userId) || 0;
+      const archive = compacted.get(userId);
+      const after = Math.max(pendingAfter.get(userId) || 0, archive?.through ?? 0);
       const fresh = await db.all(
         'SELECT n.* FROM notifications n JOIN notification_outbox o ON o.notification_id=n.id AND o.user_id=n.user_id WHERE n.user_id=? AND n.id>? ORDER BY n.id LIMIT ?',
         [userId, high, size]);
       if (deliveredOn.get(userId) !== seen) continue;
       delivered += deliverBatch(userId, fresh);
+      // Evicted IDs must not cycle through toast delivery. Detect late commits
+      // below the compacted boundary via a bounded-size inbox fingerprint.
+      if (archive && !target) {
+        const row = await db.get(`SELECT COUNT(*)::text AS n, COALESCE(SUM(notification_id),0)::text AS sum
+          FROM notification_outbox WHERE user_id=? AND status='pending' AND notification_id<=?`, [userId,archive.through]);
+        if (deliveredOn.get(userId) !== seen) continue;
+        const signature = row.n + ':' + row.sum;
+        if (archive.signature !== signature) hub.publish(userId, 'inbox-sync', {});
+        archive.signature = signature;
+      }
       const pending = await db.all(
         "SELECT n.* FROM notification_outbox o JOIN notifications n ON n.id=o.notification_id AND n.user_id=o.user_id WHERE o.user_id=? AND o.status='pending' AND o.notification_id>? AND o.notification_id<=? ORDER BY o.notification_id LIMIT ?",
         [userId, after, high, size]);
       if (deliveredOn.get(userId) !== seen) continue;
       delivered += deliverBatch(userId, pending);
       pendingAfter.set(userId, pending.length === size ? Number(pending.at(-1).id) : 0);
-      if (fresh.length === size && lastDelivered.get(userId) > high) requested = Math.max(requested, size);
+      if (fresh.length === size && lastDelivered.get(userId) > high) scheduleUser(userId);
     }
     metrics.sweeps += 1;
     metrics.sweepLastMs = Date.now() - t0;
@@ -260,11 +305,13 @@ async function doSweep({ limit }) {
 async function watch(userId, { replayedThrough = null, replayedIds = [] } = {}) {
   const db = require('./db');
   const uid = Number(userId);
+  metrics.replayed += replayedIds.length;
   if (watching.has(uid)) return lastDelivered.get(uid);
   watching.add(uid);
   if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
   const seen = deliveredOn.get(uid);
-  for (const id of replayedIds || []) seen.add(Number(id));
+  for (const id of replayedIds.slice(-2000)) seen.add(Number(id));
+  if (replayedIds.length > 2000) compacted.set(uid, { through:Number(replayedIds.at(-2001)) });
   // Con tro cho dieu kien (b) - delivery truc tiep:
   //   - co replay => id lon nhat da replay (client da co lich su den do).
   //   - client moi  => MAX(id) hien tai (da co lich su day du qua REST).
@@ -284,6 +331,8 @@ function unwatch(userId) {
   const uid = Number(userId);
   if (require('./notify-hub').connectionCount(uid)) return;
   watching.delete(uid);
+  targeted.delete(uid);
+  compacted.delete(uid);
   deliveredOn.delete(uid);
   lastDelivered.delete(uid);
   pendingAfter.delete(uid);
@@ -306,7 +355,7 @@ async function onNotice(payload) {
   // stream) thi van phai quet: id co the da tang trong khi ket noi dang mo.
   if (!hub.connectionCount(userId)) return;
   // Doc lai tu DB (nguon su that), khong tin payload.
-  await sweep({ limit: 50 });
+  await scheduleUser(userId);
 }
 
 function scheduleReconnect() {
@@ -417,12 +466,14 @@ async function stop() {
   lifecycle++;
   reconnectAttempts = 0;
   requested = 0;
+  targeted.clear();
   if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   state.mode = 'off';
   // Closing this dedicated session unregisters both channels, including when
   // shutdown races connect() or either LISTEN statement.
   if (listener) await disconnect(listener);
+  if (targetDrain) await targetDrain;
 }
 
 function status() {
@@ -445,23 +496,34 @@ function status() {
  * nhat ton qua 24h (vuot xa chu ky quet/luu tru thong thuong).
  * @returns {Promise<{pending:number,oldest_age_min:number,level:string}>}
  */
-async function outboxHealth() {
+async function outboxHealth(userId = null) {
   const db = require('./db');
   const warnCount = Number(process.env.NOTIFY_PENDING_WARN || 50000);
   const warnAgeMin = Number(process.env.NOTIFY_PENDING_AGE_MIN || 1440);
   const row = await db.get(
-    `SELECT COUNT(*)::int n,
-            COALESCE(EXTRACT(EPOCH FROM (now()-MIN(created_at)))/60, 0)::int age
-       FROM notification_outbox WHERE status='pending'`,
+    `SELECT COUNT(*) FILTER (WHERE o.status='pending') AS n,
+            COUNT(*) FILTER (WHERE o.status='pending' AND n.read_at IS NULL) AS unread,
+            COUNT(*) FILTER (WHERE o.status='pending' AND o.last_error IS NOT NULL) AS actionable,
+            COUNT(*) FILTER (WHERE o.status='failed') AS failed,
+            COALESCE(EXTRACT(EPOCH FROM (now()-MIN(o.created_at) FILTER (WHERE o.status='pending'))),0)::int oldest_seconds,
+            COALESCE(SUM(o.attempts),0) AS attempts,
+            COALESCE(EXTRACT(EPOCH FROM (now()-MIN(o.created_at) FILTER (WHERE o.last_error IS NOT NULL AND o.status='pending')))/60, 0)::int age
+       FROM notification_outbox o JOIN notifications n ON n.id=o.notification_id AND n.user_id=o.user_id
+       WHERE o.status IN ('pending','failed') ${userId == null ? '' : 'AND o.user_id=?'}`,
+    userId == null ? [] : [userId],
   );
   const pending = Number(row ? row.n : 0);
   const oldest = Number(row ? row.age : 0);
   let level = 'ok';
-  if (pending >= warnCount || oldest >= warnAgeMin) level = 'warn';
-  if (pending >= warnCount * 4 || oldest >= warnAgeMin * 4) level = 'crit';
-  metrics.outboxPending = pending;
-  metrics.oldestPendingAgeMin = oldest;
-  return { pending, oldest_age_min: oldest, level, thresholds: { count: warnCount, age_min: warnAgeMin } };
+  const actionable = Number(row.actionable);
+  if (actionable >= warnCount || oldest >= warnAgeMin || row.failed > 0) level = 'warn';
+  if (actionable >= warnCount * 4 || oldest >= warnAgeMin * 4) level = 'crit';
+  if (userId == null) {
+    metrics.outboxPending = pending;
+    metrics.oldestPendingAgeMin = Math.floor(row.oldest_seconds / 60);
+  }
+  return { pending, pending_unread:row.unread, pending_actionable:actionable, failed:row.failed,
+    attempts:row.attempts, oldest_age_min: Math.floor(row.oldest_seconds / 60), oldest_age_s:row.oldest_seconds, oldest_actionable_age_min:oldest, level, thresholds: { count: warnCount, age_min: warnAgeMin } };
 }
 
 /** Metric van hanh: chi so dem, khong chua noi dung thong bao. */

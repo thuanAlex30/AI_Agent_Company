@@ -10,6 +10,7 @@ const {
   setBusinessScope, scopeFilter,
 } = require('../common/scope');
 const supplyService = require('../modules/supply/service');
+const db = require('../common/db');
 
 const router = express.Router();
 router.use(authenticate);
@@ -17,7 +18,9 @@ router.use(authenticate);
 // GET /products — catalog noi bo: doc TOAN BO la OK (chinh sach).
 router.get('/products', requireScoped('products.read'), async (req, res) => {
   try {
-    const rows = await all('SELECT p.*, COALESCE((SELECT SUM(qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock FROM products p ORDER BY p.sku');
+    const rows = await all(`SELECT p.*, COALESCE(s.stock,0) AS stock FROM products p
+      LEFT JOIN (SELECT product_sku, SUM(qty) AS stock FROM stock_moves GROUP BY product_sku) s
+      ON s.product_sku=p.sku ORDER BY p.sku`);
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -135,12 +138,15 @@ router.post('/purchase-orders', requireScoped('po.write'), async (req, res) => {
   try {
     enforceDept(req.user, 'supply', 'purchase order');
     const supplier_id = reqIntPos(req.body, 'supplier_id', { optional: true }) ?? null;
-    if (supplier_id) await assertBusinessScope(null, req.user, 'suppliers', supplier_id);
-    return ok(res, await supplyService.createPO(null, {
+    const input = {
       code: reqCode(req.body, 'code'), supplier_id,
       amount: reqIntPos(req.body, 'amount'), need_date: optionalDate(req.body, 'need_date'),
       created_by: actorId(req.user), actor: req.user.username,
       idempotency_key: req.headers['idempotency-key'] || null,
+    };
+    return ok(res, await db.tx(async c => {
+      if (supplier_id) await assertBusinessScope(c, req.user, 'suppliers', supplier_id);
+      return supplyService.createPO(c, input);
     }));
   } catch (e) { return fail(res, e); }
 });
@@ -148,10 +154,12 @@ router.post('/purchase-orders/:id/receive', requireScoped('po.write'), async (re
   try {
     // Phase 3 (P0-4): khong nhan PO cua phong ban khac.
     const id = reqIntPos(req.params, 'id');
-    await assertBusinessScope(null, req.user, 'purchase_orders', id);
-    return ok(res, await supplyService.receivePO(null, id, {
-      items: req.body?.items, actor: req.user.username, actor_id: actorId(req.user),
-      idempotency_key: req.headers['idempotency-key'] || null,
+    return ok(res, await db.tx(async c => {
+      await assertBusinessScope(c, req.user, 'purchase_orders', id);
+      return supplyService.receivePO(c, id, {
+        items: req.body?.items, actor: req.user.username, actor_id: actorId(req.user),
+        idempotency_key: req.headers['idempotency-key'] || null,
+      });
     }));
   } catch (e) { return fail(res, e); }
 });

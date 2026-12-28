@@ -19,6 +19,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const logger = require('../logger');
 const budget = require('./budget');
 const embeddings = require('./embeddings');
@@ -36,11 +37,11 @@ const SUMMARY_MODEL = () => process.env.OPENROUTER_MODEL_SUMMARY || REASONING_MO
 const INTELLIGENCE_MODEL = () => process.env.OPENROUTER_MODEL_INTELLIGENCE || REASONING_MODEL();
 
 const TIMEOUT_MS = () => Math.max(1000, Number(process.env.OPENROUTER_TIMEOUT_MS || 30000));
-const MAX_ATTEMPTS = () => Math.max(1, Number(process.env.OPENROUTER_MAX_RETRIES || 2) + 1);
+const MAX_ATTEMPTS = () => 1 + Math.min(8, Math.max(0, Math.trunc(Number(process.env.OPENROUTER_MAX_RETRIES ?? 2)) || 0));
 const BASE_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_BASE_MS || 500));
 const MAX_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_MAX_MS || 8000));
 const MAX_INPUT_CHARS = () => Number(process.env.OPENROUTER_MAX_INPUT_CHARS || 24000);
-const MAX_CONCURRENT = () => Math.max(1, Number(process.env.OPENROUTER_MAX_CONCURRENT || process.env.OPENROUTER_MAX_CONCURRENCY || 4));
+const MAX_CONCURRENT = () => Math.min(128, Math.max(1, Math.trunc(Number(process.env.OPENROUTER_MAX_CONCURRENT || process.env.OPENROUTER_MAX_CONCURRENCY)) || 4));
 const CIRCUIT_THRESHOLD = () => Math.max(1, Number(process.env.AI_CIRCUIT_FAIL_THRESHOLD || 5));
 const CIRCUIT_RESET_MS = () => Math.max(1000, Number(process.env.AI_CIRCUIT_RESET_MS || 60000));
 const CACHE_TTL_MS = () => Math.max(0, Number(process.env.AI_CACHE_TTL_MS || 0));
@@ -113,6 +114,8 @@ function classifyError(e) {
   const name = String((e && e.name) || '');
   if (status === 401 || status === 403 || code === 'invalid_api_key') return 'auth';
   if (status === 429) return 'rate_limit';
+  if (status === 408 || name === 'TimeoutError') return 'timeout';
+  if (code === 'BAD_JSON') return 'invalid_response';
   if (status === 402) return 'quota'; // het credit: retry vo nghia
   if (status === 400 || status === 404 || status === 422) return 'invalid_request';
   if (status >= 500) return 'server';
@@ -123,7 +126,7 @@ function classifyError(e) {
 
 // Loi tam thoi moi retry. `auth`, `quota` va `invalid_request` retry chi ton them thoi gian.
 const RETRYABLE = new Set(['rate_limit', 'server', 'timeout', 'network']);
-const CIRCUIT_COUNTED = new Set(['rate_limit', 'server', 'timeout', 'network', 'unknown']);
+const CIRCUIT_COUNTED = new Set(['rate_limit', 'server', 'timeout', 'network', 'unknown', 'invalid_response']);
 
 function backoffMs(attempt, retryAfterMs = null) {
   if (retryAfterMs != null && retryAfterMs > 0) return Math.min(MAX_DELAY_MS(), retryAfterMs);
@@ -132,7 +135,23 @@ function backoffMs(attempt, retryAfterMs = null) {
   return Math.round(exp * (0.5 + Math.random() * 0.5));
 }
 
-const sleep = (ms) => new Promise((r) => { if (ms > 0) setTimeout(r, ms); else r(); });
+function requestDeadline(timeoutMs, signal) {
+  const timeout = AbortSignal.timeout(Math.max(1, Math.min(3600000, Math.trunc(timeoutMs) || 30000)));
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+// Do not expose an upstream error payload or arbitrary fields in metrics.
+function tokenUsage(raw) {
+  if (!raw) return null;
+  const valid = (n) => Number.isSafeInteger(n) && n >= 0;
+  const p = raw.prompt_tokens, c = raw.completion_tokens;
+  const usage = {};
+  if (valid(p)) usage.prompt_tokens = p;
+  if (valid(c)) usage.completion_tokens = c;
+  if (valid(p) && valid(c)) usage.total_tokens = p + c;
+  else if (valid(raw.total_tokens)) usage.total_tokens = raw.total_tokens;
+  return usage;
+}
 
 // ---------------------------------------------------------------------------
 // Circuit breaker (provider la FREE endpoint: co the 429/chet hang loat).
@@ -166,9 +185,22 @@ function circuitFailure() {
 // ---------------------------------------------------------------------------
 let active = 0;
 const waiters = [];
-async function acquire() {
-  if (active < MAX_CONCURRENT()) { active++; return; }
-  await new Promise((res) => waiters.push(res));
+async function acquire(signal) {
+  if (signal.aborted) return false;
+  if (active < MAX_CONCURRENT()) { active++; return true; }
+  return new Promise((resolve) => {
+    const take = () => {
+      signal.removeEventListener('abort', cancel);
+      resolve(true);
+    };
+    const cancel = () => {
+      const index = waiters.indexOf(take);
+      if (index !== -1) waiters.splice(index, 1);
+      resolve(false);
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    waiters.push(take);
+  });
 }
 function release() {
   const next = waiters.shift();
@@ -312,14 +344,13 @@ async function postJson(path, body, { timeoutMs, signal } = {}) {
       method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal,
     });
     const text = await res.text();
+    ctrl.signal.throwIfAborted();
     if (!res.ok) {
       let code = '';
       try { const j = JSON.parse(text); code = String(j?.error?.code || j?.error?.type || ''); } catch { /* body khong phai JSON */ }
-      const err = new Error(`provider HTTP ${res.status}${code ? ' ' + code : ''}`);
-      err.status = res.status; err.code = code || String(res.status);
+      const err = new Error(`provider HTTP ${res.status}`);
+      err.status = res.status; err.code = code === 'invalid_api_key' ? code : String(res.status);
       err.retryAfter = retryAfterMs(res);
-      // Giu 200 ky tu dau de log ma loi, KHONG log prompt.
-      err.detail = String(text || '').slice(0, 200);
       throw err;
     }
     try { return JSON.parse(text); } catch (e) {
@@ -389,15 +420,15 @@ async function chat(opts = {}) {
       return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
     }
 
-    const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal });
-    if (out.ok) cacheSet(key, out, cacheTtlMs);
+    const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal: requestDeadline(timeoutMs, signal) });
+    if (out.ok && !signal && !responseSchema) cacheSet(key, out, cacheTtlMs);
     // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
     // tong thuc te, khong phai tong gia dinh luc reserve.
     try {
       if (out.ok || out.billable) await budget.settle({ ...ledger, usage: out.usage });
       else if (reserved.inserted) await budget.release(ledger);
     } catch (e) {
-      logger.warn('budget settle fail', { msg: String((e && e.message) || e).slice(0, 160) });
+      logger.warn('budget settle fail', { task });
     }
     return out;
   })();
@@ -411,11 +442,16 @@ async function chat(opts = {}) {
 
 async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
   const t0 = Date.now();
+  if (!await acquire(signal)) {
+    const latencyMs = Date.now() - t0;
+    record({ task, model, latencyMs, errorKind: 'timeout' });
+    return { ok: false, latencyMs, retries: 0, error: { kind: 'timeout' } };
+  }
   if (!circuitAllows()) {
+    release();
     record({ task, model, usage: null, latencyMs: 0, errorKind: 'circuit_open' });
     return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'circuit_open', code: circuit.state } };
   }
-  await acquire();
   let attempt = 0;
   let lastKind = 'unknown';
   let lastCode;
@@ -427,7 +463,7 @@ async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
         if (req.json) body.response_format = { type: 'json_object' };
         const r = await postJson('/chat/completions', body, { timeoutMs, signal });
         const text = r?.choices?.[0]?.message?.content;
-        const usage = r?.usage || null;
+        const usage = tokenUsage(r?.usage);
         const latencyMs = Date.now() - t0;
         let data = text;
         try {
@@ -453,7 +489,11 @@ async function doChat({ task, model, req, responseSchema, timeoutMs, signal }) {
         if (CIRCUIT_COUNTED.has(lastKind)) circuitFailure(); else circuitSuccess();
         const retryable = circuit.state === 'closed' && RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
         if (!retryable) break;
-        await sleep(backoffMs(attempt, e && e.retryAfter));
+        // Longer Retry-After values cannot be honored inside this budget.
+        if (e?.retryAfter > MAX_DELAY_MS()) break;
+        try { await delay(backoffMs(attempt, e?.retryAfter), undefined, { signal }); }
+        catch { lastKind = 'timeout'; break; }
+        if (circuit.state !== 'closed') break;
       }
     }
   } finally {
@@ -499,24 +539,43 @@ async function* streamChat(opts = {}) {
   }
 }
 
+async function* streamPayloads(body, signal) {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of body) {
+    signal.throwIfAborted();
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop();
+    if (buffer.length > 1048576) throw Object.assign(new Error('SSE frame too large'), { code: 'BAD_JSON' });
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (line.startsWith('data:') && line.slice(5).trim()) yield line.slice(5).trim();
+    }
+  }
+  const line = (buffer + decoder.decode()).trim();
+  if (line.startsWith('data:') && line.slice(5).trim()) yield line.slice(5).trim();
+}
+
 async function* streamReserved(opts, ledger) {
   const { task = 'cskh', messages, maxTokens = budgetFor(task), temperature = 0, timeoutMs = TIMEOUT_MS(), signal = null } = opts;
   if (!API_KEY()) throw Object.assign(new Error('provider chua cau hinh'), { code: 'NOT_CONFIGURED' });
-  if (!circuitAllows()) {
-    record({ task, model: modelFor(task), usage: null, latencyMs: 0, errorKind: 'circuit_open' });
-    throw Object.assign(new Error('provider tam ngung (circuit open)'), { code: 'CIRCUIT_OPEN' });
-  }
   const model = modelFor(task);
   const input = clampInput(messages || []);
   const t0 = Date.now();
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeoutMs);
-  const onAbort = () => ctrl.abort(signal.reason || new Error('aborted'));
-  if (signal) {
-    if (signal.aborted) { clearTimeout(timer); throw Object.assign(new Error('aborted'), { code: 'ABORT_ERR' }); }
-    signal.addEventListener('abort', onAbort, { once: true });
+  const deadline = requestDeadline(timeoutMs, signal);
+  const streamSignal = AbortSignal.any([deadline, ctrl.signal]);
+  if (!await acquire(streamSignal)) {
+    const errorKind = signal?.aborted ? 'cancelled' : 'timeout';
+    record({ task, model, latencyMs: Date.now() - t0, errorKind });
+    throw Object.assign(new Error(errorKind), { code: 'ABORT_ERR' });
   }
-  await acquire();
+  if (!circuitAllows()) {
+    release();
+    record({ task, model, latencyMs: Date.now() - t0, errorKind: 'circuit_open' });
+    throw Object.assign(new Error('provider tam ngung (circuit open)'), { code: 'CIRCUIT_OPEN' });
+  }
   let usage = null;
   let finished = false;
   let errorKind = null;
@@ -531,12 +590,12 @@ async function* streamReserved(opts, ledger) {
           ...(process.env.OPENROUTER_SITE_URL ? { 'HTTP-Referer': process.env.OPENROUTER_SITE_URL } : {}),
           ...(process.env.OPENROUTER_APP_NAME ? { 'X-Title': process.env.OPENROUTER_APP_NAME } : {}),
         },
-        body: JSON.stringify({ model, messages: input, temperature, max_tokens: maxTokens, stream: true }),
-        signal: ctrl.signal,
+        body: JSON.stringify({ model, messages: input, temperature, max_tokens: maxTokens, stream: true, stream_options: { include_usage: true } }),
+        signal: streamSignal,
       });
     } catch (e) {
-      errorKind = classifyError(e);
-      circuitFailure();
+      errorKind = signal?.aborted ? 'cancelled' : classifyError(e);
+      if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure();
       throw e;
     }
     if (!res.ok || !res.body) {
@@ -548,63 +607,36 @@ async function* streamReserved(opts, ledger) {
       throw e;
     }
     ledger.billable = true;
-    const decoder = new TextDecoder();
-    let buf = '';
     try {
-      for await (const chunk of res.body) {
-        buf += decoder.decode(chunk, { stream: true });
-        let idx;
-        while ((idx = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-          if (payload === '[DONE]') { finished = true; return; }
-          let j;
-          try { j = JSON.parse(payload); } catch { continue; /* dong SSE khong day du */ }
-          if (j?.error) {
-            const e = new Error(String(j.error.message || 'stream error'));
-            e.code = String(j.error.code || j.error.type || 'STREAM_ERROR');
-            errorKind = classifyError(e);
-            throw e;
-          }
-          if (j?.usage) usage = j.usage;
-          const delta = j?.choices?.[0]?.delta?.content;
-          if (delta) yield String(delta);
+      for await (const payload of streamPayloads(res.body, streamSignal)) {
+        streamSignal.throwIfAborted();
+        if (payload === '[DONE]') { finished = true; return; }
+        let frame;
+        try { frame = JSON.parse(payload); }
+        catch { throw Object.assign(new Error('Invalid SSE JSON'), { code: 'BAD_JSON' }); }
+        if (frame?.error || frame?.choices?.[0]?.finish_reason === 'length') {
+          throw Object.assign(new Error('Provider stream error'), { code: 'STREAM_ERROR' });
         }
+        if (frame?.usage) usage = tokenUsage(frame.usage);
+        const content = frame?.choices?.[0]?.delta?.content;
+        if (content != null && typeof content !== 'string') {
+          throw Object.assign(new Error('Invalid SSE delta'), { code: 'BAD_JSON' });
+        }
+        if (content) yield content;
       }
-      // Xu ly not phan buffer con lai khi het body (dong cuoi khong co \n).
-      buf += decoder.decode();
-      for (const raw of buf.split('\n')) {
-        const line = raw.trim();
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (payload === '[DONE]') { finished = true; break; }
-        if (!payload) continue;
-        let j;
-        try { j = JSON.parse(payload); } catch { continue; }
-        if (j?.usage) usage = j.usage;
-        const d = j?.choices?.[0]?.delta?.content;
-        if (d) yield String(d);
-      }
-      // Het body ma KHONG gap [DONE] => stream bi cat (mang rot/timeout phia
-      // provider), KHONG duoc coi la thanh cong: noi dung co the da thieu.
-      // Khong nem loi (da yield mot phan cho client - retry se lap noi dung),
-      // nhung ghi nhan 'truncated' de metrics va circuit phan anh dung su that.
-      if (!finished) { errorKind = errorKind || 'truncated'; circuitFailure(); }
-    } catch (e) {
-      errorKind = errorKind || classifyError(e);
+      streamSignal.throwIfAborted();
+      errorKind = 'truncated';
       circuitFailure();
+    } catch (e) {
+      errorKind = signal?.aborted ? 'cancelled' : classifyError(e);
+      if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure();
       throw e;
     }
   } finally {
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onAbort);
+    ctrl.abort();
     ledger.usage = usage;
     if (!finished && !errorKind) {
       errorKind = 'cancelled';
-      ctrl.abort();
       if (circuit.state === 'half_open') circuitFailure();
     }
     // Chi success khi stream ket thuc hop le (da gap [DONE]).

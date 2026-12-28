@@ -80,6 +80,12 @@ test('g6-4: reconcile khong sup ca lan chay khi 1 giao dich loi (A9)', async () 
   assert.ok(Array.isArray(r.unmatched), 'unmatched phai la mang chi tiet');
 });
 
+test('unsafe debt balances never round into a paid bucket or reminder', () => {
+  const debt = { amount:'9007199254740993', paid:'9007199254740992' };
+  assert.throws(() => financeService.classifyDebts([debt]), { code:'CONFLICT' });
+  assert.throws(() => financeService.buildReminderMessage(debt), { code:'CONFLICT' });
+});
+
 test('g6-5: classifyDebts khong coi cancelled la overdue, co aging 30/60/90 (A10)', async () => {
   const today = '2026-12-10';
   const rows = [

@@ -268,9 +268,9 @@ async function assertResourceScope(conn, user, table, id, { deptField } = {}) {
 async function assertBusinessScope(conn, user, table, id) {
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
   const rid = Number(id);
-  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'ID khong hop le', 400);
+  if (!Number.isSafeInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'ID khong hop le', 400);
   const row = await db.get(
-    'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?',
+    'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?' + (conn ? ' FOR SHARE' : ''),
     [table, rid]
   );
   if (!row) {
@@ -327,52 +327,35 @@ async function inferDept(conn, { table, ownerEmployeeId = null, fallback = null,
   return fallback;
 }
 
-/**
- * List co loc scope theo `resource_dept`.
- *
- * baseSql phai co dang: `SELECT ... FROM <table> [AS] <alias> [WHERE ...] [ORDER BY ...]`
- * Ham tu:
- *   - JOIN resource_dept d ON d.table_name='<table>' AND d.record_id=<alias>.id
- *   - them dieu kien `d.dept_code IN (...)` vao WHERE (dau tien trong WHERE)
- *   - them tham so dept TRUOC cac tham so goc (vi thu tu placeholder)
- */
+// Bind the department restriction at the relation, before joins, FILTER,
+// windows and nested SELECTs. PostgreSQL resolves unqualified uses of this
+// relation to the same scoped CTE, including both sides of a UNION.
 async function scopedList(conn, user, table, baseSql, params = []) {
-  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const adapter = require('./db');
+  const db = conn && typeof conn.all === 'function' ? conn : adapter;
   const s = resolveScope(user);
   if (s.allDepts) return db.all(baseSql, params);
-  if (s.denied || !s.depts.length) return [];
-  const ph = s.depts.map(() => '?').join(',');
-
-  // Tim bang + alias.
-  const fromRe = new RegExp(`\\bFROM\\s+${table}\\b(?:\\s+(?:AS\\s+)?(\\w+))?`, 'i');
-  const fm = fromRe.exec(baseSql);
-  const alias = (fm && fm[1] && !/^(where|order|group|limit|join|left|inner|on|and|or)$/i.test(fm[1])) ? fm[1] : table;
-
-  // Alias CO DINH cho resource_dept, va khac alias cua bang chinh.
-  // Truoc day alias cung la 'd' => "SELECT d.* FROM debts d" sinh ra
-  // "JOIN resource_dept d ON ... d.record_id=d.id" => PostgreSQL loi
-  // "table name d specified more than once" => moi list co scope deu 500.
-  const rd = alias.toLowerCase() === 'rd_scope' ? 'rd_scope2' : 'rd_scope';
-  let sql = baseSql;
-  // 1. JOIN resource_dept (neu chua co).
-  if (!/\bJOIN\s+resource_dept\b/i.test(sql)) {
-    sql = sql.replace(
-      fromRe,
-      (m) => `${m} JOIN resource_dept ${rd} ON ${rd}.table_name='${table}' AND ${rd}.record_id=${alias}.id`
-    );
-  }
-  // 2. Them dieu kien dept vao WHERE (dau tien).
-  const cond = `${rd}.dept_code IN (${ph})`;
-  if (/\bWHERE\b/i.test(sql)) {
-    sql = sql.replace(/\bWHERE\b/i, (m) => `${m} ${cond} AND`);
-  } else {
-    // Khong co WHERE -> chen truoc ORDER BY / GROUP BY / LIMIT / het chuoi.
-    const m = /\b(ORDER\s+BY|GROUP\s+BY|LIMIT)\b/i.exec(sql);
-    if (m) sql = sql.slice(0, m.index) + `WHERE ${cond} ` + sql.slice(m.index);
-    else sql = sql + ` WHERE ${cond}`;
-  }
-  // 3. Tham so: dept truoc, tham so goc sau.
-  return db.all(sql, [...s.depts, ...params]);
+  if (s.denied || !s.depts.length || !Object.hasOwn(loadRoles().role_scopes, user?.role)) return [];
+  if (!Object.hasOwn(DEPT_RULES, table) || !DEPT_RULES[table].fallback)
+    throw new AppError('FORBIDDEN', 'Không xác định được phạm vi dữ liệu.', 403);
+  const tokens = [];
+  const sql = adapter.qmarksToPg(baseSql.trim().replace(/;$/, ''), params, tokens);
+  const source = tokens.some((word, i) => word === table && ['from', 'join'].includes(tokens[i-1]));
+  const unsafe = tokens.some((word, i) =>
+    [';', 'insert', 'delete', 'update', 'merge', 'only', 'recursive'].includes(word) ||
+    (word === '.' && [table, '"'].includes(tokens[i+1])) ||
+    (word === '"' && ['from', 'join'].includes(tokens[i-1])) ||
+    (word === table && tokens[i+1] === 'as' && tokens[i+2] === '('));
+  if (!source || unsafe || !/^(?:SELECT|WITH)\s/i.test(sql))
+    throw new AppError('FORBIDDEN', 'Truy vấn chưa xác định được phạm vi an toàn.', 403);
+  const scoped = `${table} AS (
+    SELECT src.* FROM public.${table} src
+    WHERE EXISTS (SELECT 1 FROM resource_dept rd
+      WHERE rd.table_name=$${params.length+1} AND rd.record_id=src.id
+        AND rd.dept_code=ANY($${params.length+2}::text[]))
+  )`;
+  const body = /^WITH\s/i.test(sql) ? sql.replace(/^WITH\s/i, ', ') : ' ' + sql;
+  return db.all('WITH ' + scoped + body, [...params, table, s.depts]);
 }
 
 /**

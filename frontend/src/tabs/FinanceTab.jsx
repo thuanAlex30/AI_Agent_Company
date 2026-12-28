@@ -42,6 +42,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   const [csvOut, setCsvOut] = useState('');
   const [uploading, setUploading] = useState(false);
   const [confirm, setConfirm] = useState(null);
+  const [reconciliation, setReconciliation] = useState(null);
   const payment = useUnconfirmedRequest(unconfirmedRequests, 'payment');
   const [refundRefs,setRefundRefs] = useState({});
   const [manualOrder, setManualOrder] = useState({}); // txId -> orderId text
@@ -61,8 +62,8 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       const r = await api('/api/debts/remind-all', { method: 'POST' });
       toast('Nhắc nợ xong: đã gửi ' + r.sent + '/' + r.total, 'ok');
     } else if (kind === 'reconcile') {
-      const r = await api('/api/reconcile/run', { method: 'POST' });
-      toast('Đối soát xong: đã khớp ' + r.matched + '/' + r.total, 'ok');
+      const r = await api('/api/reconcile/run', { method: 'POST', body: JSON.stringify({ afterId: payload.afterId, limit: 100 }) });
+      setReconciliation(r);
     } else if (kind === 'match') {
       await api('/api/transactions/' + payload.txId + '/match', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
       toast('Đã ghép giao dịch vào đơn ' + payload.orderId, 'ok');
@@ -135,13 +136,20 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
         actions={(
           <span className="btn-row">
             {canRemind && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'remind-all'})}>Nhắc tất cả</button>}
-            {canPay && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'reconcile'})}>Chạy đối soát</button>}
+            {canPay && <button type="button" className="btn small ghost" disabled={m.busy}
+              onClick={() => setConfirm({ kind: 'reconcile', payload: { afterId: reconciliation?.next ?? 0 } })}>
+              {reconciliation?.next != null ? 'Đối soát lô tiếp theo' : 'Chạy đối soát'}
+            </button>}
             <RefreshButton onRefresh={reload} busy={refreshing} />
           </span>
         )}
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {canPay && reconciliation && <p className="alert" role="status">
+        Đã khớp {reconciliation.matched}/{reconciliation.total} giao dịch trong lô này.
+        {' '}{reconciliation.next != null ? 'Còn lô giao dịch cần kiểm tra.' : 'Đã kiểm tra hết phạm vi đối soát.'}
+      </p>}
       {stale && <p className="alert warn" role="status">Một số khoản chưa cập nhật. Hãy tải lại trước khi ghi sổ.</p>}
       {!data.errors.slice(0, 3).some(Boolean) && (
       <div className="stat-strip" aria-label="Tóm tắt sổ công nợ">
@@ -290,7 +298,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
         title={confirm?.kind === 'payment' ? 'Xác nhận ghi khoản thanh toán?' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ?' : confirm?.kind === 'match' ? 'Xác nhận ghép giao dịch?' : confirm?.kind === 'allocate-held' ? 'Xác nhận phân bổ tiền chờ?' : confirm?.kind === 'refund-held' ? 'Xác nhận đã hoàn tiền chờ?' : 'Xác nhận?'}
         body={
           blocked ? 'Đang cập nhật hoặc dữ liệu đã thay đổi. Hãy kiểm tra lại trước khi xác nhận.'
-          : confirm?.kind === 'reconcile' ? 'Đối chiếu các giao dịch chưa khớp với đơn hàng theo quy tắc hiện tại?'
+          : confirm?.kind === 'reconcile' ? 'Đối chiếu lô giao dịch chưa khớp với đơn hàng theo quy tắc hiện tại?'
           : confirm?.kind === 'remind-all' ? 'Gửi nhắc nợ cho tất cả khoản đủ điều kiện trong phạm vi của bạn?'
           : confirm?.kind === 'payment' ? `Khoản nợ #${confirm.payload.debtId} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method === 'cash' ? 'tiền mặt' : confirm.payload.method === 'bank' ? 'ngân hàng' : 'ví điện tử'}?`
           : confirm?.kind === 'remind' ? `Nhắc khoản nợ #${confirm.payload.id} (còn lại ${fmtVND(remainOf(confirm.payload))})?`

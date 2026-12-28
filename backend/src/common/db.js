@@ -78,9 +78,9 @@ const BEFORE_VALUE = new Set([
   'RETURNING', 'AGAINST', 'OVER', 'FILTER', 'PARTITION', 'DISTINCT', 'ALL', 'AT',
 ]);
 
-function qmarksToPg(sql) {
+function qmarksToPg(sql, params, tokens) {
   const s = String(sql);
-  if (!s.includes('?')) return s;
+  if (!tokens && !s.includes('?') && !/\$\d/.test(s) && !params?.length) return s;
   // Track the last significant token, not the final character of a comment.
   // Reserve native parameters even when they occur after a question mark.
   const token = /--[^\r\n]*|\/\*|[eE]?'|"|\$(?:[A-Za-z_]\w*)?\$|\$\d+|[A-Za-z_][\w$]*|\d+|@\?|\?[?|&]|\S/g;
@@ -103,6 +103,7 @@ function qmarksToPg(sql) {
       token.lastIndex = i;
       continue;
     }
+    if (tokens) tokens.push(t === '"' ? '"' : t.toLowerCase());
     if (t.endsWith("'") || t === '"') {
       const quote = t.at(-1);
       let i = token.lastIndex;
@@ -131,6 +132,8 @@ function qmarksToPg(sql) {
       operand = t === ')' || t === ']' || (/^\w/.test(t) && !BEFORE_VALUE.has(t.toUpperCase()));
     }
   }
+  if (params !== undefined && (!Array.isArray(params) || params.length !== maxParam + parts.length))
+    throw new AppError('DB_BIND_MISMATCH', 'Số tham số truy vấn không khớp.', 500);
   return parts.map((part, i) => part + '$' + (maxParam + i + 1)).join('') + s.slice(start);
 }
 
@@ -189,11 +192,14 @@ function normalizeIdParam(table, column, value) {
   if (value === undefined || value === null) return null;
   const cols = NUMERIC_ID_COLUMNS[table];
   if (!cols || !cols.includes(column)) return value;
-  if (typeof value === 'number') return Number.isInteger(value) && value > 0 ? value : null;
+  if (typeof value === 'number') {
+    if (Number.isInteger(value) && !Number.isSafeInteger(value)) throw new AppError('VALIDATION', 'ID vượt giới hạn an toàn.', 400);
+    return Number.isInteger(value) && value > 0 ? value : null;
+  }
   if (typeof value === 'string') {
     const t = value.trim();
     if (!t) return null;
-    if (/^\d+$/.test(t)) return Number(t) > 0 ? Number(t) : null;
+    if (/^\d+$/.test(t)) return asNumericId(t);
     return null;
   }
   return null;
@@ -263,8 +269,8 @@ function withForUpdate(sql) {
 
 /** ID ban ghi vua tao — fail-fast, KHONG fallback ORDER BY id DESC. */
 function insertedId(r, table, label = '') {
-  const id = r && r.lastInsertRowid != null ? Number(r.lastInsertRowid) : null;
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = asNumericId(r?.lastInsertRowid);
+  if (id == null) {
     throw new AppError('INTERNAL', `Khong lay duoc id ban ghi vua tao${label ? ' (' + label + ')' : ''}`, 500);
   }
   return id;
@@ -275,9 +281,9 @@ function insertedId(r, table, label = '') {
 // ---------------------------------------------------------------------------
 
 async function query(sql, params = []) {
-  const txConn = txStore.getStore();
+  const txConn = activeTransaction();
   if (txConn) return txConn.query(sql, params);
-  const r = await getPool().query(qmarksToPg(sql), params);
+  const r = await getPool().query(qmarksToPg(sql, params), params);
   return r.rows;
 }
 async function get(sql, params = []) {
@@ -287,21 +293,23 @@ async function get(sql, params = []) {
 async function all(sql, params = []) { return query(sql, params); }
 
 async function run(sql, params = []) {
-  const txConn = txStore.getStore();
+  const txConn = activeTransaction();
   if (txConn) return txConn.run(sql, params);
   const p = normalizeParamsForSql(sql, params);
-  const r = await getPool().query(qmarksToPg(withReturning(sql)), p);
+  const r = await getPool().query(qmarksToPg(withReturning(sql), p), p);
   return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
 }
 
 /** Tra ve gia tri so hop le neu `v` la so nguyen duong, nguoc lai null. */
 function asNumericId(v) {
-  if (typeof v === 'number') return Number.isInteger(v) && v > 0 ? v : null;
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v > 0 ? v : null;
   if (typeof v === 'string') {
     const t = v.trim();
     if (!/^\d+$/.test(t)) return null;
     const n = Number(t);
-    return n > 0 ? n : null;
+    if (Number.isSafeInteger(n)) return n > 0 ? n : null;
+    const digits = t.replace(/^0+/, '');
+    return digits.length < 19 || (digits.length === 19 && digits <= '9223372036854775807') ? digits : null;
   }
   return null;
 }
@@ -324,7 +332,14 @@ async function findByIdOrCode(dbOrConn, table, value, opts = {}) {
 // ---------------------------------------------------------------------------
 // Transaction
 // ---------------------------------------------------------------------------
+function activeTransaction() {
+  const context = txStore.getStore();
+  return context?.active ? context : null;
+}
+let transactionRetries = 0;
 async function tx(fn, opts = {}) {
+  const parent = activeTransaction();
+  if (parent) return parent.savepoint(fn);
   // Retry co gioi han chi cho deadlock (40P01) / serialization (40001):
   // day la loi PostgreSQL bao "hay chay lai ca transaction", an toan de retry.
   const retries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
@@ -343,16 +358,16 @@ async function tx(fn, opts = {}) {
       await client.query('BEGIN');
       let spSeq = 0;
       const conn = {
-        query: (s, p = []) => client.query(qmarksToPg(s), p).then((r) => r.rows),
+        query: (s, p = []) => client.query(qmarksToPg(s, p), p).then((r) => r.rows),
         all: (s, p = []) => conn.query(s, p),
         get: async (s, p = []) => (await conn.query(s, p))[0] || null,
         run: async (s, p = []) => {
           const np = normalizeParamsForSql(s, p);
-          const r = await client.query(qmarksToPg(withReturning(s)), np);
+          const r = await client.query(qmarksToPg(withReturning(s), np), np);
           return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
         },
         lock: async (s, p = []) => {
-          const r = await client.query(qmarksToPg(withForUpdate(s)), p);
+          const r = await client.query(qmarksToPg(withForUpdate(s), p), p);
           return r.rows[0] || null;
         },
         /** Savepoint: 1 buoc loi khong lam abort ca transaction. */
@@ -364,9 +379,8 @@ async function tx(fn, opts = {}) {
             await client.query(`RELEASE SAVEPOINT ${sp}`);
             return out;
           } catch (e) {
-            try { await client.query(`ROLLBACK TO SAVEPOINT ${sp}`); } catch (rbErr) {
-              try { require('../common/logger').warn('savepoint rollback fail', { msg: String((rbErr && rbErr.message) || rbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
-            }
+            await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+            await client.query(`RELEASE SAVEPOINT ${sp}`);
             throw e;
           }
         },
@@ -382,17 +396,21 @@ async function tx(fn, opts = {}) {
           const np = normalizeParamsForSql(`INSERT INTO ${table}(${cols.join(',')}) VALUES(${ph})`, vals);
           const r = await client.query(sql, np);
           if (r.rowCount === 1) {
-            const id = r.rows[0]?.id != null ? Number(r.rows[0].id) : null;
+            const id = asNumericId(r.rows[0]?.id);
             return { id, deduped: false, row: r.rows[0] || null };
           }
           const sel = await client.query(`SELECT * FROM ${table} WHERE ${keyCol}=$1`, [row[keyCol]]);
           const found = sel.rows[0] || null;
-          return { id: found?.id != null ? Number(found.id) : null, deduped: true, row: found };
+          return { id: asNumericId(found?.id), deduped: true, row: found };
         },
       };
       // Ham module-level trong tx phai dung cung client (khong lay connection khac).
-      const out = await txStore.run(conn, () => fn(conn));
-      await client.query('COMMIT');
+      conn.active = true;
+      let out;
+      try { out = await txStore.run(conn, () => fn(conn)); }
+      finally { conn.active = false; }
+      const result = await client.query('COMMIT');
+      if (result.command === 'ROLLBACK') throw new AppError('TX_ABORTED', 'Giao dịch đã bị hủy.', 500);
       return out;
     } catch (e) {
       let rollbackError = null;
@@ -400,6 +418,7 @@ async function tx(fn, opts = {}) {
       const sqlState = String((e && e.code) || '');
       const retryable = (sqlState === '40P01' || sqlState === '40001') && !rollbackError && attempt < maxRetries;
       if (retryable) {
+        transactionRetries++;
         try { require('../common/logger').warn('pg tx retry', { attempt: attempt + 1, code: sqlState }); } catch (logErr) { void logErr; }
         releaseOnce();
         await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt + Math.random() * 20));
@@ -422,5 +441,9 @@ module.exports = {
   withReturning, targetTable, normalizeParamsForSql, normalizeIdParam,
   NUMERIC_ID_COLUMNS, NO_ID_TABLES,
   qmarksToPg,
+  poolMetrics() {
+    const pool = getPool();
+    return { total:pool.totalCount, idle:pool.idleCount, waiting:pool.waitingCount, max:pool.options.max, transactionRetries };
+  },
   getPool, closePool,
 };

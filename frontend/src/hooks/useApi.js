@@ -40,14 +40,16 @@ export function friendlyErr(e) { return errText(e); }
 
 // A failed section may keep its own previous value only for transient
 // failures. An authorization failure always removes that section.
-export async function readSections(requests, previous, events, sources = {}) {
+export async function readSections(requests, previous, events, sources = {}, source) {
   const keys = Object.keys(requests);
   const skipped = new Set();
   const synced = { ...previous?.synced };
   const results = await Promise.allSettled(keys.map(key => {
     const request = requests[key];
     if (typeof request !== 'function') return request;
-    if (previous && events && sources[key] && ![...events].some(type => sources[key].includes(type.split('.')[0]))) {
+    const affected = source ? key === source
+      : !events || !sources[key] || [...events].some(type => sources[key].includes(type.split('.')[0]));
+    if (previous && !affected) {
       skipped.add(key);
       return previous[key];
     }
@@ -70,8 +72,8 @@ export async function readSections(requests, previous, events, sources = {}) {
     }
     else {
       const e = r.reason;
-      if (e.status === 401 || e.code === 'AUTH_EXPIRED') throw e;
-      if (previous?.[key] != null && (!e.status || e.status >= 500 || e.status === 429)) {
+      if (e?.status === 401 || e?.code === 'AUTH_EXPIRED') throw e;
+      if (previous?.[key] != null && (!e?.status || e.status >= 500 || e.status === 429)) {
         values[key] = previous[key];
         retained.push(key);
       } else delete synced[key];
@@ -136,8 +138,8 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
       pendingEvents = new Set();
       const lastAttempt = Date.now();
       setSnapshot(old => ({
-        ...old, keys: deps, lastAttempt, lastUpdated: updated, loading: !updated, refreshing: !!updated,
-        data: updated ? old.data : null, error: updated ? old.error : null,
+        ...old, keys: deps, lastAttempt, lastUpdated: updated, loading: previous === undefined, refreshing: previous !== undefined,
+        data: previous === undefined ? null : old.data, error: previous === undefined ? null : old.error,
       }));
       try {
         const data = await loaderRef.current({ signal: controller.signal, previous, events, source });
@@ -146,7 +148,10 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
         const sectionErrors = Object.values(data?.errors ?? {});
         const errors = sectionErrors.filter(Boolean);
         const transient = errors.filter(e => !e.status || e.status === 429 || e.status >= 500);
-        if (!data?.retained?.length) updated = Date.now();
+        if (!data?.retained?.length && (errors.length === 0 || Number(data?.loadedAt) >= lastAttempt
+          || Object.values(data?.synced ?? {}).some(stamp => stamp >= lastAttempt))) {
+          updated = data?.loadedAt ? Number(data.loadedAt) : Date.now();
+        }
         denied = errors.length > 0 && Array.isArray(data.errors) && sectionErrors.every(e => e?.status === 403);
         failures = transient.length ? failures + 1 : 0;
         next = Date.now() + (failures ? retryDelay(transient, failures, pollMs) : pollMs);

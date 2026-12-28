@@ -194,6 +194,54 @@ test('exec4: gateway khong cho agent thay the chu so huu nghiep vu', async () =>
   assert.match(String(out.reason), /supply|Central AI/i);
 });
 
+test('V26: concurrent retries share one action, changed payload or delegation conflicts', async () => {
+  const actor = await aUser('ceo');
+  const args = { dept_code: 'ceo', objective: uniq('ACTION'), instructions: { note: 'review', source: 'test' } };
+  const request = { agentKey: 'ceo', actor, tool: 'task.create', idempotencyKey: uniq('KEY'), args };
+  const pair = await Promise.all([
+    gateway.execute(request),
+    gateway.execute({ ...request, args: { instructions: { source: 'test', note: 'review' }, objective: args.objective, dept_code: 'ceo' } }),
+  ]);
+  assert.equal(pair.filter((r) => r.deduped).length, 1);
+  assert.equal(pair[0].actionId, pair[1].actionId);
+  assert.equal(pair[0].output.id, pair[1].output.id);
+  assert.equal((await db.query('SELECT id FROM ai_tasks WHERE objective=?', [args.objective])).length, 1);
+  for (const change of [
+    { args: { ...args, instructions: { ...args.instructions, note: 'changed' } } },
+    { actor: await aUser('owner') },
+    { actor: { ...actor, dept_code: 'sales' } },
+  ]) {
+    await assert.rejects(gateway.execute({ ...request, ...change }), { code: 'CONFLICT' });
+  }
+  await db.run("UPDATE ai_tasks SET status='cancelled' WHERE id=?", [pair[0].output.id]);
+});
+
+test('V26: runOnce claims one at a time, preserves handler outcomes and rejects a failed ACK', async (t) => {
+  const queue = [2, 0, 1].map((event_version, i) => ({
+    id: i + 1, event_type: 'test.event', event_version, locked_by: 'consumer', locked_generation: 1,
+  }));
+  const sequence = [];
+  t.mock.method(db, 'query', async (sql, params) => {
+    if (!sql.includes("UPDATE ai_events SET status='processing'")) return [];
+    assert.equal(params.at(-1), 1);
+    sequence.push('claim');
+    return [queue.shift()];
+  });
+  t.mock.method(db, 'get', async () => ({ id: 1 }));
+  t.mock.method(db, 'tx', async (fn) => fn({ lock: db.get, get: db.get }));
+  t.mock.method(db, 'run', async (sql) => {
+    if (sql.includes('locked_generation=COALESCE')) return { changes: 0 };
+    const status = sql.match(/SET status='(\w+)'/)[1];
+    sequence.push(status);
+    return { changes: status === 'done' ? 0 : 1 };
+  });
+  t.mock.method(require('../src/modules/ai/replan'), 'sweep', async () => ({ replanned: 0 }));
+  t.mock.method(require('../src/modules/ai/event-integrity'), 'raiseBacklogAlerts', async () => ({}));
+  const out = await orchestrator.runOnce({ limit: 3 });
+  assert.deepEqual(sequence, ['claim', 'pending', 'claim', 'dead', 'claim', 'done']);
+  assert.deepEqual(out.results.map((r) => r.outcome), ['deferred', 'dead_letter', 'stale']);
+});
+
 test('sla1: task tre SLA o verification_pending van escalate duoc (khong ket vinh vien)', async () => {
   const t = await tasks.createTask(db, { objective: 'Smoke: sla verify', dept_code: 'qa', idempotency_key: uniq('SMOKE-SLA') });
   // Dua task vao verification_pending roi cho SLA qua han.

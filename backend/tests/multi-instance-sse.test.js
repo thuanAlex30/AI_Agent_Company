@@ -32,6 +32,20 @@ function fakeRes() {
   };
 }
 
+test('targeted notice reads only the subscribed recipient', async t => {
+  const users = await Promise.all([makeUser(), makeUser()]);
+  for (const { id } of users) {
+    const sub = hub.createSubscriber({ userId:id, res:fakeRes() });
+    t.after(() => hub.removeSubscriber(sub));
+    await bridge.watch(id);
+  }
+  const all = t.mock.method(db, 'all');
+  await bridge.onNotice(bridge.payloadFor(users[0].id, 1));
+  const calls = all.mock.calls.map(call => call.arguments[1][0]);
+  assert.deepEqual(calls, [users[0].id, users[0].id]);
+  assert.equal((await bridge.outboxHealth(users[0].id)).pending, 0);
+});
+
 function parseFrames(frames) {
   const out = [];
   for (const f of frames) {

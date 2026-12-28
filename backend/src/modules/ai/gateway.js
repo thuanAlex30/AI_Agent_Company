@@ -16,6 +16,7 @@
 // tu mo rong quyen khi bi chan.
 
 const crypto = require('crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { AppError } = require('../../common/errors');
 const db = require('../../common/db');
 const registry = require('./registry');
@@ -59,7 +60,7 @@ function deriveIdempotencyKey({ agentKey, tool, taskId, args }) {
   const stable = (v) => {
     if (Array.isArray(v)) return v.map(stable);
     if (v && typeof v === 'object') {
-      return Object.keys(v).sort().reduce((o, k) => { o[k] = stable(v[k]); return o; }, {});
+      return Object.keys(v).sort().reduce((o, k) => { o[k] = stable(v[k]); return o; }, Object.create(null));
     }
     return v;
   };
@@ -84,7 +85,7 @@ async function recordAction(c, row) {
     [row.agent_key, row.task_id || null, row.tool, row.actor_type || 'ai', row.delegated_user || null,
       row.autonomy_level || 1,
       row.policy_decision ? JSON.stringify(row.policy_decision) : null,
-      row.input ? JSON.stringify(row.input).slice(0, 20000) : null,
+      row.input ? JSON.stringify(row.input) : null,
       row.output ? JSON.stringify(row.output) : null,
       row.status, row.error ? String(row.error).slice(0, 1000) : null,
       row.idempotency_key, row.executed_at || null,
@@ -202,116 +203,144 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
   const agent = registry.getAgent(agentKey);          // nem 404 neu agent la
   const name = String(tool || '').trim();
   const toolImpl = getTool(name);                      // nem 403 neu tool khong ton tai
-  const key = idempotencyKey ? String(idempotencyKey).slice(0, 200) : deriveIdempotencyKey({ agentKey: agent.key, tool: name, taskId, args });
-
-  const targetDept = targetDeptFor(name, args);
-  let spec = { mutates: true };
-  try { spec = policy.getToolSpec(name); } catch { spec = { mutates: true }; }
-  // AI-01: KHONG tin `selfRequested` do caller gui. Tinh lai tu du lieu that
-  // (task/approval trong DB). Boolean tu request chi gay hieu nham "da duoc bao ve".
-  const provenance = await resolveProvenance(db, { agentKey: agent.key, tool: name, actor, args, taskId });
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new AppError('VALIDATION', 'args khong hop le', 400);
+  const input = JSON.stringify(args);
+  if (input.length > 20000 || !isDeepStrictEqual(JSON.parse(input), args)) {
+    throw new AppError('VALIDATION', 'args qua dai hoac khong phai JSON hop le', 400);
+  }
+  args = JSON.parse(input);
+  const key = idempotencyKey ? String(idempotencyKey) : deriveIdempotencyKey({ agentKey: agent.key, tool: name, taskId, args });
+  if (!key.trim() || key.length > 200) throw new AppError('VALIDATION', 'Idempotency key khong hop le', 400);
   void selfRequested;
-  const decision = policy.decide({
-    agentKey: agent.key, tool: name, actor, args,
-    context: { agentDept: agent.dept, targetDept, selfRequested: provenance.selfRequested },
-  });
+  return db.tx(async (c) => {
+    // Serialize even the first use of a key (there may be no action row to lock).
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['ai-action:' + key]);
+    signal?.throwIfAborted();
+    const task = taskId == null ? null : fence
+      ? await require('./tasks').lockWorkerClaim(c, taskId, fence)
+      : await c.lock('SELECT * FROM ai_tasks WHERE id=?', [taskId]);
+    const targetDept = targetDeptFor(name, args);
+    let spec = { mutates: true };
+    try { spec = policy.getToolSpec(name); } catch { spec = { mutates: true }; }
+    // AI-01: KHONG tin `selfRequested` do caller gui. Tinh lai tu du lieu that
+    // (task/approval trong DB). Boolean tu request chi gay hieu nham "da duoc bao ve".
+    const provenance = await resolveProvenance(c, { agentKey: agent.key, tool: name, actor, args, taskId });
+    const decision = policy.decide({
+      agentKey: agent.key, tool: name, actor, args,
+      context: { agentDept: agent.dept, targetDept, selfRequested: provenance.selfRequested },
+    });
 
-  // --- Chinh sach o muc CODE: chu so huu nghiep vu -------------------------
-  let ownerBlock = null;
-  const ownerDept = TOOL_OWNER_DEPT[name];
-  if (ownerDept) {
-    const deptAgent = registry.agentForDept(ownerDept);
-    if (!deptAgent) ownerBlock = `Khong co agent cho phong ban ${ownerDept}`;
-    else if (agent.key !== deptAgent.key && agent.key !== 'orchestrator') {
-      ownerBlock = `Tool ${name} thuoc ${ownerDept} AI (${deptAgent.key}) — agent ${agent.key} khong duoc thay the`;
-    } else if (agent.key === 'orchestrator') {
-      ownerBlock = `Central AI khong tu thuc thi nghiep vu ${ownerDept} — phai giao task cho ${deptAgent.key}`;
+    // --- Chinh sach o muc CODE: chu so huu nghiep vu -------------------------
+    let ownerBlock = null;
+    const ownerDept = TOOL_OWNER_DEPT[name];
+    if (ownerDept) {
+      const deptAgent = registry.agentForDept(ownerDept);
+      if (!deptAgent) ownerBlock = `Khong co agent cho phong ban ${ownerDept}`;
+      else if (agent.key !== deptAgent.key && agent.key !== 'orchestrator') {
+        ownerBlock = `Tool ${name} thuoc ${ownerDept} AI (${deptAgent.key}) — agent ${agent.key} khong duoc thay the`;
+      } else if (agent.key === 'orchestrator') {
+        ownerBlock = `Central AI khong tu thuc thi nghiep vu ${ownerDept} — phai giao task cho ${deptAgent.key}`;
+      }
     }
-  }
-  if (ownerBlock) {
-    decision.allow = false;
-    decision.reason = ownerBlock;
-    decision.requiresHuman = false;
-  }
-  if (HUMAN_ONLY.has(name)) { decision.allow = false; decision.requiresHuman = true; decision.level = 3; }
-
-  // --- Task (neu co) phai dang mo + du muc tu chu --------------------------
-  let task = null;
-  if (taskId != null) {
-    task = await db.get('SELECT * FROM ai_tasks WHERE id=?', [taskId]);
-    if (!task) throw new AppError('NOT_FOUND', `Khong tim thay task ${taskId}`, 404);
-    if (['completed', 'cancelled', 'failed'].includes(String(task.status))) {
-      throw new AppError('VALIDATION', `Task ${task.code} da dong (${task.status})`, 400);
-    }
-    // Agent thuc thi phai dung agent duoc giao task (khong muon quyen cua agent khac).
-    if (task.assignee_agent && String(task.assignee_agent) !== String(agent.key)) {
-      throw new AppError('FORBIDDEN', `Task ${task.code} duoc giao cho ${task.assignee_agent}, khong phai ${agent.key}`, 403);
-    }
-    // Pham vi: agent chi thao tac task trong phong ban so huu (tru orchestrator dieu phoi).
-    const { canAccessDept } = require('../../common/scope');
-    if (task.dept_code && agent.key !== 'orchestrator' && !canAccessDept({ role: actor?.role, dept_code: actor?.dept_code }, task.dept_code) && !canAccessDept({ role: actor?.role, dept_code: agent.dept }, task.dept_code)) {
-      throw new AppError('FORBIDDEN', `Task ${task.code} thuoc phong ban ${task.dept_code} ngoai pham vi`, 403);
-    }
-    if (Number(task.autonomy_level || 1) < Number(decision.level || 1)) {
+    if (ownerBlock) {
       decision.allow = false;
-      decision.requiresHuman = true;
-      decision.reason = `Task ${task.code} chi duoc muc tu chu ${task.autonomy_level}, hanh dong can level ${decision.level}`;
+      decision.reason = ownerBlock;
+      decision.requiresHuman = false;
     }
-    if (!fence && spec.mutates && !task.assignee_agent && !task.assignee_user && actor?.id) {
-      // task chua co nguoi phu trach: gan mac dinh theo pham vi phong ban
-      task = await require('./tasks').assign(db, task.id, {
-        agentKey: agent.key, userId: null, actor: agent.key, actorType: 'ai', note: 'gateway gan agent thuc thi',
-      });
-    }
-  }
+    if (HUMAN_ONLY.has(name)) { decision.allow = false; decision.requiresHuman = true; decision.level = 3; }
 
-  if (!decision.allow) {
-    const status = decision.requiresHuman ? 'requires_human' : 'denied';
-    let fallbackId = null;
-    try {
-      await db.tx(async (c) => {
-        if (fence) await require('./tasks').lockWorkerClaim(c, taskId, fence);
-        const prior = await c.get('SELECT id FROM ai_actions WHERE idempotency_key=?', [key]);
-        if (prior) return;
-        await recordAction(c, {
-          agent_key: agent.key, task_id: taskId, tool: name, actor_type: 'ai', delegated_user: actor?.id,
-          autonomy_level: decision.level || 1, policy_decision: decision, input: args,
-          output: null, status, error: decision.reason, idempotency_key: key,
-          initiated_by_user: provenance.initiatedByUser, actor_agent: agent.key,
-          self_requested: provenance.selfRequested, correlation_id: correlationId,
-        });
-        if (decision.requiresHuman) {
-          fallbackId = await openFallback(c, {
-            taskId, agentKey: agent.key, reason: decision.reason, severity: 'high',
-            payload: { tool: name, args, actor: actor?.id || null },
-          });
-        }
-        if (fence) await assertLiveLease(c, taskId, fence);
-        signal?.throwIfAborted();
-      });
-    } catch (e) {
-      // Da co action cung key (retry) => khong mo fallback trung.
-      if (String(e.code) !== 'DUPLICATE' && !/unique/i.test(String(e.message))) throw e;
+    // --- Task (neu co) phai dang mo + du muc tu chu --------------------------
+    if (taskId != null) {
+      if (!task) throw new AppError('NOT_FOUND', `Khong tim thay task ${taskId}`, 404);
+      if (['completed', 'cancelled', 'failed'].includes(String(task.status))) {
+        throw new AppError('VALIDATION', `Task ${task.code} da dong (${task.status})`, 400);
+      }
+      // Agent thuc thi phai dung agent duoc giao task (khong muon quyen cua agent khac).
+      if (task.assignee_agent && String(task.assignee_agent) !== String(agent.key)) {
+        throw new AppError('FORBIDDEN', `Task ${task.code} duoc giao cho ${task.assignee_agent}, khong phai ${agent.key}`, 403);
+      }
+      // Pham vi: agent chi thao tac task trong phong ban so huu (tru orchestrator dieu phoi).
+      const { canAccessDept } = require('../../common/scope');
+      if (task.dept_code && agent.key !== 'orchestrator' && !canAccessDept({ role: actor?.role, dept_code: actor?.dept_code }, task.dept_code) && !canAccessDept({ role: actor?.role, dept_code: agent.dept }, task.dept_code)) {
+        throw new AppError('FORBIDDEN', `Task ${task.code} thuoc phong ban ${task.dept_code} ngoai pham vi`, 403);
+      }
+      if (Number(task.autonomy_level || 1) < Number(decision.level || 1)) {
+        decision.allow = false;
+        decision.requiresHuman = true;
+        decision.reason = `Task ${task.code} chi duoc muc tu chu ${task.autonomy_level}, hanh dong can level ${decision.level}`;
+      }
+      if (task.assignee_user && String(task.assignee_user) !== String(actor?.id)) {
+        throw new AppError('FORBIDDEN', 'Task dang giao cho nguoi khac', 403);
+      }
+      const instruction = parseJson(task.instructions);
+      if (instruction?.tool && (instruction.tool !== name || !isDeepStrictEqual(instruction.args ?? {}, args))) {
+        throw new AppError('CONFLICT', 'Hanh dong khong khop noi dung task', 409);
+      }
+      if (!fence && task.claimed_by) throw new AppError('CONFLICT', 'Task dang co worker', 409);
     }
-    return { ok: false, status, requiresHuman: !!decision.requiresHuman, reason: decision.reason, level: decision.level, fallbackId };
-  }
-
-  // --- Thuc thi + ghi so cung 1 transaction --------------------------------
-  const out = await db.tx(async (c) => {
-    const claimed = fence ? await require('./tasks').lockWorkerClaim(c, taskId, fence) : null;
-    const prior = await c.get('SELECT * FROM ai_actions WHERE idempotency_key=?', [key]);
+    const scope = require('../../common/scope').resolveScope(actor);
+    decision.context = {
+      role: actor?.role ?? null, dept: actor?.dept_code ?? null, all: scope.allDepts,
+      depts: [...scope.depts].sort(), scope_read: scope.scopeRead, permission: decision.permission ?? null,
+      mutates: spec.mutates, target_dept: targetDept, task_dept: task?.dept_code ?? null,
+    };
+    // One executable instruction per task. A manual execution can have used
+    // a different key before the worker resumed after a crash.
+    let prior = await c.get('SELECT * FROM ai_actions WHERE idempotency_key=?', [key]);
+    if (!prior && task && (fence || spec.mutates)) {
+      prior = await c.get("SELECT * FROM ai_actions WHERE task_id=? AND tool=? AND status='executed' ORDER BY id DESC LIMIT 1", [taskId, name]);
+    }
     if (prior) {
-      if (prior.tool !== name || String(prior.task_id ?? '') !== String(taskId ?? '') || prior.agent_key !== agent.key) {
+      const previous = parseJson(prior.policy_decision);
+      if (prior.tool !== name || String(prior.task_id ?? '') !== String(taskId ?? '') || prior.agent_key !== agent.key
+          || prior.actor_type !== 'ai' || String(prior.delegated_user ?? '') !== String(actor?.id ?? '')
+          || String(prior.initiated_by_user ?? '') !== String(provenance.initiatedByUser ?? '')
+          || prior.actor_agent !== agent.key || !isDeepStrictEqual(parseJson(prior.input), args)
+          || !isDeepStrictEqual(previous?.context, decision.context)
+          || prior.self_requested !== (provenance.selfRequested === true)
+          || Number(prior.autonomy_level) !== decision.level || previous?.allow !== decision.allow) {
         throw new AppError('CONFLICT', 'Idempotency key da duoc dung cho hanh dong khac', 409);
       }
-      return { ok: prior.status === 'executed', deduped: true, actionId: prior.id, output: parseJson(prior.output),
-        status: prior.status, verification: parseJson(prior.output)?.verification || null, reason: prior.error };
+      if (fence) await require('./tasks').lockWorkerClaim(c, taskId, fence);
+      signal?.throwIfAborted();
+      if (!decision.allow || prior.status !== 'executed') {
+        return { ok: false, deduped: true, status: prior.status, reason: decision.reason, requiresHuman: decision.requiresHuman, level: decision.level };
+      }
+      const stored = parseJson(prior.output);
+      // Workers only need the ID for a fresh database verification. For a
+      // read requested by a user, apply the tool's current resource filters.
+      let output = fence ? null : stored?.result ?? null;
+      if (!fence && !spec.mutates) {
+        output = (await toolImpl.run({ conn: c, actor, agentKey: agent.key, taskId, args }, args)).output;
+      } else if (!fence && !scope.allDepts) {
+        await checkReplayScope(c, actor, name, args, output);
+      }
+      return { ok: true, deduped: true, actionId: prior.id, output, level: decision.level,
+        status: prior.status, verification: stored?.verification || null };
     }
-
-    if (taskId != null && spec.mutates) {
-      const current = claimed || await c.lock('SELECT status,verification_method FROM ai_tasks WHERE id=?', [taskId]);
-      if (!current || !['assigned','accepted','in_progress'].includes(current.status)
-        || current.verification_method !== name || !require('./verification').verifierForTool(name)) {
+    if (task?.status === 'verification_pending') {
+      throw new AppError('CONFLICT', 'Khong tim thay action da thuc thi de phuc hoi', 409);
+    }
+    if (!decision.allow) {
+      const status = decision.requiresHuman ? 'requires_human' : 'denied';
+      await recordAction(c, {
+        agent_key: agent.key, task_id: taskId, tool: name, actor_type: 'ai', delegated_user: actor?.id,
+        autonomy_level: decision.level || 1, policy_decision: decision, input: args,
+        output: null, status, error: decision.reason, idempotency_key: key,
+        initiated_by_user: provenance.initiatedByUser, actor_agent: agent.key,
+        self_requested: provenance.selfRequested, correlation_id: correlationId,
+      });
+      const fallbackId = decision.requiresHuman ? await openFallback(c, {
+        taskId, agentKey: agent.key, reason: decision.reason, severity: 'high',
+        payload: { tool: name, args, actor: actor?.id || null },
+      }) : null;
+      if (fence) await assertLiveLease(c, taskId, fence);
+      signal?.throwIfAborted();
+      return { ok: false, status, requiresHuman: !!decision.requiresHuman, reason: decision.reason, level: decision.level, fallbackId };
+    }
+    if (task && spec.mutates) {
+      if (!['assigned','accepted','in_progress'].includes(task.status)
+        || task.verification_method !== name || !require('./verification').verifierForTool(name)) {
         throw new AppError('VALIDATION', 'Task khong cho phep thuc thi tool hoac verifier khong khop', 400);
       }
     }
@@ -341,9 +370,30 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
     }
     if (fence) await assertLiveLease(c, taskId, fence);
     signal?.throwIfAborted();
-    return { deduped: false, actionId, output, verification, status: 'executed' };
+    return { ok: true, level: decision.level, deduped: false, actionId, output, verification, status: 'executed' };
   });
-  return { ok: true, ...out, level: decision.level };
+}
+
+async function checkReplayScope(c, actor, name, args, output) {
+  const { enforceDept, assertBusinessScope } = require('../../common/scope');
+  if (name === 'reminder.send') {
+    enforceDept(actor, 'finance');
+    if (args.debt_id != null) await assertBusinessScope(c, actor, 'debts', args.debt_id);
+    else {
+      for (const debtId of [...new Set((output?.items || []).map((item) => item.debt_id))]) {
+        await assertBusinessScope(c, actor, 'debts', debtId);
+      }
+    }
+  } else if (name.startsWith('task.') || name.startsWith('sop.')) {
+    const table = name.startsWith('task.') ? 'ai_tasks' : 'sop_tasks';
+    const target = await c.get(`SELECT dept_code FROM ${table} WHERE id=?`, [output?.id]);
+    if (!target?.dept_code) throw new AppError('FORBIDDEN', 'Khong xac dinh duoc pham vi', 403);
+    enforceDept(actor, target.dept_code);
+  } else if (name === 'notification.send') {
+    const rows = await c.query('SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=ANY(?::bigint[])', [args.user_ids]);
+    if (rows.length !== new Set(args.user_ids.map(Number)).size) throw new AppError('FORBIDDEN', 'Nguoi nhan khong hop le', 403);
+    for (const row of rows) if (row.dept_code) enforceDept(actor, row.dept_code);
+  }
 }
 
 async function assertLiveLease(c, taskId, fence) {

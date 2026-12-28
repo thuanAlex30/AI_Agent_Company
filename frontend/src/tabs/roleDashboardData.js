@@ -8,9 +8,11 @@ const day = 86_400_000;
 export const number = (value) => {
   if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n)) ? n : null;
 };
-export const formatNumber = (value) => value == null ? '—' : value.toLocaleString('vi-VN');
+const integerText = value => typeof value === 'string' && /^-?\d+$/.test(value.trim());
+export const formatNumber = (value) => integerText(value) ? BigInt(value).toLocaleString('vi-VN')
+  : value == null ? '—' : value.toLocaleString('vi-VN');
 export const formatMoney = (value) => value == null ? '—' : fmtVND(value);
 const parseDate = (value) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
@@ -79,7 +81,7 @@ export function presentField(field, value) {
   if (variant === 'id') return `#${value}`;
   if (variant === 'enum') return field === 'level' && number(value) != null ? 'Cấp ' + value : enumLabel(value);
   if (variant === 'money') return formatMoney(value);
-  if (variant === 'number') return formatNumber(number(value));
+  if (variant === 'number') return formatNumber(integerText(value) ? value : number(value));
   if (variant === 'date' || variant === 'datetime') return formatDate(value, variant === 'datetime');
   return String(value);
 }
@@ -211,7 +213,8 @@ export const METRICS = {
 const projection = (row, fields) => Object.fromEntries(fields.map((key) => {
   const value = row[key];
   const type = FIELDS[key]?.[1];
-  if (type === 'money' && typeof value === 'string' && /^[0-9]+$/.test(value)) return [key, value];
+  if ((type === 'money' || type === 'number') && integerText(value) && number(value) == null) return [key, value];
+  if (type === 'money' && integerText(value)) return [key, value];
   if (type === 'number' || type === 'money') return [key, number(value)];
   return [key, typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? value : null];
 }));
@@ -234,8 +237,11 @@ function project(id, value) {
   }
   if (id === 'ov') {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
-    return Object.entries(overviewFields).filter(([key]) => value[key] && !value[key].hidden && !value[key].error && value[key].status !== 'error').map(([key, [department, workload, metric]]) =>
-      projection({ ...value[key], id: key, department, workload, workloadValue: value[key][metric], pending: value[key].approvals_pending }, ['id', ...DATASETS.ov.fields]));
+    return Object.entries(overviewFields).filter(([key]) => value[key] && !value[key].hidden).map(([key, [department, workload, metric]]) => {
+      const row = value[key];
+      if (row.error || row.status === 'error') return { id: key, department, unavailable: true };
+      return projection({ ...row, id: key, department, workload, workloadValue: row[metric], pending: row.approvals_pending }, ['id', ...DATASETS.ov.fields]);
+    });
   }
   const list = id === 'roi' ? value?.rows : value;
   if (!Array.isArray(list)) throw invalidResponse();
@@ -288,8 +294,9 @@ export async function loadRoleDashboard(blocks, signal, { previous, events, sour
     shp: ['shipment'], mk: ['campaign'], roi: ['campaign','order','lead'], inc: ['incident'], health: ['incident'],
     today: ['hr'], hire: ['hr'], risks: ['risk'], sop: ['sop'], pf: ['feature'], qa: ['qa'], t: ['ticket'],
     sla: ['ticket'], csat: ['ticket'], ap: ['approval'], mine: ['approval'],
+    ov: ['order','lead','campaign','stock','purchase','shipment','debt','payment','transaction','approval','hr','ticket','incident','risk','qa','feature','sop','contract'],
   };
-  const affected = id => id === 'ov' || id === 'audit' || [...events].some(event =>
+  const affected = id => [...events].some(event =>
     (changes[id] || []).includes(event.split('.')[0]) || DATASETS[id]?.events?.some(prefix => event.startsWith(prefix)));
   const origin = id => DATASETS[id]?.source || id;
   const requests = blocks.filter(([id]) => !targeted || (source ? origin(id) === origin(source) : affected(origin(id))));
@@ -306,7 +313,11 @@ export async function loadRoleDashboard(blocks, signal, { previous, events, sour
     const [id] = requests[i];
     delete errors[id];
     if (result.status === 'fulfilled') {
-      out[id] = result.value;
+      out[id] = id === 'ov' ? result.value.map(row => {
+        if (!row.unavailable) return { ...row, updatedAt: loadedAt };
+        const old = previous?.out?.ov?.find(item => item.id === row.id);
+        return old?.updatedAt ? { ...old, unavailable: true } : row;
+      }) : result.value;
       updated[id] = loadedAt;
       return;
     }
@@ -326,6 +337,7 @@ export async function loadRoleDashboard(blocks, signal, { previous, events, sour
     }
   });
   const retained = Object.keys(errors).filter((id) => out[id] != null);
+  if (!retained.includes('ov') && out.ov?.some(row => row.unavailable && row.updatedAt)) retained.push('ov');
   const hasUpdates = settled.some((result) => result.status === 'fulfilled');
   return { out, errors, updated, retained, firstErr: Object.values(errors)[0] ?? null, loadedAt: hasUpdates ? loadedAt : previous?.loadedAt ?? null };
 }

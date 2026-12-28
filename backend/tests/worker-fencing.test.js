@@ -47,6 +47,44 @@ async function cleanup(id) {
   await db.run('DELETE FROM ai_fallback WHERE task_id=?', [id]);
 }
 
+test('V26: recovery verifies an existing action without repeating its mutation', async () => {
+  const target = await newTask('recovery-target');
+  const args = { task_id: target.id, status: 'accepted' };
+  const task = await tasks.createTask(db, {
+    objective: 'verify committed mutation', assignee_agent: 'orchestrator', dept_code: 'ceo',
+    assignee_user: target.assignee_user, instructions: { tool: 'task.progress', args },
+  });
+  try {
+    const claim = await worker.claimTask(task.id);
+    const action = await require('../src/modules/ai/gateway').execute({
+      agentKey: 'orchestrator', taskId: task.id, tool: 'task.progress', args,
+      idempotencyKey: `task:${task.id}:task.progress`, actor: await worker.executorFor(claim), fence: worker.fenceOf(claim),
+    });
+    assert.equal(action.ok, true);
+    await expire(task.id);
+    const resumed = await worker.runTask(await worker.claimTask(task.id));
+    assert.equal(resumed.status, 'completed');
+    assert.equal(resumed.action_id, action.actionId);
+    assert.equal(resumed.verification.source, 'backend');
+    assert.equal((await db.query('SELECT id FROM ai_actions WHERE task_id=?', [task.id])).length, 1);
+    assert.equal((await db.query("SELECT id FROM ai_task_events WHERE task_id=? AND to_status='accepted'", [target.id])).length, 1);
+  } finally {
+    await cleanup(target.id);
+  }
+});
+
+test('V26: cancellation releases only a live claim and does not consume a retry', async () => {
+  const task = await newTask('cancelled');
+  try {
+    const claimed = await worker.claimTask(task.id);
+    const out = await worker.runTask(claimed, { signal: AbortSignal.abort() });
+    assert.equal(out.status, 'cancelled');
+    assert.equal((await row(task.id)).claimed_by, null);
+    assert.equal(Number((await db.get('SELECT attempts FROM ai_tasks WHERE id=?', [task.id])).attempts), 0);
+    assert.equal(await db.get('SELECT id FROM ai_actions WHERE task_id=?', [task.id]), null);
+  } finally { await cleanup(task.id); }
+});
+
 test('F01-001/002/003: A claim, lease het han, B claim lai duoc va generation tang', async () => {
   const t = await newTask('claim');
   try {

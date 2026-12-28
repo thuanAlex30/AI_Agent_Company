@@ -60,6 +60,7 @@ services:
       - ALL
 
   backend:
+    stop_grace_period: 25s
     build: ./backend
     ports:
       # SEC-03: backend KHONG public truc tiep ra internet.
@@ -133,6 +134,7 @@ services:
       - /tmp
 
   agent:
+    stop_grace_period: 25s
     build: ./agent_svc
     expose:
       - "3100"

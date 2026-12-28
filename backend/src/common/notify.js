@@ -137,7 +137,7 @@ async function notify(conn, recipients, payload) {
   const shared = require('./db');
   if (!conn || conn === shared) {
     const current = require('../db/database').txStore.getStore();
-    if (!current) return shared.tx((c) => notify(c, recipients, payload));
+    if (!current?.active) return shared.tx((c) => notify(c, recipients, payload));
     conn = current;
   }
   const db = conn;
@@ -186,7 +186,10 @@ async function notify(conn, recipients, payload) {
  * @returns {number} so thong bao da phat
  */
 async function flushOutbox({ limit = 100 } = {}) {
-  const out = await require('./notify-bridge').sweep({ limit });
+  const bridge = require('./notify-bridge');
+  // LISTEN receives the committed recipients. The periodic sweep handles gaps.
+  if (bridge.status().mode === 'listen') return 0;
+  const out = await bridge.sweep({ limit });
   return out.delivered;
 }
 

@@ -125,17 +125,16 @@ const REFUNDED_REVENUE_SQL = `(${GROSS_REVENUE_SQL} AND ${IS_REFUND_SQL})`;
 async function revenue30d(conn, user) {
   const db = require('../../common/db');
   const c = conn || db;
-  const sql = `SELECT o.amount, ${IS_REFUND_SQL} AS refunded FROM orders o
-               WHERE o.order_date >= ? AND ${GROSS_REVENUE_SQL}`;
+  const sql = `SELECT COALESCE(SUM(amount),0) AS gross,
+                     COALESCE(SUM(amount) FILTER (WHERE ${IS_REFUND_SQL}),0) AS refunded,
+                     COALESCE(SUM(amount) FILTER (WHERE NOT ${IS_REFUND_SQL}),0) AS net,
+                     COUNT(*) FILTER (WHERE NOT ${IS_REFUND_SQL}) AS orders
+               FROM orders o WHERE order_date >= ? AND ${GROSS_REVENUE_SQL}`;
   const params = [db.sinceVN(30)];
-  const rows = user ? await require('../../common/scope').scopedList(c, user, 'orders', sql, params) : await c.query(sql, params);
-  let gross = 0, refunded = 0, orders = 0;
-  for (const row of rows) {
-    gross += Number(row.amount);
-    if (row.refunded) refunded += Number(row.amount);
-    else orders++;
-  }
-  return { revenue30d: gross - refunded, netRevenue30d: gross - refunded,
+  const row = user ? (await require('../../common/scope').scopedList(c, user, 'orders', sql, params))[0]
+    : await c.get(sql, params);
+  const { gross, refunded, net, orders } = row || { gross:0, refunded:0, net:0, orders:0 };
+  return { revenue30d: net, netRevenue30d: net,
     grossRevenue30d: gross, refundedRevenue30d: refunded, orders30d: orders };
 }
 

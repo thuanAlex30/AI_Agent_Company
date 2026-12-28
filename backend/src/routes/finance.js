@@ -109,7 +109,7 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
 router.post('/reconcile/run', requirePerm('payments.write'), async (req, res) => {
   try {
     enforceDept(req.user, 'finance', 'đối soát');
-    const out = await tx((conn) => financeService.runReconciliation(conn));
+    const out = await financeService.runReconciliation(null, req.body ?? {});
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
@@ -119,10 +119,10 @@ router.post('/reconcile/run', requirePerm('payments.write'), async (req, res) =>
 router.post('/transactions/:id/match', requireScoped('payments.write'), async (req, res) => {
   try {
     const orderId = reqIntPos(req.body, 'order_id');
-    await assertBusinessScope(null, req.user, 'transactions', req.params.id);
-    await assertBusinessScope(null, req.user, 'orders', orderId);
     const out = await tx(async (c) => {
       const order = await c.lock('SELECT * FROM orders WHERE id=?', [orderId]);
+      await assertBusinessScope(c, req.user, 'orders', orderId);
+      await assertBusinessScope(c, req.user, 'transactions', req.params.id);
       const t = await c.get('SELECT * FROM transactions WHERE id=?', [req.params.id]);
       if (!t) throw new AppError('NOT_FOUND', 'Không tìm thấy giao dịch', 404);
       if (Number(t.amount) <= 0 || t.status !== 'unmatched') {

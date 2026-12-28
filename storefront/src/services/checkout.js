@@ -6,13 +6,57 @@ async function digest(text) {
 }
 export const storageKey = account => 'bizops-checkout-v2:' + (account ?? 'guest');
 const REJECTED_ORDER = new Set(['VALIDATION', 'QUOTE_CHANGED', 'SHIPPING_UNAVAILABLE', 'ATTEMPT_CLOSED']);
-export function pendingOrder(account) {
-  try { return Boolean(localStorage.getItem(storageKey(account))); } catch { return false; }
+const PROOF_HEX = /^[0-9a-f]{64}$/;
+const storageError = () => Object.assign(new Error('Không thể lưu phiên đặt hàng.'), { code: 'CHECKOUT_STORAGE' });
+
+function readAttempt(key) {
+  try { return localStorage.getItem(key); } catch { throw storageError(); }
 }
 
-const receiptKey = (account, code) => `bizops-order-receipt:${account ?? 'guest'}:${code}`;
+function parseAttempt(saved) {
+  let attempt;
+  try { attempt = JSON.parse(saved); } catch { /* Leave the unreadable record in place. */ }
+  if (![attempt?.proof, attempt?.fingerprint, attempt?.basket].every(value => typeof value === 'string' && PROOF_HEX.test(value))) {
+    throw Object.assign(new Error('Không đọc được phiên đặt hàng trước.'), { code: 'CHECKOUT_PROOF' });
+  }
+  return attempt;
+}
+
+export function checkoutState(account) {
+  try {
+    const saved = readAttempt(storageKey(account));
+    if (saved === null) return 'ready';
+    parseAttempt(saved);
+    return 'pending';
+  } catch (error) { return error.code === 'CHECKOUT_PROOF' ? 'unreadable' : 'unavailable'; }
+}
+
+export function pendingOrder(account) {
+  return ['pending', 'unreadable'].includes(checkoutState(account));
+}
+
+const receiptPrefix = account => `bizops-order-receipt:${account ?? 'guest'}:`;
+const receiptKey = (account, code) => receiptPrefix(account) + code;
+const memoryReceipts = new Map();
+
 export function readOrderReceipt(account, code) {
-  try { return sessionStorage.getItem(receiptKey(account, code)) || ''; } catch { return ''; }
+  const key = receiptKey(account, code);
+  try {
+    const token = sessionStorage.getItem(key);
+    if (token) return token;
+  } catch { /* A confirmed receipt can still be opened in this tab. */ }
+  return memoryReceipts.get(key) || '';
+}
+
+export function clearOrderReceipts(account) {
+  const prefix = receiptPrefix(account);
+  for (const key of memoryReceipts.keys()) if (key.startsWith(prefix)) memoryReceipts.delete(key);
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith(prefix)) sessionStorage.removeItem(key);
+    }
+  } catch { /* Storage may be unavailable during session cleanup. */ }
 }
 
 const draftKey = account => `bizops-checkout-draft:${account ?? 'guest'}`;
@@ -33,7 +77,7 @@ export function readCheckoutDraft(account) {
     if (['cash', 'bank', 'ewallet'].includes(saved.fields?.pay_method)) fields.pay_method = saved.fields.pay_method;
     if (['delivery', 'pickup'].includes(saved.fields?.delivery_type)) fields.delivery_type = saved.fields.delivery_type;
     return fields;
-  } catch { return null; }
+  } catch { clearCheckoutDraft(account); return null; }
 }
 
 export function saveCheckoutDraft(account, fields) {
@@ -48,27 +92,31 @@ export function clearCheckoutDraft(account) {
 
 // Serialize submissions across tabs. A lost response must be resolved before
 // accepting a different payload. The shared attempt contains only its proof and hashes.
-export async function checkout(account, payload, currentBasket) {
+export async function checkout(account, payload, currentBasket, basketIsCurrent = () => true) {
   const key = storageKey(account);
   const execute = async () => {
     const initial = currentBasket();
-    const old = localStorage.getItem(key);
-    if (old && payload) throw otherTab();
-    const stored = old && JSON.parse(old);
-    const recovery = !!old;
-    if (!old && !payload) return {missing:true};
+    const old = readAttempt(key);
+    const recovery = old !== null;
+    const stored = recovery ? parseAttempt(old) : null;
+    if (recovery && payload) throw otherTab();
+    if (!recovery && !payload) return {missing:true};
     const proof = old ? stored.proof : hex(crypto.getRandomValues(new Uint8Array(32)));
     const fingerprint = old ? stored.fingerprint : await digest(JSON.stringify(payload));
     const basket = old ? stored.basket : await digest(initial);
     const id = await digest(proof + fingerprint);
     const saved = old || JSON.stringify({proof,fingerprint,basket});
     if (!old) {
-      if (currentBasket() !== initial || localStorage.getItem(key)) throw Object.assign(
+      if (currentBasket() !== initial || !basketIsCurrent() || readAttempt(key) !== null) throw Object.assign(
         new Error('Giỏ hàng đã thay đổi. Hãy kiểm tra trước khi đặt.'),{code:'CART_CHANGED'});
-      localStorage.setItem(key,saved);
+      try { localStorage.setItem(key, saved); } catch { throw storageError(); }
+      if (readAttempt(key) !== saved) throw storageError();
     }
     function forget() {
-      try { if (localStorage.getItem(key) === saved) localStorage.removeItem(key); } catch {}
+      try {
+        if (readAttempt(key) === saved) localStorage.removeItem(key);
+        return readAttempt(key) === null;
+      } catch { return false; }
     }
     try {
       const body = recovery ? {proof,fingerprint,expected_account:account} : {...payload,proof};
@@ -81,9 +129,15 @@ export async function checkout(account, payload, currentBasket) {
       // proof until the active page has applied the result and can show it.
       function acknowledge() {
         if (data.code) {
-          try { sessionStorage.setItem(receiptKey(account, data.code), data.lookup_token); } catch {}
+          const receipt = receiptKey(account, data.code);
+          memoryReceipts.set(receipt, data.lookup_token);
+          try {
+            sessionStorage.setItem(receipt, data.lookup_token);
+            if (sessionStorage.getItem(receipt) !== data.lookup_token) return false;
+            memoryReceipts.delete(receipt);
+          } catch { return false; }
         }
-        forget();
+        return forget();
       }
       return {...data, unchanged, acknowledge};
     } catch (e) {
@@ -92,10 +146,17 @@ export async function checkout(account, payload, currentBasket) {
     }
   };
   if (!globalThis.navigator?.locks?.request) return withReservation(key, execute);
-  return navigator.locks.request(key,{ifAvailable:true},lock=>{
-    if (!lock) throw otherTab();
-    return execute();
-  });
+  let entered = false;
+  try {
+    return await navigator.locks.request(key,{ifAvailable:true},lock=>{
+      entered = true;
+      if (!lock) throw otherTab();
+      return execute();
+    });
+  } catch (error) {
+    if (entered) throw error;
+    return withReservation(key, execute);
+  }
 }
 
 function otherTab() {
@@ -134,16 +195,17 @@ async function withReservation(key, execute) {
     if (typeof window === 'undefined' && !globalThis.indexedDB) return await execute();
     try {
       db = await new Promise((resolve,reject) => {
+        let abandoned = false;
         const open = indexedDB.open('bizops-checkout-coordination',1);
         open.onupgradeneeded = () => open.result.createObjectStore('leases');
-        open.onsuccess = () => resolve(open.result);
+        open.onsuccess = () => abandoned ? open.result.close() : resolve(open.result);
         open.onerror = () => reject(open.error);
-        open.onblocked = () => reject(otherTab());
+        open.onblocked = () => { abandoned = true; reject(storageError()); };
       });
       if (!await reserve()) throw otherTab();
     } catch (error) {
       if (error.code === 'OTHER_TAB') throw error;
-      throw new DOMException('Không thể bảo vệ phiên đặt đơn.', 'SecurityError');
+      throw storageError();
     }
     try { return await execute(); }
     finally { await reserve(true).catch(() => {}); }

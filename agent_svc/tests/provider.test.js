@@ -338,6 +338,63 @@ test('pv18: abort signal huy request', async () => {
   } finally { restore(); }
 });
 
+test('V26: an aborted chat and stream leave the wait queue without starting HTTP', async () => {
+  let finish;
+  let calls = 0;
+  const restore = mockFetch(async () => {
+    calls++;
+    return new Promise((resolve) => { finish = () => resolve(okResp('done')); });
+  });
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_CONCURRENT: '1' }, async () => {
+      const first = provider.chat({ messages: [{ role: 'user', content: 'first' }] });
+      const ctrl = new AbortController();
+      const second = provider.chat({ messages: [], signal: ctrl.signal });
+      const stream = collect(provider.streamChat({ messages: [], signal: ctrl.signal }));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(provider.health().concurrency.queued, 2);
+      ctrl.abort();
+      await assert.rejects(stream, { code: 'ABORT_ERR' });
+      assert.equal((await second).error.kind, 'timeout');
+      assert.equal(provider.health().concurrency.queued, 0);
+      finish();
+      assert.equal((await first).ok, true);
+      assert.equal(calls, 1);
+      assert.equal(provider.health().concurrency.active, 0);
+    });
+  } finally { finish?.(); restore(); }
+});
+
+test('V26: cancellation interrupts rate-limit backoff and long Retry-After never retries early', async () => {
+  let calls = 0;
+  const restore = mockFetch(async () => errResp(429, ++calls === 1 ? 2 : 90));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k', OPENROUTER_MAX_RETRIES: '2', OPENROUTER_RETRY_MAX_MS: '3000' }, async () => {
+      const ctrl = new AbortController();
+      const pending = provider.chat({ messages: [], signal: ctrl.signal });
+      await new Promise((resolve) => setImmediate(resolve));
+      ctrl.abort();
+      assert.equal((await pending).error.kind, 'timeout');
+      assert.equal(calls, 1);
+      const next = await provider.chat({ messages: [] });
+      assert.equal(next.error.kind, 'rate_limit');
+      assert.equal(next.retries, 0);
+      assert.equal(calls, 2);
+    });
+  } finally { restore(); }
+});
+
+test('V26: malformed SSE must fail even when followed by DONE and cannot expose the provider body', async () => {
+  const restore = mockFetch(async () => sseResp(['data: private-content\ndata: [DONE]\n']));
+  try {
+    await withEnv({ OPENROUTER_API_KEY: 'k' }, async () => {
+      await assert.rejects(collect(provider.streamChat({ messages: [] })), { code: 'BAD_JSON', message: 'Invalid SSE JSON' });
+      assert.equal(provider.getMetrics().by_error.invalid_response, 1);
+      assert.equal(provider.health().concurrency.active, 0);
+    });
+  } finally { restore(); }
+});
+
 test('pv19: health bao provider/model/circuit ma khong lo key', async () => {
   await withEnv({ OPENROUTER_API_KEY: 'super-secret-key', OPENROUTER_MODEL: 'm-x' }, async () => {
     const h = provider.health();

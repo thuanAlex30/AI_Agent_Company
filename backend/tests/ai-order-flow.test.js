@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 require('./setup');
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
 const app = require('../src/server');
 const db = require('../src/common/db');
 const { get, run, query } = db;
@@ -30,10 +31,19 @@ async function tokenOf(username, password) {
   return r.body.data.token;
 }
 
-async function placeOrder(extra = {}, key = null) {
-  const req = request(app).post('/api/public/orders');
-  if (key) req.set('Idempotency-Key', key);
-  return req.send({ name: 'KH AI Flow', phone: PHONE, items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash', ...extra });
+const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
+async function checkout(extra = {}) {
+  const payload = { name: 'KH AI Flow', phone: PHONE, items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash',
+    delivery_type: 'pickup', shipping_method: 'pickup', expected_account: null, ...extra };
+  const quote = await request(app).post('/api/public/orders/quote').send(payload).expect(200);
+  payload.quote_id = quote.body.data.quote_id;
+  const proof = crypto.randomBytes(32).toString('hex');
+  return { key: digest(proof + digest(JSON.stringify(payload))), body: { ...payload, proof } };
+}
+
+async function placeOrder(extra = {}, prepared = null) {
+  const { key, body } = prepared || await checkout(extra);
+  return request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body);
 }
 
 const eventsOf = (orderId) => query('SELECT * FROM ai_events WHERE entity_type=? AND entity_id=? ORDER BY id', ['orders', orderId]);
@@ -126,7 +136,6 @@ test('ai2: don >= nguong => approval_pending + task duyet; duyet => approved; th
   // Thu tien qua webhook (nguon su that payments) => order_paid.
   const o = await get('SELECT * FROM orders WHERE id=?', [orderId]);
   const ref = `AIFLOW-${S}-${orderId}`;
-  const crypto = require('crypto');
   const body = JSON.stringify({ bank_ref: ref, order_code: o.code, amount: Number(o.amount) });
   const ts = String(Math.floor(Date.now() / 1000));
   // Chu ky = HMAC(secret, `${ts}.` + rawBody) — dung nhu webhook.js kiem tra.
@@ -156,9 +165,9 @@ test('ai3: dat don that bai (het hang 409) => KHONG co ai_events mo coi', async 
 // 4. Idempotency: 5 request cung key => 1 don, 1 event, 1 plan, 1 bo task
 // ---------------------------------------------------------------------------
 test('ai4: 5 request cung Idempotency-Key => dung 1 event/plan/task', async () => {
-  const key = `AIFLOW-${S}-IDEM`;
-  const rs = [];
-  for (let i = 0; i < 5; i++) rs.push(await placeOrder({}, key));
+  const prepared = await checkout();
+  const { key } = prepared;
+  const rs = await Promise.all(Array.from({ length: 5 }, () => placeOrder({}, prepared)));
   for (const r of rs) assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
   const codes = new Set(rs.map((r) => r.body.data.code));
   assert.equal(codes.size, 1, 'phai cung 1 don');

@@ -24,6 +24,16 @@ async function mkDebt() {
   return { debt: await get('SELECT * FROM debts WHERE id=?', [d.id]), order: o, cust: c };
 }
 
+test('reminder cursor survives transaction creation and excludes sent rows', async () => {
+  const first = await mkDebt();
+  const second = await mkDebt();
+  const options = { afterId:first.debt.id };
+  const result = await financeService.remindAll(null, 'test', null, options);
+  assert.equal(result.sent, 1);
+  assert.equal((await get('SELECT debt_id FROM reminder_log WHERE id=?', result.log_ids)).debt_id, second.debt.id);
+  assert.equal((await financeService.remindAll(null, 'test', null, options)).total, 0);
+});
+
 test('l13a: tin nhac no dung MA DON, khong dung id noi bo', async () => {
   const { debt, order } = await mkDebt();
   const out = await financeService.remindDebt(null, debt.id, 'test');

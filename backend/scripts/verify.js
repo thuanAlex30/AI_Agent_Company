@@ -899,8 +899,8 @@ function mutationRoutes(src) {
   ok(/X-CSRF-Token/.test(feApi), 'Phase 5: gui header X-CSRF-Token');
   ok(/csrf_token/.test(feApi), 'Phase 5: doc cookie csrf_token');
   ok(/res\.status === 401/.test(feApi) && /tryRefresh\(\)/.test(feApi), 'Phase 5: 401 => refresh roi retry');
-  ok(/const renewed = retry && [^;]*await tryRefresh\(\)/.test(feApi)
-    && /if \(renewed && epoch === generation\) return request\(path, opts, epoch, false, multipart\)/.test(feApi),
+  ok(/const renewed = retry && \(serial !== refreshSerial \|\| await untilAborted\(controller\.signal, tryRefresh\)\);/.test(feApi)
+    && /controller\.signal\.throwIfAborted\(\);\s*if \(renewed && epoch === generation\) return await request\(path, \{ \.\.\.opts, signal: controller\.signal \}, epoch, false, multipart\)/.test(feApi),
   'Phase 5: retry guarded by generation and disabled on replay');
   ok(/auth:expired/.test(feApi), 'Phase 5: phat event auth:expired khi refresh that bai');
   ok(/fetch\(path,\s*\{\s*\.\.\.init,[^}]*credentials: 'include',\s*headers: requestHeaders\(opts.headers, multipart\),?\s*\}/.test(feApi)

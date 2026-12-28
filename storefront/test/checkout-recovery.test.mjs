@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {
-  checkout, pendingOrder, readOrderReceipt, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
+  checkout, checkoutState, pendingOrder, storageKey, readOrderReceipt, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../src/services/checkout.js';
 import {request} from '../src/services/http.js';
 
@@ -141,7 +141,8 @@ test('invalid JSON, HTTP 503 and Retry-After dates retain their meaning',async t
 test('concurrent checkout rejects the second submit and only sends one request', async t => {
   const original = globalThis.fetch;
   globalThis.localStorage = storage();
-  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; });
+  globalThis.sessionStorage = storage();
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; delete globalThis.sessionStorage; });
   let calls = 0;
   globalThis.fetch = async () => { calls++; return response({code:'ok', lookup_token:'receipt'}); };
   const submitted = checkout(8, {expected_account:8}, () => 'cart');
@@ -151,6 +152,49 @@ test('concurrent checkout rejects the second submit and only sends one request',
   assert.equal(pendingOrder(8), true);
   result.acknowledge();
   assert.equal(pendingOrder(8), false);
+});
+
+test('receipt storage failure preserves the proof while this tab can still show the confirmation', async t => {
+  const original = globalThis.fetch;
+  globalThis.localStorage = storage();
+  globalThis.sessionStorage = { ...storage(), setItem() { throw new DOMException('Quota', 'QuotaExceededError'); } };
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; delete globalThis.sessionStorage; });
+  const calls = [];
+  globalThis.fetch = async (path, opts) => {
+    calls.push([path, opts.headers['Idempotency-Key']]);
+    return response({ code: 'placed', lookup_token: 'private-token' });
+  };
+  const basket = () => 'cart';
+  const result = await checkout(5, { expected_account: 5 }, basket);
+  assert.equal(result.acknowledge(), false);
+  assert.equal(readOrderReceipt(5, 'placed'), 'private-token');
+  assert.equal(readOrderReceipt(6, 'placed'), '');
+  assert.equal(pendingOrder(5), true);
+  assert.ok(!localStorage.getItem(storageKey(5)).includes('private-token'));
+  await assert.rejects(checkout(5, { expected_account: 5 }, basket), { code: 'OTHER_TAB' });
+
+  globalThis.sessionStorage = storage();
+  const resumed = await checkout(5, null, basket);
+  assert.equal(resumed.acknowledge(), true);
+  assert.equal(pendingOrder(5), false);
+  assert.deepEqual(calls, [['/api/public/orders', calls[0][1]], ['/api/public/orders/reconcile', calls[0][1]]]);
+});
+
+test('checkout blocks without durable storage or a readable pending proof', async t => {
+  const original = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return response({}); };
+  globalThis.localStorage = { ...storage(), setItem() { throw new DOMException('Quota', 'QuotaExceededError'); } };
+  t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; });
+  const payload = { expected_account: 5 };
+  await assert.rejects(checkout(5, payload, () => 'cart'), { code: 'CHECKOUT_STORAGE' });
+  globalThis.localStorage = storage();
+  localStorage.setItem(storageKey(5), '{broken');
+  assert.equal(checkoutState(5), 'unreadable');
+  await assert.rejects(checkout(5, null, () => 'cart'), { code: 'CHECKOUT_PROOF' });
+  await assert.rejects(checkout(5, payload, () => 'cart'), { code: 'CHECKOUT_PROOF' });
+  assert.equal(localStorage.getItem(storageKey(5)), '{broken');
+  assert.equal(requests, 0);
 });
 
 test('watch distinguishes payment and fulfillment and respects retry-after', async () => {

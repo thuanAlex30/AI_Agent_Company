@@ -48,6 +48,26 @@ describe('[RBAC-09] RoleDashboard hien du lieu dang danh sach', () => {
     expect(screen.queryByText('Kiểm tra chất lượng')).not.toBeInTheDocument();
   });
 
+  it('shows each failed department and retries only the overview while preserving permitted stale data', async () => {
+    let attempt = 0;
+    const fetch = mockFetch({
+      '/api/departments/overview': () => ({ body: okBody(++attempt === 1 ? {
+        hr: { status: 'error' }, sales: { orders30d: 0 }, finance: { hidden: true, ar_overdue_count: 999 },
+      } : {
+        hr: { present_today: 0 }, sales: { status: 'error' }, finance: { hidden: true, ar_overdue_count: 999 },
+      }) }),
+      '/api/ai/me': () => ({ body: okBody({ tasks: [] }) }),
+    });
+    render(<RoleDashboard user={{ id: 1, role: 'owner' }} permissions={['departments.overview.read']}
+      scope={{ role: 'owner', all_depts: true }} toast={noop} />);
+    expect(await screen.findByText('Nhân sự · Tạm thời không tải được dữ liệu')).toBeInTheDocument();
+    expect(screen.queryByText('Tài chính')).not.toBeInTheDocument();
+    await act(async () => screen.getByRole('button', { name: 'Thử lại phòng ban' }).click());
+    expect(await screen.findByText(/Kinh doanh · Dữ liệu cũ lúc/)).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url]) => url === '/api/departments/overview')).toHaveLength(2);
+    expect(fetch.mock.calls.filter(([url]) => url === '/api/ai/me')).toHaveLength(1);
+  });
+
   it('vai chua co khoi -> empty state ro rang', async () => {
     await renderDash('khong_ton_tai');
     expect(screen.getByText('Chưa có dashboard cho vai này')).toBeInTheDocument();

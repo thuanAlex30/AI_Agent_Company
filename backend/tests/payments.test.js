@@ -59,6 +59,12 @@ test('pay2: vuot remain bi chan', async () => {
 
 test('bank matching distinguishes a partial receipt, an ambiguous reference and a replay', async () => {
   const db = require('../src/common/db');
+  const customer = await get("SELECT id FROM customers WHERE code='KH001'");
+  const { id: orderId } = await salesService.createOrder(null, {
+    code: `DH-REC-${S}`, customer_id: customer.id, items: [{ sku:'CF-SUA-01', qty:1 }], created_by:'test',
+  });
+  const { id: debtId } = await get('SELECT id FROM debts WHERE order_id=?', [orderId]);
+  await financeService.recordPayment(null, { debt_id:debtId, order_id:orderId, amount:10000, method:'cash', actor:'test', idempotency_key:`rec-${S}` });
   const rollback = new Error('rollback reconciliation fixture');
   await assert.rejects(db.tx(async c => {
     const { code } = await c.get('SELECT code FROM orders WHERE id=?', [orderId]);
@@ -66,7 +72,14 @@ test('bank matching distinguishes a partial receipt, an ambiguous reference and 
     for (const [i, content] of [code, code + ' DH-100', code + '0'].entries()) {
       await c.run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(CURRENT_DATE,100,?,?,'unmatched')", [content, refs[i]]);
     }
-    const result = await financeService.runReconciliation(c);
+    const start = await c.get('SELECT MIN(id)-1 AS cursor FROM transactions WHERE bank_ref=ANY(?::text[])',[refs]);
+    const first = await financeService.runReconciliation(c,{afterId:start.cursor,limit:1});
+    assert.equal(first.partial,true);
+    assert.equal(first.matched,1);
+    const tail = await financeService.runReconciliation(c,{afterId:first.next,limit:2});
+    assert.equal(tail.complete,true);
+    assert.equal(tail.next,null);
+    const result = { details:first.details, unmatched:tail.unmatched };
     assert.equal(result.details.find(d => d.bank_ref === refs[0])?.payment_status, 'partial');
     for (const ref of refs.slice(1)) assert.ok(result.unmatched.some(t => t.bank_ref === ref));
     await financeService.runReconciliation(c);

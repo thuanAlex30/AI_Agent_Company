@@ -24,6 +24,7 @@ const publicWebhook = require('./public/webhook');
 const publicChat = require('./public/chat');
 
 const app = express();
+app.use(require('./common/logger').measureRequest);
 // PAY-01 FIX v7: webhook ky tren BYTE THO — mount express.raw() RIENG cho duong nay TRUOC json toan cuc
 app.use('/api/public/payments/webhook', express.raw({ type: '*/*', limit: '100kb' }));
 app.use(express.json({ limit: '1mb' }));
@@ -82,7 +83,7 @@ app.get('/api/ready', async (req, res) => {
     const schema = await get(`SELECT to_regprocedure('bizops_workspace_changed()') IS NOT NULL AS events,
       to_regclass('bank_payment_allocations') IS NOT NULL AS ledger,
       to_regclass('scheduler_runs') IS NOT NULL AS jobs`);
-    await get('SELECT c.attempt_key, s.attempt_key, a.record_key, m.order_id FROM checkout_closed_attempts c, service_requests s, audit_log a, stock_moves m LIMIT 0');
+    await get('SELECT c.attempt_key, s.attempt_key, a.record_key, m.order_id, d.payable_key, d.payable_request, p.receipt_key, p.receipt_request FROM checkout_closed_attempts c, service_requests s, audit_log a, stock_moves m, debts d, purchase_orders p LIMIT 0');
     checks.schema = !!(schema?.events && schema?.ledger && schema?.jobs);
   } catch (e) {
     checks.schema = false;
@@ -189,7 +190,10 @@ if (require.main === module) {
       const results = await background;
       const drained = results.every(r => r.status === 'fulfilled' && r.value !== false);
       if (!drained) console.error('[shutdown] background jobs did not drain cleanly');
-      try { await require('./db/database').closePool(); } catch (e) { console.error('closePool fail', e.message); }
+      try { await require('./db/database').closePool(); } catch {
+        console.error('[shutdown] closePool failed');
+        return process.exit(1);
+      }
       clearTimeout(force);
       console.log('[shutdown] da dong server + pool');
       process.exit(drained ? 0 : 1);

@@ -1,6 +1,9 @@
 #!/bin/bash
 # Only a restored and checked archive is published as *.dump.
 set -euo pipefail
+deadline="${PG_BACKUP_TIMEOUT_SECONDS:-900}"
+[[ $deadline =~ ^[1-9][0-9]{0,5}$ ]] || { echo 'Invalid PG_BACKUP_TIMEOUT_SECONDS' >&2; exit 2; }
+export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
 umask 077
 export TZ=Asia/Ho_Chi_Minh
 OUT_DIR="${1:-${BACKUP_DIR:-./backups}}"
@@ -63,7 +66,7 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner --no-acl -f "$tmp"
+timeout -k 10 "$deadline" pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner --no-acl -f "$tmp"
 [[ -s $tmp ]]
 mv -- "$tmp" "$pending"
 if [[ $VERIFY_MODE == skip ]]; then
@@ -79,7 +82,7 @@ owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$ver
 [[ $owned_oid =~ ^[1-9][0-9]*$ ]]
 sql -d postgres -c "REVOKE ALL ON DATABASE $verify_db FROM PUBLIC" \
   -c "ALTER DATABASE $verify_db ALLOW_CONNECTIONS true"
-pg_restore "${connection[@]}" --exit-on-error --no-owner --no-acl -d "$verify_db" "$pending"
+timeout -k 10 "$deadline" pg_restore "${connection[@]}" --exit-on-error --no-owner --no-acl -d "$verify_db" "$pending"
 
 # Validate the actual migration ledger and all contract queries. SQL errors
 # and any rows returned by invariants.sql are failures, never empty success.

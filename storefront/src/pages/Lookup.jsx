@@ -1,7 +1,7 @@
 import useOrderWatch, {ongoing, retryWindow} from '../hooks/useOrderWatch.js';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useFormIdentity} from '../hooks/useFormIdentity.js';
-import {Link, useSearchParams} from 'react-router-dom';
+import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {lookupByToken, lookupOrder} from '../services/api.js';
 import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhoneVN, isPhoneVN} from '../utils/format.js';
 import Field, {Input} from '../components/ui/Field.jsx';
@@ -86,14 +86,16 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
 
 export default function Lookup(props) {
   const [params] = useSearchParams();
+  const location = useLocation();
   const auth = useAuth();
   const initial = params.get('code')?.trim() || '';
   const account = auth.account?.id ?? null;
   const identity = useFormIdentity(auth);
   return <LookupForm {...props} key={JSON.stringify([props.confirmation, initial, identity])}
-    initial={initial} account={account} authReady={auth.status !== 'unknown'}/>;
+    initial={initial} account={account} authReady={auth.status !== 'unknown'}
+    receiptNeedsRecovery={location.state?.receiptNeedsRecovery === true}/>;
 }
-function LookupForm({initial, confirmation, toast, account, authReady}) {
+function LookupForm({initial, confirmation, toast, account, authReady, receiptNeedsRecovery}) {
   const [code, setCode] = useState(initial);
   const [contact, setContact] = useState('');
   const [data, setData] = useState(null);
@@ -189,6 +191,9 @@ function LookupForm({initial, confirmation, toast, account, authReady}) {
     <header className="shop-page-head"><h1>{title}</h1>
       <p>{confirmation ? data ? 'Lưu mã đơn để theo dõi tiến trình và xem hướng dẫn thanh toán.' : 'Kiểm tra tiến trình xử lý và thanh toán của đơn hàng.' : 'Dùng mã đơn và thông tin liên hệ đã nhập khi đặt món.'}</p>
     </header>
+    {confirmation && receiptNeedsRecovery && <p className="purchase-note" role="status">
+      Đơn đã được ghi nhận. Hãy lưu mã đơn {initial} để tra cứu bằng thông tin liên hệ nếu bạn tải lại hoặc đóng trang này.
+    </p>}
     {!confirmation && <form ref={lookupForm} className="lookup-form" noValidate onSubmit={event => {event.preventDefault(); if (!busy) refresh({focus: true});}}>
       <Field label="Mã đơn hàng" required error={fields.code}><Input maxLength={32} autoCapitalize="characters" autoComplete="off" spellCheck={false} value={code} onChange={e => {reset(); setCode(e.target.value);}}/></Field>
       <Field label="Số điện thoại hoặc email khi đặt" required error={fields.contact}><Input maxLength={160} autoCapitalize="none" spellCheck={false} value={contact} onChange={e => {reset(); setContact(e.target.value);}}/></Field>
