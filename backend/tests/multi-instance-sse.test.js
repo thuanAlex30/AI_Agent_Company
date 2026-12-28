@@ -75,7 +75,7 @@ test('MIS-1: thong bao tao o instance B den duoc user dang ket noi o instance A'
     });
 
     // Cho tin hieu NOTIFY duoc xu ly (khong dua vao nhip quet 15s).
-    for (let i = 0; i < 100 && parseFrames(res.frames).length === 0; i++) {
+    for (let i = 0; i < 100 && !parseFrames(res.frames).some(f => f.event === 'notification'); i++) {
       await new Promise((r) => setTimeout(r, 100));
     }
     const got = parseFrames(res.frames).filter((f) => f.event === 'notification');

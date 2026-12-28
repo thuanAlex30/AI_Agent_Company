@@ -46,10 +46,12 @@ function stockHandler(type) {
   return async (req, res) => {
     try {
       enforceDept(req.user, 'supply', 'stock');
-      const qty = reqIntPos(req.body, 'qty');
+      const qty = type === 'adjust' ? req.body.qty : reqIntPos(req.body, 'qty');
+      if (type === 'adjust' && !req.headers['idempotency-key']?.trim())
+        throw new AppError('VALIDATION', 'Thiếu Idempotency-Key.', 400);
       return ok(res, await supplyService.moveStock(null, {
         sku: reqCode(req.body, 'sku'), type, qty: type === 'out' ? -qty : qty,
-        ref_code: reqStr(req.body, 'ref_code', { optional: true }) ?? null,
+        ref_code: reqStr(req.body, 'ref_code', { optional: type !== 'adjust', max: 200 }) ?? null,
         created_by: actorId(req.user), actor: req.user.username,
         idempotency_key: req.headers['idempotency-key'] || null,
       }));
@@ -58,14 +60,32 @@ function stockHandler(type) {
 }
 router.post('/stock/in', requireScoped('stock.write'), stockHandler('in'));
 router.post('/stock/out', requireScoped('stock.write'), stockHandler('out'));
+router.post('/stock/adjust', requireScoped('stock.write'), stockHandler('adjust'));
+
+router.get('/stock/movements', requireScoped('ops.alerts.read'), async (req, res) => {
+  try {
+    enforceDept(req.user, 'supply', 'stock');
+    const page = reqIntPos(req.query, 'page', { optional: true }) ?? 1;
+    const limit = Math.min(100, reqIntPos(req.query, 'limit', { optional: true }) ?? 20);
+    const offset = (page - 1) * limit;
+    if (!Number.isSafeInteger(offset)) throw new AppError('VALIDATION', 'Trang không hợp lệ.', 400);
+    const rows = await scopedList(null, req.user, 'stock_moves',
+      `SELECT s.id,s.product_sku,s.type,s.qty,s.ref_code,s.created_at,s.order_id,COUNT(*) OVER() AS total
+       FROM stock_moves s ORDER BY s.id DESC LIMIT ? OFFSET ?`, [limit, offset]);
+    const total = rows[0]?.total ?? (offset ? (await scopedList(null, req.user, 'stock_moves',
+      'SELECT COUNT(*) AS total FROM stock_moves s'))[0]?.total : 0);
+    return ok(res, { items: rows.map(({ total, ...item }) => item), page, limit, total });
+  } catch (e) { return fail(res, e); }
+});
 
 // Phase 3: ops/alerts — ton kho thuoc phong ban supply/ops => loc theo scope.
 // `products` khong co `id` => khong JOIN resource_dept truc tiep; tach phan ton
 // kho (stock_moves, co resource_dept) roi ghep voi danh muc products.
 router.get('/ops/alerts', requireScoped('ops.alerts.read'), async (req, res) => {
   try {
+    enforceDept(req.user, 'supply', 'stock');
     const moves = await scopedList(null, req.user, 'stock_moves',
-      'SELECT s.product_sku AS sku, s.qty AS qty FROM stock_moves s');
+      'SELECT s.product_sku AS sku, SUM(s.qty) AS qty FROM stock_moves s GROUP BY s.product_sku');
     const stock = new Map();
     for (const m of moves) {
       const k = m.sku;

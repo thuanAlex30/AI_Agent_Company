@@ -38,8 +38,28 @@ let refreshing = null;
 
 export function resetSession() {
   generation++;
+  for (const entry of pending.values()) entry.controller.abort();
   pending.clear();
   refreshing = null;
+}
+
+// Fetch combines case variants of the same header. A stale token must never
+// be appended to the cookie token, even for Headers and tuple-array callers.
+function requestHeaders(input, multipart) {
+  const headers = new Headers(input);
+  headers.delete('X-CSRF-Token');
+  if (multipart) headers.delete('Content-Type'); // fetch adds the FormData boundary
+  else if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  const csrf = readCsrf();
+  const result = Object.fromEntries(headers);
+  for (const name of ['Idempotency-Key', 'Content-Type']) {
+    if (headers.has(name)) {
+      result[name] = headers.get(name);
+      delete result[name.toLowerCase()];
+    }
+  }
+  if (csrf) result['X-CSRF-Token'] = csrf;
+  return result;
 }
 
 function retrySeconds(value) {
@@ -57,15 +77,12 @@ async function request(path, opts, epoch, retry, multipart) {
   signal?.addEventListener('abort', cancel, { once: true });
   const timer = setTimeout(() => controller.abort(new DOMException('Quá thời gian chờ.', 'TimeoutError')), timeoutMs);
   const serial = refreshSerial;
-  const csrf = readCsrf();
   try {
     const res = await fetch(path, {
       ...init, signal: controller.signal, credentials: 'include',
-      headers: {
-        ...(!multipart && { 'Content-Type': 'application/json' }),
-        ...opts.headers, ...(csrf && { 'X-CSRF-Token': csrf }),
-      },
+      headers: requestHeaders(opts.headers, multipart),
     });
+    controller.signal.throwIfAborted();
     if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
     if (res.status === 401 && !path.startsWith('/api/auth/')) {
       const renewed = retry && (serial !== refreshSerial || await tryRefresh());
@@ -95,6 +112,8 @@ async function request(path, opts, epoch, retry, multipart) {
     if (init.method && init.method !== 'GET') pending.clear();
     return body.data;
   } catch (error) {
+    if (error.code === 'AUTH_EXPIRED') throw error;
+    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
     if (controller.signal.reason?.name === 'TimeoutError') {
       throw Object.assign(new Error('Quá thời gian chờ phản hồi.'), { code: 'TIMEOUT' });
     }
@@ -126,25 +145,34 @@ export async function tryRefresh() {
 }
 
 export async function api(path, opts = {}) {
-  const { signal, requestScope = '', ...init } = opts;
+  const { signal, requestScope = '', _retry = false, ...init } = opts;
   signal?.throwIfAborted();
-  if (Object.keys(init).length || typeof path !== 'string') {
+  if (_retry || Object.keys(init).length || typeof path !== 'string') {
     if (['/api/auth/login', '/api/auth/logout'].includes(path)) resetSession();
-    return request(path, { ...init, signal }, generation, true);
+    return request(path, { ...init, signal }, generation, !_retry);
   }
   const key = JSON.stringify([requestScope, path, readCsrf()]);
   let shared = pending.get(key);
   if (!shared) {
-    shared = request(path, {}, generation, true).finally(() => {
+    const controller = new AbortController();
+    shared = { controller, subscribers: 0 };
+    shared.result = request(path, { signal: controller.signal }, generation, true).finally(() => {
       if (pending.get(key) === shared) pending.delete(key);
     });
     if (pending.size < 64) pending.set(key, shared);
   }
-  if (!signal) return shared;
+  shared.subscribers++;
+  if (!signal) return shared.result;
   return new Promise((resolve, reject) => {
-    const cancel = () => reject(signal.reason);
+    const cancel = () => {
+      if (--shared.subscribers === 0) {
+        if (pending.get(key) === shared) pending.delete(key);
+        shared.controller.abort();
+      }
+      reject(signal.reason);
+    };
     signal.addEventListener('abort', cancel, { once: true });
-    shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    shared.result.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
   });
 }
 

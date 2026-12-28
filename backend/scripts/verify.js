@@ -202,15 +202,17 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
 (function lintSecrets() {
   const hits = [];
   const scanRoots = [path.join(ROOT, 'src'), path.join(ROOT, '..', 'agent_svc', 'src')];
-  const { execSync } = require('child_process');
-  try {
-    const out = execSync('git grep -n "dev-agent-key" -- backend/src agent_svc/src docker-compose.yml || true', { cwd: path.join(ROOT, '..'), encoding: 'utf8' });
-    const lines = String(out || '').trim().split('\n').filter(Boolean)
-      .filter((l) => !/FORBIDDEN|_dflt|khoa mac dinh|secret mac dinh|khoa cong khai/i.test(l));
-    for (const l of lines) hits.push(l.slice(0, 140));
-  } catch {}
+  const targets = [...scanRoots.flatMap(dir => {
+    if (!fs.statSync(dir).isDirectory()) throw new Error('Missing source directory ' + dir);
+    return walk(dir);
+  }), path.join(ROOT, '..', 'docker-compose.yml')];
+  for (const file of targets) {
+    fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (/dev-agent-key/.test(line) && !/FORBIDDEN|_dflt|khoa mac dinh|secret mac dinh|khoa cong khai/i.test(line))
+        hits.push(path.relative(ROOT, file) + ':' + (i + 1));
+    });
+  }
   if (hits.length) console.log('SECRET-DEFAULT HITS:\n' + hits.join('\n'));
-  void scanRoots;
   ok(hits.length === 0, 'khong con khoa mac dinh trong src/compose — SEC-02');
 })();
 
@@ -308,8 +310,11 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   // WEB-01: Nginx storefront + frontend phai proxy /api.
   const sfNginx = read(path.join(ROOT, '..', 'storefront', 'nginx.conf'));
   const feNginx = read(path.join(ROOT, '..', 'frontend', 'nginx.conf'));
-  ok(/location\s+\/api\//.test(sfNginx) && /proxy_pass\s+http:\/\/backend:3000/.test(sfNginx), 'WEB-01: storefront nginx proxy /api -> backend');
-  ok(/location\s+\/api\//.test(feNginx) && /proxy_pass\s+http:\/\/backend:3000/.test(feNginx), 'WEB-01: frontend nginx proxy /api -> backend');
+  const proxies = (conf, route) => conf.includes('set $api_origin http://backend:3000;')
+    && conf.includes('resolver 127.0.0.11') && conf.includes('location = /api { return 404; }')
+    && conf.split('location ' + route + ' {')[1]?.split('}')[0].includes('proxy_pass $api_origin;');
+  ok(proxies(sfNginx, '/api/public/') && /location \/api\/\s*\{\s*return 404/.test(sfNginx), 'WEB-01: storefront nginx proxy public API only');
+  ok(proxies(feNginx, '/api/') && feNginx.includes('proxy_buffering off;'), 'WEB-01: frontend nginx proxy /api -> backend');
 })();
 
 // ===========================================================================
@@ -755,14 +760,19 @@ function extractFunction(src, name) {
 // 14.5 — P1-10: storefront dat truoc ton kho qua moveStock (nguon kiem tra duy nhat).
 (function storefrontStockAtomic() {
   const pub = read(path.join(ROOT, 'src/public/orders.js'));
-  ok(/moveStock/.test(pub), 'P1-10: storefront dat truoc ton kho qua supplyService.moveStock');
+  const sales = read(path.join(ROOT, 'src/modules/sales/service.js'));
+  const supply = read(path.join(ROOT, 'src/modules/supply/service.js'));
+  ok(/await salesService\.releaseOrder\(c, orderId, 'storefront'/.test(pub)
+    && /async function releaseOrder\b[^]*?await supplyService\.issueStockForOrder\(c,/.test(sales)
+    && /async function issueStockForOrder\b[^]*?await moveStock\(c,\s*\{\s*sku, type: 'out'/.test(supply)
+    && /await readOnhand\(c, sku\)/.test(supply),
+  'P1-10: storefront dat truoc ton kho qua supplyService.moveStock');
   // KHONG con kiem tra ton thu cong (doc SUM(stock_moves) roi so sanh).
   const code = pub.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
   ok(!/COALESCE\(SUM\(qty\),0\)\s+s\s+FROM\s+stock_moves/.test(code), 'P1-10: khong kiem tra ton thu cong (chi moveStock)');
   // Sap xep SKU alphabet truoc khi tru (tranh deadlock PG).
   // PHASE 4: viec sap xep nam trong issueStockForOrder dung chung (ERP + storefront)
   // => kiem tra o do, va storefront phai di qua releaseOrder (khong tu tru kho).
-  const supply = read(path.join(ROOT, 'src/modules/supply/service.js'));
   ok(/localeCompare/.test(supply), 'P1-10: sap xep SKU alphabet truoc khi tru kho');
   ok(/releaseOrder/.test(code), 'P1-10: storefront dung chung releaseOrder (khong tu tru kho)');
 })();
@@ -840,9 +850,8 @@ function mutationRoutes(src) {
 (function cashflowPortableCheck() {
   const fin = read(path.join(ROOT, 'src/modules/finance/service.js'));
   const finCode = fin.split('\n').filter((l) => !/^\s*(\*|\/\/)/.test(l)).join('\n');
-  // PHASE 1A (C5): GROUP BY substr(CAST(paid_at...)) lech ngay VN (PG TIMESTAMPTZ vs
-  // SQLite TEXT) => cashflow phai gom bang Time.businessDayVN o APP.
-  ok(/businessDayVN/i.test(fin), 'P1-15: cashflow gom theo businessDayVN (PHASE 1A C5)');
+  ok(finCode.includes("(p.paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date") && finCode.includes('GROUP BY 1 ORDER BY 1 DESC LIMIT 30'),
+    'P1-15: cashflow groups complete payment days in Vietnam time');
   ok(!/GROUP BY\s+substr\s*\(\s*CAST\s*\(\s*paid_at/i.test(finCode), 'P1-15: khong GROUP BY substr(CAST(paid_at...)) (lech ngay VN)');
   ok(!/date\(paid_at\)/i.test(finCode), 'P1-15: khong dung date(paid_at) (SQLite-only)');
   const route = read(path.join(ROOT, 'src/routes/finance.js'));
@@ -890,15 +899,13 @@ function mutationRoutes(src) {
   ok(/X-CSRF-Token/.test(feApi), 'Phase 5: gui header X-CSRF-Token');
   ok(/csrf_token/.test(feApi), 'Phase 5: doc cookie csrf_token');
   ok(/res\.status === 401/.test(feApi) && /tryRefresh\(\)/.test(feApi), 'Phase 5: 401 => refresh roi retry');
-  ok(/_retry/.test(feApi), 'Phase 5: retry co co so (_retry) tranh vong lap');
+  ok(/const renewed = retry && [^;]*await tryRefresh\(\)/.test(feApi)
+    && /if \(renewed && epoch === generation\) return request\(path, opts, epoch, false, multipart\)/.test(feApi),
+  'Phase 5: retry guarded by generation and disabled on replay');
   ok(/auth:expired/.test(feApi), 'Phase 5: phat event auth:expired khi refresh that bai');
-  // Thu tu `...opts` PHAI den TRUOC `headers` de khong ghi de header CSRF.
-  // Kiem tra trong ham `api` (tu `export async function api` den het ham).
-  const apiStart = feApi.indexOf('export async function api(');
-  const apiBody = apiStart >= 0 ? feApi.slice(apiStart, apiStart + 1200) : '';
-  const idxOpts = apiBody.indexOf('...opts');
-  const idxHeaders = apiBody.indexOf('headers:');
-  ok(apiStart >= 0 && idxOpts > 0 && idxHeaders > idxOpts, 'Phase 5: ...opts dat truoc headers (khong ghi de CSRF)');
+  ok(/fetch\(path,\s*\{\s*\.\.\.init,[^}]*credentials: 'include',\s*headers: requestHeaders\(opts.headers, multipart\),?\s*\}/.test(feApi)
+    && /headers\.delete\('X-CSRF-Token'\)[^]*?const csrf = readCsrf\(\)[^]*?result\['X-CSRF-Token'\] = csrf/.test(feApi),
+  'Phase 5: merged request headers retain the session CSRF token');
 })();
 
 // 15.2 — FE App.jsx: nghe auth:expired + hien thi scope + version tu /api/health.
@@ -946,7 +953,8 @@ function mutationRoutes(src) {
   ok(/apiUpload/.test(fin), 'Phase 5: import CSV dung apiUpload (kem CSRF)');
   ok(!/fetch\('\/api\/transactions\/import-csv'/.test(fin), 'Phase 5: khong goi fetch thu cho import CSV (thieu CSRF)');
   const feApi = read(path.join(ROOT, '..', 'frontend', 'src', 'api.js'));
-  ok(/export async function apiUpload/.test(feApi), 'Phase 5: api.js export apiUpload');
+  ok(/export (?:async )?function apiUpload\([^)]*\)\s*\{\s*return request\(path, [^;]*body: formData \}, generation, true, true\)/.test(feApi),
+    'Phase 5: apiUpload exports the shared multipart request with CSRF and retry');
 })();
 
 // 15.6 — Test Phase 5 phai ton tai.
@@ -1582,7 +1590,19 @@ function mutationRoutes(src) {
     const src = read(path.join(routeDir, f));
     for (const m of src.matchAll(/router\.(get|post|patch|put|delete)\('([^']+)'/g)) {
       const full = m[2];
-      const hit = apiRows.some((row) => row.endsWith(full));
+      if (full === '/workspace/records/') {
+        const registry = /for \(const \[table, permission\] of Object\.entries\(\{([^}]+)\}\)\) \{\s*router\.get\('\/workspace\/records\/' \+ table \+ '\/:id', requireScoped\(permission\)/.exec(src);
+        const entries = [...(registry?.[1] || '').matchAll(/(\w+): '([^']+)'/g)];
+        ok(entries.length >= 5, 'ROLE-AUDIT: scoped workspace detail routes');
+        const coverage = csv('ROLE_API_COVERAGE.csv');
+        for (const [, table, permission] of entries) {
+          const route = '/api' + full + table + '/:id';
+          if (!coverage.some(([method, url, , perm]) => method === 'GET' && url === route && perm === permission))
+            missing.push('GET ' + route + ' ' + permission);
+        }
+        continue;
+      }
+      const hit = apiRows.some((row) => row.startsWith(m[1].toUpperCase() + ' ') && row.endsWith(full));
       if (!hit) missing.push(f + ' ' + m[1].toUpperCase() + ' ' + full);
     }
   }

@@ -46,7 +46,6 @@ function Product({slug,toast}) {
     const controller = new AbortController();
     const {signal} = controller;
     getProduct(slug, {signal, cache: reloadKey === 0}).then(value => {
-      if (!value?.sku || !value.name || value.price == null) throw new Error('Invalid product');
       if (!signal.aborted) setP(value);
     }).catch(e => {
       if (!signal.aborted) setErr(e.status === 404 || e.code === 'NOT_FOUND' ? 'missing' : 'network');

@@ -144,7 +144,7 @@ it('nhận đơn mua đã duyệt bằng SKU và số lượng thực nhận, ng
       return { body: okBody({ id: 12, status: 'received' }) };
     },
   });
-  render(<OpsTab toast={noop} permissions={['po.write']} />);
+  render(<OpsTab toast={noop} permissions={['products.read', 'purchase_orders.read', 'po.write']} />);
   const buttons = await screen.findAllByRole('button', { name: 'Nhập hàng' });
   expect(buttons[1]).toBeDisabled();
   await userEvent.click(buttons[0]);

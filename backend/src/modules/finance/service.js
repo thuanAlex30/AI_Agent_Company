@@ -47,9 +47,10 @@ async function orderBalance(c, order) {
   const ledger = await c.get(`SELECT COALESCE(SUM(p.amount),0) AS paid,
       COUNT(*) FILTER (WHERE p.order_id IS DISTINCT FROM d.order_id OR d.customer_id IS DISTINCT FROM ?) AS mismatched
     FROM payments p JOIN debts d ON d.id=p.debt_id
-    WHERE p.order_id=? AND d.type='receivable'`, [order.customer_id, order.id]);
+    WHERE (p.order_id=? OR d.order_id=?) AND d.type='receivable'`, [order.customer_id, order.id, order.id]);
   const paid = Number(ledger.paid);
   if (Number(ar.wrong_customer) || Number(ledger.mismatched) || !Number.isSafeInteger(paid) ||
+      !Number.isSafeInteger(Number(ar.billed)) || Number(ar.billed) < 0 ||
       !Number.isSafeInteger(Number(order.amount)) || paid < 0 || paid !== Number(ar.paid) || paid > Number(order.amount)) {
     throw new AppError('CONFLICT', 'Công nợ, khách hàng hoặc số tiền không khớp sổ đơn hàng.', 409);
   }
@@ -87,13 +88,19 @@ async function createReceivable(conn, { customer_id, order_id = null, amount, du
 
 async function createPayable(conn, { order_id = null, amount, due_date = null, created_by = null, actor = null, note = null, idempotency_key = null }) {
   return withTx(async (c) => {
-    if (!amount || amount <= 0) throw new AppError('VALIDATION', 'Payable can amount>0', 400);
+    amount = reqIntPos({ amount }, 'amount');
     // PHASE 5 (A7): 1 PO chi duoc sinh 1 cong no phai tra (goi lap => deduped).
     // `debts` khong co cot idempotency => dung marker on dinh trong `note`.
     const marker = idempotency_key ? `[${idempotency_key}]` : null;
     if (marker) {
-      const dup = await c.get("SELECT * FROM debts WHERE type='payable' AND note LIKE ? ORDER BY id LIMIT 1", [`%${marker}%`]);
-      if (dup) return { id: dup.id, deduped: true };
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['payable:' + marker]);
+      const dup = await c.get("SELECT * FROM debts WHERE type='payable' AND strpos(note,?) > 0 ORDER BY id LIMIT 1", [marker]);
+      if (dup) {
+        if (Number(dup.amount) !== amount || Number(dup.order_id) !== Number(order_id))
+          throw new AppError('CONFLICT', 'Khóa đã dùng cho khoản phải trả khác.', 409);
+        return { id: dup.id, deduped: true };
+      }
+      if (!String(note ?? '').includes(marker)) note = [note, marker].filter(Boolean).join(' ');
     }
     const r = await c.run(
       'INSERT INTO debts(customer_id,order_id,type,amount,paid,due_date,status,note,created_by) VALUES(NULL,?,\'payable\',?,0,?,\'open\',?,?)',
@@ -232,7 +239,7 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
         throw new AppError('VALIDATION', 'Cong no da tra du — khong thu them', 400);
       }
       const newPaid = Number(d.paid) + Number(amount);
-      if (newPaid < 0 || newPaid > Number(d.amount)) throw new AppError('VALIDATION', `Vuot remain (remain=${Number(d.amount) - Number(d.paid)})`, 400);
+      if (!Number.isSafeInteger(newPaid) || !Number.isSafeInteger(Number(d.amount)) || newPaid < 0 || newPaid > Number(d.amount)) throw new AppError('VALIDATION', `Vuot remain (remain=${Number(d.amount) - Number(d.paid)})`, 400);
       // PHASE 1C (C1): insert idempotent 1 cau lenh — khong mau "INSERT roi bat UNIQUE roi SELECT".
       const ins = await c.insertIdempotent('payments',
         { debt_id, order_id: authOrderId, amount, method, actor, note, idempotency_key },
@@ -292,7 +299,7 @@ async function postPayment(conn, { debt_id = null, expense_id = null, order_id =
   }
   constGateExpense(await c.get('SELECT * FROM approvals WHERE ref_type=\'expense\' AND ref_id=? ORDER BY id DESC LIMIT 1', [expense_id]), e);
   const newPaid = Number(e.paid) + Number(amount);
-  if (newPaid > Number(e.amount)) throw new AppError('VALIDATION', 'Vuot tong chi phi', 400);
+  if (!Number.isSafeInteger(newPaid) || !Number.isSafeInteger(Number(e.amount)) || newPaid > Number(e.amount)) throw new AppError('VALIDATION', 'Vuot tong chi phi', 400);
   // PHASE 1C (C1): insert idempotent 1 cau lenh cho expense leg.
   const insE = await c.insertIdempotent('payments',
     { expense_id, amount, method, actor, note, idempotency_key },
@@ -433,7 +440,11 @@ async function runReconciliation(conn) {
   const db = require('../../common/db');
   const c = dbConn(conn, db);
   const txs = await c.query("SELECT t.* FROM transactions t WHERE t.status='unmatched' AND NOT EXISTS (SELECT 1 FROM unallocated_payments u WHERE u.bank_ref=t.bank_ref) ORDER BY t.id");
-  const debts = await c.query("SELECT d.*, o.code AS order_code, cu.code AS cust_code FROM debts d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN customers cu ON cu.id=d.customer_id WHERE d.type='receivable' AND d.status IN ('open','overdue')");
+  const tokens = [...new Set(txs.flatMap(t => [...codeTokens(t.content)]))];
+  const debts = tokens.length ? await c.query(`SELECT d.*, o.code AS order_code, cu.code AS cust_code
+    FROM debts d LEFT JOIN orders o ON o.id=d.order_id LEFT JOIN customers cu ON cu.id=d.customer_id
+    WHERE d.type='receivable' AND d.status IN ('open','overdue')
+      AND (UPPER(o.code)=ANY(?::text[]) OR UPPER(cu.code)=ANY(?::text[]))`, [tokens, tokens]) : [];
   let matched = 0;
   const details = [];
   const unmatched = [];
@@ -452,7 +463,9 @@ async function runReconciliation(conn) {
         const candidates = debts.filter((d) => Number(d.paid) < Number(d.amount) &&
           (!namedOrders.size || namedOrders.has(d.order_id)) &&
           (!namedCustomers.size || namedCustomers.has(d.customer_id)) &&
-          scoreTx(t, d, d.order_code, d.cust_code, tokens) >= 80);
+          (scoreTx(t, d, d.order_code, d.cust_code, tokens) >= 80 ||
+           (namedOrders.size === 1 && Number(t.amount) < Number(d.amount) - Number(d.paid) &&
+            scoreTx(t, d, d.order_code, d.cust_code, tokens) >= 60)));
         if (namedOrders.size > 1 || namedCustomers.size > 1 || candidates.length !== 1) {
           unmatched.push({ bank_ref: t.bank_ref, reason: candidates.length === 0 ? 'low-score' : 'tie' });
           return;
@@ -465,7 +478,8 @@ async function runReconciliation(conn) {
         // Cap nhat paid trong bo nho de giao dich tiep theo khong khop qua remain.
         best.paid = Number(best.paid) + Number(t.amount);
         matched++;
-        details.push({ bank_ref: t.bank_ref, debt_id: best.id, score: bestScore });
+        details.push({ bank_ref: t.bank_ref, debt_id: best.id, score: bestScore,
+          payment_status: best.paid === Number(best.amount) ? 'paid' : 'partial' });
       };
       if (typeof c.savepoint === 'function') await c.savepoint(step);
       else await db.tx(step);
@@ -542,7 +556,7 @@ async function logReminder(c, debtId, actor, today, overdueOnly = false) {
   return { log_id: logId, debt_id: debtId, sent_date: today, message: msg };
 }
 
-async function remindAll(conn, actor, user = null, { overdueOnly = false } = {}) {
+async function remindAll(conn, actor, user = null, { overdueOnly = false, afterId = null } = {}) {
   if (!conn) return withTx((c) => remindAll(c, actor, user, { overdueOnly }));
   const c = conn;
   const today = todayVN();
@@ -551,8 +565,11 @@ async function remindAll(conn, actor, user = null, { overdueOnly = false } = {})
   // phong ban B (guier sai nguoi + lo thong tin). Cron/scheduler goi khong co
   // `user` => van toan he thong (hanh vi chu dong cua he thong).
   const base = "SELECT d.id FROM debts d WHERE d.type='receivable' AND d.status IN ('open','overdue') AND d.paid < d.amount"
-    + (overdueOnly ? ' AND d.due_date < ?' : '') + ' ORDER BY d.id';
+    + (overdueOnly ? ' AND d.due_date < ?' : '')
+    + (afterId == null ? ' ORDER BY d.id' : ` AND d.id > ? AND NOT EXISTS
+       (SELECT 1 FROM reminder_log l WHERE l.debt_id=d.id AND l.sent_date=?) ORDER BY d.id LIMIT 100`);
   const params = overdueOnly ? [today] : [];
+  if (afterId != null) params.push(afterId, today);
   const rows = user
     ? await require('../../common/scope').scopedList(c, user, 'debts', base, params)
     : await c.query(base, params);
@@ -570,7 +587,8 @@ async function remindAll(conn, actor, user = null, { overdueOnly = false } = {})
       try { require('../../common/logger').warn('remindAll skip debt', { debt_id: d.id, msg: String((remindErr && remindErr.message) || remindErr).slice(0, 200) }); } catch (logErr) { void logErr; }
     }
   }
-  return { sent: logIds.length, skipped: errors.length, total: rows.length, errors, log_ids: logIds, sent_date: today };
+  return { sent: logIds.length, skipped: errors.length, total: rows.length, errors, log_ids: logIds, sent_date: today,
+    ...(afterId == null ? {} : { next: rows.length === 100 ? rows.at(-1).id : null }) };
 }
 
 async function markOverdue(conn) {
@@ -621,51 +639,33 @@ async function financeKpis(conn, user = null) {
   // DSO = AR / (doanh thu 30 ngay / 30). Khong co doanh thu => KHONG BIET
   // (null), khong duoc tra 0 (0 ngay doc nhu "thu tien sieu tot").
   const dso = rev30 > 0 ? arTotal / (rev30 / 30) : null;
-  const paySql = `SELECT p.paid_at, p.amount, p.debt_id, p.expense_id, d.type AS debt_type
-    FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC`;
-  const payRows = user ? await scope.scopedList(c, user, 'payments', paySql) : await c.query(paySql);
-  let grossReceipts = 0, refunds = 0, chi = 0;
-  for (const p of payRows) {
-    if (p.debt_id != null && String(p.debt_type) === 'receivable') {
-      grossReceipts += Math.max(0, Number(p.amount));
-      refunds += Math.max(0, -Number(p.amount));
-    }
-    if (p.expense_id != null || (p.debt_id != null && String(p.debt_type) === 'payable')) chi += Number(p.amount) || 0;
-  }
+  const [{ grossReceipts, refunds, chi, thu } = { grossReceipts: 0, refunds: 0, chi: 0, thu: 0 }] = await paymentTotals(c, user, false);
   return {
     ar: arTotal, ar_total: arTotal, ar_overdue: arOverdue, ar_overdue_count: arOverdueCount,
     ar_due_soon: arDueSoon, ar_not_due: arNotDue,
     dso: dso == null ? null : Math.round(dso * 10) / 10,
-    ...revenue, thu: grossReceipts - refunds, grossReceipts, refunds, chi,
+    ...revenue, thu, grossReceipts, refunds, chi,
   };
 }
 
+async function paymentTotals(c, user, daily) {
+  const sql = `SELECT ${daily ? "(p.paid_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d," : ''}
+    COALESCE(SUM(CASE WHEN d.type='receivable' AND p.amount>0 THEN p.amount ELSE 0 END),0) AS "grossReceipts",
+    COALESCE(SUM(CASE WHEN d.type='receivable' AND p.amount<0 THEN -p.amount ELSE 0 END),0) AS refunds,
+    COALESCE(SUM(CASE WHEN p.expense_id IS NOT NULL OR d.type='payable' THEN p.amount ELSE 0 END),0) AS chi
+    FROM payments p LEFT JOIN debts d ON d.id=p.debt_id
+    ${daily ? 'GROUP BY 1 ORDER BY 1 DESC LIMIT 30' : ''}`;
+  const rows = user ? await require('../../common/scope').scopedList(c, user, 'payments', sql) : await c.query(sql);
+  return rows.map(row => {
+    const { grossReceipts, refunds, chi } = row;
+    if (![grossReceipts, refunds, chi].every(Number.isSafeInteger))
+      throw new AppError('CONFLICT', 'Tổng dòng tiền vượt giới hạn số nguyên an toàn.', 409);
+    return { ...row, thu: grossReceipts - refunds };
+  });
+}
+
 async function cashflow(conn, user = null) {
-  const db = require('../../common/db');
-  const Time = require('../../common/time');
-  const scope = require('../../common/scope');
-  const c = dbConn(conn, db);
-  // PHASE 1A (C5): gom theo businessDayVN(paid_at) o APP (JS), khong group bang SQL.
-  // Ly do: paid_at la TIMESTAMPTZ tren PG (driver tra Date) nhung TEXT 'YYYY-MM-DD HH:mm:ss'
-  // tren SQLite — GROUP BY substr(...) lech ngay VN (02:00 VN van tinh ngay hom truoc UTC).
-  // Time.businessDayVN hieu ca 2 dang qua Time.toDate => dong nhat 2 dialect.
-  const sql = 'SELECT p.paid_at, p.debt_id, p.expense_id, p.amount, d.type AS debt_type FROM payments p LEFT JOIN debts d ON d.id = p.debt_id ORDER BY p.paid_at DESC';
-  // PHAM VI: dong tien cung phai loc theo phong ban nguoi xem (nhu financeKpis).
-  const rows = user ? await scope.scopedList(c, user, 'payments', sql) : await c.query(sql + ' LIMIT 5000');
-  const agg = new Map();
-  for (const r of rows) {
-    const day = Time.businessDayVN(r.paid_at || new Date(), 0);
-    const cur = agg.get(day) || { d: day, thu: 0, grossReceipts: 0, refunds: 0, chi: 0 };
-    // [L7] thu = tien vao tu cong no PHAI THU; chi = chi phi hoac cong no PHAI TRA.
-    if (r.debt_id != null && String(r.debt_type) === 'receivable') {
-      cur.grossReceipts += Math.max(0, Number(r.amount));
-      cur.refunds += Math.max(0, -Number(r.amount));
-      cur.thu = cur.grossReceipts - cur.refunds;
-    }
-    if (r.expense_id != null || (r.debt_id != null && String(r.debt_type) === 'payable')) cur.chi += Number(r.amount) || 0;
-    agg.set(day, cur);
-  }
-  return [...agg.values()].sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 30);
+  return paymentTotals(dbConn(conn, require('../../common/db')), user, true);
 }
 
 module.exports = {

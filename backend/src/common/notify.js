@@ -77,10 +77,11 @@ async function resolveRecipients(conn, { permission, deptCode = null, excludeUse
   const { canAccessDept } = require('./scope');
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
   const rows = await dbAll(db,
-    `SELECT u.id, u.role, u.username, e.dept_code
-       FROM users u LEFT JOIN employees e ON e.code = u.employee_code`
+    `SELECT u.id, u.role, u.username, u.account_status, e.dept_code
+       FROM users u LEFT JOIN employees e ON e.code = u.employee_code
+      WHERE u.account_status='active'`
   );
-    const out = new Set();
+  const out = new Set();
   // Only fully active accounts may receive new notifications. Pending/disabled
   // users are never silently included via extraUserIds.
   const activeIds = new Set(
@@ -99,6 +100,7 @@ async function resolveRecipients(conn, { permission, deptCode = null, excludeUse
     out.add(Number(u.id));
   }
   for (const id of extraUserIds || []) {
+    if (Number(id) === Number(excludeUserId)) continue;
     if (activeIds.has(Number(id))) out.add(Number(id));
     else require('./logger').warn('notify: bo qua recipient khong hop le', { user: Number(id) });
   }
@@ -111,14 +113,16 @@ async function filterByPreferences(conn, userIds, category, priority) {
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
   const ph = userIds.map(() => '?').join(',');
   const prefs = await dbAll(db,
-    `SELECT user_id, enabled, min_priority FROM notification_preferences WHERE category=? AND user_id IN (${ph})`,
+    `SELECT u.id AS user_id, p.enabled, p.min_priority FROM users u
+       LEFT JOIN notification_preferences p ON p.user_id=u.id AND p.category=?
+      WHERE u.account_status='active' AND u.id IN (${ph})`,
     [category, ...userIds]
   );
   const byUser = new Map(prefs.map((p) => [Number(p.user_id), p]));
   const rank = PRIORITY_RANK[priority] ?? 1;
   return userIds.filter((id) => {
     const p = byUser.get(Number(id));
-    if (!p) return true; // mac dinh: nhan
+    if (!p) return false;
     if (p.enabled === false) return false;
     return rank >= (PRIORITY_RANK[p.min_priority] ?? 0);
   });
@@ -130,7 +134,13 @@ async function filterByPreferences(conn, userIds, category, priority) {
  * @returns {{ ids: number[], userIds: number[] }}
  */
 async function notify(conn, recipients, payload) {
-  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const shared = require('./db');
+  if (!conn || conn === shared) {
+    const current = require('../db/database').txStore.getStore();
+    if (!current) return shared.tx((c) => notify(c, recipients, payload));
+    conn = current;
+  }
+  const db = conn;
   const {
     eventType, category, priority = 'normal', title, body = null,
     entityType = null, entityId = null, link = null, metadata = null, idempotencyKey,
@@ -153,7 +163,7 @@ async function notify(conn, recipients, payload) {
     );
     if (!Number(r?.changes || 0)) continue; // da co (trung) => khong day outbox
     const nid = r.lastInsertRowid;
-    if (!nid) continue;
+    if (!nid) throw new Error('notify: thieu notification id de ghi outbox');
     ids.push(Number(nid));
     await db.run(
       "INSERT INTO notification_outbox(notification_id,user_id) VALUES(?,?) ON CONFLICT(notification_id) DO NOTHING",
@@ -166,12 +176,6 @@ async function notify(conn, recipients, payload) {
   return { ids, userIds };
 }
 
-/**
- * Phat outbox 'pending' qua SSE. Goi SAU khi transaction nghiep vu da commit.
- * Claim tung dong bang UPDATE ... WHERE status='pending' => 2 request dong thoi
- * khong phat trung.
- * @returns {number} so thong bao da phat
- */
 /**
  * Phat outbox 'pending' qua SSE. Goi SAU khi transaction nghiep vu da commit.
  *

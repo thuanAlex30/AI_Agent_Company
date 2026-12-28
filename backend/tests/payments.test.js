@@ -37,11 +37,44 @@ test('pay1: Idempotency-Key chong double-click (bam dup khong dup payment)', asy
   assert.equal(oo.status, 'partial');
 });
 
+test('orderBalance checks customer including NULL, billed, paid and remaining on the locked order', async () => {
+  await require('../src/common/db').tx(async c => {
+    const order = await c.lock('SELECT * FROM orders WHERE id=?', [orderId]);
+    assert.deepEqual(await financeService.orderBalance(c, order),
+      { billed: order.amount, paid: 10000, remaining: order.amount - 10000 });
+    for (const customer_id of [null, order.customer_id + 1]) {
+      await assert.rejects(financeService.orderBalance(c, { ...order, customer_id }), { code: 'CONFLICT' });
+    }
+  });
+});
+
 test('pay2: vuot remain bi chan', async () => {
   await assert.rejects(
     () => financeService.recordPayment(null, { debt_id: debtId, order_id: orderId, amount: 99999999, method: 'cash', actor: 'test' }),
-    /remain/
+    { code: 'VALIDATION', status: 400, message: /còn phải thu|remain/ }
   );
+  assert.equal((await get('SELECT paid FROM debts WHERE id=?', [debtId])).paid, 10000);
+  assert.equal((await get('SELECT COUNT(*) AS n FROM payments WHERE debt_id=?', [debtId])).n, 1);
+});
+
+test('bank matching distinguishes a partial receipt, an ambiguous reference and a replay', async () => {
+  const db = require('../src/common/db');
+  const rollback = new Error('rollback reconciliation fixture');
+  await assert.rejects(db.tx(async c => {
+    const { code } = await c.get('SELECT code FROM orders WHERE id=?', [orderId]);
+    const refs = ['partial', 'ambiguous', 'prefix'].map(label => label + '-' + S);
+    for (const [i, content] of [code, code + ' DH-100', code + '0'].entries()) {
+      await c.run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(CURRENT_DATE,100,?,?,'unmatched')", [content, refs[i]]);
+    }
+    const result = await financeService.runReconciliation(c);
+    assert.equal(result.details.find(d => d.bank_ref === refs[0])?.payment_status, 'partial');
+    for (const ref of refs.slice(1)) assert.ok(result.unmatched.some(t => t.bank_ref === ref));
+    await financeService.runReconciliation(c);
+    assert.equal((await c.get('SELECT paid FROM debts WHERE id=?', [debtId])).paid, 10100);
+    assert.equal((await c.get('SELECT COUNT(*) AS n FROM bank_payment_allocations WHERE bank_ref=?', [refs[0]])).n, 1);
+    throw rollback;
+  }), e => e === rollback);
+  assert.equal((await db.get('SELECT paid FROM debts WHERE id=?', [debtId])).paid, 10000);
 });
 
 test('pay3: expense chua duyet -> APPROVAL_REQUIRED; duyet roi ghi payment', async () => {

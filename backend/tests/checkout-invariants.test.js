@@ -24,7 +24,7 @@ test('delivery requires a real method and ignores supplied prices',async()=>{
   const partial=await quoteCart(db,{lines});
   assert.equal(partial.complete,false);
   assert.equal(partial.shipping.fee,null);
-  await assert.rejects(quoteCart(db,{lines,shippingMethod:'pickup'}),{code:'VALIDATION'});
+  await assert.rejects(quoteCart(db,{lines,shippingMethod:'pickup'}),{code:'SHIPPING_UNAVAILABLE',status:409});
   const quote=()=>quoteCart(db,{lines,shippingMethod:'standard'});
   const first=await quote();
   assert.equal(first.total,65000);

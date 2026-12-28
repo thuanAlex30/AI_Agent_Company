@@ -171,8 +171,10 @@ async function attemptIdentity(req, reconcile = false) {
   const { proof, ...payload } = req.body || {};
   const fingerprint = reconcile ? payload.fingerprint : digest(JSON.stringify(payload));
   const key = req.headers['idempotency-key'];
-  if (typeof proof !== 'string' || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(proof) || !/^[a-f0-9]{64}$/.test(fingerprint) || key !== digest(proof + fingerprint))
+  if (typeof proof !== 'string' || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(proof) || !/^[a-f0-9]{64}$/.test(fingerprint) || !/^[a-f0-9]{64}$/.test(key || ''))
     throw new AppError('VALIDATION','Phiên đặt hàng không hợp lệ.',400);
+  if (key !== digest(proof + fingerprint))
+    throw new AppError('CONFLICT','Thông tin đặt hàng không khớp với phiên này.',409);
   const account = await optionalCustomer(req);
   const customerAccountId = account?.id ?? null;
   if (payload.expected_account !== customerAccountId || (!account && (req.cookies?.cust_access || req.headers.authorization)))
@@ -213,8 +215,7 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
     const note = sanitize(body.note || '', 500);
     const payMethod = reqStr(body, 'pay_method', { max: 20 });
     if (!['cash', 'bank', 'ewallet'].includes(payMethod)) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn ph\u01b0\u01a1ng th\u1ee9c thanh to\u00e1n', 400);
-    // [U6] Giao h\u00e0ng vs nh\u1eadn t\u1ea1i qu\u00e1n; m\u1eb7c \u0111\u1ecbnh theo payload c\u0169 (kh\u00f4ng g\u1eedi => delivery n\u1ebfu c\u00f3 \u0111\u1ecba ch\u1ec9).
-    const rawDelivery = String(body.delivery_type || (address ? 'delivery' : 'pickup')).trim().toLowerCase();
+    const rawDelivery = String(body.delivery_type ?? '').trim().toLowerCase();
     const deliveryType = ['delivery', 'pickup'].includes(rawDelivery) ? rawDelivery : null;
     if (!deliveryType) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn giao h\u00e0ng ho\u1eb7c nh\u1eadn t\u1ea1i qu\u00e1n', 400);
     if (deliveryType === 'delivery' && address.length < 10) throw new AppError('VALIDATION', 'Vui l\u00f2ng nh\u1eadp \u0111\u1ecba ch\u1ec9 giao h\u00e0ng \u0111\u1ea7y \u0111\u1ee7 (s\u1ed1 nh\u00e0, \u0111\u01b0\u1eddng, qu\u1eadn/huy\u1ec7n)', 400);
@@ -222,6 +223,8 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
     if (!Array.isArray(items) || !items.length || items.length > 20) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn t\u1eeb 1 \u0111\u1ebfn 20 m\u00f3n', 400);
     const promoCode = body.promo_code ? pricing.upperCode(body.promo_code) : null;
     const shippingMethod = body.shipping_method ? String(body.shipping_method).trim().slice(0, 32) : null;
+    if (deliveryType === 'pickup' && shippingMethod && shippingMethod !== 'pickup')
+      throw new AppError('VALIDATION','Phương thức giao hàng không khớp.',400);
     if (deliveryType === 'delivery' && (!shippingMethod || shippingMethod.toLowerCase()==='pickup'))
       throw new AppError('VALIDATION','Hãy chọn phương thức giao hàng.',400);
     const owner = await attemptIdentity(req);

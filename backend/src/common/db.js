@@ -71,82 +71,67 @@ function norm(s = '') {
  * tu JSONB (`?`, `?|`, `?&`, `??`...). Day la quy uoc viet SQL cua toan bo
  * module: cu phap SQL van viet voi `?`, adapter doi sang PostgreSQL.
  */
+const BEFORE_VALUE = new Set([
+  'LIKE', 'ILIKE', 'IN', 'AND', 'OR', 'NOT', 'IS', 'BETWEEN', 'VALUES', 'VALUE',
+  'SET', 'WHERE', 'HAVING', 'LIMIT', 'OFFSET', 'THEN', 'ELSE', 'WHEN', 'CASE',
+  'ON', 'USING', 'TO', 'SELECT', 'BY', 'INTERVAL', 'SIMILAR', 'ESCAPE', 'FROM',
+  'RETURNING', 'AGAINST', 'OVER', 'FILTER', 'PARTITION', 'DISTINCT', 'ALL', 'AT',
+]);
+
 function qmarksToPg(sql) {
   const s = String(sql);
-  let out = '';
-  let n = 0;
-  let i = 0;
-  const len = s.length;
-  let inS = false;
-  let inD = false;
-  let inLine = false;
-  let inBlock = false;
-  while (i < len) {
-    const ch = s[i];
-    const nx = i + 1 < len ? s[i + 1] : '';
-    if (inLine) {
-      out += ch;
-      if (ch === '\n') inLine = false;
-      i++;
-      continue;
-    }
-    if (inBlock) {
-      out += ch;
-      if (ch === '*' && nx === '/') { out += nx; i += 2; inBlock = false; continue; }
-      i++;
-      continue;
-    }
-    if (inS) {
-      out += ch;
-      if (ch === "'" && nx === "'") { out += nx; i += 2; continue; }
-      if (ch === "'") inS = false;
-      i++;
-      continue;
-    }
-    if (inD) {
-      out += ch;
-      if (ch === '"' && nx === '"') { out += nx; i += 2; continue; }
-      if (ch === '"') inD = false;
-      i++;
-      continue;
-    }
-    if (ch === '-' && nx === '-') { out += ch + nx; i += 2; inLine = true; continue; }
-    if (ch === '/' && nx === '*') { out += ch + nx; i += 2; inBlock = true; continue; }
-    if (ch === "'") { out += ch; inS = true; i++; continue; }
-    if (ch === '"') { out += ch; inD = true; i++; continue; }
-    if (ch === '?') {
-      // Phan biet placeholder voi toan tu JSONB bang ky tu TRUOC no.
-      let k = out.length - 1;
-      while (k >= 0 && (out[k] === ' ' || out[k] === '\t' || out[k] === '\n' || out[k] === '\r')) k--;
-      const prev = k >= 0 ? out[k] : '';
-      let word = '';
-      if (k >= 0) {
-        let j = k;
-        while (j >= 0 && /[A-Za-z0-9_]/.test(out[j])) j--;
-        word = out.slice(j + 1, k + 1).toUpperCase();
+  if (!s.includes('?')) return s;
+  // Track the last significant token, not the final character of a comment.
+  // Reserve native parameters even when they occur after a question mark.
+  const token = /--[^\r\n]*|\/\*|[eE]?'|"|\$(?:[A-Za-z_]\w*)?\$|\$\d+|[A-Za-z_][\w$]*|\d+|@\?|\?[?|&]|\S/g;
+  const parts = [];
+  let start = 0;
+  let maxParam = 0;
+  let operand = false;
+  let match;
+  while ((match = token.exec(s))) {
+    const t = match[0];
+    if (t.startsWith('--')) continue;
+    if (t === '/*') {
+      let depth = 1;
+      let i = token.lastIndex;
+      while (depth && i < s.length) {
+        if (s.startsWith('/*', i)) { depth++; i += 2; }
+        else if (s.startsWith('*/', i)) { depth--; i += 2; }
+        else i++;
       }
-      const PLACEHOLDER_KEYWORDS = new Set([
-        'LIKE', 'ILIKE', 'IN', 'AND', 'OR', 'NOT', 'IS', 'BETWEEN', 'VALUES', 'VALUE',
-        'SET', 'WHERE', 'HAVING', 'LIMIT', 'OFFSET', 'THEN', 'ELSE', 'WHEN', 'CASE',
-        'ON', 'USING', 'TO', 'SELECT', 'BY', 'INTERVAL', 'SIMILAR', 'ESCAPE',
-        'RETURNING', 'AGAINST', 'OVER', 'FILTER', 'PARTITION', 'DISTINCT',
-      ]);
-      if (/[A-Za-z0-9_)\]"']/.test(prev) && !PLACEHOLDER_KEYWORDS.has(word)) {
-        out += ch;
-        i++;
-        while (i < len && (s[i] === '?' || s[i] === '|' || s[i] === '&')) { out += s[i]; i++; }
-        continue;
-      }
-      if (nx === '?' || nx === '|' || nx === '&') { out += ch; i++; continue; }
-      n++;
-      out += '$' + n;
-      i++;
+      token.lastIndex = i;
       continue;
     }
-    out += ch;
-    i++;
+    if (t.endsWith("'") || t === '"') {
+      const quote = t.at(-1);
+      let i = token.lastIndex;
+      while (i < s.length) {
+        const ch = s[i++];
+        if (ch === '\\' && t.length === 2) i++;
+        else if (ch === quote) {
+          if (s[i] !== quote) break;
+          i++;
+        }
+      }
+      token.lastIndex = i;
+      operand = true;
+    } else if (t.startsWith('$') && t.endsWith('$') && t.length > 1) {
+      const end = s.indexOf(t, token.lastIndex);
+      token.lastIndex = end < 0 ? s.length : end + t.length;
+      operand = true;
+    } else if (/^\$\d/.test(t)) {
+      maxParam = Math.max(maxParam, Number(t.slice(1)));
+      operand = true;
+    } else if (t === '?' && !operand) {
+      parts.push(s.slice(start, match.index));
+      start = token.lastIndex;
+      operand = true;
+    } else {
+      operand = t === ')' || t === ']' || (/^\w/.test(t) && !BEFORE_VALUE.has(t.toUpperCase()));
+    }
   }
-  return out;
+  return parts.map((part, i) => part + '$' + (maxParam + i + 1)).join('') + s.slice(start);
 }
 
 const NO_ID_TABLES = new Set([
@@ -342,7 +327,8 @@ async function findByIdOrCode(dbOrConn, table, value, opts = {}) {
 async function tx(fn, opts = {}) {
   // Retry co gioi han chi cho deadlock (40P01) / serialization (40001):
   // day la loi PostgreSQL bao "hay chay lai ca transaction", an toan de retry.
-  const maxRetries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
+  const retries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
+  const maxRetries = Number.isInteger(retries) ? Math.min(5, Math.max(0, retries)) : 2;
   for (let attempt = 0; ; attempt++) {
     const client = await getPool().connect();
     // mot client = mot lan BEGIN/COMMIT/ROLLBACK va CHI 1 lan release. Khong
@@ -415,10 +401,14 @@ async function tx(fn, opts = {}) {
       const retryable = (sqlState === '40P01' || sqlState === '40001') && !rollbackError && attempt < maxRetries;
       if (retryable) {
         try { require('../common/logger').warn('pg tx retry', { attempt: attempt + 1, code: sqlState }); } catch (logErr) { void logErr; }
+        releaseOnce();
+        await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt + Math.random() * 20));
+        continue;
       }
       // Client da o trang thai hong sau ROLLBACK that bai => tra ve pool kem error
       // de pg huy no. Khong retry tren connection hong.
-      throw rollbackError && !retryable ? rollbackError : e;
+      if (rollbackError) releaseOnce(rollbackError);
+      throw rollbackError || e;
     } finally { releaseOnce(); }
   }
 }

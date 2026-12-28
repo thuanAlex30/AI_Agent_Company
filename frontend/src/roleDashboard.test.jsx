@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { SearchContext } from './hooks/useSearch.js';
 import RoleDashboard from './tabs/RoleDashboard.jsx';
 import { mockFetch, okBody, errBody } from './test/mockFetch.js';
@@ -33,7 +33,8 @@ describe('[RBAC-09] RoleDashboard hien du lieu dang danh sach', () => {
     // Tieu de cot phai hien (DataTable doc prop `head`, khong phai `label`).
     expect(screen.getByText('Mã')).toBeInTheDocument();
     // Cot status dung StatusBadge (nhan tieng Viet), khong in raw enum.
-    expect(screen.queryByText('Chưa có dữ liệu')).toBeInTheDocument(); // khoi features rong
+    expect(within(screen.getByText('QC-1').closest('tr')).getByText('Đạt')).toBeInTheDocument();
+    expect(within(document.getElementById('dataset-pf')).getByText('Chưa có dữ liệu')).toBeInTheDocument();
   });
 
   it('khoi 403 bi AN, khong lam sap ca dashboard', async () => {

@@ -190,6 +190,11 @@ services:
   # ERP noi bo (khong public ra internet — chi bind localhost)
   frontend:
     build: ./frontend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 4 -O /dev/null http://127.0.0.1/ && wget -q -T 4 -O /dev/null http://127.0.0.1/api/ready"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
     ports:
       - "127.0.0.1:5173:80"
     depends_on:
@@ -200,6 +205,11 @@ services:
   # Storefront public — Nginx proxy /api -> backend (WEB-01).
   storefront:
     build: ./storefront
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 4 -O /dev/null http://127.0.0.1/ && wget -q -T 4 -O /dev/null 'http://127.0.0.1/api/public/products?limit=1'"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
     ports:
       - "5174:80"
     depends_on:

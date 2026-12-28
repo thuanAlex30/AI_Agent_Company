@@ -4,7 +4,7 @@
 // boc toan bo cay (giu bundle nho). Token nam trong cookie httpOnly; o day chi
 // giu `account` (du lieu hien thi) va `status`.
 import { useSyncExternalStore } from 'react';
-import { customerApi, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
+import { csrfToken, customerApi, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
 
 // status: 'unknown' (chua biet) | 'guest' | 'authed'
 let state = { status: 'unknown', account: null };
@@ -52,6 +52,11 @@ setSessionExpiredHandler(sessionExpired);
 /** Kiem tra phien hien tai 1 lan (goi tu App boot hoac trang can biet). */
 export function bootAuth() {
   if (booted) return booted;
+  // The backend issues this readable cookie alongside each customer session.
+  if (!csrfToken()) {
+    set({ status: 'guest', account: null });
+    return (booted = Promise.resolve());
+  }
   const start = sessionGeneration();
   booted = (async () => {
     try {

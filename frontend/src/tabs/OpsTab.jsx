@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
-import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, Pager, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 async function loadOps(access, { signal, previous, events } = {}) {
@@ -21,6 +21,9 @@ async function loadOps(access, { signal, previous, events } = {}) {
 }
 
 const isLow = (product) => product.stock != null && product.stock_alert != null && Number(product.stock) <= Number(product.stock_alert);
+const movementTopics = ['stock', 'order', 'purchase', 'approval'];
+const movementTitles = { in: 'Nhập kho', out: 'Xuất kho', adjust: 'Điều chỉnh' };
+const movementTime = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' });
 
 function emptyLine() {
   return { key: uuid(), sku: '', qty: '' };
@@ -66,34 +69,43 @@ function ReceiptDialog({ order, stock, available, busy, onCancel, onReceive }) {
   );
 }
 
-export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
+export default function OpsTab({ toast, permissions, scope, unconfirmedRequests }) {
   const shipsAllowed = !permissions || permissions.includes('shipments.read');
   const posAllowed = !permissions || permissions.includes('purchase_orders.read');
   const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(params =>
     loadOps({ ships: shipsAllowed, pos: posAllowed }, params), [shipsAllowed, posAllowed]);
   const [sku, setSku] = useState('');
   const [qty, setQty] = useState('');
+  const [adjust, setAdjust] = useState(false);
+  const [reason, setReason] = useState('');
+  const [movementPage, setMovementPage] = useState(1);
   const [poCode, setPoCode] = useState('');
   const [poAmt, setPoAmt] = useState('');
   const [confirm, setConfirm] = useState(null);
   const operation = useUnconfirmedRequest(unconfirmedRequests, 'ops');
-  const canWriteStock = !permissions || permissions.includes('stock.write');
+  const inSupply = !scope?.denied && (scope?.all_depts === true || (Array.isArray(scope?.depts) && scope.depts.includes('supply')));
+  const canWriteStock = inSupply && permissions?.includes('stock.write');
+  const canReadMovements = inSupply && permissions?.includes('ops.alerts.read');
+  const movements = useQuery(({ signal }) => canReadMovements
+    ? api('/api/stock/movements?page=' + movementPage + '&limit=20', { signal })
+    : null, [canReadMovements, movementPage], { topics: movementTopics });
   const canWritePo = !permissions || permissions.includes('po.write');
   const canWriteShipment = !permissions || permissions.includes('shipments.write');
   const m = useMutation(async (kind, payload) => {
-    if (['in', 'out', 'po'].includes(kind)) {
+    if (['in', 'out', 'adjust', 'po'].includes(kind)) {
       await operation.submit({ kind, payload }, (original) => {
         const item = original.payload;
         const purchase = original.kind === 'po';
         return api(purchase ? '/api/purchase-orders' : `/api/stock/${original.kind}`, {
           method: 'POST', headers: { 'Idempotency-Key': item.idem },
-          body: JSON.stringify(purchase ? { code: item.code, amount: Number(item.amt) } : { sku: item.sku, qty: Number(item.qty) }),
+          body: JSON.stringify(purchase ? { code: item.code, amount: Number(item.amt) }
+            : { sku: item.sku, qty: Number(item.qty), ref_code: item.ref_code }),
         });
       });
       if (kind === 'po') { toast('Đã tạo PO ' + payload.code, 'ok'); setPoCode(''); setPoAmt(''); }
       else {
-        toast((kind === 'in' ? 'Đã nhập kho ' : 'Đã xuất kho ') + payload.sku, 'ok');
-        setSku(''); setQty('');
+        toast('Đã ghi nhận ' + movementTitles[kind].toLowerCase() + ' ' + payload.sku, 'ok');
+        setSku(''); setQty(''); setReason(''); setAdjust(false);
       }
     } else if (kind === 'ship') {
       await api('/api/shipments/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.next }) });
@@ -106,12 +118,17 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
     }
     setConfirm(null);
     reload();
+    if (canReadMovements && (movementTitles[kind] || kind === 'receive')) {
+      if (movementPage === 1) movements.reload();
+      else setMovementPage(1);
+    }
   });
 
   const stock = useMemo(() => (data && data.stock) || [], [data]);
   const distribution = useMemo(() => {
-    const top = [...stock].sort((a, b) => Number(b.stock) - Number(a.stock)).slice(0, 8);
-    return top.map((p) => ({ label: p.sku, value: Number(p.stock) || 0 }));
+    const top = stock.filter(p => p.stock != null && Number.isFinite(Number(p.stock)))
+      .sort((a, b) => Number(b.stock) - Number(a.stock)).slice(0, 8);
+    return top.map((p) => ({ label: p.sku, value: Number(p.stock) }));
   }, [stock]);
 
   const ships = useLinkedRows('shipments', data?.ships, toast, lastUpdated);
@@ -130,9 +147,13 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
       if (kind === 'ship' || kind === 'receive') reload();
     });
   }
-  const validStock = sku.trim() && Number.isSafeInteger(Number(qty)) && Number(qty) > 0;
+  const selected = stock.find(p => p.sku === sku);
+  const validStock = selected && !stockError && !error && !refreshing && Number.isSafeInteger(Number(qty)) &&
+    (adjust ? Number(qty) !== 0 && reason.trim() : Number(qty) > 0);
+  const shortage = selected?.stock != null && Math.abs(Number(qty)) > Number(selected.stock);
+  const stockBusy = m.busy || !!operation.pending || !validStock;
   function openStock(kind) {
-    setConfirm({ kind, payload: { sku: sku.trim(), qty: Number(qty), idem: uuid() } });
+    setConfirm({ kind, payload: { sku, qty: Number(qty), idem: uuid(), ref_code: adjust ? reason.trim() : undefined } });
   }
 
   return (
@@ -141,6 +162,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
         shortcuts={[
           ['ops-stock', 'Tồn kho'],
           canWriteStock && ['ops-movement', 'Nhập và xuất'],
+          canReadMovements && ['ops-history', 'Lịch sử kho'],
           shipsAllowed && ['ops-shipping', 'Vận đơn'],
           posAllowed && ['ops-po', 'Đơn mua'],
           canWritePo && ['ops-create', 'Lập đơn mua'],
@@ -149,7 +171,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
         title="Kho & Vận hành"
         eyebrow="Điều phối hàng hóa"
         desc="Theo dõi tồn kho, nhập xuất, vận đơn và đơn mua hàng."
-        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
+        actions={<RefreshButton onRefresh={() => { reload(); if (canReadMovements) movements.reload(); }} busy={refreshing || movements.refreshing} />}
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
@@ -189,13 +211,21 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
             <BarList items={distribution} valueFmt={(v) => v.toLocaleString('vi-VN')} />
           </SectionCard>}
 
-          {canWriteStock && <SectionCard id="ops-movement" command="Mở Nhập / Xuất kho" title="Nhập / Xuất kho" desc="Xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
-            <form data-unsaved={!!(sku || qty) || undefined} className="row" onSubmit={(e) => e.preventDefault()}>
-              <FormField label="SKU"><input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU" /></FormField>
-              <FormField label="Số lượng"><input className="input" value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
+          {canWriteStock && <SectionCard id="ops-movement" command="Mở Nhập / Xuất kho" title="Nhập / Xuất kho" desc="Kho Cung ứng · Kiểm tra SKU và số lượng trước khi xác nhận.">
+            <form data-unsaved={!!(sku || qty || reason) || undefined} className="row" onSubmit={(e) => e.preventDefault()}>
+              <FormField label="SKU"><select className="input" value={sku} onChange={e => setSku(e.target.value)}>
+                <option value="">Chọn SKU</option>
+                {stock.map(p => <option key={p.sku} value={p.sku}>{p.sku} · {p.name}</option>)}
+              </select></FormField>
+              <label><input type="checkbox" checked={adjust} onChange={e => { setAdjust(e.target.checked); setQty(''); setReason(''); }} /> Điều chỉnh tồn kho</label>
+              <FormField label={adjust ? 'Chênh lệch (tăng +, giảm −)' : 'Số lượng'}><input className="input" value={qty} onChange={(e) => setQty(e.target.value)} type="number" step="1" min={adjust ? undefined : 1} /></FormField>
+              {adjust && <FormField label="Lý do điều chỉnh"><input className="input" maxLength={200} value={reason} onChange={e => setReason(e.target.value)} required /></FormField>}
+              {shortage && (!adjust || Number(qty) < 0) && <span role="status">Tồn kho hiện tại chỉ còn {selected.stock}, không đủ để xuất.</span>}
               <span className="btn-row" style={{ marginBottom: 8 }}>
-                <button type="button" className="btn" disabled={m.busy || !!operation.pending || !validStock} onClick={() => openStock('in')}>Nhập kho</button>
-                <button type="button" className="btn ghost" disabled={m.busy || !!operation.pending || !validStock} onClick={() => openStock('out')}>Xuất kho</button>
+                {adjust ? <button type="button" className="btn" disabled={stockBusy || (shortage && Number(qty) < 0)} onClick={() => openStock('adjust')}>Điều chỉnh</button> : <>
+                  <button type="button" className="btn" disabled={stockBusy} onClick={() => openStock('in')}>Nhập kho</button>
+                  <button type="button" className="btn ghost" disabled={stockBusy || shortage} onClick={() => openStock('out')}>Xuất kho</button>
+                </>}
               </span>
             </form>
           </SectionCard>}
@@ -209,6 +239,23 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
           </SectionCard>}
         </div>
       </div>
+
+      {canReadMovements && <SectionCard id="ops-history" title="Lịch sử kho" command="Xem lịch sử kho" desc="Kho Cung ứng · Giờ Việt Nam · Số lượng có dấu theo từng giao dịch.">
+        {movements.error && <ErrorState error={movements.error} onRetry={movements.reload} />}
+        {movements.loading && <LoadingState />}
+        {movements.data && <>
+          <DataTable caption="Lịch sử kho" detailTitle="Chi tiết giao dịch kho" pageSize={0}
+            rows={movements.data.items} keyOf={row => row.id} columns={[
+              { key: 'created_at', head: 'Thời điểm', render: row => row.created_at ? movementTime.format(new Date(row.created_at)) : '—' },
+              { key: 'product_sku', head: 'SKU' },
+              { key: 'type', head: 'Giao dịch', render: row => movementTitles[row.type] ?? row.type },
+              { key: 'qty', head: 'Số lượng', align: 'right' },
+              { key: 'ref_code', head: 'Chứng từ / lý do' },
+              { key: 'order_id', head: 'Đơn hàng' },
+            ]} empty={{ title: 'Chưa có giao dịch kho' }} />
+          <Pager page={movementPage} pageSize={20} total={movements.data.total} onPage={setMovementPage} />
+        </>}
+      </SectionCard>}
 
       {(shipsAllowed || posAllowed) && <div className={shipsAllowed && posAllowed ? 'split-2' : 'stack'}>
         {shipsAllowed && <SectionCard id="ops-shipping" command="Theo dõi vận đơn" title="Vận đơn" desc="Bắt đầu giao khi đang chờ và xác nhận hoàn tất khi đã giao hàng.">
@@ -245,9 +292,9 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
           available={pos.some(p => p.id === confirm.payload.id && p.amount === confirm.payload.amount && canReceive(p))}
           onCancel={() => setConfirm(null)} onReceive={payload => submit('receive', payload)} />
       ) : <ConfirmDialog open={!!confirm}
-        title={confirm?.kind === 'in' ? 'Xác nhận nhập kho?' : confirm?.kind === 'out' ? 'Xác nhận xuất kho?' : confirm?.kind === 'ship' ? 'Chuyển trạng thái vận đơn?' : 'Xác nhận tạo đơn mua?'}
-        body={confirm?.kind === 'in' || confirm?.kind === 'out' ? `${confirm?.kind === 'in' ? 'Nhập' : 'Xuất'} ${confirm?.payload.qty} × ${confirm?.payload.sku}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm?.payload.id} → ${confirm?.payload.next}?` : `Tạo đơn mua ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt || 0)}?`}
-        confirmLabel="Xác nhận" busy={m.busy} disabled={shippingChanged} onCancel={() => setConfirm(null)}
+        title={movementTitles[confirm?.kind] ? 'Xác nhận ' + movementTitles[confirm.kind].toLowerCase() + '?' : confirm?.kind === 'ship' ? 'Chuyển trạng thái vận đơn?' : 'Xác nhận tạo đơn mua?'}
+        body={movementTitles[confirm?.kind] ? `${movementTitles[confirm.kind]} ${confirm.payload.qty} × ${confirm.payload.sku}${confirm.payload.ref_code ? ' · ' + confirm.payload.ref_code : ''}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm.payload.id} → ${confirm.payload.next}?` : `Tạo đơn mua ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt)}?`}
+        confirmLabel="Xác nhận" busy={m.busy} disabled={shippingChanged || (!!movementTitles[confirm?.kind] && !canWriteStock)} onCancel={() => setConfirm(null)}
         onConfirm={() => submit(confirm.kind, confirm.payload)} />}
     </>
   );

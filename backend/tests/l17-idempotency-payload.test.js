@@ -14,6 +14,16 @@ const { get } = require('../src/common/db');
 const { ensureStockAll } = require('./helpers/stock');
 
 const S = Date.now();
+const crypto = require('node:crypto');
+const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+async function checkout(name, phone) {
+  const payload = { name, phone, items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash',
+    delivery_type: 'pickup', shipping_method: 'pickup', expected_account: null };
+  const quote = await request(app).post('/api/public/orders/quote').send(payload).expect(200);
+  payload.quote_id = quote.body.data.quote_id;
+  const proof = crypto.randomBytes(32).toString('hex');
+  return { key: digest(proof + digest(JSON.stringify(payload))), body: { ...payload, proof } };
+}
 const PHONE = '0966000' + String(S).slice(-3);
 
 test.before(async () => {
@@ -21,8 +31,7 @@ test.before(async () => {
 });
 
 test('l17a: cung key + cung payload => dedupe, tra ve cung don', async () => {
-  const key = `L17A-${S}`;
-  const body = { name: 'Chi A', phone: PHONE, items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash' };
+  const { key, body } = await checkout('Chi A', PHONE);
   const r1 = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body);
   assert.ok([200, 201].includes(r1.status), JSON.stringify(r1.body));
   const r2 = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body);
@@ -32,18 +41,18 @@ test('l17a: cung key + cung payload => dedupe, tra ve cung don', async () => {
 });
 
 test('l17b: cung key KHAC payload => 409 (khong tra ve don cu)', async () => {
-  const key = `L17B-${S}`;
-  const base = { name: 'Chi B', phone: PHONE + '2', items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash' };
+  const { key, body: base } = await checkout('Chi B', PHONE + '2');
   const r1 = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(base);
   assert.ok([200, 201].includes(r1.status), JSON.stringify(r1.body));
   const changed = { ...base, items: [{ sku: 'TRA-DAO-01', qty: 2 }] };
   const r2 = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(changed);
   assert.equal(r2.status, 409, 'phai 409 khi payload khac: ' + JSON.stringify(r2.body));
+  assert.equal(r2.body.error.code, 'CONFLICT');
+  assert.equal(r2.body.data, undefined);
 });
 
 test('l17c: dedupe van cap lookup_token MOI (token cu chi luu hash)', async () => {
-  const key = `L17C-${S}`;
-  const body = { name: 'Chi C', phone: PHONE + '3', items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash' };
+  const { key, body } = await checkout('Chi C', PHONE + '3');
   const r1 = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body);
   assert.ok(r1.body.data.lookup_token, 'lan dau phai co token');
   const r2 = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body);

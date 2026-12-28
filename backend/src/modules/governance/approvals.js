@@ -338,7 +338,7 @@ async function auditSodDenied(ap, decider, deciderUsername, detail) {
   } catch { /* khong che giau loi SoD chinh vi audit phu */ }
 }
 
-async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null }) {
+async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null, contract_revision }) {
   const db = require('../../common/db');
   // PHASE 4 (A12): ton trong `conn` cua caller (khong mo tx moi khi da o trong tx).
   // Truoc day luon `db.tx(...)` => neu caller da co tx thi tao transaction long nhau
@@ -362,13 +362,16 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     const ap = docApprovals.find((x) => Number(x.id) === Number(approvalId));
     if (!ap) throw new AppError('CONFLICT', 'Approval da thay doi', 409);
 
-    if (ap.status !== 'pending') throw new AppError('VALIDATION', 'Approval da quyet, cam chuyen tiep', 400);
+    // Compare the revision shown in the decision dialog and the current
+    // submission under the same document and approval locks.
+    if (ap.ref_type === 'contract' && (ap.contract_revision !== docApprovals.at(-1).contract_revision ||
+        (contract_revision !== undefined && contract_revision !== ap.contract_revision))) {
+      throw new AppError('CONFLICT', 'Yêu cầu đã được thay thế bằng lần trình duyệt mới.', 409);
+    }
+    if (ap.status !== 'pending') throw new AppError('VALIDATION', 'Phiếu đã được xử lý.', 400);
     if (!['approved', 'rejected'].includes(decision)) throw new AppError('VALIDATION', 'decision phai approved/rejected', 400);
 
     if (document) assertApprovable(ap.ref_type, document);
-    if (ap.ref_type === 'contract' && ap.contract_revision !== docApprovals.at(-1).contract_revision) {
-      throw new AppError('CONFLICT', 'Yêu cầu đã được thay thế bằng lần trình duyệt mới.', 409);
-    }
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && Number(ap.requester) === Number(decider)) {
       await auditSodDenied(ap, decider, decider_username, { rule: 'self_approval', decider });

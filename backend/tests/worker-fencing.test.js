@@ -20,7 +20,7 @@ async function adminUser() {
   return db.get("SELECT id FROM users WHERE username='admin'");
 }
 
-/** Task chay duoc, khong co side effect: tool khong nam trong danh sach hanh dong. */
+/** Use a registered read-only verifier. Stale workers must never reach the tool. */
 async function newTask(tag) {
   const u = await adminUser();
   return tasks.createTask(db, {
@@ -29,7 +29,7 @@ async function newTask(tag) {
     assignee_agent: 'orchestrator',
     assignee_user: u.id,
     idempotency_key: uniq(`FENCE-${tag}`),
-    instructions: JSON.stringify({ tool: 'task.list', args: {} }),
+    instructions: JSON.stringify({ tool: 'order.check_fulfillment', args: { order_id: 1 } }),
   });
 }
 
@@ -135,6 +135,22 @@ test('F01-011/012: heartbeat gia han lease hop le, worker het han khong tu gia h
     await expire(t.id);
     assert.equal(await worker.heartbeat(a), false, 'lease da het han thi khong duoc tu gia han');
   } finally { await cleanup(t.id); }
+});
+
+test('Expired lease fences all writes even before another worker reclaims it', async () => {
+  const task = await newTask('expired');
+  try {
+    const claim = await worker.claimTask(task.id);
+    await expire(task.id);
+    assert.equal(await worker.stillOwner(claim), false);
+    assert.equal((await worker.runTask(claim)).status, 'stale');
+    assert.equal((await worker.noteFailure(claim, 'expired retry')).stale, true);
+    assert.equal((await worker.noteFailure(claim, 'expired failure', { retryable: false })).stale, true);
+    assert.equal(await worker.releaseClaim(task.id, claim), false);
+    assert.equal((await row(task.id)).status, 'assigned');
+    assert.equal(await db.get('SELECT id FROM ai_fallback WHERE task_id=?', [task.id]), null);
+    assert.equal(await db.get('SELECT id FROM ai_actions WHERE task_id=?', [task.id]), null);
+  } finally { await cleanup(task.id); }
 });
 
 test('F01-013 / F06-008: worker crash -> reclaim -> task chay lai duoc, worker cu bi chan', async () => {

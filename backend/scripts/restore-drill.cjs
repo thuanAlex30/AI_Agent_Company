@@ -90,7 +90,8 @@ function check(name, value, okResult) {
   try { fs.chmodSync(workDir, 0o700); } catch { /* windows: bo qua */ }
 
   // Chi drop database do CHINH lan chay nay tao ra.
-  let createdByThisRun = false;
+  let ownedOid = null;
+  const src = new Client(conn(SOURCE_DB));
   let exitCode = 1;
 
   const adminConn = async () => {
@@ -104,17 +105,19 @@ function check(name, value, okResult) {
 
     // ---------- B. Kiem tra DB drill chua ton tai (khong dung IF EXISTS) ----------
     let admin = await adminConn();
-    const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [DRILL_DB]);
-    if (exists.rowCount) {
-      await admin.end();
-      throw new Error(`TU CHOI: ${DRILL_DB} da ton tai truoc lan chay nay`);
-    }
-    await admin.end();
+    try {
+      const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [DRILL_DB]);
+      if (exists.rowCount) throw new Error('Drill database already exists');
+    } finally { await admin.end(); }
 
     // ---------- C. Backup ----------
+    // Compare counts against the exact MVCC snapshot read by pg_dump.
+    await src.connect();
+    await src.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const snapshot = (await src.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
     const t0 = Date.now();
     run('pg_dump', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
-      '-U', process.env.PG_USER, '-d', SOURCE_DB, '-F', 'c', '--no-owner', '--no-acl', '-f', DUMP]);
+      '-U', process.env.PG_USER, '-d', SOURCE_DB, '--snapshot', snapshot, '-F', 'c', '--no-owner', '--no-acl', '-f', DUMP]);
     if (!fs.existsSync(DUMP)) throw new Error('pg_dump khong tao file backup');
     const size = fs.statSync(DUMP).size;
     if (size < 1024) throw new Error(`file backup qua nho (${size} bytes) — nghi hong`);
@@ -128,9 +131,13 @@ function check(name, value, okResult) {
 
     // ---------- D. Tao database drill ----------
     admin = await adminConn();
-    await admin.query(`CREATE DATABASE ${DRILL_DB}`); // identifier da validate o tren
-    createdByThisRun = true;
-    await admin.end();
+    try {
+      await admin.query(`CREATE DATABASE ${DRILL_DB} TEMPLATE template0 ALLOW_CONNECTIONS false`);
+      ownedOid = (await admin.query('SELECT oid FROM pg_database WHERE datname=$1 AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user', [DRILL_DB])).rows[0]?.oid;
+      if (!ownedOid) throw new Error('Cannot verify drill ownership');
+      await admin.query(`REVOKE ALL ON DATABASE ${DRILL_DB} FROM PUBLIC`);
+      await admin.query(`ALTER DATABASE ${DRILL_DB} ALLOW_CONNECTIONS true`);
+    } finally { await admin.end(); }
     console.log(`[drill] da tao ${DRILL_DB}`);
 
     // ---------- E. Restore (bat buoc thanh cong truoc khi verify) ----------
@@ -141,7 +148,7 @@ function check(name, value, okResult) {
       run('pg_restore', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
         '-U', process.env.PG_USER, '-d', DRILL_DB, '--no-owner', '--no-acl', '--exit-on-error', DUMP]);
     } catch (e) {
-      restoreFailed = String(e.stderr || e.message).replace(/\s+/g, ' ').slice(0, 400);
+      restoreFailed = 'pg_restore exit ' + (e.status ?? 'unknown');
     }
     if (restoreFailed) {
       // Restore loi => FAIL. Khong chay verification "cho co" roi bao PASS.
@@ -151,11 +158,9 @@ function check(name, value, okResult) {
     console.log(`[drill] RESTORE OK trong ${((Date.now() - t1) / 1000).toFixed(1)}s`);
 
     // ---------- F. Verification ----------
-    const src = new Client(conn(SOURCE_DB));
     const dst = new Client(conn(DRILL_DB));
-    await src.connect();
-    await dst.connect();
     try {
+      await dst.connect();
       const one = async (c, sql, p) => (await c.query(sql, p)).rows[0];
       const tables = await one(dst, "SELECT COUNT(*)::int n FROM information_schema.tables WHERE table_schema='public'");
       check('schema: so bang', tables.n, tables.n >= 10);
@@ -165,6 +170,8 @@ function check(name, value, okResult) {
       const mig = await one(dst, 'SELECT COUNT(*)::int n FROM schema_migrations');
       const srcMig = await one(src, 'SELECT COUNT(*)::int n FROM schema_migrations');
       check('migration version', `${mig.n}/${srcMig.n}`, mig.n === srcMig.n && mig.n > 0);
+      const ledger = 'SELECT version,checksum FROM schema_migrations ORDER BY version';
+      check('migration checksums', mig.n, JSON.stringify((await src.query(ledger)).rows) === JSON.stringify((await dst.query(ledger)).rows));
 
       // So dong tung bang quan trong: phai bang nguon (cung thoi diem doc).
       for (const t of ['users', 'employees', 'orders', 'approvals', 'stock_moves', 'payments',
@@ -192,7 +199,7 @@ function check(name, value, okResult) {
       const seqs = (await dst.query("SELECT sequencename FROM pg_sequences WHERE schemaname='public' LIMIT 5")).rows;
       let seqOk = seqs.length > 0;
       for (const s of seqs) {
-        try { await dst.query(`SELECT nextval('${s.sequencename}'::regclass)`); } catch { seqOk = false; }
+        try { await dst.query("SELECT nextval(format('public.%I', $1::text)::regclass)", [s.sequencename]); } catch { seqOk = false; }
       }
       check('sequences nextval duoc', seqs.length, seqOk);
       // Truy van nghiep vu doc that.
@@ -208,23 +215,28 @@ function check(name, value, okResult) {
         } finally { await rw.end().catch(() => {}); }
       }
     } finally {
-      await src.end(); await dst.end();
+      await dst.end();
     }
     // Toi day moi co bang chung restore + verify thanh cong.
     exitCode = 0;
   } catch (e) {
-    console.error(`[drill] FAIL: ${e.message}`);
+    console.error('[drill] FAIL:', e.code || e.status || 'verification error');
     exitCode = 1;
   } finally {
+    await src.end().catch(() => { exitCode = 1; });
     // ---------- G. Cleanup: CHI database do lan chay nay tao ----------
-    if (createdByThisRun) {
+    if (ownedOid) {
       try {
         const admin = await adminConn();
         try {
-          // Dong moi ket noi khac truoc khi drop (neu co client bo quen).
-          await admin.query(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()`, [DRILL_DB]);
-          await admin.query(`DROP DATABASE ${DRILL_DB}`);
-          console.log(`[drill] da drop ${DRILL_DB}`);
+          const owned = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1 AND oid=$2 AND pg_get_userbyid(datdba)=current_user', [DRILL_DB, ownedOid]);
+          if (owned.rowCount) {
+            await admin.query(`DROP DATABASE ${DRILL_DB}`);
+            console.log(`[drill] da drop ${DRILL_DB}`);
+          } else {
+            console.error('[drill] CLEANUP FAIL: database ownership changed');
+            exitCode = 1;
+          }
         } finally { await admin.end(); }
       } catch (e) {
         // Khong giau: cleanup that bai la thong tin rieng admin phai xu ly.

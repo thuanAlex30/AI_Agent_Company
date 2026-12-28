@@ -197,7 +197,8 @@ async function openFallback(c, { taskId, agentKey, reason, severity = 'high', pa
  * @param {boolean} [p.selfRequested]  DEPRECATED (AI-01): backend tu tinh provenance tu DB,
  *                                     gia tri tu caller bi bo qua
  */
-async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false, correlationId = null, fence = null }) {
+async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempotencyKey = null, selfRequested = false, correlationId = null, fence = null, signal }) {
+  signal?.throwIfAborted();
   const agent = registry.getAgent(agentKey);          // nem 404 neu agent la
   const name = String(tool || '').trim();
   const toolImpl = getTool(name);                      // nem 403 neu tool khong ton tai
@@ -256,7 +257,7 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
       decision.requiresHuman = true;
       decision.reason = `Task ${task.code} chi duoc muc tu chu ${task.autonomy_level}, hanh dong can level ${decision.level}`;
     }
-    if (spec.mutates && !task.assignee_agent && !task.assignee_user && actor?.id) {
+    if (!fence && spec.mutates && !task.assignee_agent && !task.assignee_user && actor?.id) {
       // task chua co nguoi phu trach: gan mac dinh theo pham vi phong ban
       task = await require('./tasks').assign(db, task.id, {
         agentKey: agent.key, userId: null, actor: agent.key, actorType: 'ai', note: 'gateway gan agent thuc thi',
@@ -269,6 +270,7 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
     let fallbackId = null;
     try {
       await db.tx(async (c) => {
+        if (fence) await require('./tasks').lockWorkerClaim(c, taskId, fence);
         const prior = await c.get('SELECT id FROM ai_actions WHERE idempotency_key=?', [key]);
         if (prior) return;
         await recordAction(c, {
@@ -284,6 +286,8 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
             payload: { tool: name, args, actor: actor?.id || null },
           });
         }
+        if (fence) await assertLiveLease(c, taskId, fence);
+        signal?.throwIfAborted();
       });
     } catch (e) {
       // Da co action cung key (retry) => khong mo fallback trung.
@@ -294,6 +298,7 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
 
   // --- Thuc thi + ghi so cung 1 transaction --------------------------------
   const out = await db.tx(async (c) => {
+    const claimed = fence ? await require('./tasks').lockWorkerClaim(c, taskId, fence) : null;
     const prior = await c.get('SELECT * FROM ai_actions WHERE idempotency_key=?', [key]);
     if (prior) {
       if (prior.tool !== name || String(prior.task_id ?? '') !== String(taskId ?? '') || prior.agent_key !== agent.key) {
@@ -304,11 +309,7 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
     }
 
     if (taskId != null && spec.mutates) {
-      const current = await c.lock('SELECT status,verification_method,claimed_by,claim_generation,claim_expires_at > NOW() AS live FROM ai_tasks WHERE id=?', [taskId]);
-      if (fence && (!current?.live || current.claimed_by !== fence.owner || Number(current.claim_generation) !== fence.generation
-        || await c.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over') LIMIT 1", [taskId]))) {
-        throw new AppError('STALE_CLAIM', 'Worker khong con giu claim', 409);
-      }
+      const current = claimed || await c.lock('SELECT status,verification_method FROM ai_tasks WHERE id=?', [taskId]);
       if (!current || !['assigned','accepted','in_progress'].includes(current.status)
         || current.verification_method !== name || !require('./verification').verifierForTool(name)) {
         throw new AppError('VALIDATION', 'Task khong cho phep thuc thi tool hoac verifier khong khop', 400);
@@ -318,6 +319,7 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
       conn: c, actor, agentKey: agent.key, taskId, level: decision.level,
       args: { ...args, idempotency_key: args.idempotency_key || key },
     };
+    signal?.throwIfAborted();
     const result = await toolImpl.run(ctx, args);   // loi => rollback ca tx
     const output = result && result.output !== undefined ? result.output : result;
     // XAC MINH tu DB that, khong tin output cua tool.
@@ -337,9 +339,19 @@ async function execute({ agentKey, tool, actor, args = {}, taskId = null, idempo
         output_summary: JSON.stringify(output || {}).slice(0, 500), verification,
       }, { actor: agent.key, actorType: 'ai', note: `thuc thi ${name}` });
     }
+    if (fence) await assertLiveLease(c, taskId, fence);
+    signal?.throwIfAborted();
     return { deduped: false, actionId, output, verification, status: 'executed' };
   });
   return { ok: true, ...out, level: decision.level };
+}
+
+async function assertLiveLease(c, taskId, fence) {
+  const live = await c.get(
+    `SELECT id FROM ai_tasks WHERE id=? AND claimed_by=? AND claim_generation=?
+       AND claim_expires_at > clock_timestamp() AND status IN ('assigned','accepted','in_progress')`,
+    [taskId, fence.owner, fence.generation]);
+  if (!live) throw new AppError('STALE_CLAIM', 'Lease het han trong khi thuc thi tool', 409);
 }
 
 module.exports = {

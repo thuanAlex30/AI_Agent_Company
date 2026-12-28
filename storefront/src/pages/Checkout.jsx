@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getShippingMethods } from '../services/api.js';
 import { fmtVND, normalizePhoneVN, isPhoneVN, friendlyOrderError, DELIVERY_TYPE_VN } from '../utils/format.js';
-import { getCart, getCoupon, clearCart } from '../store/cart.js';
-import {checkout, pendingOrder, storageKey} from '../services/checkout.js';
+import { getCart, getCoupon, clearCartIfUnchanged } from '../store/cart.js';
+import {
+  checkout, pendingOrder, storageKey, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
+} from '../services/checkout.js';
 import { useAuth } from '../store/auth.js';
 import Stepper from '../components/ui/Stepper.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -12,7 +14,6 @@ import Icon from '../components/ui/Icon.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
 import { EmptyState, ErrorState } from '../components/ui/States.jsx';
 import {useBasket} from '../hooks/useBasket.js';
-import {useFormIdentity} from '../hooks/useFormIdentity.js';
 import {Totals} from '../components/Basket.jsx';
 import ProductMedia from '../components/ProductMedia.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
@@ -53,40 +54,52 @@ function CheckoutOptions({ name, label, options, value, onChange, error, pickup 
 
 export default function Checkout(props) {
   const auth = useAuth();
-  const identity = useFormIdentity(auth);
-  return <CheckoutForm key={identity} {...props}/>;
+  const location = useLocation();
+  const account = auth.account?.id ?? null;
+  if (auth.status === 'unknown') return <div className="cf-page cafe-scope"><p role="status">Đang tải thông tin thanh toán…</p></div>;
+  return <CheckoutForm key={account ?? 'guest'} auth={auth}
+    resumeGuest={account !== null && location.state?.resumeGuestCheckout === true} {...props}/>;
 }
 
-function CheckoutForm({ toast }) {
+function CheckoutForm({ toast, auth, resumeGuest }) {
   const nav = useNavigate();
-  const auth = useAuth();
+  const account = auth.account?.id ?? null;
   const form = useRef(null);
   const summary = useRef(null);
   const [step, setStep] = useState(0);
-  const [draft, setF] = useState({ address: '', note: '', pay_method: 'bank', delivery_type: 'delivery' });
+  const [guestDraft] = useState(() => resumeGuest ? readCheckoutDraft(null) : null);
+  const [draft, setF] = useState(() => ({
+    address: '', note: '', pay_method: 'bank', delivery_type: 'delivery', shipping_method: '',
+    ...(guestDraft ?? readCheckoutDraft(account)),
+  }));
   const f = { name: auth.account?.name || '', phone: auth.account?.phone || '', email: auth.account?.email || '', ...draft };
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState(false);
   const [submitErr, setSubmitErr] = useState('');
   // --- Gia tri do SERVER tinh (khong tu cong tru o client) ---
   const [shipMethods, setShipMethods] = useState([]);
-  const [shippingMethod, setShippingMethod] = useState('');
+  const shippingMethod = draft.shipping_method;
   const [shipAttempt, retryShipping] = useState(0);
   const [shipState, setShipState] = useState('loading');
   const [addresses, setAddresses] = useState([]);
 
-  const account = auth.account?.id ?? null;
-  const [recovery, setRecovery] = useState(() => ({account, pending:pendingOrder(account)}));
-  if (recovery.account !== account) setRecovery({account, pending:pendingOrder(account)});
-  const setPending = pending => setRecovery({account, pending});
+  const [pending, setPending] = useState(() => pendingOrder(account));
   const [previousTotal, setPreviousTotal] = useState(null);
   const mounted = useRef(false);
-  useEffect(()=>{ mounted.current = true; return ()=>{ mounted.current = false; }; },[]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const submitLock = useRef(false);
+  const draftEdited = useRef(Boolean(guestDraft));
+  useEffect(() => {
+    if (draftEdited.current) saveCheckoutDraft(account, draft);
+    if (guestDraft) clearCheckoutDraft(null);
+  }, [account, draft, guestDraft]);
   useEffect(() => {
     const sync = event => {
       if (!submitLock.current && (event.key === storageKey(account) || event.key === null)) {
-        setRecovery({account, pending:pendingOrder(account)});
+        setPending(pendingOrder(account));
       }
     };
     window.addEventListener('storage', sync);
@@ -98,7 +111,6 @@ function CheckoutForm({ toast }) {
   // Phuong thuc giao hang lay tu DB (quan tri cau hinh), khong hardcode o FE.
   function reloadShipping() {
     setStep(0);
-    setShippingMethod('');
     setShipState('loading');
     setSubmitErr('');
     retryShipping(n => n + 1);
@@ -108,9 +120,10 @@ function CheckoutForm({ toast }) {
     getShippingMethods()
       .then((items) => {
         if (!alive) return;
-        const available = items.filter(m => m.code && m.code !== 'pickup');
+        const available = items.filter(m => m.code && m.code.toLowerCase() !== 'pickup');
         setShipMethods(available);
-        setShippingMethod(available[0]?.code || '');
+        setF(current => available.some(method => method.code === current.shipping_method) ? current
+          : { ...current, shipping_method: available[0]?.code || '' });
         setShipState(available.length ? 'ready' : 'empty');
       })
       .catch(() => { if (alive) setShipState('error'); });
@@ -153,6 +166,7 @@ function CheckoutForm({ toast }) {
 
   function updateField(e) {
     const { name, value } = e.target;
+    draftEdited.current = true;
     setF(current => ({ ...current, [name]: value }));
     if (errs[name] || (name === 'email' && !f.phone.trim())) {
       setErrs(current => ({ ...current, [name]: undefined, ...(name === 'email' && !f.phone.trim() ? { phone: undefined } : {}) }));
@@ -217,8 +231,7 @@ function CheckoutForm({ toast }) {
       items,
       address: pickup ? '' : f.address.trim(),
       promo_code: code || undefined,
-      // Nhan tai cua hang: khong gui phuong thuc giao (server luon tinh phi = 0).
-      shipping_method: f.delivery_type === 'pickup' ? undefined : (shippingMethod || undefined),
+      shipping_method: pickup ? undefined : shippingMethod,
     };
     await finish(payload);
   }
@@ -232,14 +245,21 @@ function CheckoutForm({ toast }) {
       const d = await checkout(account,payload,()=>JSON.stringify([getCart(),getCoupon()]));
       if (!mounted.current) return;
       setPending(false);
+      if (d.missing) {
+        basket.retry();
+        toast?.info('Phiên đặt hàng đã thay đổi ở tab khác. Hãy kiểm tra biên nhận hoặc tra cứu trước khi đặt tiếp.');
+        return;
+      }
       if (d.closed) {
         d.acknowledge();
         basket.retry();
         toast?.info('Lần đặt trước chưa tạo đơn. Hãy kiểm tra lại trước khi đặt.');
         return;
       }
-      if (d.unchanged && items === getCart() && code === getCoupon()) clearCart();
       d.acknowledge();
+      if (d.unchanged) clearCartIfUnchanged(items, code);
+      draftEdited.current = false;
+      clearCheckoutDraft(account);
       nav('/xac-nhan?code=' + encodeURIComponent(d.code), {replace:true});
     } catch (ex) {
       if (!mounted.current) return;
@@ -265,7 +285,7 @@ function CheckoutForm({ toast }) {
     }
   }
 
-  if (recovery.pending && auth.status !== 'unknown') return (
+  if (pending) return (
     <section className="cf-page cafe-scope checkout-page">
       <div className="checkout-recovery">
         <h1>Kiểm tra lần đặt hàng trước</h1>
@@ -356,6 +376,9 @@ function CheckoutForm({ toast }) {
               {/* heading-order (WCAG): h1 -> h2 (khong nhay cap). CSS giong h3 cu. */}
               <div className="ck-block">
               <h2 className="ck-h" tabIndex={-1}>Thông tin liên hệ</h2>
+              {auth.status === 'guest' && <Link to="/tai-khoan/dang-nhap" state={{ from: '/thanh-toan' }}>
+                Đăng nhập để dùng địa chỉ đã lưu
+              </Link>}
               <Field label="Họ tên" required error={errs.name}>
                 <Input name="name" value={f.name} onChange={updateField} maxLength={120} autoComplete="name" />
               </Field>
@@ -381,6 +404,7 @@ function CheckoutForm({ toast }) {
                       onChange={(e) => {
                         const a = addresses.find((x) => String(x.id) === e.target.value);
                         if (!a) return;
+                        draftEdited.current = true;
                         setF({
                           ...f,
                           address: [a.address, a.ward, a.district, a.city].filter(Boolean).join(', '),
@@ -408,7 +432,7 @@ function CheckoutForm({ toast }) {
                   <button type="button" className="ui-btn btn-ghost" onClick={reloadShipping}>Thử lại</button>
                 </>}</div> :
               <Field label="Phương thức giao">
-                <Select value={shippingMethod} onChange={(e) => setShippingMethod(e.target.value)}>
+                <Select name="shipping_method" value={shippingMethod} onChange={updateField}>
                   {shipMethods.map((m) => (
                     <option key={m.code} value={m.code}>
                       {m.name}{Number(m.fee) ? ' · ' + fmtVND(m.fee) : ''}{m.free_over ? ' (miễn phí từ ' + fmtVND(m.free_over) + ')' : ''}{m.eta_text ? ' · ' + m.eta_text : ''}

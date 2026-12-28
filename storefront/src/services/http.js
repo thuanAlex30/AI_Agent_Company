@@ -126,6 +126,7 @@ export async function request(path, opts = {}) {
         const res = await fetch(BASE + path, {
           method,
           signal: controller.signal,
+          ...(isGet && opts.cache === false ? { cache: 'no-store' } : {}),
           headers: {
             'Content-Type': 'application/json',
             ...(opts.headers || {}),

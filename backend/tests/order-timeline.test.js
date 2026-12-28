@@ -48,10 +48,9 @@ test('lookup: cam cache du lieu ca nhan (no-store + Vary)', () => {
   assert.ok(/Vary.*X-Contact/.test(lookupSrc), 'phai khai bao Vary theo header xac thuc');
 });
 
-test('lookup: uu tien header X-Contact hon query string', () => {
-  // Thu tu phai la header TRUOC, query sau (query chi de tuong thich).
-  const m = /req\.headers\['x-contact'\] \|\| req\.query\.contact/.exec(lookupSrc);
-  assert.ok(m, 'X-Contact phai duoc doc truoc query.contact');
+test('lookup: only accept X-Contact, never contact in the URL', () => {
+  assert.match(lookupSrc, /normContact\(req\.headers\['x-contact'\] \|\| ''\)/);
+  assert.doesNotMatch(lookupSrc, /req\.query(?:\.contact|\[['"]contact['"]\])/);
 });
 
 test('storefront api: khong dua PII vao query string', () => {

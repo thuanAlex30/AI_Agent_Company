@@ -1,107 +1,86 @@
-// scripts/e2e-idempotency.cjs — E2E: gui 5 LAN cung 1 Idempotency-Key,
-// xac nhan CHI TAO DUNG 1 DON (spec §7.3 — "sinh 1 Idempotency-Key cho moi
-// luot dat... cho gui lai cung khoa tranh tao don trung").
-//
-//   node scripts/e2e-idempotency.cjs [baseUrl]
-const http = require('http');
-const crypto = require('crypto');
+// Run against a storefront origin or a backend connected to an isolated test database.
+// The function also runs inside Chrome from e2e-browser.cjs.
+async function exerciseIdempotency(base, attempts = 5) {
+  const contact = '0912345678';
+  const url = path => new URL('/api/public' + path, base);
+  async function request(path, { body, headers } = {}) {
+    const response = await fetch(url(path), {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json', ...headers } : headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json();
+    return { status: response.status, ...result };
+  }
+  const hex = bytes => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  const digest = async value => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  const [catalog, shipping] = await Promise.all([
+    request('/products?limit=50'),
+    request('/shipping-methods'),
+  ]);
+  const pick = catalog.data?.items.find(item => !item.is_combo && item.stock === 'in_stock' && item.max_quantity > 0);
+  if (!pick) throw new Error('Không tìm được món còn hàng, HTTP ' + catalog.status);
+  const method = shipping.data?.items.find(item => item.code && item.code !== 'pickup');
+  if (!method) throw new Error('Không tìm được phương thức giao, HTTP ' + shipping.status);
 
-const BASE = process.argv[2] || 'http://127.0.0.1:3000';
-const ATTEMPTS = 5;
+  const basket = {
+    items: [{ sku: pick.sku, qty: 1 }],
+    delivery_type: 'delivery',
+    shipping_method: method.code,
+  };
+  const quote = await request('/orders/quote', { body: basket });
+  if (!quote.data?.complete || !quote.data.quote_id) {
+    throw new Error('Không nhận được báo giá giao hàng, HTTP ' + quote.status + ' ' + (quote.error?.code || ''));
+  }
 
-function req(method, path, body, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const url = new URL(path, BASE);
-    const data = body ? Buffer.from(JSON.stringify(body)) : null;
-    const r = http.request(
-      url,
-      {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(data ? { 'Content-Length': data.length } : {}),
-          ...headers,
-        },
-      },
-      (res) => {
-        let buf = '';
-        res.on('data', (c) => (buf += c));
-        res.on('end', () => {
-          let parsed = null;
-          try { parsed = JSON.parse(buf); } catch {}
-          resolve({ status: res.statusCode, body: parsed, raw: buf });
-        });
-      }
-    );
-    r.on('error', reject);
-    if (data) r.write(data);
-    r.end();
+  const order = {
+    ...basket,
+    expected_account: null,
+    name: 'Khach E2E Idem',
+    phone: contact,
+    address: '123 Duong E2E',
+    pay_method: 'cash',
+    quote_id: quote.data.quote_id,
+  };
+  const proof = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const fingerprint = await digest(JSON.stringify(order));
+  const key = await digest(proof + fingerprint);
+  const replies = await Promise.all(Array.from({ length: attempts }, () =>
+    request('/orders', { body: { ...order, proof }, headers: { 'Idempotency-Key': key } })));
+  const results = replies.map(({ status, data, error }) => ({
+    status, code: data?.code, id: data?.id, deduped: data?.deduped === true, error: error?.code,
+  }));
+  const codes = [...new Set(results.map(result => result.code).filter(Boolean))];
+  const ids = [...new Set(results.map(result => result.id).filter(Boolean))];
+  const created = results.filter(result => !result.deduped);
+  const deduplicated = results.every(result => [200, 201].includes(result.status) && result.code && result.id)
+    && created.length === 1 && codes.length === 1 && ids.length === 1
+    && replies.every(reply => typeof reply.data?.lookup_token === 'string' && reply.data.lookup_token.length > 0);
+  const winner = replies.find(reply => reply.data?.code && !reply.data.deduped)?.data;
+  const lookup = winner?.code && await request('/orders/' + encodeURIComponent(winner.code), {
+    headers: winner.lookup_token ? { 'X-Lookup-Token': winner.lookup_token } : { 'X-Contact': contact },
   });
+  return {
+    sku: pick.sku,
+    results,
+    deduplicated,
+    lookup: lookup?.status === 200 && lookup.ok === true && lookup.data?.code === winner.code,
+  };
 }
 
-(async () => {
-  // Lay 1 mon co ton kho
-  const cat = await req('GET', '/api/public/products?limit=20');
-  const items = cat.body && cat.body.data && cat.body.data.items;
-  if (!items || !items.length) throw new Error('khong lay duoc san pham');
-  // Lay 1 mon CON TON KHO. Seed co san pham het hang (out_of_stock) dung de
-  // test 409, nen phai loc theo ton kho — neu khong E2E se chon dung mon het
-  // hang va bao FAIL oan (backend tra 409 STOCK_SHORTAGE la DUNG nghiep vu).
-  const pick = items.find((p) => !p.is_combo && p.stock !== 'out_of_stock')
-    || items.find((p) => p.stock !== 'out_of_stock');
-  if (!pick) throw new Error('khong co san pham nao con ton kho de test');
+module.exports = { exerciseIdempotency };
 
-  const key = 'e2e-' + crypto.randomBytes(12).toString('hex');
-  const payload = {
-    name: 'Khach E2E',
-    phone: '0912345678',
-    address: '123 Duong Test',
-    pay_method: 'cash',
-    items: [{ sku: pick.sku, qty: 1 }],
-  };
-
-  console.log('SKU:', pick.sku);
-  console.log('Idempotency-Key:', key);
-  console.log('So lan gui:', ATTEMPTS);
-  console.log('');
-
-  const results = [];
-  let lookupToken = null;
-  for (let i = 1; i <= ATTEMPTS; i++) {
-    const r = await req('POST', '/api/public/orders', payload, { 'Idempotency-Key': key });
-    const d = (r.body && r.body.data) || {};
-    // Token tra cuu chi duoc tra LAN DAU (don moi). Lan dedup khong tra (chong lo).
-    if (!d.deduped && d.lookup_token) lookupToken = d.lookup_token;
-    results.push({ i, status: r.status, code: d.code, id: d.id, deduped: !!d.deduped });
-    console.log(
-      `  lan ${i}: HTTP ${r.status}  code=${d.code || '-'}  id=${d.id || '-'}  deduped=${d.deduped ? 'YES' : 'no'}` +
-        (r.status >= 400 ? '  err=' + JSON.stringify(r.body).slice(0, 120) : '')
-    );
-  }
-
-  const codes = [...new Set(results.map((r) => r.code).filter(Boolean))];
-  const ids = [...new Set(results.map((r) => r.id).filter(Boolean))];
-  const okStatuses = results.every((r) => r.status === 200 || r.status === 201);
-
-  console.log('\nKET QUA');
-  console.log('  Ma don duy nhat:', codes.join(', ') || '(khong co)');
-  console.log('  Id don duy nhat :', ids.join(', ') || '(khong co)');
-  console.log('  So don distinct :', codes.length, '(mong doi = 1)');
-
-  const pass = okStatuses && codes.length === 1 && ids.length === 1 && results.filter((r) => !r.deduped).length === 1;
-  console.log('\n' + (pass ? 'PASS: 5 lan gui -> CHI 1 don duoc tao.' : 'FAIL: van co >1 don hoac loi HTTP.'));
-
-  // Don do tao (khong phai dedup) la don duy nhat -> xac nhan DB.
-  // Tra cuu yeu 2 yeu to (ma don + SĐT/email hoac X-Lookup-Token) — dung
-  // lookup_token tra ve luc tao don, neu khong co thi fallback sang ?contact=.
-  const created = results.filter((r) => !r.deduped);
-  if (created.length === 1 && created[0].code) {
-    const headers = lookupToken ? { 'X-Lookup-Token': lookupToken } : {};
-    const look = await req('GET', '/api/public/orders/' + created[0].code + '?contact=0912345678', null, headers);
-    const okLookup = look.status === 200 && look.body && look.body.ok !== false;
-    console.log('Xac nhan don trong DB (GET /orders/:code):', okLookup ? 'OK' : 'FAIL ' + look.status,
-      JSON.stringify(look.body).slice(0, 200));
-    if (!okLookup) process.exitCode = 1;
-  }
-  process.exit(pass && !process.exitCode ? 0 : 1);
-})().catch((e) => { console.error('LOI:', e.message); process.exit(1); });
+if (require.main === module) {
+  globalThis.crypto ||= require('node:crypto').webcrypto;
+  const base = process.argv[2] || 'http://127.0.0.1:3000';
+  exerciseIdempotency(base).then(({ sku, results, deduplicated, lookup }) => {
+    console.log('SKU:', sku);
+    console.table(results);
+    console.log(deduplicated ? 'PASS: 5 yêu cầu đồng thời tạo đúng một đơn.' : 'FAIL: Lỗi idempotency hoặc HTTP.');
+    console.log(lookup ? 'PASS: Tra cứu đúng đơn vừa tạo.' : 'FAIL: Không xác minh được đơn vừa tạo.');
+    process.exitCode = deduplicated && lookup ? 0 : 1;
+  }, error => {
+    console.error('LỖI:', error.message);
+    process.exitCode = 1;
+  });
+}

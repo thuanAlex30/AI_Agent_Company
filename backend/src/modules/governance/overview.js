@@ -11,9 +11,9 @@ const { todayVN, sinceVN } = require('../../common/db');
 const scopeMod = require('../../common/scope');
 
 // 1 khoi loi -> tra placeholder (khong lo du lieu)
-async function safe(fn, fallback) {
+async function safe(fn) {
   try { return await fn(); }
-  catch (e) { return { status: 'error', message: String(e.message || e).slice(0, 120) }; }
+  catch { return { status: 'error', message: 'Chưa tải được số liệu phòng ban.' }; }
 }
 
 const HIDDEN = { hidden: true };
@@ -57,13 +57,13 @@ async function getOverview(conn, user) {
       const won = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='won'");
       const lost = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='lost'");
       const w = Number(won?.c || 0), l = Number(lost?.c || 0);
-      const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : 0;
+      const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : null;
       // retention = khach >=2 don / khach >=1 don (glossary v6.1)
       // PHASE 4 (A10): cung dieu kien "da duyet" cho retention.
       const revSql = require('../sales/service').APPROVED_REVENUE_SQL;
       const r1 = await one('orders', `SELECT COUNT(DISTINCT customer_id) c FROM orders o WHERE ${revSql}`);
       const r2 = await one('orders', `SELECT COUNT(*) c FROM (SELECT customer_id FROM orders o WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers`);
-      const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : 0;
+      const retention = Number(r1?.c) ? Math.round(Number(r2.c) / Number(r1.c) * 1000) / 10 : null;
       return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
     });
   } else {
@@ -73,12 +73,9 @@ async function getOverview(conn, user) {
   // --- MARKETING ----------------------------------------------------------
   if (want('marketing')) {
     out.marketing = await safe(async () => {
-      const rows = isGlobal ? await c.query('SELECT * FROM v_campaign_roi')
-        : await scopeMod.scopedList(c, user, 'campaigns', 'SELECT v.* FROM campaigns m JOIN v_campaign_roi v ON v.campaign_id=m.id');
-      const leads = rows.reduce((s, r) => s + Number(r.leads || 0), 0);
-      const orders = rows.reduce((s, r) => s + Number(r.orders || 0), 0);
-      const cost = rows.reduce((s, r) => s + Number(r.cost || 0), 0);
-      return { campaigns: rows.length, leads, orders, cost };
+      return one('campaigns', `SELECT COUNT(*) AS campaigns, COALESCE(SUM(v.leads),0) AS leads,
+         COALESCE(SUM(v.orders),0) AS orders, COALESCE(SUM(v.cost),0) AS cost
+         FROM campaigns m JOIN v_campaign_roi v ON v.campaign_id=m.id`);
     });
   } else {
     out.marketing = HIDDEN;
@@ -93,8 +90,8 @@ async function getOverview(conn, user) {
         : await one('tickets', 'SELECT AVG(r.stars) a, COUNT(*) c FROM tickets t JOIN ratings r ON r.ticket_id=t.id');
       const res = await one('tickets', "SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets t WHERE status IN ('resolved','closed')");
       const rc = Number(res?.c || 0), rs = Number(res?.s || 0);
-      const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : 100;
-      return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a ? Math.round(Number(csat.a) * 100) / 100 : 0, fcr };
+      const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : null;
+      return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a != null ? Math.round(Number(csat.a) * 100) / 100 : null, fcr };
     });
   } else {
     out.cskh = HIDDEN;
@@ -103,11 +100,15 @@ async function getOverview(conn, user) {
   // --- OPS (van hanh) -----------------------------------------------------
   if (want('ops')) {
     out.ops = await safe(async () => {
-      const alerts = await c.query('SELECT p.sku, COALESCE((SELECT SUM(qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock, p.stock_alert FROM products p');
-      const low = alerts.filter((r) => Number(r.stock) <= Number(r.stock_alert)).length;
+      // Stock belongs to supply. An operations-only department can still see
+      // its shipments, without receiving company-wide inventory indicators.
+      const alerts = want('supply') ? await one('stock_moves', `WITH stock AS (
+        SELECT s.product_sku, SUM(s.qty) AS qty FROM stock_moves s WHERE TRUE GROUP BY s.product_sku
+      ) SELECT COUNT(*) AS low FROM products p LEFT JOIN stock ON stock.product_sku=p.sku
+        WHERE COALESCE(stock.qty,0) <= p.stock_alert`) : null;
       const ship = await one('shipments', "SELECT COUNT(*) c FROM shipments sh WHERE status IN ('pending','shipping')");
       const sop = await byDept("SELECT COUNT(*) c FROM sop_tasks WHERE status='overdue'");
-      return { stock_low: low, shipments_open: Number(ship?.c || 0), sop_overdue: Number(sop?.c || 0) };
+      return { stock_low: alerts ? Number(alerts.low) : null, shipments_open: Number(ship?.c || 0), sop_overdue: Number(sop?.c || 0) };
     });
   } else {
     out.ops = HIDDEN;
@@ -117,7 +118,7 @@ async function getOverview(conn, user) {
   if (want('supply')) {
     out.supply = await safe(async () => {
       const po = await one('purchase_orders', "SELECT COUNT(*) c FROM purchase_orders po WHERE status IN ('draft','pending_approval','approved','sent')");
-      const sup = await c.get('SELECT COUNT(*) c FROM suppliers');
+      const sup = await one('suppliers', 'SELECT COUNT(*) c FROM suppliers sp');
       return { po_open: Number(po?.c || 0), suppliers: Number(sup?.c || 0) };
     });
   } else {

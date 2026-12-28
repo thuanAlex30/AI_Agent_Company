@@ -24,8 +24,8 @@ const tasks = require('./tasks');
 const { verifierForTool } = require('./verification');
 
 const MAX_EVENTS_PER_RUN = Number(process.env.AI_MAX_EVENTS_PER_RUN || 20);
-const MAX_ATTEMPTS = Number(process.env.AI_EVENT_MAX_ATTEMPTS || 5);
-const EVENT_LEASE_MINUTES = Number(process.env.AI_EVENT_LEASE_MINUTES || 15);
+const MAX_ATTEMPTS = Math.min(100, Math.max(1, Math.trunc(Number(process.env.AI_EVENT_MAX_ATTEMPTS)) || 5));
+const EVENT_LEASE_MINUTES = Math.min(60, Math.max(0.05, Number(process.env.AI_EVENT_LEASE_MINUTES) || 15));
 // Identity duy nhat MOI instance (pid co the tai su dung sau restart).
 const CONSUMER_ID = `${require('os').hostname()}:${process.pid}:${crypto.randomBytes(4).toString('hex')}`;
 
@@ -35,12 +35,11 @@ const CONSUMER_ID = `${require('os').hostname()}:${process.pid}:${crypto.randomB
  */
 async function renewEventLease(ev) {
   if (!ev || !ev.locked_by || ev.locked_generation == null) return false;
-  const until = new Date(Date.now() + EVENT_LEASE_MINUTES * 60000).toISOString();
   const r = await db.run(
-    `UPDATE ai_events SET locked_until=?
+    `UPDATE ai_events SET locked_until=clock_timestamp() + ? * INTERVAL '1 minute'
       WHERE id=? AND locked_by=? AND locked_generation=? AND status='processing'
-        AND locked_until IS NOT NULL AND locked_until > NOW()`,
-    [until, ev.id, ev.locked_by, Number(ev.locked_generation)]
+        AND locked_until > clock_timestamp()`,
+    [EVENT_LEASE_MINUTES, ev.id, ev.locked_by, Number(ev.locked_generation)]
   );
   return Number(r?.changes || 0) > 0;
 }
@@ -65,7 +64,7 @@ function newPlanCode() {  const d = new Date();
 // Su kien DON HANG do order-playbook.js xu ly (xac dinh, khong chan doan).
 const orderPlaybook = require('./order-playbook');
 const ORDER_EVENTS = orderPlaybook.ORDER_EVENTS;
-const handleOrderEvent = (ev) => orderPlaybook.handleOrderEvent(ev, { createPlan });
+const handleOrderEvent = (ev) => orderPlaybook.handleOrderEvent(ev, { createPlan, transaction: (work) => eventTransaction(ev, work) });
 
 const EVENT_TO_ISSUE = {
   revenue_drop: 'revenue_drop',
@@ -134,26 +133,33 @@ async function emitEvent({ event_type, entity_type = null, entity_id = null, dep
  * (process chet / restart khong de event ket vinh vien).
  */
 async function claimEvents(limit = MAX_EVENTS_PER_RUN) {
-  const until = new Date(Date.now() + EVENT_LEASE_MINUTES * 60000).toISOString();
+  const batch = Math.min(200, Math.max(1, Math.trunc(Number(limit)) || 20));
   // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done'). Tang generation
   // de consumer cu (da treo) khong the ghi de sau khi tinh day.
   await db.run(
     `UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL,
             locked_generation=COALESCE(locked_generation,0)+1,
             last_error=COALESCE(last_error,'lease het han')
-      WHERE status='processing' AND locked_until IS NOT NULL AND locked_until < NOW()`
+      WHERE id IN (SELECT id FROM ai_events WHERE status='processing' AND locked_until <= NOW()
+                    ORDER BY locked_until, id LIMIT ? FOR UPDATE SKIP LOCKED)`, [batch]
   );
   // 2. Claim nguyen tu: UPDATE ... RETURNING de 2 instance khong cung xu ly 1 event.
   //    locked_generation tang moi lan => token cua lan chiem huu nay.
   const rows = await db.query(
-    `UPDATE ai_events SET status='processing', attempts=attempts+1, locked_until=?, locked_by=?,
+    `UPDATE ai_events SET status='processing', attempts=attempts+1,
+            locked_until=clock_timestamp() + ? * INTERVAL '1 minute', locked_by=?,
             locked_generation=COALESCE(locked_generation,0)+1
-      WHERE id IN (SELECT id FROM ai_events WHERE status='pending' ORDER BY id
-                   LIMIT ${Number(limit) || 20} FOR UPDATE SKIP LOCKED)
+      WHERE id IN (SELECT e.id FROM ai_events e WHERE e.status='pending'
+                     AND (e.locked_until IS NULL OR e.locked_until <= NOW())
+                     AND (e.aggregate_version IS NULL OR NOT EXISTS (
+                       SELECT 1 FROM ai_events prior WHERE prior.entity_type=e.entity_type
+                         AND prior.entity_id=e.entity_id AND prior.status IN ('pending','processing')
+                         AND (prior.aggregate_version,prior.id) < (e.aggregate_version,e.id)))
+                   ORDER BY e.id LIMIT ? FOR UPDATE OF e SKIP LOCKED)
       RETURNING *`,
-    [until, CONSUMER_ID]
+    [EVENT_LEASE_MINUTES, CONSUMER_ID, batch]
   );
-  return rows || [];
+  return (rows || []).sort((a, b) => Number(a.id) - Number(b.id));
 }
 
 /**
@@ -169,9 +175,26 @@ function eventFence(claim) {
   }
   return {
     sql: ` AND status='processing' AND locked_by=? AND locked_generation=?
-           AND locked_until IS NOT NULL AND locked_until > NOW()`,
+           AND locked_until IS NOT NULL AND locked_until > clock_timestamp()`,
     params: [claim.locked_by, Number(claim.locked_generation)],
   };
+}
+
+// A retry after the plan committed but before acknowledgement reuses the
+// existing plan. Fence both ends of the write transaction, including learnings.
+function eventTransaction(ev, work) {
+  if (!ev.locked_by || ev.locked_generation == null) return db.tx(work);
+  return db.tx(async (c) => {
+    const f = eventFence(ev);
+    const sql = `SELECT id FROM ai_events WHERE id=?${f.sql}`;
+    const params = [ev.id, ...f.params];
+    if (!await c.lock(sql, params)) return { stale: true, reason: 'mat lease' };
+    const plan = await c.get('SELECT id,status FROM ai_plans WHERE trigger_event_id=? LIMIT 1', [ev.id]);
+    if (plan) return { plan_id: plan.id, status: plan.status, deduped: true };
+    const result = await work(c);
+    if (!await c.get(sql, params)) throw Object.assign(new Error('Event lease expired'), { code: 'STALE_CLAIM' });
+    return result;
+  });
 }
 
 /** Consumer con giu claim cua chinh no va lease con hieu luc khong. */
@@ -190,7 +213,7 @@ async function stillEventOwner(ev) {
  */
 async function finishEvent(id, { ok, error = null, claim = null } = {}) {
   // finishEvent luon yeu cau claim that (owner + generation). Khong co => tu choi.
-  if (!claim || !claim.locked_by || claim.locked_generation == null) {
+  if (!claim || String(claim.id) !== String(id) || !claim.locked_by || claim.locked_generation == null) {
     logger.warn('finishEvent tu choi: thieu claim/fence', { event: id });
     return false;
   }
@@ -202,19 +225,22 @@ async function finishEvent(id, { ok, error = null, claim = null } = {}) {
     );
     return Number(r?.changes || 0) > 0;
   }
-  const ev = await db.get('SELECT attempts FROM ai_events WHERE id=?', [id]);
-  const dead = Number(ev?.attempts || 0) >= MAX_ATTEMPTS;
-  const r = await db.run(
-    `UPDATE ai_events SET status=?, last_error=?, locked_until=NULL, locked_by=NULL WHERE id=?${fence.sql}`,
-    [dead ? 'dead' : 'pending', String(error || '').slice(0, 500), id, ...fence.params]
-  );
-  if (!Number(r?.changes || 0)) return false;
-  if (dead) {
-    // Het thu lai => dua vao hang doi nguoi, khong im lang mat su kien.
-    await db.run("INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,'normal','open',?)",
-      ['orchestrator', 'Su kien dieu hanh bi loi qua so lan thu', JSON.stringify({ event_id: id, error: String(error || '').slice(0, 300) })]);
-  }
-  return true;
+  return db.tx(async (c) => {
+    // Pending rows share the existing deadline column as a retry-after time.
+    const row = await c.get(
+      `UPDATE ai_events SET status=CASE WHEN attempts>=? THEN 'dead' ELSE 'pending' END,
+              last_error=?, locked_by=NULL,
+              locked_until=CASE WHEN attempts<? THEN clock_timestamp() +
+                LEAST(900, 5 * POWER(2, LEAST(attempts, 8))) * INTERVAL '1 second' END
+        WHERE id=?${fence.sql} RETURNING status`,
+      [MAX_ATTEMPTS, String(error || '').slice(0, 500), MAX_ATTEMPTS, id, ...fence.params]);
+    if (!row) return false;
+    if (row.status === 'dead') {
+      await c.run("INSERT INTO ai_fallback(agent_key,reason,severity,status,payload) VALUES(?,?,'normal','open',?)",
+        ['orchestrator', 'Su kien dieu hanh bi loi qua so lan thu', JSON.stringify({ event_id: id, error: String(error || '').slice(0, 300) })]);
+    }
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +361,7 @@ async function handleEvent(ev) {
     const fp = [verdict.reason, ev.id, ...fence.params];
     if (verdict.action === 'defer') {
       // Producer moi hon consumer: tra event ve hang doi, xu ly sau khi nang cap.
-      const r = await db.run(`UPDATE ai_events SET status='pending', locked_until=NULL, locked_by=NULL, last_error=? WHERE id=?${fence.sql}`, fp);
+      const r = await db.run(`UPDATE ai_events SET status='pending', locked_until=NOW()+INTERVAL '15 minutes', locked_by=NULL, last_error=? WHERE id=?${fence.sql}`, fp);
       if (!Number(r?.changes || 0)) return { stale: true, reason: 'consumer khong con giu event' };
       return { deferred: true, reason: verdict.reason };
     }
@@ -360,7 +386,7 @@ async function handleEvent(ev) {
 
   // UNDERSTAND: khong co su kien nghiep vu => khong bia van de.
   if (!issue) {
-    return db.tx(async (c) => {
+    return eventTransaction(ev, async (c) => {
       const plan = await createPlan(c, {
         objective: `Ghi nhan su kien ${ev.event_type}`,
         dept_code: ev.dept_code || null,
@@ -421,7 +447,7 @@ async function handleEvent(ev) {
   const isProblem = diagnosis.is_problem === true;
   const unknown = isUnknownDiagnosis(diagnosis);
   if (!isProblem && !unknown) {
-    return db.tx(async (c) => {
+    return eventTransaction(ev, async (c) => {
       const plan = await createPlan(c, {
         objective: `Kiem tra ${issue}: khong thay van de`,
         dept_code: ev.dept_code || null, diagnosis,
@@ -436,7 +462,7 @@ async function handleEvent(ev) {
     });
   }
 
-  return db.tx(async (c) => {
+  return eventTransaction(ev, async (c) => {
     const plan = await createPlan(c, {
       objective: `Xu ly ${issue}: ${String(diagnosis.finding || '').slice(0, 200)}`,
       dept_code: ev.dept_code || null, diagnosis,
@@ -523,7 +549,7 @@ async function handleAgentFinding(ev) {
   const findings = Array.isArray(payload.findings) ? payload.findings : [];
   const actions = Array.isArray(payload.actions) ? payload.actions : [];
 
-  return db.tx(async (c) => {
+  return eventTransaction(ev, async (c) => {
     const plan = await createPlan(c, {
       objective: `Xu ly phat hien tu ${agentKey || 'agent'}: ${String(findings[0]?.message || payload.status || '').slice(0, 200)}`,
       dept_code: dept,

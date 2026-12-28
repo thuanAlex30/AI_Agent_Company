@@ -182,7 +182,7 @@ router.put('/notifications/preferences', async (req, res) => {
 
 // Rate-limit rieng cho stream: 1 ket noi / tab, nhung chan mo hang loat.
 const streams = new Map(); // userId -> so ket noi
-const MAX_STREAMS_PER_USER = Number(process.env.NOTIFY_MAX_STREAMS_PER_USER || 8);
+const MAX_STREAMS_PER_USER = Math.max(1, Math.trunc(Number(process.env.NOTIFY_MAX_STREAMS_PER_USER)) || 8);
 
 // GET /notifications/stream  (SSE)
 // Luu y: EventSource KHONG gui duoc header tuy y, nen dung cookie phien
@@ -204,6 +204,8 @@ router.get('/notifications/stream', async (req, res) => {
     streams.set(userId, current + 1);
     const sub = hub.createSubscriber({ userId, res, user: req.user, replaying: true });
     let heartbeat = null;
+    let expiry = null;
+    const socket = req.socket;
     let cleanedUp = false;
     /**
      * Don dep IDEMPOTENT — day la diem tung gay loi P0.
@@ -222,6 +224,9 @@ router.get('/notifications/stream', async (req, res) => {
       if (cleanedUp) return;
       cleanedUp = true;
       if (heartbeat) { clearTimeout(heartbeat); heartbeat = null; }
+      clearTimeout(expiry);
+      socket?.off('close', cleanup);
+      socket?.off('error', cleanup);
       hub.removeSubscriber(sub);
       require('../common/notify-bridge').unwatch(userId);
       const n = (streams.get(userId) || 1) - 1;
@@ -233,14 +238,25 @@ router.get('/notifications/stream', async (req, res) => {
     res.on('finish', cleanup);
     res.on('error', cleanup);
     // Socket-level: bat truong hop proxy cat TCP ma res khong phat close.
-    if (res.socket) res.socket.on('close', cleanup);
+    socket?.on('close', cleanup);
     // req 'error' (vd ECONNRESET khi client dong tab / proxy cat) PHAI duoc bat:
     // IncomingMessage la EventEmitter, 'error' khong co listener => process crash.
     req.on('error', cleanup);
-    if (req.socket) req.socket.on('error', cleanup);
+    socket?.on('error', cleanup);
     // Client chu dong dong (EventSource.close) => chuan hoa qua res.close.
     req.on('aborted', cleanup);
     const stop = () => { cleanup(); if (!res.destroyed) res.destroy(); };
+    // A refreshed cookie can reconnect. The old stream must not inherit its
+    // lifetime, even when replay is waiting for a slow socket to drain.
+    const expire = () => {
+      if (cleanedUp) return;
+      const left = req.tokenExpiresAt - Date.now();
+      if (left <= 0) { cleanup(); res.end(); return; }
+      expiry = setTimeout(expire, Math.min(left, 2147483647));
+      expiry.unref?.();
+    };
+    if (Number.isFinite(req.tokenExpiresAt)) expire();
+    if (cleanedUp) return;
     // Mo lai theo Last-Event-ID: phat lai thong bao moi hon moc client da nhan.
     //
     // LOI CU (da sua):
@@ -254,8 +270,12 @@ router.get('/notifications/stream', async (req, res) => {
     const replayedIds = [];
     const replaySet = new Set();
     let replayedThrough = null;
-    if (Number.isInteger(lastId) && lastId > 0) {
-      replayedThrough = lastId;
+    if (Number.isSafeInteger(lastId) && lastId > 0) {
+      // A cursor from another account or a restored database cannot suppress
+      // delivery to other tabs sharing this user's in-process high watermark.
+      const current = await get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [userId]);
+      if (cleanedUp) return;
+      replayedThrough = Math.min(lastId, Number(current.m));
       const BATCH = 200;
       const MAX_BATCHES = 25; // tran: phan con lai do sweep tiep tuc tu con tro nay
       let more = true;
@@ -281,15 +301,19 @@ router.get('/notifications/stream', async (req, res) => {
     // Danh dau user dang mo stream + cac id da replay (de sweep khong gui lai).
     // `replayedThrough` chi la con tro cho delivery truc tiep; dong outbox con
     // 'pending' khong bi con tro chan (xem notify-bridge.sweep()).
+    if (cleanedUp) return;
     await require('../common/notify-bridge').watch(userId, { replayedThrough, replayedIds });
+    if (cleanedUp) return;
     const snapshot = await get('SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS unread, COALESCE(MAX(id),0) AS last_id FROM notifications WHERE user_id=?', [userId]);
     sub.historyThrough = Number(snapshot.last_id);
     if (cleanedUp || !hub.writeFrame(sub, { event: 'ready', data: { unread: Number(snapshot.unread), through: sub.historyThrough } })) return stop();
-    sub.replaying = false;
+    if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
     for (const [id, data] of sub.pending) {
       if (replaySet.has(id) || id <= sub.historyThrough) continue;
       if (!hub.writeFrame(sub, { id, event: 'notification', data })) return stop();
+      if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
     }
+    sub.replaying = false;
     sub.pending = null;
 
     // Heartbeat giu ket noi qua proxy/NAT. De quy setTimeout (khong phai
@@ -305,7 +329,12 @@ router.get('/notifications/stream', async (req, res) => {
         .then(() => require('../common/auth').isSessionStillValid(userId, req.user && req.user.av))
         .then((stillValid) => {
           if (cleanedUp) return;
-          if (!stillValid) { try { res.end(); } catch { /* dong */ } cleanup(); return; }
+          if (!stillValid) {
+            hub.writeFrame(sub, { event: 'session', data: { reason: 'revoked' } });
+            cleanup();
+            res.end();
+            return;
+          }
           if (!hub.writeRaw(res, ': ping\n\n')) { cleanup(); return; }
           heartbeat = setTimeout(beat, 25000);
           heartbeat.unref?.();

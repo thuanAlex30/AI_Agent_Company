@@ -12,7 +12,10 @@ const APPROVAL_LIMIT = 100;
 const fmtDate = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '—');
 const requesterName = (a) => a.requester_username || (a.requester != null ? 'Người dùng #' + a.requester : 'Hệ thống');
 const summaryColumns = [
-  { key: 'ref_code', head: 'Mã chứng từ', render: (a) => <b>{a.ref_code || ('#' + a.ref_id)}</b> },
+  { key: 'ref_code', head: 'Mã chứng từ', render: (a) => <>
+    <b>{a.ref_code || ('#' + a.ref_id)}</b>
+    {a.ref_type === 'contract' && a.contract_revision != null && <small> · Phiên bản {a.contract_revision}</small>}
+  </> },
   { key: 'ref_type', head: 'Loại chứng từ' },
   { key: 'ref_amount', head: 'Số tiền', align: 'right', render: (a) => a.ref_amount != null ? <b>{fmtVND(a.ref_amount)}</b> : '—' },
   { key: 'requester', searchValue: requesterName, head: 'Người đề xuất', sortValue: requesterName, render: requesterName },
@@ -37,7 +40,8 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   const m = useMutation(async (payload) => {
     await api('/api/approvals/' + payload.id + '/decide', {
       method: 'POST',
-      body: JSON.stringify({ decision: payload.decision, decision_note: payload.decision_note || null }),
+      body: JSON.stringify({ decision: payload.decision, decision_note: payload.decision_note || null,
+        contract_revision: payload.contract_revision }),
     });
     toast(payload.decision === 'approved' ? 'Đã duyệt ' + (payload.ref_code || ('#' + payload.id)) : 'Đã từ chối ' + (payload.ref_code || ('#' + payload.id)), 'ok');
     reload();
@@ -60,7 +64,9 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
     setOpened(intent);
   }
   const current = confirm && pending.find(a => a.id === confirm.approval.id);
-  const outdated = !!confirm && (!current || ['ref_id', 'ref_amount', 'level', 'requester', 'ref_code'].some(k => current[k] !== confirm.approval[k]));
+  const outdated = !!confirm && (!canDecide || !current || m.error?.status === 409 ||
+    ['ref_type', 'ref_id', 'ref_amount', 'level', 'requester', 'ref_code', 'note', 'contract_revision']
+      .some(k => current[k] !== confirm.approval[k]));
   const openDecision = (a, decision) => { m.setError(null); setNote(''); setConfirm({ approval: a, decision }); };
   const pendingValue = totals.pending_amount;
 
@@ -135,6 +141,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
             {outdated && <p role="alert">Chứng từ đã thay đổi. Đóng hộp thoại và kiểm tra lại trước khi quyết định.</p>}
             <dl className="decision-details">
               <div><dt>Chứng từ</dt><dd>{confirm.approval.ref_code || ('#' + confirm.approval.ref_id)}</dd></div>
+              {confirm.approval.ref_type === 'contract' && <div><dt>Phiên bản hợp đồng</dt><dd>{confirm.approval.contract_revision ?? '—'}</dd></div>}
               {confirm.approval.ref_amount != null && <div><dt>Số tiền</dt><dd>{fmtVND(confirm.approval.ref_amount)}</dd></div>}
               <div><dt>Người đề xuất</dt><dd>{requesterName(confirm.approval)}</dd></div>
               <div><dt>Thời điểm đề xuất</dt><dd>{fmtDate(confirm.approval.created_at)}</dd></div>
@@ -151,9 +158,10 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         onConfirm={() => {
           if (outdated || refreshing || error) return;
           const a = confirm.approval;
-          m.run({ id: a.id, decision: confirm.decision, ref_code: a.ref_code, decision_note: note.trim() || null })
+          m.run({ id: a.id, decision: confirm.decision, ref_code: a.ref_code, decision_note: note.trim() || null,
+            contract_revision: a.ref_type === 'contract' ? a.contract_revision : undefined })
             .then(() => setConfirm(null))
-            .catch(() => {});
+            .catch(err => { if ([400, 403, 409].includes(err.status)) reload(); });
         }} />
     </>
   );

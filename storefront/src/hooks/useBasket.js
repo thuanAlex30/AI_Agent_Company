@@ -13,16 +13,19 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
   const skus = JSON.stringify(items.map(i => i.sku));
   const [products, setProducts] = useState({});
   useEffect(() => {
-    let active = true;
-    getProductsBySkus(JSON.parse(skus)).then(map => {
-      if (active) setProducts({skus, map, attempt});
+    const controller = new AbortController();
+    const { signal } = controller;
+    getProductsBySkus(JSON.parse(skus), { signal, cache: attempt === 0 }).then(map => {
+      if (!signal.aborted) setProducts({skus, map, attempt});
     }, () => {
-      if (active) setProducts({skus, error: true, attempt});
+      if (!signal.aborted) setProducts({skus, error: true, attempt});
     });
-    return () => { active = false; };
+    return () => controller.abort();
   }, [skus, attempt]);
   const current = products.skus === skus && products.attempt === attempt;
-  const loading = items.length && (!current || (!products.map && !products.error));
+  const refreshing = !current && Boolean(products.map) &&
+    (products.skus === skus || items.every(item => products.map.has(item.sku)));
+  const loading = items.length && !refreshing && (!current || (!products.map && !products.error));
   const error = current && products.error;
   const rows = items.map(item => {
     const p = products.map?.get(item.sku);
@@ -31,7 +34,7 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
   const unavailable = rows.length > MAX_LINES || rows.some(r => r.missing || r.stock === 'out_of_stock' || !Number.isSafeInteger(r.qty) || r.qty < 1 || r.qty > Math.min(MAX_QTY, r.max_quantity ?? MAX_QTY));
   const body = JSON.stringify({items, promo_code:code || undefined,
     shipping_method: delivery === 'delivery' && method || undefined, delivery_type:delivery});
-  const key = ready && auth.status !== 'unknown' && items.length && !unavailable && !loading && !error
+  const key = ready && auth.status !== 'unknown' && items.length && !unavailable && !loading && !refreshing && !error
     ? JSON.stringify([body, attempt, shippingRevision, auth.status, auth.account?.id]) : '';
   const [response, setResponse] = useState({});
   const prices = useRef(new Map());
@@ -65,5 +68,5 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
   const changed = result.changed || rows.some(r => lines && Number(lines.get(r.sku).unit_price) !== Number(r.price));
   return {items, rows, loading, error, retry, unavailable, code, quote, lines, message, invalid, changed,
     errorCode: result.errorCode,
-    pending: Boolean(key && !quote && !message), valid: Boolean(quote && !invalid)};
+    pending: refreshing || Boolean(key && !quote && !message), valid: Boolean(quote && !invalid)};
 }

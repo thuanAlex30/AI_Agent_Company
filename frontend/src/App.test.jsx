@@ -77,7 +77,7 @@ describe('App', () => {
     expect(nav.getByRole('button', { name: 'QA' })).toHaveAttribute('aria-current', 'page');
     await userEvent.keyboard('/');
     expect(screen.getByRole('searchbox', { name: 'Lọc bảng trong trang' })).toHaveFocus();
-    await userEvent.click(nav.getByRole('button', { name: 'Sales' }));
+    await userEvent.click(nav.getByRole('button', { name: 'Kinh doanh' }));
     expect(window.location.hash).toBe('#/sales');
     act(() => window.history.back());
     await waitFor(() => expect(nav.getByRole('button', { name: 'QA' })).toHaveAttribute('aria-current', 'page'));
@@ -93,12 +93,12 @@ describe('App', () => {
       const input = await screen.findByRole('spinbutton');
       const nav = within(screen.getByRole('navigation', { name: 'Module nghiệp vụ' }));
       await userEvent.type(input, '42');
-      await userEvent.click(nav.getByRole('button', { name: 'Sales' }));
+      await userEvent.click(nav.getByRole('button', { name: 'Kinh doanh' }));
       expect(confirm).toHaveBeenCalledTimes(1);
       expect(input).toHaveValue(42);
       expect(window.location.hash).toBe('#/qa');
       await userEvent.clear(input);
-      await userEvent.click(nav.getByRole('button', { name: 'Sales' }));
+      await userEvent.click(nav.getByRole('button', { name: 'Kinh doanh' }));
       expect(window.location.hash).toBe('#/sales');
       expect(confirm).toHaveBeenCalledTimes(1);
     } finally { confirm.mockRestore(); }
@@ -114,9 +114,11 @@ describe('App', () => {
   });
 
   it('shows the same notification history in the bell and the linked page', async () => {
-    mockFetch({
+    const item = { id: 42, category: 'system', title: 'Báo cáo mới', priority: 'normal' };
+    const calls = mockFetch({
       '/api/auth/me': () => ({ body: okBody(ME_STAFF) }),
-      '/api/notifications?limit=30': () => ({ body: okBody([{ id: 42, category: 'system', title: 'Báo cáo mới', priority: 'normal' }]) }),
+      '/api/notifications?limit=30': () => ({ body: okBody([item]) }),
+      '/api/notifications?limit=31&sort=id': () => ({ body: okBody([item]) }),
       '/api/notifications/unread-count': () => ({ body: okBody({ unread: 1 }) }),
       '/api/notifications/preferences': () => ({ body: okBody([]) }),
       ...healthRoute(),
@@ -126,6 +128,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Chưa đọc: Báo cáo mới' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Xem tất cả thông báo' }));
     expect(await within(screen.getByRole('main')).findByRole('button', { name: 'Chưa đọc: Báo cáo mới' })).toBeInTheDocument();
+    expect(calls.mock.calls.some(([url]) => url === '/api/notifications?limit=31&sort=id')).toBe(true);
   });
 
   it('hien form dang nhap khi /api/auth/me tra 401', async () => {
@@ -147,8 +150,8 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'QA' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'IT' })).toBeInTheDocument();
     // Finance/HR khong co quyen -> KHONG hien
-    expect(screen.queryByRole('button', { name: 'Finance' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'HR' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tài chính' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nhân sự' })).toBeNull();
     // Pham vi do server quyet dinh duoc hien thi
     expect(screen.getByText(/qa · qa/)).toBeInTheDocument();
     // Version lay tu /api/health, khong hardcode
@@ -166,8 +169,9 @@ describe('App', () => {
       ...healthRoute(),
     });
     render(<App />);
-    for (const label of ['CEO', 'Sales', 'Marketing', 'CSKH', 'Ops / Kho', 'Finance', 'Product', 'QA', 'HR', 'IT', 'Legal']) {
-      expect(await screen.findByRole('button', { name: label })).toBeInTheDocument();
+    const nav = within(await screen.findByRole('navigation', { name: 'Module nghiệp vụ' }));
+    for (const label of ['CEO', 'Kinh doanh', 'Marketing', 'CSKH', 'Kho và vận hành', 'Tài chính', 'Sản phẩm', 'QA', 'Nhân sự', 'IT', 'Pháp chế']) {
+      expect(nav.getByRole('button', { name: label })).toBeInTheDocument();
     }
     expect(screen.getByText(/toàn công ty/)).toBeInTheDocument();
   });
@@ -194,8 +198,8 @@ describe('App', () => {
     });
     render(<App />);
     // Tai khoan owner: thay HR + Finance.
-    expect(await screen.findByRole('button', { name: 'HR' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Finance' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Nhân sự' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tài chính' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
     // Doi tai khoan roi dang nhap lai.
     who = 'staff';
@@ -204,8 +208,8 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: /Đăng nhập/i }));
     // STAFF khong duoc thay module cua owner.
     expect(await screen.findByRole('button', { name: 'QA' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'HR' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Finance' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nhân sự' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tài chính' })).toBeNull();
     expect(fetchFn).toBeTruthy();
   });
 

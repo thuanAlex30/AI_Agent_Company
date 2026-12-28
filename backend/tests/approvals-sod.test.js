@@ -46,6 +46,27 @@ async function cleanup(ctId, approvalIds = []) {
   await run('DELETE FROM contracts WHERE id=?', [ctId]);
 }
 
+test('a superseded contract or a stale dialog cannot approve the current revision', async () => {
+  const ct = await newContract();
+  try {
+    const mgr = await ensureUser('sod_mgr', 'manager');
+    const ceo = await ensureUser('sod_ceo', 'ceo', 'ceo');
+    const submit = note => gov.requestApproval(null, {
+      ref_type: 'contract', ref_id: ct.id, requester: mgr.id, level: 'ceo', note,
+    });
+    const first = await submit('Initial');
+    const second = await submit('Revised terms');
+    assert.ok(second.contract_revision > first.contract_revision);
+    for (const id of [first.id, second.id]) {
+      await assert.rejects(gov.decideApproval(null, id, {
+        decider: ceo.id, decision: 'approved', contract_revision: first.contract_revision,
+      }), { code: 'CONFLICT', status: 409 });
+    }
+    assert.equal((await get('SELECT status FROM approvals WHERE id=?', [second.id])).status, 'pending');
+    assert.equal((await get('SELECT status FROM contracts WHERE id=?', [ct.id])).status, 'pending_approval');
+  } finally { await cleanup(ct.id); }
+});
+
 test('F03-001/002: nguoi de xuat khong duoc duyet bat ky buoc nao cua chung tu', async () => {
   const ct = await newContract();
   const mgr = await ensureUser('sod_mgr', 'manager');

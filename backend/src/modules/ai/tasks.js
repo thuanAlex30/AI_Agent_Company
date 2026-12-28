@@ -33,6 +33,22 @@ const TASK_FLOW = {
 const STATUSES = Object.keys(TASK_FLOW);
 const TERMINAL = new Set(['completed', 'cancelled']);
 
+// Check the database clock after lock acquisition. NOW() would keep the
+// transaction's start time even after a long lock wait or tool execution.
+async function lockWorkerClaim(c, id, fence) {
+  if (fence?.owner && Number.isSafeInteger(fence.generation)) {
+    const row = await c.lock(
+      `SELECT * FROM ai_tasks WHERE id=? AND claimed_by=? AND claim_generation=?
+         AND status IN ('assigned','accepted','in_progress','verification_pending')`,
+      [id, fence.owner, fence.generation]);
+    if (row && await c.get(
+      `SELECT id FROM ai_tasks WHERE id=? AND claim_expires_at > clock_timestamp()
+       AND NOT EXISTS (SELECT 1 FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over'))`,
+      [id, id])) return row;
+  }
+  throw new AppError('STALE_CLAIM', 'Worker khong con giu claim (fencing)', 409);
+}
+
 function assertTransition(from, to) {
   if (from === to) return;
   if (!STATUSES.includes(to)) throw new AppError('VALIDATION', `Trang thai task "${to}" khong ton tai`, 400);
@@ -179,6 +195,9 @@ async function transition(conn, id, toStatus, { actor = 'system', actorType = 'a
   const now = new Date().toISOString();
   const sets = ['status=?', 'updated_at=?'];
   const params = [toStatus, now];
+  if (['cancelled', 'interrupted', 'blocked'].includes(toStatus)) {
+    sets.push('claimed_by=NULL', 'claim_expires_at=NULL', 'lease_heartbeat_at=NULL');
+  }
   if (toStatus === 'in_progress' && !task.started_at) { sets.push('started_at=?'); params.push(now); }
   if (toStatus === 'completed') { sets.push('completed_at=?'); params.push(now); }
   if (verification) {
@@ -199,10 +218,11 @@ async function transition(conn, id, toStatus, { actor = 'system', actorType = 'a
 async function assign(conn, id, { agentKey = null, userId = null, actor = 'system', actorType = 'ai', note = null }) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
-  const task = await c.get('SELECT * FROM ai_tasks WHERE id=?', [id]);
+  const task = await (c.lock || c.get)('SELECT * FROM ai_tasks WHERE id=?', [id]);
   if (!task) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
   if (TERMINAL.has(task.status)) throw new AppError('VALIDATION', 'Task da dong, khong gan lai', 400);
-  await c.run('UPDATE ai_tasks SET assignee_agent=COALESCE(?,assignee_agent), assignee_user=COALESCE(?,assignee_user), assignment_deadline_at=NULL, updated_at=? WHERE id=?',
+  await c.run(`UPDATE ai_tasks SET assignee_agent=COALESCE(?,assignee_agent), assignee_user=COALESCE(?,assignee_user),
+    assignment_deadline_at=NULL, claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL, updated_at=? WHERE id=?`,
     [agentKey, userId, new Date().toISOString(), id]);
   if (task.status === 'queued') {
     await c.run('UPDATE ai_tasks SET status=? WHERE id=? AND status=?', ['assigned', id, 'queued']);
@@ -404,7 +424,7 @@ async function reconcileUnownedTasks(conn, { now = new Date().toISOString(), lim
 }
 
 module.exports = {
-  TASK_FLOW, STATUSES, TERMINAL, assertTransition, slaHoursFor,
+  TASK_FLOW, STATUSES, TERMINAL, assertTransition, slaHoursFor, lockWorkerClaim,
   createTask, transition, assign, addEvidence, listTasks, scanSlaBreaches, reconcileUnownedTasks, openFallbackOnce,
   ASSIGN_WAIT_MINUTES,
   buildVerification: (conn, id, opts) => require('./verification').buildVerification(conn, id, opts),

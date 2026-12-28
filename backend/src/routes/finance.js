@@ -108,6 +108,7 @@ router.post('/transactions/import-csv', requirePerm('payments.write'), uploadCsv
 // reconcile — doi soat ghi payment that
 router.post('/reconcile/run', requirePerm('payments.write'), async (req, res) => {
   try {
+    enforceDept(req.user, 'finance', 'đối soát');
     const out = await tx((conn) => financeService.runReconciliation(conn));
     return ok(res, out);
   } catch (e) { return fail(res, e); }

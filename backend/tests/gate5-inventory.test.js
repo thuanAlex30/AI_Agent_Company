@@ -20,6 +20,15 @@ test.before(async () => {
 });
 
 async function cust() { return get("SELECT * FROM customers WHERE code='KH001'"); }
+
+test('concurrent adjustments have one movement, a changed payload conflicts', async () => {
+  const move = { sku: 'BANH-01', type: 'adjust', qty: 1, ref_code: 'count', idempotency_key: 'adjust-' + S };
+  const [a, b] = await Promise.all([supplyService.moveStock(null, move), supplyService.moveStock(null, move)]);
+  assert.equal(a.id, b.id);
+  assert.equal([a,b].filter(x => x.deduped).length, 1);
+  await assert.rejects(supplyService.moveStock(null, { ...move, qty: 2 }), { code: 'CONFLICT' });
+  assert.equal((await get('SELECT SUM(qty) AS n FROM stock_moves WHERE idempotency_key=?', [move.idempotency_key])).n, 1);
+});
 async function adminId() { return (await get("SELECT * FROM users WHERE username='admin'")).id; }
 
 test('g5-1: huy don combo hoan dung SKU thanh phan (A3)', async () => {

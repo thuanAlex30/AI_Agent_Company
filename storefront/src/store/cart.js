@@ -82,3 +82,14 @@ export function removeRow(sku, toast) {
   }}});
 }
 export function clearCart() { save([]); setCoupon(''); }
+
+export function clearCartIfUnchanged(items, code) {
+  if (items !== cart || code !== coupon) return false;
+  try {
+    // A change can already be in storage while its cross-tab event is queued.
+    if (JSON.stringify(parse(localStorage.getItem(KEY))) !== JSON.stringify(items)
+      || (localStorage.getItem(COUPON) || '') !== code) return false;
+  } catch { /* Continue using the current in-memory cart. */ }
+  clearCart();
+  return true;
+}

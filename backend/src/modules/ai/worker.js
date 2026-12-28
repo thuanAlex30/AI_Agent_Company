@@ -26,16 +26,17 @@ const gateway = require('./gateway');
 const tasks = require('./tasks');
 
 const RUNNABLE = "('assigned','accepted','in_progress','verification_pending')";
-const LEASE_MINUTES = Number(process.env.AI_TASK_LEASE_MINUTES || 10);
-const MAX_ATTEMPTS = Number(process.env.AI_TASK_MAX_ATTEMPTS || 3);
+const LEASE_MINUTES = Math.min(60, Math.max(0.05, Number(process.env.AI_TASK_LEASE_MINUTES) || 10));
+const MAX_ATTEMPTS = Math.min(100, Math.max(1, Math.trunc(Number(process.env.AI_TASK_MAX_ATTEMPTS)) || 3));
+const LIVE_FENCE = ' AND claimed_by=? AND claim_generation=? AND claim_expires_at > clock_timestamp()';
 const INSTANCE = `${os.hostname()}:${process.pid}`;
 
 // FENCING (V17.957 · F-01/F-06): moi ghi cua worker phai chung minh "toi van la
 // chu claim". `claim_generation` tang don dieu moi lan claim; worker cu giu
 // generation cu => khong the ghi de trang thai cua worker moi.
 function fenceOf(task) {
-  if (!task || task.claimed_by == null) return null;
-  return { owner: String(task.claimed_by), generation: Number(task.claim_generation || 0) };
+  if (!task?.claimed_by || task.claim_generation == null || !Number.isSafeInteger(Number(task.claim_generation))) return null;
+  return { owner: String(task.claimed_by), generation: Number(task.claim_generation) };
 }
 
 function isStaleError(e) {
@@ -62,9 +63,12 @@ async function markStale(task, what) {
  */
 async function withLeaseHeartbeat(task, fn) {
   const intervalMs = Math.max(1000, Math.floor((LEASE_MINUTES * 60000) / 3));
-  const state = { lost: false };
+  const state = { lost: false, renewing: false };
   const timer = setInterval(() => {
-    heartbeat(task).then((ok) => { if (!ok) state.lost = true; }).catch(() => { state.lost = true; });
+    if (state.lost || state.renewing) return;
+    state.renewing = true;
+    heartbeat(task).then((ok) => { if (!ok) state.lost = true; })
+      .catch(() => { state.lost = true; }).finally(() => { state.renewing = false; });
   }, intervalMs);
   if (typeof timer.unref === 'function') timer.unref();
   try {
@@ -76,34 +80,35 @@ async function withLeaseHeartbeat(task, fn) {
 }
 
 /** UPDATE co fence: chi thanh cong khi owner + generation con dung. */
-async function fencedRun(task, sql, params) {
+async function fencedRun(task, sql, params, c = db) {
   const f = fenceOf(task);
   if (!f) return { changes: 0, noFence: true };
-  return db.run(`${sql} AND claimed_by=? AND claim_generation=?`, [...params, f.owner, f.generation]);
+  return c.run(sql + LIVE_FENCE, [...params, f.owner, f.generation]);
 }
 
-/** Fence con dung khong (doc lai tu DB, khong tin object trong bo nho). */
 async function stillOwner(task) {
   const f = fenceOf(task);
   if (!f) return false;
-  const row = await db.get('SELECT claimed_by, claim_generation, status FROM ai_tasks WHERE id=?', [task.id]);
-  if (!row) return false;
-  return String(row.claimed_by || '') === f.owner && Number(row.claim_generation || 0) === f.generation;
+  return !!await db.get(
+    `SELECT id FROM ai_tasks WHERE id=? AND status IN ${RUNNABLE}${LIVE_FENCE}
+       AND NOT EXISTS (SELECT 1 FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over'))`,
+    [task.id, f.owner, f.generation, task.id]);
 }
 
-/**
- * Chuyen trang thai CHI khi con giu claim (fencing quanh state machine).
- * Worker cu khong the dua task cua worker moi sang in_progress/completed.
- */
+// A failed final fence must roll back the task event, fallback and learning too.
+async function finishClaim(c, task) {
+  const r = await fencedRun(task,
+    'UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL WHERE id=?', [task.id], c);
+  if (!r.changes) throw new AppError('STALE_CLAIM', 'Worker da het lease', 409);
+}
+
 async function fencedTransition(task, to, opts = {}) {
   return db.tx(async (c) => {
-    const row = await c.lock('SELECT * FROM ai_tasks WHERE id=?', [task.id]);
-    if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
-    const f = fenceOf(task);
-    if (!f || String(row.claimed_by || '') !== f.owner || Number(row.claim_generation || 0) !== f.generation) {
-      throw new AppError('STALE_CLAIM', 'Worker khong con giu claim (fencing)', 409);
-    }
-    return tasks.transition(c, task.id, to, opts);
+    const fence = fenceOf(task);
+    await tasks.lockWorkerClaim(c, task.id, fence);
+    const next = await tasks.transition(c, task.id, to, opts);
+    await tasks.lockWorkerClaim(c, task.id, fence);
+    return next;
   });
 }
 
@@ -138,17 +143,12 @@ async function executorFor(task) {
   if (Number.isInteger(configured) && configured > 0) {
     const u = await db.get('SELECT id, username, role, employee_code, account_status FROM users WHERE id=?', [configured]);
     if (u && String(u.account_status || 'active') === 'active') {
-      const emp = u.employee_code ? await db.get('SELECT dept_code FROM employees WHERE code=?', [u.employee_code]) : null;
+      const emp = u.employee_code ? await db.get('SELECT dept_code, status FROM employees WHERE code=?', [u.employee_code]) : null;
+      if (emp?.status === 'off') return null;
       return { id: u.id, username: u.username, role: u.role, dept_code: emp ? emp.dept_code : null };
     }
   }
   return null;
-}
-
-/** Da co muc fallback dang mo cho task nay chua (chong mo trung khi quet lap lai). */
-async function hasOpenFallback(taskId) {
-  const row = await db.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over') LIMIT 1", [taskId]);
-  return !!row;
 }
 
 /**
@@ -161,7 +161,7 @@ async function hasOpenFallback(taskId) {
  */
 async function claimTask(id) {
   return db.get(
-    `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=NOW() + ? * INTERVAL '1 minute', lease_heartbeat_at=NOW(), claim_generation=COALESCE(claim_generation,0)+1,
+    `UPDATE ai_tasks SET claimed_by=?, claim_expires_at=clock_timestamp() + ? * INTERVAL '1 minute', lease_heartbeat_at=clock_timestamp(), claim_generation=COALESCE(claim_generation,0)+1,
             attempts=COALESCE(attempts,0)+1, updated_at=NOW()
       WHERE id=? AND status IN ${RUNNABLE}
         -- V19.3: task co human fallback DANG MO khong duoc worker claim lai
@@ -191,13 +191,12 @@ async function claimTask(id) {
 async function heartbeat(task) {
   const f = fenceOf(task);
   if (!f) return false;
-  const now = new Date().toISOString();
-  const until = new Date(Date.now() + LEASE_MINUTES * 60000).toISOString();
   const r = await db.run(
-    `UPDATE ai_tasks SET claim_expires_at=?, lease_heartbeat_at=?, updated_at=?
-      WHERE id=? AND claimed_by=? AND claim_generation=? AND claim_expires_at IS NOT NULL
-        AND claim_expires_at > NOW()`,
-    [until, now, now, task.id, f.owner, f.generation]
+    `UPDATE ai_tasks SET claim_expires_at=clock_timestamp() + ? * INTERVAL '1 minute',
+            lease_heartbeat_at=clock_timestamp(), updated_at=clock_timestamp()
+      WHERE id=? AND status IN ${RUNNABLE}${LIVE_FENCE}
+       AND NOT EXISTS (SELECT 1 FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over'))`,
+    [LEASE_MINUTES, task.id, f.owner, f.generation, task.id]
   );
   if (!Number(r?.changes || 0)) { await markStale(task, 'heartbeat'); return false; }
   return true;
@@ -211,97 +210,69 @@ async function releaseClaim(id, task = null) {
   // Khong co task => KHONG duoc phep ghi. V19.3: duong goi cu `releaseClaim(id)`
   // tung xoa claimed_by CUA WORKER KHAC (vi khong kem owner/generation) — day la
   // lo hong fencing. Moi caller phai truyen task dang giu claim cua chinh no.
-  if (!task) {
-    const f = await db.get('SELECT claimed_by, claim_generation FROM ai_tasks WHERE id=?', [id]);
-    if (!f || f.claimed_by == null) return false; // khong co gi de nha
-    logger.warn('releaseClaim tu choi: thieu task/fence', { task: id, instance: INSTANCE });
-    return false;
-  }
+  if (!task || String(task.id) !== String(id)) return false;
   const r = await fencedRun(task, 'UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL WHERE id=?', [id]);
   if (!Number(r?.changes || 0)) { await markStale(task, 'release'); return false; }
   return true;
 }
 
-/**
- * Ghi nhan loi: retry co backoff den max, het luot => fallback cho nguoi
- * (khong de task ket trong in_progress/verification_pending, khong retry vo han).
- *
- * FENCING (F-01): chi chu claim hien tai duoc ghi. Worker cu khong duoc danh dau
- * that bai task dang chay thanh cong cua worker moi, va khong duoc mo fallback sai.
- * Claim chi duoc nha SAU khi da chuyen trang thai (de transition van con fence).
- */
-/**
- * Dat lai task ve trang thai RUNNABLE sau verification fail. Khong bao gio de
- * task o `verification_pending`.
- *
- * State machine cho phep verification_pending -> in_progress -> assigned,
- * KHONG cho verification_pending -> assigned. Ca 2 buoc nam trong 1 transaction
- * va deu kem owner + claim_generation (fence).
- */
-async function requeueForRetry(task, next, msg) {
-  const f = fenceOf(task);
-  const fenceSql = f ? ' AND claimed_by=? AND claim_generation=?' : '';
-  const fp = f ? [f.owner, f.generation] : [];
-  return db.tx(async (c) => {
-    // Buoc 1: verification_pending -> in_progress (trang thai runnable hop le).
-    await c.run(
-      `UPDATE ai_tasks SET status='in_progress', updated_at=? WHERE id=? AND status='verification_pending'${fenceSql}`,
-      [new Date().toISOString(), task.id, ...fp]
-    );
-    // Buoc 2: in_progress -> assigned + backoff + nha claim (fence van con).
-    const r = await c.run(
-      `UPDATE ai_tasks SET status='assigned', next_retry_at=?, last_error=?,
-              claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL, updated_at=?
-        WHERE id=? AND status IN ('in_progress','assigned','accepted')${fenceSql}`,
-      [next, msg, new Date().toISOString(), task.id, ...fp]
-    );
-    return Number(r?.changes || 0) > 0;
-  });
-}
-
+/** Retry or escalate atomically, including the fenced release. */
 async function noteFailure(task, reason, { retryable = true } = {}) {
-  const attempts = Number(task.attempts || 1);
   const msg = String(reason || '').slice(0, 500);
-  const f = fenceOf(task);
-  const fenceSql = f ? ' AND claimed_by=? AND claim_generation=?' : '';
-  const fenceParams = f ? [f.owner, f.generation] : [];
-  if (retryable && attempts < MAX_ATTEMPTS) {
-    const backoffMin = Math.min(60, Math.pow(2, attempts)); // 2, 4, 8... phut
-    const next = new Date(Date.now() + backoffMin * 60000).toISOString();
-    const ok = await requeueForRetry(task, next, msg);
-    if (!ok) { await markStale(task, 'noteFailure(retry)'); return { stale: true, attempts }; }
-    return { retry_at: next, attempts };
-  }
-  const r = await db.run(`UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?${fenceSql}`,
-    [msg, new Date().toISOString(), task.id, ...fenceParams]);
-  if (!Number(r?.changes || 0)) { await markStale(task, 'noteFailure(final)'); return { stale: true, attempts }; }
-  if (!(await hasOpenFallback(task.id))) {
-    await tasks.openFallbackOnce(db, {
-      taskId: task.id, agentKey: task.assignee_agent,
-      reason: `Task that bai sau ${attempts} lan: ${msg}`.slice(0, 400),
-      payload: { last_error: msg, attempts },
+  try {
+    return await db.tx(async (c) => {
+      const current = await tasks.lockWorkerClaim(c, task.id, fenceOf(task));
+      const attempts = Number(current.attempts || 1);
+      if (retryable && attempts < MAX_ATTEMPTS) {
+        const delay = Math.min(60, 2 ** attempts);
+        if (current.status === 'verification_pending') {
+          await tasks.transition(c, task.id, 'in_progress', { actor: 'worker', actorType: 'system', note: 'retry verification' });
+        }
+        const row = await c.get(
+          `UPDATE ai_tasks SET status='assigned', next_retry_at=clock_timestamp() + ? * INTERVAL '1 minute',
+                  last_error=?, updated_at=clock_timestamp() WHERE id=? RETURNING next_retry_at`,
+          [delay, msg, task.id]);
+        await finishClaim(c, task);
+        return { retry_at: row.next_retry_at, attempts };
+      }
+      await c.run('UPDATE ai_tasks SET last_error=? WHERE id=?', [msg, task.id]);
+      await tasks.openFallbackOnce(c, {
+        taskId: task.id, agentKey: current.assignee_agent,
+        reason: `Task that bai sau ${attempts} lan: ${msg}`.slice(0, 400),
+        payload: { last_error: msg, attempts },
+      });
+      await tasks.transition(c, task.id, 'escalated', {
+        actor: 'worker', actorType: 'system', note: `het luot thu lai: ${msg}`.slice(0, 300),
+      });
+      await finishClaim(c, task);
+      return { fallback: true, attempts };
     });
+  } catch (e) {
+    if (!isStaleError(e)) throw e;
+    await markStale(task, 'noteFailure');
+    return { stale: true, attempts: Number(task.attempts || 0) };
   }
-  // Dua task sang trang thai nguoi xu ly. Thu 'escalated' truoc (hop le tu
-  // assigned/accepted/queued/blocked...), neu state machine khong cho thi 'failed'.
-  // Van con claim => transition di qua fence (worker cu khong day duoc task moi).
-  for (const st of ['escalated', 'failed']) {
-    try {
-      await fencedTransition(task, st, { actor: 'worker', actorType: 'system', note: `het luot thu lai: ${msg}`.slice(0, 300) });
-      break;
-    } catch (e) {
-      if (isStaleError(e)) { await markStale(task, 'noteFailure(escalate)'); return { stale: true, attempts }; }
-      logger.warn('worker escalate fail', { task: task.id, to: st, msg: String(e.message).slice(0, 150) });
-    }
-  }
-  await releaseClaim(task.id, task);
-  return { fallback: true, attempts };
 }
 
 /**
  * Thuc thi 1 task. Tra {task_id, code, status, action_id?, verification?, reason?}.
  */
-async function runTask(task) {
+async function runTask(task, { signal } = {}) {
+  // Direct callers must acquire a real claim too. Never refresh a stale token.
+  const claimed = task.claimed_by == null ? await claimTask(task.id) : task;
+  if (!claimed || !await stillOwner(claimed)) return { task_id: task.id, code: task.code, status: 'stale' };
+  const budget = Math.min(3600000, Math.max(1000, Number(process.env.AI_TASK_TIMEOUT_MS) || 300000));
+  const timeout = AbortSignal.timeout(budget);
+  try { return await runClaimedTask(claimed, signal ? AbortSignal.any([signal, timeout]) : timeout); }
+  catch (e) {
+    if (!isStaleError(e)) throw e;
+    await markStale(claimed, 'runTask');
+    return { task_id: task.id, code: task.code, status: 'stale' };
+  }
+}
+
+async function runClaimedTask(task, signal) {
+  signal.throwIfAborted();
   const ins = parseInstructions(task.instructions);
   const tool = ins && ins.tool ? String(ins.tool) : null;
   const args = (ins && ins.args && typeof ins.args === 'object') ? ins.args : {};
@@ -317,7 +288,7 @@ async function runTask(task) {
   if (legacy) {
     const updated = await db.tx(async (c) => {
       const f = fenceOf(task);
-      if (!f) return false;
+      await tasks.lockWorkerClaim(c, task.id, f);
       const changed = await c.run(
         'UPDATE ai_tasks SET verification_method=?,updated_at=NOW() WHERE id=? AND claimed_by=? AND claim_generation=? AND verification_method=?',
         [vmethod, task.id, f.owner, f.generation, task.verification_method]);
@@ -325,6 +296,7 @@ async function runTask(task) {
       await c.run(
         "INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note,payload) VALUES(?,?,?,'worker','system','legacy verifier mapping',?)",
         [task.id, task.status, task.status, JSON.stringify({ previous: task.verification_method, method: vmethod, tool })]);
+      await tasks.lockWorkerClaim(c, task.id, f);
       return true;
     });
     if (!updated) return { task_id: task.id, status: 'stale' };
@@ -342,48 +314,23 @@ async function runTask(task) {
     return { task_id: task.id, status: 'needs_human', reason: 'missing_executed_action' };
   }
   const actor = prior ? null : await executorFor(task);
-  if (actor && actor.invalid) {
-    // Task da giao cho 1 nguoi cu the nhung nguoi do khong con hop le:
-    // KHONG doi sang identity khac, KHONG lay quyen admin, KHONG chay side effect.
-    // Ghi fallback co audit + chuyen sang cho nguoi xu ly lai.
+  if (actor?.invalid || (!actor && !prior)) {
+    const reason = actor?.invalid ? actor.reason : 'thieu danh tinh uy quyen';
     await db.tx(async (c) => {
-      // F-02: 1 fallback dang mo cho 1 task (ON CONFLICT, khong abort tx).
+      const current = await tasks.lockWorkerClaim(c, task.id, fenceOf(task));
       await tasks.openFallbackOnce(c, {
         taskId: task.id, agentKey: task.assignee_agent,
-        reason: `Nguoi duoc giao khong con hop le: ${actor.reason}`.slice(0, 400),
-        payload: { tool, assignee_user: actor.assignee_user, need: 'reassign_or_takeover' },
+        reason: actor?.invalid ? `Nguoi duoc giao khong con hop le: ${reason}` : `Can nguoi co tham quyen thuc thi ${tool} (task ${task.code})`,
+        payload: actor?.invalid ? { tool, assignee_user: actor.assignee_user, need: 'reassign_or_takeover' }
+          : { tool, args, need: 'delegated_identity' },
       });
       await c.run(
         'INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,?,?)',
-        [task.id, task.status, task.status, 'worker', 'system',
-          `Khong thuc thi: ${actor.reason} — can nguoi xu ly lai`.slice(0, 300)]
-      );
-      // FENCING: chi chu claim hien tai duoc nha claim.
-      const f = fenceOf(task);
-      if (f) {
-        await c.run('UPDATE ai_tasks SET last_error=?, claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL, updated_at=? WHERE id=? AND claimed_by=? AND claim_generation=?',
-          [String(actor.reason).slice(0, 500), new Date().toISOString(), task.id, f.owner, f.generation]);
-      } else {
-        await c.run('UPDATE ai_tasks SET last_error=?, claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL, updated_at=? WHERE id=?',
-          [String(actor.reason).slice(0, 500), new Date().toISOString(), task.id]);
-      }
+        [task.id, current.status, current.status, 'worker', 'system', `Khong thuc thi: ${reason}`.slice(0, 300)]);
+      await c.run('UPDATE ai_tasks SET last_error=?, updated_at=NOW() WHERE id=?', [reason.slice(0, 500), task.id]);
+      await finishClaim(c, task);
     });
-    return { task_id: task.id, code: task.code, status: 'needs_human', reason: actor.reason };
-  }
-  if (!actor && !prior) {
-    // Khong co danh tinh uy quyen => KHONG tu mo quyen. Chuyen cho nguoi.
-    await db.tx(async (c) => {
-      // F-02: 1 fallback dang mo cho 1 task.
-      await tasks.openFallbackOnce(c, {
-        taskId: task.id, agentKey: task.assignee_agent,
-        reason: `Can nguoi co tham quyen thuc thi ${tool} (task ${task.code})`,
-        payload: { tool, args, need: 'delegated_identity' },
-      });
-    });
-    // V19.3: truyen `task` de nha claim co fence. Goi `releaseClaim(id)` khong
-    // task se khong con xoa claim cua worker khac.
-    await releaseClaim(task.id, task);
-    return { task_id: task.id, code: task.code, status: 'needs_human', reason: 'thieu danh tinh uy quyen' };
+    return { task_id: task.id, code: task.code, status: 'needs_human', reason };
   }
 
   // Task dang mo => bat dau lam viec (state machine: assigned/accepted -> in_progress).
@@ -430,6 +377,7 @@ async function runTask(task) {
       args,
       taskId: task.id,
       fence: fenceOf(task),
+      signal,
       actor,
       idempotencyKey: `task:${task.id}:${tool}`,
     }));
@@ -443,12 +391,10 @@ async function runTask(task) {
   if (!out.ok) {
     // Bi chan boi policy / can nguoi: KHONG danh dau that bai gia, de hang doi nguoi.
     // FENCING: chi nha claim cua chinh minh.
-    if (out.status === 'denied' && !out.requiresHuman) {
-      // Fencing: cap nhat truoc khi nha claim (neu khong con owner, cap nhat
-      // bi chan va khong duoc ghi de ket qua cua worker khac).
-      await fencedRun(task, 'UPDATE ai_tasks SET last_error=?, updated_at=? WHERE id=?', [String(out.reason || '').slice(0, 500), new Date().toISOString(), task.id]);
-    }
-    await releaseClaim(task.id, task);
+    if (out.status === 'denied') {
+      const failed = await noteFailure(task, out.reason || 'Policy denied', { retryable: false });
+      if (failed.stale) return { task_id: task.id, status: 'stale' };
+    } else if (!await releaseClaim(task.id, task)) return { task_id: task.id, status: 'stale' };
     return { task_id: task.id, code: task.code, status: out.status, reason: out.reason };
   }
 
@@ -463,10 +409,21 @@ async function runTask(task) {
   let done;
   let verification;
   try {
-    verification = await tasks.buildVerification(db, task.id, { actor, actionId: out.actionId });
-    done = await fencedTransition(task, 'completed', {
-      actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
-      note: `xac minh tu DB: ${verification.method}`, verification,
+    signal.throwIfAborted();
+    done = await db.tx(async (c) => {
+      const claimed = await tasks.lockWorkerClaim(c, task.id, fenceOf(task));
+      verification = await tasks.buildVerification(c, claimed, { actor, actionId: out.actionId });
+      const completed = await tasks.transition(c, task.id, 'completed', {
+        actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
+        note: `xac minh tu DB: ${verification.method}`, verification,
+      });
+      await c.run(
+        'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
+        [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }),
+          `Hoan thanh ${tool} va xac minh tu DB (${vmethod})`]);
+      signal.throwIfAborted();
+      await finishClaim(c, task);
+      return completed;
     });
   } catch (e) {
     // FENCING: worker cu khong duoc ghi ket qua len task da bi nguoi/worker khac tiep quan.
@@ -506,25 +463,7 @@ async function runTask(task) {
       action_id: out.actionId, reason: String(e.message).slice(0, 200), ...r,
     };
   }
-  // Fencing: ghi learning CHI khi con giu claim (tranh stale worker ghi ket qua
-  // thanh cong sai cho task da duoc worker khac tiep quan).
-  const learned = await db.tx(async (c) => {
-    const row = await c.lock('SELECT status, claimed_by, claim_generation FROM ai_tasks WHERE id=?', [task.id]);
-    const f = fenceOf(task);
-    if (!f || !row || String(row.claimed_by || '') !== f.owner || Number(row.claim_generation || 0) !== f.generation) return false;
-    await c.run(
-      'INSERT INTO ai_learnings(plan_id,task_id,outcome,actual,notes) VALUES(?,?,?,?,?)',
-      [task.plan_id || null, task.id, 'success', JSON.stringify({ action_id: out.actionId, verified: true }).slice(0, 4000),
-        `Hoan thanh ${tool} va xac minh tu DB (${vmethod})`]
-    );
-    return true;
-  });
-  if (!learned) {
-    await markStale(task, 'learning sau complete');
-    return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' };
-  }
-  await releaseClaim(task.id, task);
-  return { task_id: task.id, code: task.code, status: done.status, action_id: out.actionId, verification: verification, method: vmethod };
+  return { task_id: task.id, code: task.code, status: done.status, action_id: out.actionId, verification, method: vmethod };
 }
 
 /**
@@ -551,7 +490,8 @@ async function reclaimExpiredLeases() {
 }
 
 /** 1 vong: chay toi da `limit` task dang mo (goi tu cron hoac API). */
-async function runOnce({ limit = 10 } = {}) {
+async function runOnce({ limit = 10, signal } = {}) {
+  signal?.throwIfAborted();
   const reclaim = await reclaimExpiredLeases();
   const candidates = await db.query(
     `SELECT id FROM ai_tasks WHERE status IN ${RUNNABLE} AND assignee_agent IS NOT NULL
@@ -564,18 +504,21 @@ async function runOnce({ limit = 10 } = {}) {
          SELECT 1 FROM ai_task_deps d JOIN ai_tasks dep ON dep.id=d.depends_on
           WHERE d.task_id=ai_tasks.id AND dep.status NOT IN ('completed','cancelled')
        )
-      ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, id
-      LIMIT ${Math.min(Math.max(Number(limit) || 10, 1), 50)}`
+      ORDER BY CASE WHEN sla_due_at <= NOW() THEN -1 WHEN priority='urgent' THEN 0
+                    WHEN priority='high' THEN 1 WHEN priority='normal' THEN 2 ELSE 3 END,
+               sla_due_at NULLS LAST, id
+      LIMIT ${Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), 50)}`
   );
   const results = [];
   const planIds = new Set();
   for (const cand of candidates) {
+    signal?.throwIfAborted();
     // Claim truoc khi chay: 2 worker dong thoi khong the cung thuc thi 1 task.
     const t = await claimTask(cand.id);
     if (!t) continue;
     if (t.plan_id) planIds.add(Number(t.plan_id));
     try {
-      const r = await runTask(t);
+      const r = await runTask(t, { signal });
       // Gan plan_id de vong replanning biet plan nao vua that bai (khong doan).
       results.push({ ...r, plan_id: t.plan_id || null });
     } catch (e) {

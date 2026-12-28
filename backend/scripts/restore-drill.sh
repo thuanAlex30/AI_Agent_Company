@@ -8,7 +8,7 @@
 # Exit 0 = drill pass.
 #
 # PostgreSQL la database DUY NHAT: file .db (SQLite) khong con duoc ho tro.
-set -u
+set -euo pipefail
 
 BACKUP_FILE="${1:-}"
 if [ -z "$BACKUP_FILE" ]; then
@@ -20,7 +20,7 @@ if [ ! -f "$BACKUP_FILE" ]; then
   exit 1
 fi
 
-DRILL_DB="${PG_DRILL_DB:-bizops_restore_drill}"
+DRILL_DB="${PG_DRILL_DB:-bizops_restore_drill_$(node -p "require('crypto').randomBytes(12).toString('hex')")}"
 
 # ---------------------------------------------------------------------------
 # AN TOAN: CHAN TUYET DOI drill tren database chinh.
@@ -88,31 +88,35 @@ if [ -z "${PG_HOST:-}" ]; then
   exit 2
 fi
 
+[[ $DRILL_DB =~ ^[a-z][a-z0-9_]{0,62}$ && -n ${PG_USER:-} ]] || die_unsafe "invalid role or database name"
 export PGPASSWORD="${PG_PASSWORD:-}"
-PSQL_OPTS=(-h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
-
-echo "[drill] tao DB rieng ${DRILL_DB}"
-psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${DRILL_DB}" >/dev/null 2>&1
-psql "${PSQL_OPTS[@]}" -d postgres -c "CREATE DATABASE ${DRILL_DB}" >/dev/null
-
-echo "[drill] restore ${BACKUP_FILE} -> ${DRILL_DB}"
-if ! pg_restore "${PSQL_OPTS[@]}" -d "$DRILL_DB" --no-owner --no-acl "${BACKUP_FILE}"; then
-  echo "[drill] RESTORE FAIL" >&2
-  psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${DRILL_DB}" >/dev/null 2>&1
-  exit 1
-fi
-
-# Kiem tra du lieu that su co trong DB vua restore.
-TABLES=$(psql "${PSQL_OPTS[@]}" -d "$DRILL_DB" \
-  -t -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'" | tr -d ' ')
-USERS=$(psql "${PSQL_OPTS[@]}" -d "$DRILL_DB" -t -c "SELECT COUNT(*) FROM users" 2>/dev/null | tr -d ' ' || echo 0)
-echo "[drill] tables=${TABLES} users=${USERS}"
-if [ "${TABLES}" -lt 10 ]; then
-  echo "[drill] FAIL: sau restore chi co ${TABLES} bang (mong doi >=10)" >&2
-  psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${DRILL_DB}" >/dev/null 2>&1
-  exit 1
-fi
-
-psql "${PSQL_OPTS[@]}" -d postgres -c "DROP DATABASE IF EXISTS ${DRILL_DB}" >/dev/null 2>&1
-echo "[drill] DRILL PASS"
-exit 0
+PSQL_OPTS=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
+sql() { psql "${PSQL_OPTS[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+owned_oid=''
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [[ $owned_oid =~ ^[1-9][0-9]*$ ]]; then
+    current="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND pg_get_userbyid(datdba)=current_user")" || exit 1
+    [[ $current == "$owned_oid" ]] || exit 1
+    psql "${PSQL_OPTS[@]}" -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE $DRILL_DB" || exit 1
+  fi
+  if (( rc == 0 )); then echo "[drill] DRILL PASS"; fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+pg_restore --list "$BACKUP_FILE" >/dev/null
+sql -d postgres -c "CREATE DATABASE $DRILL_DB TEMPLATE template0 ALLOW_CONNECTIONS false"
+owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user")"
+[[ $owned_oid =~ ^[1-9][0-9]*$ ]] || exit 1
+sql -d postgres -c "REVOKE ALL ON DATABASE $DRILL_DB FROM PUBLIC" -c "ALTER DATABASE $DRILL_DB ALLOW_CONNECTIONS true"
+pg_restore "${PSQL_OPTS[@]}" -d "$DRILL_DB" --exit-on-error --no-owner --no-acl "$BACKUP_FILE"
+tables="$(sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'")"
+[[ $tables -ge 10 ]]
+sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM users"
+ledger="$(sql -d "$DRILL_DB" -c "SELECT version,checksum FROM schema_migrations ORDER BY version")"
+[[ -n $ledger ]]
+violations="$(sql -d "$DRILL_DB" -f "$(dirname "$0")/../docs/contract/invariants.sql")"
+[[ -z $violations ]]

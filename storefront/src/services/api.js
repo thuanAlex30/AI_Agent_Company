@@ -17,17 +17,40 @@ export async function pub(path, opts = {}) {
   return out;
 }
 
-export const getProducts = (q = '', opts) => pub('/api/public/products' + (q ? `?${q}` : ''), opts);
-export const getProduct = (slug, opts) => pub(`/api/public/products/${encodeURIComponent(slug)}`, opts);
+function normalizeProduct(product) {
+  const price = Number(product?.price);
+  if (typeof product?.sku !== 'string' || !product.sku.trim() || typeof product.name !== 'string'
+    || !product.name.trim() || !['number', 'string'].includes(typeof product.price)
+    || !String(product.price).trim() || !Number.isFinite(price) || price < 0) {
+    throw new Error('Thông tin sản phẩm không hợp lệ.');
+  }
+  return { ...product, price };
+}
+
+export async function getProducts(q = '', opts) {
+  const data = await pub('/api/public/products' + (q ? `?${q}` : ''), opts);
+  const total = Number(data?.meta?.total);
+  if (!Array.isArray(data?.items) || data.meta?.total == null || !String(data.meta.total).trim()
+    || !Number.isSafeInteger(total) || total < 0) {
+    throw new Error('Danh sách sản phẩm không hợp lệ.');
+  }
+  const items = data.items.map(normalizeProduct);
+  if (new Set(items.map(product => product.sku)).size !== items.length) {
+    throw new Error('Danh sách sản phẩm bị trùng mã.');
+  }
+  return { ...data, items, meta: { ...data.meta, total } };
+}
+
+export const getProduct = (slug, opts) =>
+  pub(`/api/public/products/${encodeURIComponent(slug)}`, opts).then(normalizeProduct);
 
 // Batch chi tiet (gio hang/checkout): gom N sku thanh 1 lan goi catalog + loc client -> tranh N+1 waterfall
-export async function getProductsBySkus(skus = []) {
+export async function getProductsBySkus(skus = [], opts) {
   const uniq = [...new Set((skus || []).filter(Boolean))].slice(0, 20);
   if (!uniq.length) return new Map();
   const query = new URLSearchParams();
   for (const sku of uniq) query.append('sku',sku);
-  const data = await getProducts(query.toString());
-  if (!Array.isArray(data.items)) throw new Error('Danh sách sản phẩm không hợp lệ.');
+  const data = await getProducts(query.toString(), opts);
   return new Map(data.items.map(p=>[p.sku,p]));
 }
 export const getServices = () => pub('/api/public/services').then((d) => d.items || d);

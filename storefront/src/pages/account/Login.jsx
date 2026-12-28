@@ -38,7 +38,7 @@ export default function Login({ toast }) {
     try {
       await loginCustomer(email.trim().toLowerCase(), password);
       toast && toast.success('Đã đăng nhập');
-      nav(back, { replace: true });
+      nav(back, { replace: true, state: back === '/thanh-toan' ? { resumeGuestCheckout: true } : undefined });
     } catch (ex) {
       setErr((ex && ex.message) || 'Đăng nhập chưa thành công');
     } finally { setBusy(false); }

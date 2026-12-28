@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { canSeeTab, defaultTabFor, resolveTab } from './App.jsx';
@@ -90,9 +90,35 @@ describe('[U1] CEO dashboard allSettled: 403 mot khoi khong lam sap ca tab', () 
 });
 
 describe('[U2] Phe duyet: ma chung tu + tien + nguoi de xuat + ly do', () => {
+  it('giữ phiên bản đã xem và chặn quyết định lại khi hợp đồng đã thay đổi', async () => {
+    const toast = vi.fn();
+    const calls = mockFetch({
+      '/api/approvals?status=pending&summary=1': () => ({ body: okBody({
+        items: [{ id: 13, ref_type: 'contract', ref_id: 5, ref_code: 'HD-5', status: 'pending', contract_revision: 3 }],
+        totals: { pending: '1', history: '0', pending_amount: '0' },
+      }) }),
+      '/api/approvals/13/decide': () => ({ status: 409, body: errBody('CONFLICT', 'Đã thay thế') }),
+    });
+    render(<ApprovalsTab toast={toast} canDecide />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Duyệt' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Phiên bản hợp đồng');
+    await userEvent.click(screen.getByRole('button', { name: 'Xác nhận duyệt' }));
+    expect(await screen.findByText(/Chứng từ đã thay đổi/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Xác nhận duyệt' })).toBeDisabled();
+    const decisions = calls.mock.calls.filter(([, init]) => init.method === 'POST');
+    expect(decisions).toHaveLength(1);
+    expect(JSON.parse(decisions[0][1].body)).toMatchObject({ contract_revision: 3, decision: 'approved' });
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   it('searches beyond the first approval page and exposes decided history', async () => {
     const rows = Array.from({ length: 25 }, (_, i) => ({ id: i + 1, ref_code: `DH-${i + 1}`, status: 'pending' }));
-    mockFetch({ '/api/approvals': () => ({ body: okBody([...rows, { id: 26, ref_code: 'Đã duyệt 26', status: 'approved' }]) }) });
+    const history = [{ id: 26, ref_code: 'Đã duyệt 26', status: 'approved' }];
+    const totals = { pending: '25', history: '1', pending_amount: '0' };
+    const requests = mockFetch({
+      '/api/approvals?status=pending&summary=1&limit=100&offset=0': () => ({ body: okBody({ items: rows, totals }) }),
+      '/api/approvals?status=history&summary=1&limit=100&offset=0': () => ({ body: okBody({ items: history, totals }) }),
+    });
     const renderTab = (value) => <SearchContext.Provider value={value}><ApprovalsTab toast={noop} /></SearchContext.Provider>;
     const { rerender } = render(renderTab(''));
     expect(await screen.findByText('DH-1')).toBeInTheDocument();
@@ -101,17 +127,22 @@ describe('[U2] Phe duyet: ma chung tu + tien + nguoi de xuat + ly do', () => {
     expect(await screen.findByText('DH-25')).toBeInTheDocument();
     rerender(renderTab(''));
     await userEvent.click(screen.getByRole('tab', { name: /Đã xử lý/ }));
-    expect(screen.getByText('Đã duyệt 26')).toBeInTheDocument();
+    expect(await screen.findByText('Đã duyệt 26')).toBeInTheDocument();
+    expect(screen.queryByText('DH-1')).not.toBeInTheDocument();
+    expect(requests).toHaveBeenCalledTimes(2);
   });
 
   it('hien ref_code/ref_amount/requester va gui decision_note', async () => {
     const fetchFn = mockFetch({
-      '/api/approvals': () => ({ body: okBody([{ id: 9, ref_type: 'order', ref_id: 42, ref_code: 'DH-001', ref_amount: 75000000, requester_username: 'lan', level: 'manager', status: 'pending', created_at: '2026-12-01 09:00:00', note: 'Don lon' }]) }),
+      '/api/approvals?status=pending&summary=1': () => ({ body: okBody({
+        items: [{ id: 9, ref_type: 'order', ref_id: 42, ref_code: 'DH-001', ref_amount: 75000000, requester_username: 'lan', level: 'manager', status: 'pending', created_at: '2026-12-01 09:00:00', note: 'Don lon' }],
+        totals: { pending: '1', history: '0', pending_amount: '75000000' },
+      }) }),
       '/api/approvals/9/decide': () => ({ body: okBody({ id: 9, status: 'approved' }) }),
     });
     render(<ApprovalsTab toast={noop} canDecide />);
     expect(await screen.findByText('DH-001')).toBeInTheDocument();
-    expect(screen.getByText(/75\.000\.000đ/)).toBeInTheDocument();
+    expect(screen.getAllByText('75.000.000đ')).toHaveLength(2);
     expect(screen.getByText(/lan/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
     const reason = await screen.findByLabelText(/Lý do/i);
@@ -180,7 +211,7 @@ describe('[U4] Finance: idempotency theo dialog, cong no phai tra, tien cho phan
     expect(await screen.findByText(/Công nợ phải trả/)).toBeInTheDocument();
     expect((await screen.findAllByText(/BR-HELD/)).length).toBeGreaterThan(0);
     await userEvent.type(screen.getByLabelText(/Mã khoản nợ/), '3');
-    await userEvent.type(screen.getByLabelText(/Số tiền/), '50000');
+    await userEvent.type(screen.getByRole('spinbutton', { name: 'Số tiền (VND)' }), '50000');
     await userEvent.click(screen.getByRole('button', { name: 'Ghi khoản thanh toán' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Ghi thanh toán' }));
     await waitFor(() => expect(unconfirmedRequests.get('payment')?.sending).toBe(false));

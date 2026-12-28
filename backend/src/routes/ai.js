@@ -62,7 +62,15 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
       // Task chi trong pham vi nguoi xem (khong lo viec phong ban khac).
       db.query(`SELECT * FROM ai_tasks t WHERE ${scopeTask.sql} ORDER BY t.id DESC LIMIT 50`, scopeTask.params),
       db.get(`SELECT COUNT(*) FILTER (WHERE t.sla_due_at < NOW() AND t.status NOT IN ('completed','cancelled','failed')) AS overdue,
-                     COUNT(*) FILTER (WHERE t.status IN ('assigned','accepted','queued')) AS queue_depth
+                     COUNT(*) FILTER (WHERE t.status IN ('assigned','accepted','queued')) AS queue_depth,
+                     COUNT(*) FILTER (WHERE t.status='in_progress') AS running,
+                     COUNT(*) FILTER (WHERE t.status='failed') AS failed,
+                     COUNT(*) FILTER (WHERE t.status='completed' AND t.verified_at IS NOT NULL) AS verified,
+                     COUNT(*) FILTER (WHERE t.status IN ('assigned','accepted','in_progress') AND t.next_retry_at > NOW()) AS retry_waiting,
+                     COUNT(*) FILTER (WHERE t.claimed_by IS NOT NULL AND t.claim_expires_at <= NOW()) AS expired_claims,
+                     MAX(t.lease_heartbeat_at) AS last_heartbeat_at,
+                     AVG(EXTRACT(EPOCH FROM (t.completed_at-t.started_at))*1000)
+                       FILTER (WHERE t.status='completed' AND t.completed_at>=t.started_at) AS average_execution_ms
                 FROM ai_tasks t WHERE ${scopeTask.sql}`, scopeTask.params),
       // Fallback: khong co task/agent mapping => chi nguoi duoc giao xu ly thay.
       db.query(`SELECT f.* FROM ai_fallback f WHERE f.status IN ('open','taken_over') AND ${scopeFallback.sql}
@@ -105,7 +113,11 @@ router.get('/ai/control-tower', requirePerm('ai.agents.read'), async (req, res) 
         sales: brief.sales || null, finance: brief.finance || null, ops: brief.ops || null,
         cskh: brief.cskh || null, hr: brief.hr || null, qa: brief.qa || null, it: brief.it || null,
       },
-      tasks: { recent: openTasks, overdue: Number(taskCounts.overdue) },
+      tasks: { recent: openTasks, overdue: Number(taskCounts.overdue),
+        running: Number(taskCounts.running), failed: Number(taskCounts.failed), verified: Number(taskCounts.verified),
+        retry_waiting: Number(taskCounts.retry_waiting), expired_claims: Number(taskCounts.expired_claims),
+        last_heartbeat_at: taskCounts.last_heartbeat_at,
+        average_execution_ms: taskCounts.average_execution_ms == null ? null : Math.round(taskCounts.average_execution_ms) },
       fallback: fallbackOpen,
       actions: { recent: recentActions, blocked: denied },
       plans,

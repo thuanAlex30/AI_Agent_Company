@@ -23,6 +23,14 @@ it('kiểm tra nguồn và quyền cho từng vai trò, giữ đúng phạm vi c
   }
   const blocks = blocksFor('staff', ['approvals.read', 'approvals.request'], { all_depts: true });
   expect(blocks.map(b => b[2])).toEqual(['/api/approvals/mine?limit=50']);
+  for (const role of ['manager', 'leader', 'director']) {
+    const scope = { role, dept: 'multi', user_dept: 'qa', all_depts: false, depts: ['qa'] };
+    const overview = current => blocksFor(role, ['departments.overview.read'], current).map(b => b[2]);
+    expect(overview(scope)).toEqual(['/api/departments/overview']);
+    expect(overview({ ...scope, denied: true })).toEqual([]);
+    expect(overview({ ...scope, user_dept: null })).toEqual([]);
+    expect(overview({ ...scope, role: 'owner', all_depts: true, depts: 'ALL' })).toEqual([]);
+  }
 });
 
 it('cộng đúng số tiền lớn, giữ riêng số 0 và khoản thiếu số dư', () => {
@@ -45,11 +53,13 @@ it('chỉ mở danh sách đơn theo ngày khi được cấp quyền đọc đ�
     '/api/sales/trend/orders': () => ({ body: okBody({ total: 1, rows: [{ id: 8, code: 'SO-8', amount: '500' }] }) }),
     '/api/sales/trend?': ({ url }) => {
       const { from, to } = Object.fromEntries(new URLSearchParams(url.split('?')[1]));
-      return { body: okBody({ from, to, revenue: '500', orders: 1, days: [{ day: to, revenue: '500', orders: 1 }] }) };
+      return { body: okBody({ from, to, revenue: '500', netRevenue: '500', grossRevenue: '700', refundedRevenue: '200', orders: 1, days: [{ day: to, revenue: '500', orders: 1 }] }) };
     },
   });
   const { container, rerender } = render(<SalesTrend canReadOrders={false} />);
-  await screen.findByRole('heading', { name: /Doanh thu · 500/ });
+  await screen.findByRole('heading', { name: /Doanh thu ròng · 500đ/ });
+  expect(screen.getByText('700đ')).toBeInTheDocument();
+  expect(screen.getByText('200đ')).toBeInTheDocument();
   fireEvent.click(container.querySelector('.analytics-chart__point'));
   expect(screen.getByText('Bỏ chọn ngày')).toBeInTheDocument();
   expect(screen.queryByText('Xem đơn trong ngày')).toBeNull();
@@ -58,6 +68,8 @@ it('chỉ mở danh sách đơn theo ngày khi được cấp quyền đọc đ�
   fireEvent.click(screen.getByText('Xem đơn trong ngày'));
   expect(await screen.findByText('SO-8')).toBeInTheDocument();
   expect(calls.mock.calls[1][0]).toMatch(/orders\?day=\d{4}-\d{2}-\d{2}&limit=50&offset=0$/);
+  const selected = new URL(calls.mock.calls[0][0], location.href).searchParams.get('to');
+  expect(new URL(calls.mock.calls[1][0], location.href).searchParams.get('day')).toBe(selected);
 });
 
 it('lọc từ biểu đồ và mở một lần đúng ID của thông báo', () => {

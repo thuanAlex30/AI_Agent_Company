@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
-import {checkout,pendingOrder,readOrderReceipt} from '../src/services/checkout.js';
+import {
+  checkout, pendingOrder, readOrderReceipt, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
+} from '../src/services/checkout.js';
 import {request} from '../src/services/http.js';
 
 function storage() {
@@ -12,6 +14,30 @@ function storage() {
   };
 }
 const response = data => new Response(JSON.stringify({ok:true,data}));
+
+test('checkout refresh restores a draft within its tab and current account', t => {
+  globalThis.sessionStorage = storage();
+  globalThis.localStorage = storage();
+  t.after(() => { delete globalThis.sessionStorage; delete globalThis.localStorage; });
+  const draft = { name: 'Khach E2E', pay_method: 'cash', delivery_type: 'delivery', shipping_method: 'standard' };
+  saveCheckoutDraft(7, draft);
+  assert.deepEqual(readCheckoutDraft(7), draft);
+  assert.equal(readCheckoutDraft(null), null);
+  assert.equal(readCheckoutDraft(8), null);
+  assert.equal(localStorage.values.size, 0);
+  clearCheckoutDraft(7);
+  assert.equal(readCheckoutDraft(7), null);
+});
+
+test('guest storefront bootstrap does not request protected session endpoints', async t => {
+  const original = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => { requests++; return response({}); };
+  t.after(() => { globalThis.fetch = original; });
+  const { bootAuth } = await import('../src/store/auth.js');
+  await bootAuth();
+  assert.equal(requests, 0);
+});
 
 test('lost response reconciles the original attempt without persisting contacts or clearing a new cart',async t=>{
   if (!globalThis.crypto) globalThis.crypto=webcrypto;

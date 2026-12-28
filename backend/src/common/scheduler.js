@@ -313,8 +313,17 @@ async function dailyJobs(now = new Date()) {
   if (minutes >= 480) {
     const finance = require('../modules/finance/service');
     jobs.push(runJob('overdue', day, () => db.tx((c) => finance.markOverdue(c))));
-    jobs.push(runJob('reminders', day, () => db.tx((c) =>
-      finance.remindAll(c, 'scheduler', null, { overdueOnly: true }))));
+    jobs.push(runJob('reminders', day, async () => {
+      let afterId = 0;
+      let failures = 0;
+      do {
+        if (stopping) throw new Error('Reminder batch interrupted by shutdown');
+        const batch = await db.tx(c => finance.remindAll(c, 'scheduler', null, { overdueOnly: true, afterId }));
+        failures += batch.errors.filter(e => e.reason !== 'VALIDATION').length;
+        afterId = batch.next;
+      } while (afterId != null);
+      if (failures) throw new Error('Failed reminders: ' + failures);
+    }));
   }
   if (minutes >= 485) {
     jobs.push(runJob('brief', day, () => morningBrief(day)));

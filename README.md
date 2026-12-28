@@ -4,7 +4,7 @@ Nền tảng vận hành doanh nghiệp: **ERP nhiều phòng ban** (Backend API
 Frontend + Storefront) và **Agent service** (rule engine + RAG + 12 skills).
 Không phụ thuộc Zalo/FB, tự host bằng Docker Compose.
 
-> **Trạng thái:** `v15.3` (nguồn duy nhất: file [`VERSION`](VERSION)) — *Enterprise Hardening* (đóng toàn bộ P0 → P2 của
+> **Trạng thái:** `v25.0` (nguồn duy nhất: file [`VERSION`](VERSION)) — *Enterprise Hardening* (đóng toàn bộ P0 → P2 của
 > audit v8.1: Phase 0–7) + AI workforce v12–v15. Xem `docs/contract/` và `docs/adr/`
 > cho hợp đồng nghiệp vụ + quyết định thiết kế; báo cáo audit lịch sử ở `docs/audit/`.
 

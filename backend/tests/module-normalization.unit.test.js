@@ -69,7 +69,11 @@ test('module routes validate inputs and create one scoped audit record', async (
 test('IT incidents accept zero MTTR and reject invalid integer values before writing', async () => {
   const writes = [];
   const conn = {
-    async get(sql) { return sql.includes('AVG') ? { a: 0 } : { c: '0', status: 'fixing' }; },
+    async get(sql) {
+      if (!sql.includes('AVG')) return { c: '0', status: 'fixing' };
+      assert.match(sql, /AVG\(i\.mttr_min\) AS minutes/);
+      return { minutes: 0, open_count: 0, p1_count: 0 };
+    },
     async run(sql, params) { writes.push(params); },
   };
   for (const mttr_min of [-1, 2.5, true, 2147483648, 'invalid']) {

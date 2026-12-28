@@ -158,6 +158,7 @@ router.post('/approvals/:id/decide', requirePerm('approvals.decide'), async (req
     const apBefore = await get('SELECT * FROM approvals WHERE id=?', [req.params.id]);
     const out = await gov.decideApproval(null, req.params.id, {
       decider: req.user.id, decider_username: req.user.username,
+      contract_revision: req.body.contract_revision,
       decision: req.body.decision, note: req.body.decision_note ?? req.body.note ?? null, // [U2] ly do quyet dinh
     });
     // REALTIME: bao cho NGUOI DE XUAT biet ket qua. Ghi thong bao trong 1

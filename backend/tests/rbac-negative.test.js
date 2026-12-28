@@ -6,6 +6,27 @@ const assert = require('node:assert/strict');
 require('./setup');
 const { requirePerm } = require('../src/common/auth');
 
+test('all 18 roles honor the permission matrix and department boundaries', async t => {
+  const { role_scopes, matrix } = require('../docs/contract/roles-permissions.json');
+  const { resolveScope } = require('../src/common/scope');
+  t.mock.method(require('../src/common/logger'), 'warn', () => {});
+  assert.equal(Object.keys(role_scopes).length, 18);
+  for (const [role, policy] of Object.entries(role_scopes)) {
+    for (const [perm, granted] of Object.entries(matrix)) {
+      assert.equal(await can(role, perm), granted.includes(role) || granted.includes('*'), role + ' ' + perm);
+    }
+    const scope = resolveScope({ role, dept_code: 'sales' });
+    assert.equal(scope.allDepts, ['owner', 'ceo'].includes(role));
+    if (policy.dept === 'multi' && !scope.allDepts) assert.equal(resolveScope({ role }).denied, true);
+    if (['leader', 'manager'].includes(role)) {
+      assert.ok(scope.depts.includes('sales'));
+      assert.ok(!scope.depts.includes('finance'));
+      assert.ok(!scope.depts.includes('supply'));
+      assert.equal(await can(role, 'payments.write'), false);
+    }
+  }
+});
+
 function can(role, perm) {
   return new Promise((resolve) => {
     requirePerm(perm)({ user: { role } }, {}, (err) => resolve(!err));

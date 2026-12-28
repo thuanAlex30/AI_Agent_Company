@@ -262,8 +262,15 @@ function project(id, value) {
 
 const invalidResponse = () => Object.assign(new Error('Dữ liệu trả về không hợp lệ.'), { code: 'INVALID_RESPONSE' });
 export const fullScope = (scope) => !scope?.denied && (scope?.all_depts === true || scope?.depts === 'ALL');
+function overviewScope(role, scope) {
+  if (scope?.denied || scope?.role !== role) return false;
+  if (role === 'owner' || role === 'ceo') return fullScope(scope);
+  return scope.all_depts === false && Array.isArray(scope.depts) && scope.depts.length > 0 &&
+    (scope.dept !== 'multi' || scope.depts.includes(scope.user_dept));
+}
 export const blocksFor = (role, permissions, scope) => focusForRole(role).panels
   .filter((id) => {
+    if (id === 'ov' && !overviewScope(role, scope)) return false;
     const { permission, allDepts } = DATASETS[id];
     return (!allDepts || fullScope(scope)) && (!permissions || permissions.includes(permission)) && (!scope?.denied || id === 'mine');
   })

@@ -79,7 +79,8 @@ export async function mut(path, method, body, headers = {}, signal) {
   try { result = await send(); }
   catch (e) {
     checkSession(start);
-    if (!isAuthExpired(e) || NO_REFRESH.includes(path)) throw e;
+    const guestCheckout = path.startsWith('/api/public/orders') && !csrfToken();
+    if (!isAuthExpired(e) || guestCheckout || NO_REFRESH.includes(path)) throw e;
     await doRefresh();
     checkSession(start);
     result = await send();

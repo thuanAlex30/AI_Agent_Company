@@ -19,6 +19,22 @@ const db = require('../src/common/db');
 
 const ID_DDL = 'BIGSERIAL PRIMARY KEY';
 
+test('SQLSTATE 40001 retries the entire transaction once and 40P01 stops at the budget', async () => {
+  let calls = 0;
+  const row = await db.tx(async c => {
+    if (++calls === 1) await c.query("DO $$ BEGIN RAISE EXCEPTION 'test' USING ERRCODE='40001'; END $$");
+    return c.get('SELECT ?::int AS value', [42]);
+  }, { retries: 1 });
+  assert.equal(calls, 2);
+  assert.equal(row.value, 42);
+  calls = 0;
+  await assert.rejects(db.tx(async c => {
+    calls++;
+    await c.query("DO $$ BEGIN RAISE EXCEPTION 'test' USING ERRCODE='40P01'; END $$");
+  }, { retries: 1 }), { code: '40P01' });
+  assert.equal(calls, 2);
+});
+
 async function makeProbeTable(prefix) {
   const table = prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   await db.run(`CREATE TABLE IF NOT EXISTS ${table} (id ${ID_DDL}, tag TEXT NOT NULL)`);

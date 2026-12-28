@@ -15,8 +15,39 @@ export function readOrderReceipt(account, code) {
   try { return sessionStorage.getItem(receiptKey(account, code)) || ''; } catch { return ''; }
 }
 
+const draftKey = account => `bizops-checkout-draft:${account ?? 'guest'}`;
+const draftLifetime = 30 * 60 * 1000;
+const draftLimits = { name: 120, phone: 20, email: 160, address: 546, note: 500, shipping_method: 32 };
+
+export function readCheckoutDraft(account) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(draftKey(account)));
+    if (!saved || !Number.isFinite(saved.expiresAt) || saved.expiresAt <= Date.now()) {
+      clearCheckoutDraft(account);
+      return null;
+    }
+    const fields = {};
+    for (const [field, limit] of Object.entries(draftLimits)) {
+      if (typeof saved.fields?.[field] === 'string') fields[field] = saved.fields[field].slice(0, limit);
+    }
+    if (['cash', 'bank', 'ewallet'].includes(saved.fields?.pay_method)) fields.pay_method = saved.fields.pay_method;
+    if (['delivery', 'pickup'].includes(saved.fields?.delivery_type)) fields.delivery_type = saved.fields.delivery_type;
+    return fields;
+  } catch { return null; }
+}
+
+export function saveCheckoutDraft(account, fields) {
+  try {
+    sessionStorage.setItem(draftKey(account), JSON.stringify({ fields, expiresAt: Date.now() + draftLifetime }));
+  } catch { /* The current form remains available when browser storage is disabled. */ }
+}
+
+export function clearCheckoutDraft(account) {
+  try { sessionStorage.removeItem(draftKey(account)); } catch {}
+}
+
 // Serialize submissions across tabs. A lost response must be resolved before
-// accepting a different payload. Never persist the form or the lookup token here.
+// accepting a different payload. The shared attempt contains only its proof and hashes.
 export async function checkout(account, payload, currentBasket) {
   const key = storageKey(account);
   const execute = async () => {
@@ -25,7 +56,7 @@ export async function checkout(account, payload, currentBasket) {
     if (old && payload) throw otherTab();
     const stored = old && JSON.parse(old);
     const recovery = !!old;
-    if (!old && !payload) return {closed:true, acknowledge() {}};
+    if (!old && !payload) return {missing:true};
     const proof = old ? stored.proof : hex(crypto.getRandomValues(new Uint8Array(32)));
     const fingerprint = old ? stored.fingerprint : await digest(JSON.stringify(payload));
     const basket = old ? stored.basket : await digest(initial);

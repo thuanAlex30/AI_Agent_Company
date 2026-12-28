@@ -62,9 +62,6 @@ export function ProductResults({query, toast, preview, onLoaded, changePage, cle
     const {signal} = controller;
     getProducts(key, {signal, cache: attempt === 0}).then(result => {
       if (signal.aborted) return;
-      if (!Array.isArray(result.items) || !result.meta || !Number.isSafeInteger(result.meta.total) || result.meta.total < 0) {
-        throw new Error('Invalid product catalog');
-      }
       setLoaded({key, attempt, result});
       onLoaded?.(result.items.map(p => p.sku));
     }).catch(() => {if (!signal.aborted) setLoaded({key, attempt, failed:true});});

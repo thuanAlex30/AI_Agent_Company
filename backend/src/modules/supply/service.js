@@ -43,11 +43,14 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
     if (type === 'in' && qty <= 0) throw new AppError('VALIDATION', 'in phai qty>0', 400);
     if (type === 'out' && qty >= 0) throw new AppError('VALIDATION', 'out phai qty<0', 400);
     if (idempotency_key) {
+      // A retry can arrive while the first writer is still waiting for the SKU.
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['stock:' + idempotency_key]);
       const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [idempotency_key]);
       if (dup) {
         if (dup.product_sku !== sku || Number(dup.qty) !== qty || dup.type !== type ||
             dup.ref_code !== ref_code || Number(dup.reversal_of) !== Number(reversal_of) ||
-            Number(dup.order_id) !== Number(order_id)) {
+            Number(dup.order_id) !== Number(order_id) ||
+            (order_id == null && Number(dup.created_by) !== Number(created_by))) {
           throw new AppError('CONFLICT', 'Idempotency-Key da dung cho bien dong kho khac', 409);
         }
         return { id: dup.id, deduped: true };
@@ -87,24 +90,19 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
  */
 async function issueStockForOrder(conn, { order_id, code, created_by = null, actor = null, idempotency_key = null }) {
   return withTx(async (c) => {
-    const lines = await c.query('SELECT * FROM order_items WHERE order_id=? ORDER BY id', [order_id]);
+    const lines = await c.query(`SELECT i.product_sku, i.qty, p.is_combo, pc.child_sku, pc.qty AS part_qty
+      FROM order_items i JOIN products p ON p.sku=i.product_sku
+      LEFT JOIN product_combos pc ON p.is_combo AND pc.parent_sku=p.sku
+      WHERE i.order_id=? ORDER BY i.id`, [order_id]);
     if (!lines.length) throw new AppError('VALIDATION', `Don ${code} khong co dong hang`, 400);
     // Gop theo SKU (A5) — 2 dong cung SKU 3+4 => tru dung 7.
     const agg = new Map();
     for (const ln of lines) {
-      const sku = ln.product_sku;
-      const p = await c.get('SELECT * FROM products WHERE sku=?', [sku]);
-      if (!p) throw new AppError('NOT_FOUND', `Khong tim thay SKU ${sku}`, 404);
-      if (p.is_combo) {
-        const parts = await c.query('SELECT * FROM product_combos WHERE parent_sku=?', [sku]);
-        if (!parts.length) throw new AppError('VALIDATION', `Combo ${sku} chua cau hinh thanh phan`, 400);
-        for (const pt of parts) {
-          const k = pt.child_sku;
-          agg.set(k, Number(agg.get(k) || 0) + Number(pt.qty) * Number(ln.qty));
-        }
-      } else {
-        agg.set(sku, Number(agg.get(sku) || 0) + Number(ln.qty));
-      }
+      const sku = ln.is_combo ? ln.child_sku : ln.product_sku;
+      if (!sku) throw new AppError('VALIDATION', `Combo ${ln.product_sku} chua cau hinh thanh phan`, 400);
+      const qty = Number(ln.qty) * (ln.is_combo ? Number(ln.part_qty) : 1);
+      if (!Number.isSafeInteger(qty) || qty <= 0) throw new AppError('VALIDATION', 'Số lượng xuất kho không hợp lệ.', 400);
+      agg.set(sku, (agg.get(sku) ?? 0) + qty);
     }
     // Sap xep alphabet => thu tu khoa on dinh (tranh deadlock).
     const sorted = [...agg.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])));

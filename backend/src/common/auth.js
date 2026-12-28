@@ -691,6 +691,7 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
   // (isSessionStillValid). Thieu av => kiem tra version bi bo qua => stream song
   // mai sau khi doi mat khau / doi role / khoa tai khoan.
   req.user = { id: p.sub, username: p.username, role: p.role, employee_code: p.employee_code, av: p.av };
+  req.tokenExpiresAt = Number(p.exp) * 1000;
   // Phase 2 (P1-13) + B9: auth_version — doi mat khau / doi role / khoa user
   // => token cu 401 NGAY. Fail-closed: loi DB => 503, khong next().
   try {

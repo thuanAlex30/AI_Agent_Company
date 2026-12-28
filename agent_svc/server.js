@@ -12,8 +12,8 @@ const APP_VERSION = (() => {
   try {
     const fs = require('fs');
     const path = require('path');
-    return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || '0.0.0-dev';
-  } catch (e) { return '0.0.0-dev'; }
+    return fs.readFileSync(path.join(__dirname, '..', 'VERSION'), 'utf8').trim() || require('./package.json').version;
+  } catch { return require('./package.json').version; }
 })();
 
 const app = express();
@@ -54,14 +54,14 @@ app.get('/ai/status', internalLimiter, async (req, res) => {
 });
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
 app.get('/ready', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const { get } = require('./src/db');
   const checks = { db: false, ai: false };
   try {
     await get('SELECT 1 AS ok');
     checks.db = true;
-  } catch (e) {
+  } catch {
     checks.db = false;
-    checks.dbError = e.message;
   }
   // AI KHONG phai dieu kien de service ready (doanh nghiep van chay khi AI hong):
   // chi bao trang thai de backend/UI biet co degrade hay khong.
@@ -69,7 +69,7 @@ app.get('/ready', async (req, res) => {
   const ready = checks.db;
   return res.status(ready ? 200 : 503).json({
     ok: ready,
-    status: ready ? 'ready' : 'not_ready',
+    status: ready ? (checks.ai ? 'ready' : 'degraded') : 'not_ready',
     service: 'agent_svc',
     version: APP_VERSION,
     checks,

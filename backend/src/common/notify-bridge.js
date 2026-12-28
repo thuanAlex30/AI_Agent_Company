@@ -51,9 +51,11 @@ function invalidateWorkspace(payload) {
 
 /** Co che chay: 'listen' khi ket noi duoc, 'poll' khi khong (degraded). */
 let state = { mode: 'off', lastNotice: 0, received: 0, errors: 0 };
-let listenClient = null;
+let listener = null;
 let sweepTimer = null;
 let reconnectTimer = null;
+let reconnectAttempts = 0;
+let lifecycle = 0;
 let stopped = false;
 /** Chong chay chong lan giua NOTIFY, nhip dinh ky va route. */
 let sweeping = false;
@@ -91,7 +93,11 @@ function payloadFor(userId, outboxId) {
 async function signal(conn, userId, outboxId = 0) {
   try {
     const c = conn && typeof conn.run === 'function' ? conn : require('./db');
-    await c.run('SELECT pg_notify($1, $2)', [CHANNEL, payloadFor(userId, outboxId)]);
+    // An error in a PostgreSQL transaction poisons the whole transaction until
+    // rolled back. Keep the durable write even if the wake-up signal fails.
+    const send = () => c.run('SELECT pg_notify($1, $2)', [CHANNEL, payloadFor(userId, outboxId)]);
+    if (typeof c.savepoint === 'function') await c.savepoint(send);
+    else await send();
     return true;
   } catch (e) {
     state.errors += 1;
@@ -183,7 +189,10 @@ async function sweep({ limit = 200 } = {}) {
     sweeping = false;
     if (requested && !stopped) {
       const next = requested; requested = 0;
-      setImmediate(() => sweep({ limit: next }).catch(() => { state.errors++; }));
+      const generation = lifecycle;
+      setImmediate(() => {
+        if (!stopped && lifecycle === generation) sweep({ limit: next }).catch(() => { state.errors++; });
+      });
     }
   }
 }
@@ -302,46 +311,76 @@ async function onNotice(payload) {
 
 function scheduleReconnect() {
   if (stopped || reconnectTimer) return;
+  const delay = Math.min(30000, 1000 * (2 ** Math.min(5, reconnectAttempts++)));
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    start().catch(() => {});
-  }, 5000);
+    metrics.listenReconnects++;
+    void start();
+  }, delay);
   reconnectTimer.unref?.();
+}
+
+async function disconnect(entry) {
+  if (listener === entry) listener = null;
+  const { client, notice, failed } = entry;
+  client.off('notification', notice);
+  client.off('end', failed);
+  try { await client.end(); } catch { /* already disconnected */ }
+  finally { client.off('error', failed); }
 }
 
 /** Mo ket noi LISTEN (rieng, khong lay tu pool de khong chiem connection nghiep vu). */
 async function start() {
-  if (stopped) return state;
+  if (stopped || reconnectTimer) return state;
+  if (listener) return listener.ready;
   const { Client } = require('pg');
   const { buildPoolConfig } = require('../db/database');
-  try {
-    listenClient = new Client(buildPoolConfig());
-    listenClient.on('notification', (m) => { if (m.channel === WORKSPACE) invalidateWorkspace(m.payload);
-      else if (m.channel === CHANNEL) onNotice(m.payload).catch(() => { state.errors++; }); });
-    listenClient.on('error', (e) => {
-      state.errors += 1;
-      state.mode = 'poll';
-      try { listenClient.end().catch(() => {}); } catch { /* da dong */ }
-      listenClient = null;
-      scheduleReconnect();
-      void e;
-    });
-    await listenClient.connect();
-    await listenClient.query(`LISTEN ${CHANNEL}`);
-    await listenClient.query('LISTEN ' + WORKSPACE);
-    const hub = require('./notify-hub');
-    for (const uid of hub.connectedUserIds()) hub.publish(uid, 'invalidate', {});
-    state.mode = 'listen';
-    try { require('./logger').info('notify-bridge: LISTEN active', { channel: CHANNEL }); } catch { /* bo qua */ }
-  } catch (e) {
-    state.mode = 'poll';
-    state.errors += 1;
-    try { listenClient?.end().catch(() => {}); } catch { /* da dong */ }
-    listenClient = null;
-    try { require('./logger').warn('notify-bridge: khong LISTEN duoc, dung che do quet dinh ky', { msg: String(e.message || e).slice(0, 200) }); } catch { /* bo qua */ }
+  state.mode = 'poll';
+  let client;
+  try { client = new Client({ ...buildPoolConfig(), keepAlive: true, query_timeout: 10000 }); }
+  catch {
+    state.errors++;
     scheduleReconnect();
+    return state;
   }
-  return state;
+  const entry = { client };
+  listener = entry;
+  entry.failed = () => {
+    if (entry !== listener) return;
+    state.errors++;
+    state.mode = 'poll';
+    void disconnect(entry);
+    scheduleReconnect();
+  };
+  entry.notice = (m) => {
+    if (entry !== listener) return;
+    metrics.listenLastOkAt = Date.now();
+    try {
+      if (m.channel === WORKSPACE) invalidateWorkspace(m.payload);
+      else if (m.channel === CHANNEL) onNotice(m.payload).catch(() => { state.errors++; });
+    } catch { state.errors++; }
+  };
+  client.on('notification', entry.notice);
+  client.on('error', entry.failed);
+  client.on('end', entry.failed);
+  entry.ready = (async () => {
+    try {
+      await client.connect();
+      for (const channel of [CHANNEL, WORKSPACE]) {
+        if (entry !== listener) return state;
+        await client.query(`LISTEN ${channel}`);
+      }
+      if (entry !== listener) return state;
+      reconnectAttempts = 0;
+      metrics.listenLastOkAt = Date.now();
+      state.mode = 'listen';
+      const hub = require('./notify-hub');
+      for (const uid of hub.connectedUserIds()) hub.publish(uid, 'invalidate', {});
+      if (watching.size) sweep().catch(() => { state.errors++; });
+    } catch { entry.failed(); }
+    return state;
+  })();
+  return entry.ready;
 }
 
 /**
@@ -350,31 +389,40 @@ async function start() {
  */
 async function begin({ sweepMs = Number(process.env.NOTIFY_SWEEP_MS || 15000) } = {}) {
   stopped = false;
-  await start();
   if (!sweepTimer) {
+    const generation = lifecycle;
+    const delay = Math.max(1000, Math.min(60000, Number(sweepMs) || 15000));
     const loop = async () => {
-      if (stopped) return;
+      if (stopped || generation !== lifecycle) return;
+      const entry = listener;
+      if (entry && state.mode === 'listen' && !entry.probing && Date.now() - metrics.listenLastOkAt >= 30000) {
+        entry.probing = true;
+        entry.client.query('SELECT 1').then(() => {
+          if (listener === entry) metrics.listenLastOkAt = Date.now();
+        }).catch(entry.failed).finally(() => { entry.probing = false; });
+      }
       try { await sweep(); } catch (e) { state.errors += 1; void e; }
-      sweepTimer = setTimeout(loop, sweepMs);
+      if (stopped || generation !== lifecycle) return;
+      sweepTimer = setTimeout(loop, delay);
       sweepTimer.unref?.();
     };
-    sweepTimer = setTimeout(loop, sweepMs);
+    sweepTimer = setTimeout(loop, delay);
     sweepTimer.unref?.();
   }
-  return state;
+  return start();
 }
 
 async function stop() {
   stopped = true;
+  lifecycle++;
+  reconnectAttempts = 0;
   requested = 0;
   if (sweepTimer) { clearTimeout(sweepTimer); sweepTimer = null; }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  if (listenClient) {
-    try { await listenClient.query(`UNLISTEN ${CHANNEL}`); } catch { /* da dong */ }
-    try { await listenClient.end(); } catch { /* da dong */ }
-    listenClient = null;
-  }
   state.mode = 'off';
+  // Closing this dedicated session unregisters both channels, including when
+  // shutdown races connect() or either LISTEN statement.
+  if (listener) await disconnect(listener);
 }
 
 function status() {

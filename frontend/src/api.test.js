@@ -1,11 +1,65 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { api, tryRefresh, readCsrf, writeCsrf } from './api.js';
+import { api, apiUpload, resetSession, tryRefresh, readCsrf, writeCsrf } from './api.js';
 import { mockFetch, okBody } from './test/mockFetch.js';
 
 // api(): refresh token xoay vong khi 401, chi 1 lan refresh cho nhieu request
 // dong thoi, giu nguyen Idempotency-Key qua vong retry, gui CSRF header.
 
 describe('api client (ERP)', () => {
+  it('hủy GET khi người cuối rời trang và không dùng lại kết nối đã hủy', async () => {
+    const calls = mockFetch({ '/api/read': () => ({ body: okBody(2) }) });
+    const controller = new AbortController();
+    const first = api('/api/read', { signal: controller.signal });
+    controller.abort();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls.mock.calls[0][1].signal.aborted).toBe(true);
+    await expect(api('/api/read')).resolves.toBe(2);
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
+
+  it('thay phiên chặn kết quả cũ và không refresh 401 cũ', async () => {
+    const calls = mockFetch({ '/api/old': () => ({ status: 401, body: {} }) });
+    const old = api('/api/old');
+    resetSession();
+    await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+
+  it('không lặp refresh sau lần thử lại và không truyền cờ nội bộ vào fetch', async () => {
+    const calls = mockFetch({
+      '/api/auth/refresh': () => ({ body: okBody({ csrf_token: 'fresh' }) }),
+      '/api/locked': () => ({ status: 401, body: {} }),
+    });
+    await expect(api('/api/locked')).rejects.toMatchObject({ code: 'AUTH_EXPIRED' });
+    expect(calls.mock.calls.map(([url]) => url)).toEqual(['/api/locked', '/api/auth/refresh', '/api/locked']);
+    await expect(api('/api/locked', { _retry: true })).rejects.toMatchObject({ code: 'AUTH_EXPIRED' });
+    expect(calls).toHaveBeenCalledTimes(4);
+    expect(calls.mock.calls[3][1]).not.toHaveProperty('_retry');
+  });
+
+  it('giữ FormData, khóa và CSRF mới nhất qua refresh, để trình duyệt đặt boundary', async () => {
+    writeCsrf('before');
+    const form = new FormData();
+    form.append('csv', 'a,b');
+    let attempts = 0;
+    const calls = mockFetch({
+      '/api/auth/refresh': () => ({ body: okBody({ csrf_token: 'after' }) }),
+      '/api/upload': () => ++attempts === 1 ? { status: 401, body: {} } : { body: okBody(1) },
+    });
+    await expect(apiUpload('/api/upload', form, { credentials: 'omit', headers: new Headers({
+      'x-csrf-token': 'stale', 'content-type': 'multipart/form-data', 'idempotency-key': 'k',
+    }) })).resolves.toBe(1);
+    const uploads = calls.mock.calls.filter(([url]) => url === '/api/upload');
+    expect(uploads).toHaveLength(2);
+    uploads.forEach(([, init], index) => {
+      expect(init.body).toBe(form);
+      expect(init.credentials).toBe('include');
+      expect(new Headers(init.headers).get('x-csrf-token')).toBe(index ? 'after' : 'before');
+      expect(new Headers(init.headers).has('content-type')).toBe(false);
+      expect(init.headers['Idempotency-Key']).toBe('k');
+    });
+  });
+
   it('huỷ một người dùng chung GET vẫn giữ kết quả cho người còn lại', async () => {
     const transport = mockFetch({ '/api/shared': () => ({ body: okBody(42) }) });
     const controller = new AbortController();
