@@ -103,6 +103,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   const loadId = useRef(0);
   const onNotifyRef = useRef(onNotify);
   const onErrorRef = useRef(onError);
+  const lastChime = useRef(-Infinity);
   const cursorRef = useRef(0);
   const connectRef = useRef(() => {});
   const retryRef = useRef(0);
@@ -145,6 +146,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     const epoch = epochRef.current;
     const id = ++loadId.current;
     const initialRevision = revision.current;
+    const known = new Set(itemsRef.current.map(n => n.id));
     setLoading(true);
     setLoadError(null);
     try {
@@ -162,7 +164,10 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
         if (epochRef.current !== epoch) return cur;
         const fromApi = new Set(list.map((n) => n.id));
         const keep = cur.filter((n) => !fromApi.has(n.id));
-        return [...keep, ...list].slice(0, MAX_KEEP);
+        // Only arrivals during this request belong ahead of the latest page.
+        const incoming = keep.filter(n => !known.has(n.id));
+        const older = keep.filter(n => known.has(n.id));
+        return [...incoming, ...list, ...older].slice(0, MAX_KEEP);
       });
       if (epochRef.current !== epoch) return;
       for (const n of list) seenRef.current.add(n.id);
@@ -238,7 +243,11 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       if (!n.read_at) setUnread((c) => c + 1);
       // Doc prefs qua ref (khong phai closure) => tat am thanh co hieu luc ngay.
       const pref = prefsRef.current.find((p) => p.category === n.category);
-      if (!pref || pref.sound) playChime();
+      const now = performance.now();
+      if (!n.read_at && !document.hidden && (!pref || pref.sound) && now - lastChime.current >= 1200) {
+        lastChime.current = now;
+        playChime();
+      }
       if (onNotifyRef.current) onNotifyRef.current(n);
     });
 
@@ -297,6 +306,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   useEffect(() => {
     if (identityRef.current === identity) return;
     identityRef.current = identity;
+    lastChime.current = -Infinity;
     epochRef.current += 1; // vo hieu hoa moi response cua identity cu
     setItems([]);
     setLastSynced(null);

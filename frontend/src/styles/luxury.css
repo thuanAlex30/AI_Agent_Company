@@ -1,29 +1,3 @@
-/* =========================================================================
-   luxury.css — BIZOPS AI · LUXURY ENTERPRISE CLASSIC (lớp hoàn thiện)
-   -------------------------------------------------------------------------
-   File này KHÔNG thay thế styles.css mà TINH CHỈNH nó: bổ sung chi tiết tạo
-   cảm giác cao cấp mà không phải viết lại 1000 dòng CSS đang chạy ổn.
-
-   Nguyên tắc thị giác:
-   1. Ivory canvas + giấy trắng ngà => cảm giác "giấy tài liệu điều hành",
-      không phải "màn hình dashboard xám".
-   2. Đường kẻ mảnh 1px thay cho bóng đổ: cao cấp đến từ CHI TIẾT, không từ
-      hiệu ứng.
-   3. Gold chỉ xuất hiện ở: eyebrow điều hành, viền nhấn KPI hero, badge
-      "cao cấp". Tuyệt đối không tô nền gold diện rộng.
-   4. Sidebar navy sâu + dải sáng rất nhẹ ở đỉnh => chiều sâu như gỗ/vải,
-      không phải gradient rẻ tiền.
-   5. Số liệu dùng tabular-nums + tracking âm => đọc như báo cáo tài chính.
-
-   Thứ tự nạp: tokens.css -> motion.css -> styles.css -> luxury.css
-   ========================================================================= */
-
-/* -------------------------------------------------------------------------
-   1. NỀN WORKSPACE — "giấy" thay vì "màn hình"
-   ------------------------------------------------------------------------- */
-/* -------------------------------------------------------------------------
-   6. KPI — "bảng số liệu điều hành"
-   ------------------------------------------------------------------------- */
 .kpi {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -39,8 +13,8 @@
 }
 
 .kpi-label {
-  letter-spacing: var(--tracking-wide);
-  font-weight: 700;
+  letter-spacing: -.01em;
+  font-weight: 550;
   color: var(--ink-400);
 }
 .kpi-value {
@@ -49,32 +23,22 @@
   color: var(--ink-950);
 }
 
-/* KPI HERO (số chủ đạo) — navy sâu + đường gold mảnh ở đáy.
-   Đây là thành phần "cao cấp" nhất trong dashboard: 1 KPI duy nhất mỗi màn. */
+/* Emphasize the primary business figure while keeping the rest of the grid quiet. */
 .kpi-hero {
-  position: relative;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-1);
-  overflow: hidden;
+  isolation: isolate;
+  justify-content: center;
+  background: linear-gradient(112deg, #102B40 4%, #11434A 65%, #066C62);
+  border-color: transparent;
+  box-shadow: var(--shadow-2);
 }
-/* Đường gold dưới đáy: nhấn "đây là số quan trọng nhất". */
-.kpi-hero::after {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 1px;
-  background: var(--accent-soft-2);
-  pointer-events: none;
+.kpi-hero::before {
+  inset: 0;
+  background: repeating-radial-gradient(ellipse 100% 170% at 116% 127%, transparent 0 17px, rgb(122 245 219 / 19%) 18px, transparent 19px);
+  mask-image: linear-gradient(105deg, transparent 2%, #000 80%);
 }
-.kpi-hero-value {
-  font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: -.03em;
-  color: var(--text);
-}
-.kpi-hero .kpi-label { color: var(--text-secondary); }
+.kpi-hero-value { color: #fff; }
+.kpi-hero .kpi-label, .kpi-hero .kpi-hint { color: #D1ECEA; }
+.kpi-hero .kpi-icon { color: #93F1DC; background: rgb(118 231 207 / 14%); }
 
 /* Delta (tăng/giảm): dùng chip nhỏ, không tô cả dòng. */
 .delta {
@@ -149,15 +113,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 /* -------------------------------------------------------------------------
    11. TOAST / POPOVER — nổi trên "giấy"
    ------------------------------------------------------------------------- */
-.toast {
-  border: 1px solid var(--line-strong);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-pop);
-}
-.toast.err { border-color: var(--err-line); border-left-color: var(--err); }
-.toast.ok { border-color: var(--ok-line); border-left-color: var(--ok); }
-
 .popover {
   background: var(--surface-elevated);
   border: 1px solid var(--line-strong);
@@ -187,87 +142,31 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   overflow: hidden;
   border-radius: var(--r-lg);
   padding: clamp(16px, 2.4vw, 26px);
-  margin-bottom: var(--s-4);
-  background: var(--surface);
+  margin-bottom: var(--workspace-gap);
+  background: linear-gradient(112deg, var(--surface) 40%, var(--accent-soft));
   border: 1px solid var(--line);
   box-shadow: var(--shadow-1);
 }
-/* Đường gold ở đáy hero: cùng "chữ ký" với KPI hero. */
-
-/* Nhãn nhóm của dải ưu tiên. */
-.exec-strip-label {
-  margin: var(--s-4) 0 var(--s-2);
-  font-size: 9.5px;
-  font-weight: 720;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-
-/* Dải ưu tiên: lưới tự co, mỗi ô có icon + nhãn + số. */
-.exec-strip {
+.exec-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1px;
   background: var(--line);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   overflow: hidden;
+  margin: 0;
 }
 .exec-strip-item {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  align-items: center;
-  gap: 2px 9px;
-  padding: 12px 15px;
-  background: var(--surface-2);
-  transition: background var(--dur-2) var(--ease);
+  display: flex; flex-direction: column; justify-content: space-between;
+  gap: 8px; padding: 16px; background: var(--surface); overflow-wrap: anywhere;
 }
-.exec-strip-item:hover { background: var(--surface-3); }
-/* Icon ở cột trái, span 2 dòng. */
-.exec-strip-ico {
-  grid-row: span 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px; height: 26px;
-  border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+.exec-strip-item dt { font-size: var(--fs-xs); color: var(--text-secondary); }
+.exec-strip-item dd { margin: 0; font-size: var(--fs-num); font-weight: 700; font-variant-numeric: tabular-nums; }
+@container workspace (width < 48rem) {
+  .exec-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .exec-strip-item { padding: 12px; }
 }
-.exec-strip-item > span:not(.exec-strip-ico) {
-  font-size: 9.5px;
-  letter-spacing: .1em;
-  text-transform: uppercase;
-  font-weight: 650;
-  color: var(--text-secondary);
-  line-height: 1.2;
-}
-.exec-strip-item b {
-  font-family: var(--font-display);
-  font-size: 1.18rem;
-  font-weight: 680;
-  color: var(--text);
-  letter-spacing: -.02em;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-.exec-strip-item b small {
-  font-size: 10.5px;
-  font-weight: 550;
-  color: var(--text-secondary);
-  margin-left: 4px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-/* Tone theo mức độ khẩn: gold (cần quyết) / đỏ (vượt ngưỡng) / xanh (ổn). */
-.exec-strip-item.tone-warn .exec-strip-ico { background: var(--warn-bg); color: var(--warn); }
-.exec-strip-item.tone-warn b { color: var(--warn); }
-.exec-strip-item.tone-err .exec-strip-ico { background: var(--err-bg); color: var(--err); }
-.exec-strip-item.tone-err b { color: var(--err); }
-.exec-strip-item.tone-ok .exec-strip-ico { background: var(--ok-bg); color: var(--ok); }
-.exec-strip-item.tone-ok b { color: var(--ok); }
 
 /* -------------------------------------------------------------------------
    14. KPI GRID ĐIỀU HÀNH — 1 số chủ đạo + cột số phụ
@@ -278,7 +177,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
    ------------------------------------------------------------------------- */
 .exec-kpi-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1.25fr);
   gap: var(--s-3);
   align-items: stretch;
   margin-block-end: var(--workspace-gap);
@@ -292,11 +191,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 /* Cột số phụ: 2 cột nhỏ, tự xuống dòng khi hẹp. */
 .exec-kpi-side {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
-  gap: var(--s-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3);
   align-content: start;
 }
 .exec-kpi-side > .kpi { height: 100%; }
+.exec-kpi-side .kpi-value { font-size: clamp(1.17rem, 2.3cqi, 1.7rem); }
 
 @container workspace (width < 42rem) {
   .exec-kpi-grid { grid-template-columns: minmax(0, 1fr); }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { DataTable, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // [U1] Legal chỉ còn rủi ro + nhật ký kiểm tra (phê duyệt đã tách sang tab riêng).
@@ -60,11 +60,15 @@ export default function LegalTab({ toast, permissions }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          risksOk && ['legal-risk', 'Rủi ro'],
+          auditOk && ['legal-audit', 'Nhật ký'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Pháp chế & Kiểm soát"
-        eyebrow="Legal & Compliance"
-        desc="Rủi ro và nhật ký kiểm tra (chỉ đọc). Phê duyệt nằm ở tab Phê duyệt riêng."
-        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        eyebrow="Quản trị tuân thủ"
+        desc="Theo dõi rủi ro theo mức độ và tra cứu lịch sử thay đổi."
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
       {riskError && <SectionCard title="Không tải được sổ rủi ro"><ErrorState error={riskError} onRetry={reload} /></SectionCard>}
@@ -77,7 +81,7 @@ export default function LegalTab({ toast, permissions }) {
 
       <div className="split-main-side">
         {risksOk && (
-          <SectionCard title="Sổ rủi ro" desc="Thêm rủi ro mới và chọn mức độ nghiêm trọng.">
+          <SectionCard id="legal-risk" command="Mở Sổ rủi ro" title="Sổ rủi ro" desc="Xem mức độ nghiêm trọng và tình trạng xử lý từng rủi ro.">
             {(!permissions || permissions.includes('risks.write')) && <form data-unsaved={!!(rkTitle) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (!rkTitle.trim()) { toast('Nhập tiêu đề rủi ro', 'err'); return; } m.run('risk', { title: rkTitle.trim(), level: rkLevel }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Tiêu đề rủi ro" htmlFor="risk-title"><input id="risk-title" className="input" value={rkTitle} onChange={(e) => setRkTitle(e.target.value)} placeholder="Tiêu đề rủi ro" /></FormField>
               <FormField label="Mức độ" htmlFor="risk-level"><select id="risk-level" className="input" value={rkLevel} onChange={(e) => setRkLevel(e.target.value)}><option value="low">Thấp</option><option value="medium">Trung bình</option><option value="high">Cao</option><option value="critical">Nghiêm trọng</option></select></FormField>
@@ -90,7 +94,7 @@ export default function LegalTab({ toast, permissions }) {
         )}
 
         {auditOk && (
-          <SectionCard title="Nhật ký kiểm tra" desc="Chỉ đọc — mỗi dòng ghi thời gian và thay đổi trước/sau.">
+          <SectionCard id="legal-audit" command="Mở Nhật ký kiểm tra" title="Nhật ký kiểm tra" desc="Chỉ đọc — mỗi dòng ghi thời gian và thay đổi trước/sau.">
             <DataTable columns={[
               { key: 'created_at', head: 'Thời gian', render: (r) => <span className="num-tight">{fmtDate(r.created_at)}</span> },
               { key: 'actor', head: 'Người thực hiện' },

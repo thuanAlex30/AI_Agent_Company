@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { api, fmtVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { DataTable, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 export default function HrTab({ toast, permissions }) {
   const canAttend = !permissions || permissions.includes('attendance.checkin');
-  const { data: emps, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/employees', { signal }), []);
+  const { data: emps, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/employees', { signal }), []);
   const [code, setCode] = useState('');
   const [today, setToday] = useState(null);
   const [month, setMonth] = useState('');
@@ -49,11 +49,16 @@ export default function HrTab({ toast, permissions }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          ['hr-list', 'Hồ sơ'],
+          ['hr-today', 'Ngày công'],
+          ['hr-pay', 'Dự tính lương'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Nhân sự"
-        eyebrow="People Operations"
+        eyebrow="Quản lý đội ngũ"
         desc="Quản lý hồ sơ, chấm công và xem lương dự kiến theo tháng."
-        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
@@ -95,7 +100,7 @@ export default function HrTab({ toast, permissions }) {
             )}
           </SectionCard>
 
-          <SectionCard title="Lương dự kiến" desc="Dựa trên số ngày công trong tháng. Bảng lương chính thức có thể thay đổi.">
+          <SectionCard id="hr-pay" command="Mở Lương dự kiến" title="Lương dự kiến" desc="Dựa trên số ngày công trong tháng. Bảng lương chính thức có thể thay đổi.">
             <form className="row" onSubmit={(e) => { e.preventDefault(); m.run('payroll', month).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
               <FormField label="Tháng" hint="YYYY-MM, để trống = tháng hiện tại"><input className="input" type="month" disabled={m.busy} value={month} onChange={(e) => { setMonth(e.target.value); setPay(null); }} /></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>Xem</button>

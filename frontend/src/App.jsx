@@ -1,10 +1,11 @@
 import { RecordIntent, WorkspaceMemory, createWorkspaceMemory } from './hooks/useWorkspaceValue.js';
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import Login from './components/Login.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
 import ActivateAccount from './components/ActivateAccount.jsx';
-import { AppSidebar, CommandBar } from './components/shell.jsx';
+import { useToasts } from './components/Toasts.jsx';
+import { AppSidebar, CommandBar, BrandMark } from './components/shell.jsx';
 import { Icon } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
@@ -14,21 +15,31 @@ import { RefreshContext } from './hooks/useApi.js';
 import { useNotifications } from './hooks/useNotifications.js';
 import { createUnconfirmedRequests } from './hooks/useUnconfirmedRequest.js';
 
-// Tab nghiệp vụ được tách theo route (lazy) để giữ bundle khởi đầu nhỏ:
-// chỉ shell + tab đang mở được tải; tab khác tải khi người dùng chuyển sang.
-const CeoTab = lazy(() => import('./tabs/CeoTab.jsx'));
-const SalesTab = lazy(() => import('./tabs/SalesTab.jsx'));
-const FinanceTab = lazy(() => import('./tabs/FinanceTab.jsx'));
-const OpsTab = lazy(() => import('./tabs/OpsTab.jsx'));
-const CskhTab = lazy(() => import('./tabs/CskhTab.jsx'));
-const MarketingTab = lazy(() => import('./tabs/MarketingTab.jsx'));
-const HrTab = lazy(() => import('./tabs/HrTab.jsx'));
-const ItTab = lazy(() => import('./tabs/ItTab.jsx'));
-const LegalTab = lazy(() => import('./tabs/LegalTab.jsx'));
-const QaTab = lazy(() => import('./tabs/QaTab.jsx'));
-const ProductTab = lazy(() => import('./tabs/ProductTab.jsx'));
-const ApprovalsTab = lazy(() => import('./tabs/ApprovalsTab.jsx'));
-const NotificationsTab = lazy(() => import('./tabs/NotificationsTab.jsx'));
+// Share lazy routes with the navigation warm-up. This never calls a business API.
+const moduleLoaders = {
+  ai: () => import('./tabs/AiControlTower.jsx'),
+  ceo: () => import('./tabs/CeoTab.jsx'),
+  sales: () => import('./tabs/SalesTab.jsx'),
+  finance: () => import('./tabs/FinanceTab.jsx'),
+  ops: () => import('./tabs/OpsTab.jsx'),
+  cskh: () => import('./tabs/CskhTab.jsx'),
+  marketing: () => import('./tabs/MarketingTab.jsx'),
+  hr: () => import('./tabs/HrTab.jsx'),
+  it: () => import('./tabs/ItTab.jsx'),
+  legal: () => import('./tabs/LegalTab.jsx'),
+  qa: () => import('./tabs/QaTab.jsx'),
+  product: () => import('./tabs/ProductTab.jsx'),
+  approvals: () => import('./tabs/ApprovalsTab.jsx'),
+  notifications: () => import('./tabs/NotificationsTab.jsx'),
+  role: () => import('./tabs/RoleDashboard.jsx'),
+};
+const TAB_VIEW = Object.fromEntries(Object.entries(moduleLoaders).map(([key, load]) => [key, memo(lazy(load))]));
+
+function prepareModule(key) {
+  if (!Object.hasOwn(moduleLoaders, key) || navigator.connection?.saveData) return;
+  // A failed preload must not prevent a normal route load.
+  moduleLoaders[key]().catch(() => {});
+}
 
 // [U1] Visibility dung quyen DOC cua tab (moi tab chi can 1 quyen doc de thay;
 // quyen ghi chi mo khoa nut thao tac ben trong tab, backend van enforce 403).
@@ -139,18 +150,6 @@ export function resolveTab(cur, perms, role) {
   return canSeeTab(perms, role, item.need) ? cur : defaultTabFor(perms, role);
 }
 
-const RoleDashboard = lazy(() => import('./tabs/RoleDashboard.jsx'));
-const AiControlTower = lazy(() => import('./tabs/AiControlTower.jsx'));
-
-const TAB_VIEW = {
-  ai: AiControlTower,
-  ceo: CeoTab, sales: SalesTab, finance: FinanceTab, ops: OpsTab, cskh: CskhTab,
-  marketing: MarketingTab, hr: HrTab, it: ItTab, legal: LegalTab, qa: QaTab,
-  product: ProductTab, approvals: ApprovalsTab,
-  notifications: NotificationsTab,
-  // RBAC-09: dashboard rieng theo vai cho cac role chua co tab phong ban.
-  role: RoleDashboard,
-};
 
 function routeFromLocation() {
   const hash = window.location.hash;
@@ -275,7 +274,6 @@ export default function App() {
   const [tab, setTab] = useState(routeFromLocation);
   // RBAC-04: chua biet phien dang nhap => hien loading, khong render dashboard nao.
   const [booting, setBooting] = useState(true);
-  const [toasts, setToasts] = useState([]);
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState('');
@@ -319,6 +317,24 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [recentModules, setRecentModules] = useState([]);
+  const role = user?.role;
+  const goto = useCallback((id, record) => {
+    if (resolveTab(id, perms, role) !== id) return;
+    if (tab !== id && !canLeave()) return;
+    if (routeFromLocation() !== id) window.history.pushState(null, '', `#/${id}`);
+    if (tab && tab !== id) {
+      setRecentModules((previous) => [tab, ...previous.filter((item) => item !== tab && item !== id)].slice(0, 5));
+    }
+    setRecordIntent(record?.entity && record?.id != null ? { entity: record.entity, id: String(record.id), tab: id, memory, consume: () => setRecordIntent(null) } : null);
+    setTab(id);
+    setNavOpen(false);
+    setSearch(memory.get('search:' + id) || '');
+    setRouteNotice('');
+    requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
+    if (tab !== id && document.scrollingElement) document.scrollingElement.scrollTop = 0;
+    return true;
+  }, [memory, perms, role, tab]);
+  const { toast, notify, clear: clearToasts, viewport: toastViewport } = useToasts(() => goto('notifications'));
   const [theme, toggleTheme, preference, followSystem] = useWorkspaceTheme();
   useEffect(() => {
     if (tab && user) memory.remember('search:' + tab, search);
@@ -328,42 +344,6 @@ export default function App() {
   // Nut da mo sidebar di dong: dong xong phai tra focus ve do.
   const menuBtnRef = useRef(null);
 
-  // [U5] Toast loi khong tu tat (can doc het) + co nut dong tay; toast ok tu tat sau 4,5s.
-  // Timer duoc theo doi de huy khi unmount / khi nguoi dung dong tay (khong ro ri).
-  const toastTimers = useRef(new Map());
-  useEffect(() => {
-    const map = toastTimers.current;
-    return () => { map.forEach((t) => clearTimeout(t)); map.clear(); };
-  }, []);
-  function toast(msg, kind) {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, msg, kind }]);
-    if (kind !== 'err') {
-      toastTimers.current.set(id, setTimeout(() => {
-        toastTimers.current.delete(id);
-        setToasts((t) => t.filter((x) => x.id !== id));
-      }, 4500));
-    }
-  }
-  function dismissToast(id) {
-    const timer = toastTimers.current.get(id);
-    if (timer) { clearTimeout(timer); toastTimers.current.delete(id); }
-    setToasts((t) => t.filter((x) => x.id !== id));
-  }
-  function renderToasts() {
-    return (
-      <div id="toast" aria-live="polite" aria-atomic="false">
-        {toasts.map((t) => (
-          <div className={'toast' + (t.kind ? ' ' + t.kind : '')} key={t.id}>
-            <span className="toast-icon" aria-hidden="true"><Icon name={t.kind === 'err' ? 'alert' : t.kind === 'ok' ? 'check' : 'info'} size={16} /></span>
-            <span className="toast-msg">{t.msg}</span>
-            <button type="button" className="icon-btn toast-close" aria-label="Đóng thông báo" onClick={() => dismissToast(t.id)}><Icon name="close" size={14} /></button>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
   // Realtime Notification Center: 1 ket noi SSE / tab, chi khi da dang nhap.
   const notif = useNotifications({
     enabled: !!user && !mustChange,
@@ -371,7 +351,8 @@ export default function App() {
     // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
     identity: user ? String(user.id ?? user.username ?? '') : '',
     onNotify: n => {
-      toast(String(n.title || 'Thông báo mới'), n.priority === 'urgent' || n.priority === 'high' ? 'err' : 'ok');
+      if (!n.read_at && !document.hidden && tab !== 'notifications' &&
+          !document.querySelector('.notif-btn[aria-expanded="true"]')) notify(n);
       invalidateWorkspace(n);
     },
     onReconnect: () => invalidateWorkspace(),
@@ -465,7 +446,7 @@ export default function App() {
       setMustChange(false);
       setTab(null);
       setSearch('');
-      setToasts([]);
+      clearToasts();
       setPaletteOpen(false);
       setHelpOpen(false);
       setRecentModules([]);
@@ -477,7 +458,7 @@ export default function App() {
     }
     window.addEventListener('auth:expired', onExpired);
     return () => window.removeEventListener('auth:expired', onExpired);
-  }, [unconfirmedRequests]);
+  }, [unconfirmedRequests, clearToasts, toast]);
 
   useEffect(() => {
     if (!user || mustChange) return undefined;
@@ -552,7 +533,6 @@ export default function App() {
     };
   }, [navOpen]);
 
-  const role = user?.role;
   useEffect(() => {
     if (!role || mustChange) return undefined;
     function warnOnUnload(event) {
@@ -606,26 +586,10 @@ export default function App() {
     setPaletteOpen(false);
     setHelpOpen(false);
     setRecentModules([]);
-    setToasts([]);
+    clearToasts();
     setRouteNotice('');
     unconfirmedRequests.clear();
     if (routeFromLocation()) replaceRoute(null);
-  }
-
-  function goto(id, record) {
-    if (resolveTab(id, perms, role) !== id) return;
-    if (tab !== id && !canLeave()) return;
-    if (routeFromLocation() !== id) window.history.pushState(null, '', `#/${id}`);
-    if (tab && tab !== id) {
-      setRecentModules((previous) => [tab, ...previous.filter((item) => item !== tab && item !== id)].slice(0, 5));
-    }
-    setRecordIntent(record?.entity && record?.id != null ? { entity: record.entity, id: String(record.id), tab: id, memory, consume: () => setRecordIntent(null) } : null);
-    setTab(id);
-    setNavOpen(false);
-    setSearch(memory.get('search:' + id) || '');
-    setRouteNotice('');
-    requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
-    if (tab !== id && document.scrollingElement) document.scrollingElement.scrollTop = 0;
   }
 
   function navigateNotification(link, notification) {
@@ -664,13 +628,7 @@ export default function App() {
         <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
         <div className="auth-aside" aria-hidden="true">
           <div className="auth-aside-brand">
-            <span className="brand-mark big">
-              <svg viewBox="0 0 32 32" width="34" height="34" role="presentation">
-                <rect x="1" y="1" width="30" height="30" rx="9" fill="#2F6BFF" />
-                <path d="M10 9h7.2a4.1 4.1 0 0 1 0 8.2H10V9z" fill="#fff" opacity=".95" />
-                <path d="M10 17.2h7.9a4.1 4.1 0 0 1 0 8.2H10v-8.2z" fill="#fff" opacity=".62" />
-              </svg>
-            </span>
+            <BrandMark />
             <div>
               <b>BizOps AI</b>
               <em>Enterprise Operating System</em>
@@ -689,7 +647,7 @@ export default function App() {
             ? <ActivateAccount toast={toast} onDone={() => { window.location.href = window.location.pathname; }} />
             : <Login onDone={boot} toast={toast} />}
         </main>
-        {renderToasts()}
+        {toastViewport}
       </div>
     );
   }
@@ -705,7 +663,7 @@ export default function App() {
             onDone={() => { setMustChange(false); setUser(null); setPerms([]); setScope(null); setTab(null); }}
           />
         </main>
-        {renderToasts()}
+        {toastViewport}
       </div>
     );
   }
@@ -729,6 +687,7 @@ export default function App() {
       <div className="sidebar-slot" inert={paletteOpen || helpOpen ? '' : undefined}><AppSidebar
         groups={visibleGroups}
         active={tab}
+        onPrepare={prepareModule}
         onNavigate={goto}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed((v) => !v)}
@@ -789,7 +748,9 @@ export default function App() {
                 <SearchContext.Provider value={search}>
                   <Suspense fallback={<LoadingState label="Đang tải module…" />}>
                     <View toast={toast} canDecide={canDecide} search={search} user={user} permissions={perms} scope={scope}
-                      notif={notif} onNavigate={goto} onNotificationNavigate={navigateNotification} unconfirmedRequests={unconfirmedRequests} />
+                      notif={tab === 'notifications' || (tab === 'role' && role === 'staff') ? notif : undefined}
+                      onNavigate={goto} onNotificationNavigate={tab === 'notifications' ? navigateNotification : undefined}
+                      unconfirmedRequests={unconfirmedRequests} />
                   </Suspense>
                 </SearchContext.Provider>
                 </RecordIntent.Provider>
@@ -857,7 +818,7 @@ export default function App() {
         )}
         confirmLabel="Đã hiểu" onConfirm={() => setHelpOpen(false)} onCancel={() => setHelpOpen(false)} onClose={() => setHelpOpen(false)} />
 
-      {renderToasts()}
+      {toastViewport}
     </div>
   );
 }

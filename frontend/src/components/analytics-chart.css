@@ -1,5 +1,4 @@
 .analytics-chart {
-  --chart-pad: clamp(12px, 2.2cqi, 24px);
   --chart-plot-height: clamp(9rem, 25cqi, 17rem);
   container: analytics-chart / inline-size;
   display: grid;
@@ -14,6 +13,10 @@
   box-shadow: var(--shadow-1);
 }
 
+.panel-body .analytics-chart:only-of-type {
+  padding: 0; border: 0; border-radius: 0; box-shadow: none;
+}
+.analytics-chart__stack:has([data-active]) :not([data-active]) { opacity: .55; }
 .analytics-chart__header {
   display: flex;
   flex-wrap: wrap;
@@ -25,7 +28,7 @@
 .analytics-chart__header > div { min-inline-size: 0; }
 .analytics-chart__header h3 {
   margin: 0;
-  font-size: var(--fs-h2);
+  font-size: var(--fs-h3);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -211,22 +214,28 @@
 
 .analytics-chart[data-type="line"] .analytics-chart__point[data-active] .analytics-chart__mark { box-shadow: 0 0 0 2px var(--chart-ink); }
 
-.analytics-chart [data-variant="1"] { --chart-category: var(--steel); --chart-stripes: repeating-linear-gradient(135deg, transparent 0 5px, var(--surface) 5px 6px); }
-.analytics-chart [data-variant="2"] { --chart-category: var(--gold); --chart-stripes: repeating-linear-gradient(0deg, transparent 0 5px, var(--surface) 5px 6px); }
-.analytics-chart [data-variant="3"] { --chart-category: var(--ok); --chart-stripes: repeating-linear-gradient(45deg, transparent 0 4px, var(--surface) 4px 5px); }
-.analytics-chart [data-variant="4"] { --chart-category: var(--err); --chart-stripes: repeating-linear-gradient(90deg, transparent 0 5px, var(--surface) 5px 6px); }
+/* A shared legend and segment palette. Keep the labels as an independent key. */
+.analytics-chart [data-variant="0"] { --chart-category: #119588; }
+.analytics-chart [data-variant="1"] { --chart-category: #5085D5; }
+.analytics-chart [data-variant="2"] { --chart-category: #DA983D; }
+.analytics-chart [data-variant="3"] { --chart-category: #8774CA; }
+.analytics-chart [data-variant="4"] { --chart-category: #D66177; }
+.analytics-chart [data-variant="5"] { --chart-category: #5296AA; }
+.analytics-chart [data-variant][data-tone="ok"] { --chart-ink: #15977A; }
+.analytics-chart [data-variant][data-tone="warn"] { --chart-ink: #DE9D39; }
+.analytics-chart [data-variant][data-tone="err"] { --chart-ink: #D45668; }
 
 .analytics-chart__stack {
   display: flex;
-  min-block-size: 36px;
+  min-block-size: 24px;
   overflow: hidden;
   border-radius: var(--r-md);
   background: var(--surface-2);
 }
 
-.analytics-chart__segment, .analytics-chart__key { background: var(--chart-ink) var(--chart-stripes, none); }
-.analytics-chart__segment { flex: 0 0 var(--share); box-shadow: inset -1px 0 var(--surface); cursor: pointer; }
-.analytics-chart__segment[data-active] { box-shadow: inset 0 0 0 2px var(--surface), inset 0 0 0 4px var(--ink-900); }
+.analytics-chart__segment, .analytics-chart__key { background: var(--chart-ink); }
+.analytics-chart__segment { flex: 0 0 var(--share); box-shadow: inset -2px 0 var(--surface); cursor: pointer; transition: flex-basis 260ms var(--ease), opacity 140ms; }
+.analytics-chart__segment[data-active] { box-shadow: inset 0 -3px 0 rgb(0 0 0 / 22%), inset -2px 0 var(--surface); }
 .analytics-chart__key { inline-size: 11px; block-size: 11px; border-radius: var(--r-xs); }
 .analytics-chart__point[data-missing] .analytics-chart__key { border: 1px dashed var(--control-line); background: transparent; }
 .analytics-chart__legend { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr)); }
@@ -263,8 +272,8 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--s-1) var(--s-2);
-  min-block-size: 42px;
-  padding: var(--s-2) var(--s-3);
+  min-block-size: 32px;
+  padding: var(--s-1) var(--s-3);
   border-radius: var(--r-md);
   background: var(--surface-2);
   color: var(--ink-600);
@@ -325,8 +334,11 @@
   }
 }
 
-@container analytics-chart (min-width: 56rem) {
-  .analytics-chart__header, .analytics-chart__detail { padding-inline: var(--chart-pad); }
+@container analytics-chart (min-width: 42rem) {
+  .analytics-chart__legend:has(> :nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container analytics-chart (min-width: 78rem) {
+  .analytics-chart__legend:has(> :nth-child(6):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -129,3 +129,17 @@ it('mở KPI phải thu quá hạn chỉ với công nợ phù hợp đã tải'
   expect(detail).not.toHaveTextContent('812');
   expect(detail).not.toHaveTextContent('813');
 });
+
+it('giữ biểu đồ khi một bản ghi doanh thu thiếu ngày', async () => {
+  mockFetch({
+    '/api/sales/trend?': ({ url }) => {
+      const { from, to } = Object.fromEntries(new URLSearchParams(url.split('?')[1]));
+      return { body: okBody({ from, to, revenue: 500, orders: 1, days: [
+        null, { orders: 0 }, { day: to, revenue: 500, orders: 1 },
+      ] }) };
+    },
+  });
+  render(<SalesTrend canReadOrders={false} />);
+  expect(await screen.findByText(/thiếu ngày hợp lệ/)).toBeInTheDocument();
+  expect(screen.getByText('Số đơn · 1')).toBeInTheDocument();
+});

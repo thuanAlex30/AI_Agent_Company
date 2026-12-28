@@ -1,9 +1,10 @@
+import { Icon } from '../components/icons.jsx';
 import { useMemo, useState } from 'react';
 import { api, timeLeft } from '../api.js';
 import { friendlyErr, useQuery } from '../hooks/useApi.js';
 import { useWorkspaceValue } from '../hooks/useWorkspaceValue.js';
 import { useSearch, filterRows } from '../hooks/useSearch.js';
-import { DataTable, Drawer, EmptyState, ErrorState, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation, ConfirmDialog } from '../components/ui.jsx';
+import { DataTable, Drawer, EmptyState, ErrorState, KpiCard, LoadingState, jumpToSection, PageHeader, SectionCard, StatusBadge, useMutation, ConfirmDialog } from '../components/ui.jsx';
 import { AnalyticsChart } from '../components/AnalyticsChart.jsx';
 import SalesTrend from '../components/SalesTrend.jsx';
 import { focusForRole } from '../roleFocus.js';
@@ -108,7 +109,7 @@ function columnsFor(fields, rows) {
   });
 }
 
-function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, choose }) {
+function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, choose, onOverview }) {
   const source = DATASETS[id];
   const value = data.out[id];
   const [metricKey, setMetricKey] = useState(null);
@@ -125,12 +126,19 @@ function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, cho
   const shown = queue ? matches.filter(row => queue.match(row, updated))
     : selected?.point && chart ? matches.filter(row => matchesChart(chart, row, selected.point, updated)) : matches;
   const point = series.find(item => item.id === selected?.point);
-  const count = source.limit ? 'Tối đa ' + source.limit + ' bản ghi gần nhất' : 'Theo phạm vi được cấp';
+  const count = Array.isArray(value)
+    ? rows.length + ' bản ghi đã tải' + (source.limit && rows.length >= source.limit ? ' · Đã đạt giới hạn' : '')
+    : 'Theo phạm vi được cấp';
   const stamp = updated?.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
-  return <div id={'dataset-' + id} tabIndex={-1} className={'role-source source-' + id}>
+  return <div id={'dataset-' + id} tabIndex={-1} className={'role-source source-' + id} data-command={'Xem ' + source.title.toLowerCase()}>
     <SectionCard title={source.title}
       desc={[count, stamp && (stale ? 'Dữ liệu cũ lúc ' : 'Cập nhật ') + stamp].filter(Boolean).join(' · ')}
-      actions={navigation && <button type="button" className="btn small ghost" onClick={() => navigation()}>{source.routeLabel}</button>}>
+      actions={(navigation || onOverview) && <>
+        {onOverview && <button type="button" className="btn small ghost" onClick={onOverview}>
+          <Icon name="overview" size={14} />Xem tổng quan
+        </button>}
+        {navigation && <button type="button" className="btn small ghost" onClick={() => navigation()}>{source.routeLabel}</button>}
+      </>}>
       {stale && <div className="alert warn" role="status">{friendlyErr(data.errors[id])}
         <button className="btn small ghost" disabled={busy} onClick={retry}>Thử lại</button></div>}
       {value && METRICS[id] && <div className="role-metrics">
@@ -148,21 +156,25 @@ function DatasetPanel({ id, chart, data, navigation, retry, busy, selection, cho
           columns={columnsFor(DATASETS[records.source].fields, data.out[records.source])}
           empty="Chưa có bản ghi phù hợp trong danh sách đã tải." />
       </Drawer>}
-      {series.length > 0 && <AnalyticsChart title={chart.title} type={chart.type}
-        items={series} selected={selected?.point ?? null} unit={chart.unit || 'bản ghi'} format={chart.format}
-        description={chart.rank ? 'Xếp hạng trong dữ liệu đã tải · tối đa 8 mục' : 'Chọn một nhóm để xem các bản ghi tương ứng'}
-        onSelect={item => choose(selected?.point === item.id ? null : { id, point: item.id })} />}
-      {selected && <div className="tbl-tools" role="status">
-        <b>{queue?.label || point?.label || 'Nhóm đã chọn'} · {shown.length}</b>
-        <button type="button" className="btn small ghost" onClick={() => choose(null)}>Bỏ lọc nhóm</button>
-      </div>}
-      {Array.isArray(value) && <DataTable caption={source.title} detailTitle={'Chi tiết · ' + source.title}
-        keyOf={r => recordKey(r) || r} rows={shown} columns={columns.length ? columns : [{ key: 'id', head: 'Mã' }]}
-        searchable={false} pageSize={10} empty={rows.length ? 'Không có bản ghi phù hợp' : 'Chưa có dữ liệu'}
-        renderDetail={row => <>
-          {row.id != null && !source.fields.includes('id') && <p className="muted">Mã bản ghi · #{row.id}</p>}
-          {navigation && <button type="button" className="btn ghost small" onClick={() => navigation(row)}>{source.routeLabel}</button>}
-        </>} />}
+      <div className={series.length ? 'source-view with-chart' : 'source-view'}>
+        {series.length > 0 && <AnalyticsChart title={chart.title} type={chart.type}
+          items={series} selected={selected?.point ?? null} unit={chart.unit || 'bản ghi'} format={chart.format}
+          description={chart.rank ? 'Xếp hạng trong dữ liệu đã tải · tối đa 8 mục' : 'Chọn một nhóm để xem các bản ghi tương ứng'}
+          onSelect={item => choose(selected?.point === item.id ? null : { id, point: item.id })} />}
+        <div className="source-records">
+          {selected && <div className="tbl-tools" role="status">
+            <b>{queue?.label || point?.label || 'Nhóm đã chọn'} · {shown.length}</b>
+            <button type="button" className="btn small ghost" onClick={() => choose(null)}>Bỏ lọc nhóm</button>
+          </div>}
+          {Array.isArray(value) && <DataTable caption={source.title} detailTitle={'Chi tiết · ' + source.title}
+            keyOf={r => recordKey(r) || r} rows={shown} columns={columns.length ? columns : [{ key: 'id', head: 'Mã' }]}
+            searchable={false} pageSize={10} empty={rows.length ? 'Không có bản ghi phù hợp' : 'Chưa có dữ liệu'}
+            renderDetail={row => <>
+              {row.id != null && !source.fields.includes('id') && <p className="muted">Mã bản ghi · #{row.id}</p>}
+              {navigation && <button type="button" className="btn ghost small" onClick={() => navigation(row)}>{source.routeLabel}</button>}
+            </>} />}
+        </div>
+      </div>
     </SectionCard>
   </div>;
 }
@@ -173,8 +185,9 @@ export default function RoleDashboard({ user, permissions, scope, toast, onNavig
   const role = user?.role;
   const focus = focusForRole(role);
   const blocks = useMemo(() => blocksFor(role, permissions, scope), [role, permissions, scope]);
+  const [section, setSection] = useWorkspaceValue('role-section:' + role, null);
   const [selection, choose] = useWorkspaceValue('role-filter:' + role, null);
-  
+
   const { data, loading, refreshing, error, reload } = useQuery(({ signal, previous, events, source }) =>
     loadRoleDashboard(blocks, signal, { previous, events, source }), [blocks]);
   const canReadAI = !!user?.id && !!permissions?.length && !scope?.denied;
@@ -197,49 +210,84 @@ export default function RoleDashboard({ user, permissions, scope, toast, onNavig
   if (loading && !data) return <LoadingState label="Đang tải tổng quan…" />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
   const visible = blocks.filter(([id]) => data.out[id] != null || data.errors[id]);
+  if (!visible.length && ai.loading) return <LoadingState label="Đang tải công việc…" />;
   if (!visible.length && !ai.data?.tasks?.length) return <ErrorState error={{ status: 403, code: 'FORBIDDEN' }} onRetry={reload} />;
   const coverage = fullScope(scope) ? 'Toàn công ty' : Array.isArray(scope?.depts) ? scope.depts.join(', ') : scope?.dept_code;
+  const active = visible.some(([id]) => id === section) ? section : null;
+  const primary = visible.find(([id]) => id === focus.primary)?.[0] ?? visible[0]?.[0];
+  function returnToOverview() {
+    setSection(null);
+    choose(null);
+    requestAnimationFrame(() => jumpToSection('role-home'));
+  }
+  function showSource(id, queue) {
+    setSection(id);
+    choose(queue == null ? null : { id, queue });
+    if (!id) return;
+    requestAnimationFrame(() => jumpToSection('dataset-' + id));
+  }
   const priorities = visible.flatMap(([id]) => {
     const rows = data.out[id];
     if (!Array.isArray(rows)) return [];
     return (DATASETS[id].queues || []).map((q, index) => ({
-      ...q, id, index, value: rows.filter(row => q.match(row, data.updated[id])).length,
+      ...q, id, index, total: rows.length, value: rows.filter(row => q.match(row, data.updated[id])).length,
     }));
   }).sort((a,b) => Number(b.value > 0) - Number(a.value > 0) || Number(b.tone === 'err') - Number(a.tone === 'err'));
   const busy = refreshing || ai.refreshing;
   const queues = priorities.length > 0 && <nav className="role-queues" aria-label="Ưu tiên trong dữ liệu đã tải">
-    {priorities.map(q => <button type="button" key={q.id + q.index} data-tone={q.value > 0 ? q.tone : undefined}
-      aria-pressed={selection?.queue === q.index && selection?.id === q.id}
-      onClick={() => {
-        choose({ id: q.id, queue: q.index });
-        const target = document.getElementById('dataset-' + q.id);
-        target?.focus({ preventScroll: true });
-        target?.scrollIntoView?.({ block: 'start' });
-      }}>
-      <span>{q.label}<small>{data.errors[q.id] ? 'Dữ liệu cũ' : 'Trong danh sách đã tải'}</small></span>
-      <strong>{q.value}</strong>
-    </button>)}
+    {priorities.map(q => {
+      const selected = selection?.queue === q.index && selection?.id === q.id;
+      return <button type="button" key={q.id + q.index} data-tone={q.value > 0 ? q.tone : undefined}
+        aria-pressed={selected} onClick={() => showSource(q.id, selected ? null : q.index)}>
+        <span className="queue-label">{q.label}</span><Icon name="arrowRight" size={15} />
+        <strong>{q.value}</strong>
+        <small>{data.errors[q.id] ? 'Dữ liệu cũ' : 'trong ' + q.total + ' bản ghi đã tải'}</small>
+        <span className="queue-track" aria-hidden="true"><i style={{ transform: 'scaleX(' + (q.total ? q.value / q.total : 0) + ')' }} /></span>
+      </button>;
+    })}
   </nav>;
-  const panels = visible.map(([id]) => {
+  const panels = visible.filter(([id]) => !active || active === id).map(([id]) => {
     const source = DATASETS[id];
     const navigation = onNavigate && permissions?.includes(source.routePermission) ? row => onNavigate(source.route, row && { entity: entities[id], id: row.id }) : null;
     return <DatasetPanel key={id} id={id} chart={CHARTS[focus.charts[id]]} data={data}
+      onOverview={active && visible.length > 1 ? returnToOverview : undefined}
       navigation={navigation} busy={refreshing} retry={() => reload(id)}
       selection={selection} choose={choose} />;
   });
-  return <div className={'role-space role-' + focus.layout}>
-    <PageHeader exec title={'Tổng quan · ' + focus.title} eyebrow={role === 'staff' ? 'Cá nhân' : coverage || 'Theo phân quyền'}
-      desc={focus.summary} updatedAt={data.loadedAt} stale={!!error || !!data.retained.length}
-      actions={<button type="button" className="btn small ghost" disabled={busy} onClick={() => { reload(); ai.reload(); }}>
-        {busy ? 'Đang đồng bộ…' : 'Làm mới'}</button>} />
+  return <div className={'role-space role-' + focus.layout} data-role={role}>
+    <div id="role-home" className="role-intro" tabIndex={-1}>
+      <PageHeader exec title={'Tổng quan · ' + focus.title} eyebrow={<><Icon name={focus.icon} size={16} />{role === 'staff' ? 'Cá nhân' : coverage || 'Theo phân quyền'}</>}
+        desc={focus.summary} updatedAt={data.loadedAt} stale={!!error || !!data.retained.length}
+        actions={<>
+          {primary && <button type="button" className="btn" onClick={() => showSource(primary)}>
+            {primary === focus.primary ? focus.action : 'Xem ' + DATASETS[primary].title.toLowerCase()} <Icon name="arrowDown" size={15} />
+          </button>}
+          {role === 'staff' && notif && onNavigate && <button className="btn ghost" onClick={() => onNavigate('notifications')}>
+            <Icon name="bell" size={16} />Thông báo của tôi{!notif.loadError && !notif.loading ? ' · ' + notif.unread : ''}</button>}
+          <button type="button" className="btn ghost" disabled={busy} aria-busy={busy} onClick={() => { reload(); ai.reload(); }}>
+            <Icon name="refresh" size={15} />{busy ? 'Đang đồng bộ…' : 'Làm mới'}</button>
+        </>} />
+      {queues}
+    </div>
     {error && <ErrorState error={error} onRetry={reload} />}
-    {role === 'staff' && notif && <button className="btn ghost" onClick={() => onNavigate('notifications')}>
-      Thông báo của tôi{!notif.loadError && !notif.loading ? ' · ' + notif.unread + ' chưa đọc' : ''}</button>}
-    {!['overview','analysis'].includes(focus.layout) && queues}
+    {visible.length > 1 && <nav className="source-links" aria-label="Chọn nội dung tổng quan">
+      <select aria-label="Nhóm dữ liệu tổng quan" value={active || ''} onChange={event => {
+        setSection(event.target.value || null);
+        choose(null);
+      }}>
+        <option value="">Tất cả nhóm dữ liệu</option>
+        {visible.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <button type="button" aria-pressed={!active} onClick={() => { setSection(null); choose(null); }}>
+        <Icon name="overview" size={16} />Tất cả</button>
+      {visible.map(([id, label]) => <button type="button" key={id} aria-pressed={active === id}
+        onClick={() => { setSection(id); choose(null); }}>{label}</button>)}
+    </nav>}
     {['owner','ceo','sales'].includes(role) && permissions?.includes('sales.kpi.read') &&
-      <SalesTrend canReadOrders={permissions.includes('orders.read')} />}
-    {['overview','analysis'].includes(focus.layout) && queues}
-    <div className="role-panels">{panels}</div>
+      <div hidden={!!active && active !== 'sales'} className="role-trend">
+        <SalesTrend canReadOrders={permissions.includes('orders.read')} />
+      </div>}
+    <div className="role-panels" data-focused={!!active || undefined}>{panels}</div>
     {ai.error && ai.error.status !== 403 && <ErrorState error={ai.error} onRetry={ai.reload} />}
     <AiWorkQueue ai={ai} takeover={setCandidate} takingId={takeover.busy ? candidate : null}
       canTakeover={!ai.stale && permissions?.includes('ai.takeover')} />

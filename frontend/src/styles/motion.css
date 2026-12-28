@@ -46,12 +46,6 @@
   to   { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
-/* Trượt từ trên xuống — cho toast/thông báo. */
-@keyframes bz-drop-in {
-  from { opacity: 0; transform: translate3d(0, -10px, 0); }
-  to   { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-
 /* Thanh tiến trình/badge đang tải. */
 @keyframes bz-shimmer {
   from { background-position: -240px 0; }
@@ -101,27 +95,28 @@
 .stagger-1 > *:nth-child(9)  { --i: 8; }
 .stagger-1 > *:nth-child(10) { --i: 9; }
 
-/* -------------------------------------------------------------------------
-   3. WORKSPACE / PAGE TRANSITION
-   -------------------------------------------------------------------------
-   Chỉ chạy khi MỞ tab (component mount). Không animate lại khi đổi dữ liệu,
-   vì như vậy mỗi lần refresh sẽ làm cả trang nhấp nháy.
-   ------------------------------------------------------------------------- */
-/* -------------------------------------------------------------------------
-   5. KPI / SỐ LIỆU — "số liệu có trọng lượng"
-   -------------------------------------------------------------------------
-   Thẻ KPI vào so le; số lớn nhích 1px khi đổi giá trị để mắt nhận ra cập nhật
-   mà không cần đổi màu (đổi màu liên tục sẽ gây nhiễu).
-   ------------------------------------------------------------------------- */
-.kpis, .kpi-grid, .exec-kpi-grid { animation: none; }
-.kpis > *, .kpi-grid > *, .exec-kpi-grid > * {
-  animation: bz-rise var(--dur-3) var(--ease-out) both;
+/* Animate one keyed workspace, never stagger entire data grids on refresh. */
+@keyframes workspace-arrive {
+  from { opacity: .38; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
 }
-.kpis > *:nth-child(1), .kpi-grid > *:nth-child(1), .exec-kpi-grid > *:nth-child(1) { animation-delay: 0ms; }
-.kpis > *:nth-child(2), .kpi-grid > *:nth-child(2), .exec-kpi-grid > *:nth-child(2) { animation-delay: 40ms; }
-.kpis > *:nth-child(3), .kpi-grid > *:nth-child(3), .exec-kpi-grid > *:nth-child(3) { animation-delay: 80ms; }
-.kpis > *:nth-child(4), .kpi-grid > *:nth-child(4), .exec-kpi-grid > *:nth-child(4) { animation-delay: 120ms; }
-.kpis > *:nth-child(n+5), .kpi-grid > *:nth-child(n+5), .exec-kpi-grid > *:nth-child(n+5) { animation-delay: 150ms; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace[data-tab]:not(:has(> .state-loading)) {
+    animation: workspace-arrive 215ms cubic-bezier(.19,.83,.23,1);
+  }
+  .workspace > .state-loading { animation: bz-fade 135ms 95ms both; }
+  .workspace > .page-head:has(+ .state-loading) { animation: bz-fade 140ms both; }
+
+  .erp-side { transition: inline-size 210ms var(--ease); }
+  .nav-item .nav-icon { transition: color 160ms, transform 180ms var(--ease); }
+  .nav-item:hover .nav-icon { transform: translateX(2px); }
+  .top-search, .palette-trigger, .account-btn { transition: background-color 160ms, border-color 160ms, box-shadow 160ms; }
+  .scrim { animation: bz-fade 175ms ease-out; }
+}
+@media (max-width: 1024px) and (prefers-reduced-motion: no-preference) {
+  .erp-side { transition: transform 240ms var(--ease), visibility 0s linear 240ms; }
+  .erp-side.mobile-open { transition-delay: 0s; }
+}
 
 /* Số trong thẻ hero: tabular để không "nhảy" bề rộng khi đếm. */
 .kpi-hero-value, .kpi-value {
@@ -202,17 +197,24 @@
 
 .drawer, .side-drawer { animation: bz-slide-in var(--dur-3) var(--ease-out) both; }
 
-/* Toast: vào từ trên; các toast sau xếp dưới, không chồng. */
-#toast .toast { animation: bz-drop-in var(--dur-3) var(--ease-out) both; }
-
-/* Chuông thông báo: rung 1 lần khi có thông báo mới (không lặp vô hạn). */
-@keyframes bz-bell {
-  0%, 100% { transform: rotate(0); }
-  20% { transform: rotate(-11deg); }
-  45% { transform: rotate(9deg); }
-  70% { transform: rotate(-5deg); }
+/* The popover stays inert while its exit runs. */
+@media (prefers-reduced-motion: no-preference) {
+  .pop-wrap > .popover[aria-hidden] {
+    animation: none;
+    transition: opacity 150ms ease, transform 160ms var(--ease);
+  }
+  .pop-wrap > .popover[aria-hidden=true] {
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-6px) scale(.985);
+  }
+  @starting-style {
+    .pop-wrap > .popover[aria-hidden=false] {
+      opacity: 0;
+      transform: translateY(-6px) scale(.985);
+    }
+  }
 }
-.bell.is-new, .notif-bell.is-new { animation: bz-bell 620ms var(--ease-out) 1; }
 
 /* -------------------------------------------------------------------------
    10. TRẠNG THÁI TẢI (SKELETON) VÀ KẾT NỐI REALTIME
@@ -226,16 +228,16 @@
 /* Chấm trực tuyến SSE: nhịp chậm, tắt khi mất kết nối (component tự đổi class). */
 .live-dot { animation: bz-live-pulse 2.4s var(--ease-in-out) infinite; }
 
-/* -------------------------------------------------------------------------
-   11. TIÊU ĐỀ ĐIỀU HÀNH (nhấn gold mảnh dưới tiêu đề trang)
-   ------------------------------------------------------------------------- */
-/* Một đường kẻ gold rất mảnh dưới eyebrow của PageHeader — tạo cảm giác
-   "văn bản điều hành" thay vì dashboard kỹ thuật. Không dùng cho mọi tab. */
 .page-head.is-exec .eyebrow {
-  color: var(--gold-ink);
-  border-bottom: 1px solid var(--gold-line);
-  padding-bottom: 4px;
-  display: inline-block;
+  color: var(--accent-ink);
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+.page-head.is-exec .eyebrow::before { content: ""; width: 16px; height: 2px; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  /* Keep the label accessible, but avoid a flash of placeholder bars on fast responses. */
+  .workspace .state > .skel { animation: bz-fade 160ms ease 110ms backwards; background: none; }
 }
 
 /* -------------------------------------------------------------------------

@@ -44,7 +44,7 @@ describe('[RBAC-09] RoleDashboard hien du lieu dang danh sach', () => {
     await renderDash('qa');
     expect(await screen.findByText('In hoa don')).toBeInTheDocument();
     // Tieu de khoi bi 403 khong duoc xuat hien.
-    expect(screen.queryByText('Kiểm QA')).not.toBeInTheDocument();
+    expect(screen.queryByText('Kiểm tra chất lượng')).not.toBeInTheDocument();
   });
 
   it('vai chua co khoi -> empty state ro rang', async () => {

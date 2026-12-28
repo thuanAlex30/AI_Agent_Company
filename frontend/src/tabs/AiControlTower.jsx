@@ -2,7 +2,7 @@ import { AnalyticsChart } from '../components/AnalyticsChart.jsx';
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { ConfirmDialog, DataTable, Drawer, Timeline, ErrorState, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, statusLabel, Tabs, useMutation, EmptyState } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, Drawer, Timeline, ErrorState, KpiCard, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, statusLabel, Tabs, useMutation, EmptyState } from '../components/ui.jsx';
 import { useSearch, normText } from '../hooks/useSearch.js';
 import { Icon } from '../components/icons.jsx';
 import IntelligenceCenter from './IntelligenceCenter.jsx';
@@ -54,7 +54,7 @@ function AgentGrid({ agents = [], tasks = null, executions = [] }) {
     if (task.assignee_agent) recentByAgent.set(task.assignee_agent, (recentByAgent.get(task.assignee_agent) || 0) + 1);
   }
   const related = agent ? (tasks || []).filter(t => t.assignee_agent === agent.key) : [];
-  if (!agents.length) return <EmptyState title="Chưa có agent nào được đăng ký" />;
+  if (!agents.length) return <EmptyState title="Chưa có tác nhân nào được đăng ký" />;
   return <>
     <div className="tbl-tools">
       <span className="tbl-count" aria-live="polite">{visible.length} / {agents.length} tác nhân</span>
@@ -154,15 +154,14 @@ export default function AiControlTower({ toast, permissions = [] }) {
   return (
     <>
       <PageHeader
+        eyebrow="Điều hành tự động"
         updatedAt={lastUpdated} stale={stale}
         title="AI Control Tower"
         desc="Theo dõi tình trạng AI, quyết định cần duyệt và công việc cần người tiếp quản."
         meta={scopeText(healthScope)}
         actions={(
           <span className="btn-row">
-            <button type="button" className="btn small ghost" onClick={reload} disabled={refreshing} aria-busy={refreshing || undefined}>
-              <Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}
-            </button>
+            <RefreshButton onRefresh={reload} busy={refreshing} />
             {['orchestrate', 'work', 'reconcile'].filter(permits).map((kind) => (
               <button key={kind} type="button" className="btn small ghost" disabled={m.busy} onClick={() => openAction(kind)}>
                 <Icon name={ACTIONS[kind].icon} size={14} />{ACTIONS[kind].title}
@@ -232,7 +231,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
               keyOf={(r) => r.key}
               empty="Chưa có agent được đăng ký."
               columns={[
-                { key: 'key', head: 'Agent', render: (r) => <code>{r.key}</code> },
+                { key: 'key', head: 'Tác nhân', render: (r) => <code>{r.key}</code> },
                 { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} tone={STATUS_TONE[r.status] || 'neutral'} /> },
                 { key: 'circuit_state', head: 'Circuit', render: (r) => <StatusBadge value={r.circuit_state || '—'} tone={r.circuit_state === 'open' ? 'err' : r.circuit_state === 'closed' ? 'ok' : 'neutral'} /> },
                 { key: 'consecutive_failures', head: 'Lỗi liên tiếp' },
@@ -276,7 +275,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
           <SectionCard title="Lực lượng AI" desc="Tình trạng kết nối, ngắt mạch và hạn mức token trong phạm vi phụ trách.">
             <div className="kpis" role="list" aria-label="Chỉ số lực lượng AI">
               <KpiCard label="Agent" value={data.ai_workforce?.agents_total ?? '—'} hint="trong phạm vi của bạn" icon="team" tone="neutral" />
-              <KpiCard label="Hàng đợi" value={data.ai_workforce?.queue_depth ?? '—'} hint="task chờ nhận" icon="refresh" tone="neutral" />
+              <KpiCard label="Hàng đợi" value={data.ai_workforce?.queue_depth ?? '—'} hint="nhiệm vụ chờ nhận" icon="refresh" tone="neutral" />
               <KpiCard label="Cần người" value={openCount ?? '—'} hint="fallback đang mở" icon="alert" tone={openCount == null ? 'neutral' : openCount ? 'warn' : 'ok'} />
             </div>
             <DataTable detailTitle="Chi tiết tác nhân"
@@ -316,10 +315,10 @@ export default function AiControlTower({ toast, permissions = [] }) {
           <DataTable detailTitle="Hiệu quả tác nhân"
             rows={data.learning_center?.agent_performance || []}
             keyOf={(r) => r.agent}
-            empty="Chưa có dữ liệu hiệu quả theo agent."
+            empty="Chưa có dữ liệu hiệu quả theo tác nhân."
             columns={[
               { key: 'agent', head: 'Agent' },
-              { key: 'total', head: 'Tổng task' },
+              { key: 'total', head: 'Tổng nhiệm vụ' },
               { key: 'completed', head: 'Xong' },
               { key: 'failed', head: 'Lỗi' },
               { key: 'verified', head: 'Có xác minh' },

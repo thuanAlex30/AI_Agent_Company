@@ -1,8 +1,8 @@
 // NotificationsTab.jsx — trang thong bao day du: loc, tim kiem, danh dau, tuy chon.
 import { useMemo, useState } from 'react';
 import { Icon } from '../components/icons.jsx';
-import { NotificationRow, priorityLabel } from '../components/NotificationCenter.jsx';
-import { PageHeader, SectionCard, EmptyState, ErrorState, LoadingState, Tabs, FormField } from '../components/ui.jsx';
+import { NotificationList, priorityLabel } from '../components/NotificationCenter.jsx';
+import { PageHeader, RefreshButton, SectionCard, EmptyState, ErrorState, LoadingState, Tabs, FormField } from '../components/ui.jsx';
 import { normText, useSearch } from '../hooks/useSearch.js';
 
 const FILTERS = [
@@ -43,6 +43,7 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
   return (
     <div className="page-stack">
       <PageHeader
+        eyebrow="Trung tâm cập nhật"
         updatedAt={notif?.lastSynced} stale={!!notif?.loadError}
         title="Thông báo"
         desc="Theo dõi thay đổi nghiệp vụ, xem thông báo chưa đọc và tùy chỉnh cách nhận."
@@ -59,9 +60,7 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
         )}
         actions={(
           <>
-            <button type="button" className="btn ghost small" onClick={() => notif?.reload?.()} disabled={!notif || notif.loading} aria-busy={notif?.loading || undefined}>
-              <Icon name="refresh" size={14} />{notif?.loading ? 'Đang tải…' : 'Tải lại'}
-            </button>
+            <RefreshButton onRefresh={notif?.reload} busy={notif?.loading} disabled={!notif} />
             <button type="button" className="btn ghost small" onClick={() => setPrefsOpen((v) => !v)} aria-expanded={prefsOpen} aria-controls={prefsOpen ? 'notification-preferences' : undefined}>
               <Icon name="filter" size={14} />Tùy chọn nhận
             </button>
@@ -112,15 +111,10 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
               hint={query.trim() ? 'Không tìm thấy thông báo khớp với từ khóa.' : filter === 'unread' ? 'Bạn đã đọc hết thông báo.' : 'Chưa có thông báo trong mục này.'}
               icon="bell" />
           ) : shown.length > 0 && (
-            <ul className="notif-list full">
-              {shown.map((n) => (
-                <NotificationRow key={n.id} n={n}
-                  flash={notif.lastEvent && notif.lastEvent.id === n.id ? notif.lastEvent.at : null}
-                  onOpen={(x) => { if (!x.read_at) notif.markRead(x.id); if (x.link) onNotificationNavigate?.(x.link, x); }}
-                  onRead={(id) => notif.markRead(id)}
-                  onRemove={async (id) => { if (await notif.remove(id)) toast?.('Đã xóa thông báo', 'ok'); }} />
-              ))}
-            </ul>
+            <NotificationList key={filter + ':' + query} items={shown} lastEvent={notif.lastEvent}
+              onOpen={(x) => { if (!x.read_at) notif.markRead(x.id); if (x.link) onNotificationNavigate?.(x.link, x); }}
+              onRead={(id) => notif.markRead(id)}
+              onRemove={async (id) => { if (await notif.remove(id)) toast?.('Đã xóa thông báo', 'ok'); }} />
           )}
         </div>
       </SectionCard>

@@ -3,7 +3,7 @@ import SalesTrend from '../components/SalesTrend.jsx';
 import { useMemo } from 'react';
 import { api, fmtVND } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline } from '../components/ui.jsx';
+import { DataTable, EmptyState, ErrorState, KpiCard, KpiHero, LoadingState, PageHeader, SectionLinks, SectionCard, StatusBadge, Timeline } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 import { focusForRole } from '../roleFocus.js';
 import DeptOverview, { DEPT_METRICS } from './DeptOverview.jsx';
@@ -146,12 +146,18 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
       {error && <ErrorState error={error} onRetry={reload} />}
       {stale && <p role="status" className="alert warn">Một số chỉ số đang dùng dữ liệu lần cập nhật trước.</p>}
       {permissions?.includes('sales.kpi.read') && <SalesTrend canReadOrders={permissions.includes('orders.read')} />}
+      <SectionLinks links={[
+          appr != null && ['ceo-pending', 'Chờ duyệt'],
+          alerts != null && ['ceo-alerts', 'Cảnh báo'],
+          suggestion.length > 0 && ['ceo-suggest', 'Việc ưu tiên'],
+          activity.length > 0 && ['ceo-activity', 'Hoạt động'],
+        ]} />
       <div className="exec-layout">
         <div className="exec-col stagger-1 bz-stagger">
           <DeptOverview overview={overview} />
 
           {appr != null && (
-            <SectionCard
+            <SectionCard id="ceo-pending" command="Mở Phê duyệt đang chờ"
               title="Phê duyệt đang chờ"
               desc="Trong tối đa 200 đề xuất gần nhất."
               actions={onNavigate && permissions?.includes('approvals.read') && <button className="btn small ghost" onClick={() => onNavigate('approvals')}>Mở hàng chờ</button>}
@@ -173,7 +179,7 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
             <SectionCard title="Hiệu quả kinh doanh" desc="Tỷ lệ chốt và khách hàng quay lại theo số liệu phòng kinh doanh.">
               <div className="split-2">
                 <div className="stack">
-                  <div className="stat-box"><span>Doanh thu 30 ngày</span><b>{overview.sales.revenue30d == null ? '—' : fmtVND(overview.sales.revenue30d)}</b></div>
+                  <div className="stat-box stat-amount"><span>Doanh thu 30 ngày</span><b>{overview.sales.revenue30d == null ? '—' : fmtVND(overview.sales.revenue30d)}</b></div>
                   <div className="stat-box"><span>Số đơn 30 ngày</span><b>{overview.sales.orders30d ?? '—'}</b></div>
                 </div>
                 <div className="stack">
@@ -204,7 +210,7 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
           )}
 
           {suggestion.length > 0 && (
-            <SectionCard title="Đề xuất hành động" desc="5 việc ưu tiên do hệ thống tổng hợp từ dữ liệu hiện tại.">
+            <SectionCard id="ceo-suggest" command="Mở Đề xuất hành động" title="Đề xuất hành động" desc="5 việc ưu tiên do hệ thống tổng hợp từ dữ liệu hiện tại.">
               <ul className="suggest-list">
                 {suggestion.slice(0, 5).map((s, i) => (
                   <li key={i}>
@@ -225,7 +231,7 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
           )}
 
           {activity.length > 0 && (
-            <SectionCard title="Hoạt động điều hành" desc="Sự kiện nghiệp vụ gần nhất từ dữ liệu thật.">
+            <SectionCard id="ceo-activity" command="Mở Hoạt động điều hành" title="Hoạt động điều hành" desc="Các sự kiện nghiệp vụ gần nhất.">
               <Timeline items={activity} />
             </SectionCard>
           )}

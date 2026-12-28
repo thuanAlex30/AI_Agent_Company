@@ -4,7 +4,7 @@ import { api, fmtVND, sumVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { normText } from '../hooks/useSearch.js';
-import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Timeline, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, Timeline, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 const paymentOf = o => o.payment_status || (['paid', 'partial', 'refunded', 'unpaid'].includes(o.status) ? o.status : null);
@@ -187,17 +187,22 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          ['sales-orders', 'Đơn gần nhất'],
+          ['sales-leads', 'Khách tiềm năng'],
+          canWriteOrders && ['sales-create', 'Lập đơn'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Kinh doanh"
-        eyebrow="Sales & CRM"
-        desc="Khách tiềm năng → đơn hàng. Tạo đơn trừ kho và sinh công nợ tại máy chủ."
-        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        eyebrow="Bán hàng và khách hàng"
+        desc="Theo dõi cơ hội và đơn hàng. Khi tạo đơn, hệ thống trừ tồn kho và ghi nhận công nợ."
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt kinh doanh">
-        <div className="stat-box"><span>Lead đang mở</span><b>{leadError ? '—' : openLeads}</b><em>{leadError ? 'Chưa tải được' : leads.length + ' khách tiềm năng'}</em></div>
+        <div className="stat-box"><span>Cơ hội đang mở</span><b>{leadError ? '—' : openLeads}</b><em>{leadError ? 'Chưa tải được' : leads.length + ' khách tiềm năng'}</em></div>
         <div className="stat-box"><span>Đơn hàng</span><b>{orderError ? '—' : orders.length}</b><em>trong danh sách đã tải</em></div>
-        <div className="stat-box"><span>Giá trị đơn hiển thị</span><b>{orderError ? '—' : fmtVND(orderValue)}</b><em>không phải doanh thu đã duyệt</em></div>
+        <div className="stat-box stat-amount"><span>Giá trị đơn hiển thị</span><b>{orderError ? '—' : fmtVND(orderValue)}</b><em>không phải doanh thu đã duyệt</em></div>
         <div className="stat-box"><span>Khách hàng</span><b>{customerError ? '—' : customers.length}</b><em>trong danh bạ đã tải</em></div>
       </div>
 
@@ -244,7 +249,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
             </form>
           </SectionCard>}
 
-          <SectionCard id="sales-orders" command="Xem danh sách đơn hàng" title="Đơn hàng gần nhất" desc="Hủy chỉ mở cho đơn chưa thanh toán; hoàn tiền chỉ cho đơn đã thanh toán.">
+          <SectionCard id="sales-orders" command="Xem danh sách đơn hàng" title="Đơn hàng gần nhất" desc="Có thể hủy đơn chưa thanh toán và hoàn tiền cho đơn đã thanh toán.">
             <DataTable detailTitle="Chi tiết đơn hàng" caption="Đơn hàng đã tải"
               renderDetail={o => {
                 const customer = o.customer_id == null ? null : customers.find(c => String(c.id) === String(o.customer_id));

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useSearch, filterRows } from '../hooks/useSearch.js';
 import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { EmptyState, ErrorState, FormField, LoadingState, PageHeader, SectionCard, useMutation } from '../components/ui.jsx';
+import { EmptyState, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 const STAGES = ['idea', 'spec', 'building', 'testing', 'released'];
@@ -25,12 +25,13 @@ function KanbanColumn({ stage, items }) {
 }
 
 export default function ProductTab({ toast, permissions }) {
+  const canWrite = !permissions || permissions.includes('productfeat.write');
   const [selected, select] = useWorkspaceValue('feature-stage', null);
-  const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/product-features', { signal }), []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/product-features', { signal }), []);
   const [title, setTitle] = useState('');
   const m = useMutation(async () => {
     await api('/api/product-features', { method: 'POST', body: JSON.stringify({ title: title.trim() }) });
-    toast('Đã tạo feature', 'ok'); setTitle(''); reload();
+    toast('Đã tạo tính năng', 'ok'); setTitle(''); reload();
   });
 
   const query = useSearch();
@@ -42,18 +43,23 @@ export default function ProductTab({ toast, permissions }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          rows.length > 0 && ['product-board', 'Tiến độ'],
+          canWrite && ['product-create', 'Thêm tính năng'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Sản phẩm"
-        eyebrow="Product Management"
+        eyebrow="Lộ trình phát triển"
         desc="Theo dõi tiến độ từ ý tưởng đến phát hành."
-        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="stat-strip" aria-label="Tóm tắt sản phẩm">
-        <div className="stat-box"><span>Tính năng</span><b>{rows.length}</b><em>trong danh sách</em></div>
-        {STAGES.slice(0, 3).map((s) => (
-          <div className="stat-box" key={s}><span>{STAGE_LABEL[s]}</span><b>{rows.filter((x) => x.stage === s).length}</b><em>tính năng</em></div>
+      <div className="stat-strip stage-strip" aria-label="Tóm tắt sản phẩm">
+        <button type="button" className="stat-box" aria-pressed={!selected} onClick={() => select(null)}><span>Tính năng</span><b>{rows.length}</b><em>trong danh sách</em></button>
+        {STAGES.map((s) => (
+          <button type="button" className="stat-box" key={s} aria-pressed={selected === s}
+            onClick={() => select(selected === s ? null : s)}><span>{STAGE_LABEL[s]}</span><b>{rows.filter((x) => x.stage === s).length}</b><em>tính năng</em></button>
         ))}
       </div>
 
@@ -62,7 +68,7 @@ export default function ProductTab({ toast, permissions }) {
         items={stages.map(stage => ({ id: stage, label: STAGE_LABEL[stage] || stage, value: rows.filter(r => (r.stage || 'unknown') === stage).length }))}
         onSelect={item => select(selected === item.id ? null : item.id)} />}
       {selected && <button type="button" className="btn small ghost" onClick={() => select(null)}>Xem mọi giai đoạn</button>}
-      {(!permissions || permissions.includes('productfeat.write')) && <SectionCard title="Tạo tính năng" desc="Nhập tên tính năng để đưa vào quy trình phát triển.">
+      {canWrite && <SectionCard id="product-create" command="Mở Tạo tính năng" title="Tạo tính năng" desc="Nhập tên tính năng để đưa vào quy trình phát triển.">
         <form data-unsaved={!!(title) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (!title.trim()) { toast('Nhập tên tính năng', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
           <FormField label="Tên tính năng"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tên tính năng" /></FormField>
           <button className="btn" type="submit" disabled={m.busy} style={{ marginBottom: 8 }}>{m.busy ? 'Đang gửi…' : 'Tạo'}</button>
@@ -70,9 +76,9 @@ export default function ProductTab({ toast, permissions }) {
       </SectionCard>}
 
       {!rows.length
-        ? <EmptyState title="Chưa có tính năng" hint="Tạo feature đầu tiên bằng form phía trên." icon="product" />
+        ? <EmptyState title="Chưa có tính năng" hint={canWrite ? "Thêm tính năng đầu tiên bằng biểu mẫu phía trên." : "Chưa có tính năng phù hợp."} icon="product" />
         : (
-          <SectionCard title="Bảng tính năng" desc="Theo dõi tiến độ theo từng giai đoạn.">
+          <SectionCard id="product-board" command="Mở Bảng tính năng" title="Bảng tính năng" desc="Theo dõi tiến độ theo từng giai đoạn.">
             <div className="kanban">
               {stages.filter(s => !selected || selected === s).map((s) => <KanbanColumn key={s} stage={s} items={rows.filter((x) => (x.stage || 'unknown') === s)} />)}
             </div>

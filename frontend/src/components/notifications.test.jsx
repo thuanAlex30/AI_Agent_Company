@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { NotificationBell, NotificationRow, relTime } from './NotificationCenter.jsx';
+import { NotificationBell, NotificationList, NotificationRow, relTime } from './NotificationCenter.jsx';
 import { SearchContext } from '../hooks/useSearch.js';
 import { mockFetch, okBody } from '../test/mockFetch.js';
 
@@ -195,4 +195,18 @@ describe('relTime', () => {
     expect(relTime(null, now)).toBe('');
     expect(relTime('khong-phai-ngay', now)).toBe('');
   });
+});
+
+it('giữ các dòng đang đọc cho đến khi người dùng mở nhóm tin mới', async () => {
+  const initial = Array.from({ length: 6 }, (_, i) => ({ id: i, title: 'Phiếu ' + i }));
+  const { rerender } = render(<NotificationList compact items={initial} />);
+  const row = screen.getByText('Phiếu 5').closest('button');
+  act(() => row.focus());
+  const items = [{ id: 7, title: 'Tin vừa đến' }, ...initial];
+  rerender(<NotificationList compact items={items} />);
+  expect(row).toHaveFocus();
+  expect(screen.queryByText('Tin vừa đến')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Xem 1 thông báo mới' }));
+  expect(screen.getByText('Tin vừa đến')).toBeInTheDocument();
+  expect(screen.queryByText('Phiếu 5')).toBeNull();
 });

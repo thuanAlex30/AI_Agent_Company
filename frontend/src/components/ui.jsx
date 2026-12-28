@@ -1,6 +1,7 @@
+import { useActiveMarker } from '../hooks/useActiveMarker.js';
 import { AnalyticsChart } from './AnalyticsChart.jsx';
 import { RecordIntent, useWorkspaceValue } from '../hooks/useWorkspaceValue.js';
-import { useContext, cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, cloneElement, isValidElement, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { errText } from '../hooks/useApi.js';
 import { filterRows, useSearch } from '../hooks/useSearch.js';
@@ -12,28 +13,62 @@ import '../styles/records.css';
    Mọi tab dùng chung các thành phần này để giao diện nhất quán tuyệt đối.
    ========================================================================= */
 
-/* ---------- Page header (executive editorial) ----------
-   `exec` bật kiểu trình bày điều hành: eyebrow có đường gold mảnh, tiêu đề
-   nhịp chặt hơn. Các tab nghiệp vụ thường có thể dùng mặc định (không exec). */
-export function PageHeader({ title, desc, actions, eyebrow, meta, updatedAt, stale, exec = false }) {
+/* ---------- Page navigation ---------- */
+export function jumpToSection(id) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+  if (!reduced) target.animate?.([
+    { outline: '2px solid var(--accent)', outlineOffset: '3px' },
+    { outline: '2px solid transparent', outlineOffset: '3px' },
+  ], { duration: 850, easing: 'ease-in' });
+}
+
+export function SectionLinks({ links }) {
+  const visible = links.filter(Boolean);
+  if (visible.length < 2) return null;
+  return <nav className="source-links section-links" aria-label="Đi tới mục">
+    <select aria-label="Đi tới mục trong trang" value="" onChange={event => jumpToSection(event.target.value)}>
+      <option value="" disabled>Đi tới mục trong trang ({visible.length})</option>
+      {visible.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </select>
+    {visible.map(([id, label]) => <button type="button" key={id} aria-controls={id}
+      onClick={() => jumpToSection(id)}>{label}<Icon name="arrowDown" size={13} /></button>)}
+  </nav>;
+}
+
+export function RefreshButton({ onRefresh, busy, disabled }) {
+  return <button type="button" className="btn small ghost refresh-button"
+    onClick={onRefresh} disabled={disabled || busy} aria-busy={busy || undefined}>
+    <Icon name="refresh" size={14} />
+    <span>{busy ? 'Đang tải…' : 'Tải lại'}</span>
+  </button>;
+}
+
+export function PageHeader({ shortcuts, title, desc, actions, eyebrow, meta, updatedAt, stale, exec = false }) {
   return (
-    <header className={'page-head' + (exec ? ' is-exec' : '')}>
-      <div className="page-head-main">
-        {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-        <h1 className="page-title">{title}</h1>
-        {desc && <p className="page-desc">{desc}</p>}
-        {meta && <div className="page-meta">{meta}</div>}
-        {updatedAt != null && <small className="muted">{stale ? 'Dữ liệu cũ · ' : 'Lần tải gần nhất · '}<time dateTime={new Date(updatedAt).toISOString()}>{new Date(updatedAt).toLocaleTimeString('vi-VN')}</time></small>}
-      </div>
-      {actions && <div className="page-actions">{actions}</div>}
-    </header>
+    <>
+      <header className={'page-head' + (exec ? ' is-exec' : '')}>
+        <div className="page-head-main">
+          {eyebrow && <div className="eyebrow">{eyebrow}</div>}
+          <h1 className="page-title">{title}</h1>
+          {desc && <p className="page-desc">{desc}</p>}
+          {meta && <div className="page-meta">{meta}</div>}
+          {updatedAt != null && <small className="muted page-freshness" data-stale={stale || undefined}><Icon name="clock" size={13} />{stale ? 'Dữ liệu cũ · ' : 'Lần tải gần nhất · '}<time dateTime={new Date(updatedAt).toISOString()}>{new Date(updatedAt).toLocaleTimeString('vi-VN')}</time></small>}
+        </div>
+        {actions && <div className="page-actions">{actions}</div>}
+      </header>
+      {shortcuts && <SectionLinks links={shortcuts} />}
+    </>
   );
 }
 
 /* ---------- Section card ---------- */
 export function SectionCard({ id, command, title, desc, actions, children, className = '', dense }) {
   return (
-    <section id={id} data-command={command} tabIndex={command ? -1 : undefined} className={'panel' + (dense ? ' panel-dense' : '') + (className ? ' ' + className : '')} aria-label={title}>
+    <section id={id} data-command={command} tabIndex={id || command ? -1 : undefined} className={'panel' + (dense ? ' panel-dense' : '') + (className ? ' ' + className : '')} aria-label={title}>
       {(title || actions) && (
         <div className="panel-head">
           <div className="panel-head-text">
@@ -105,7 +140,7 @@ export function Skeleton({ rows = 3, width = '100%' }) {
 
 export function LoadingState({ label = 'Đang tải dữ liệu…' }) {
   return (
-    <div className="state" role="status" aria-live="polite" aria-label={label}>
+    <div className="state state-loading" role="status" aria-live="polite" aria-label={label}>
       <Skeleton rows={4} />
       <span className="state-label">{label}</span>
     </div>
@@ -209,6 +244,7 @@ export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, em
   const [handled, setHandled] = useState(null);
   const [sort, setSort] = useWorkspaceValue(viewKey && viewKey + ':sort', null); // { key, dir: 'asc' | 'desc' }
   const [hidden, setHidden] = useState(() => new Set());
+  const [wideTable, setWideTable] = useWorkspaceValue(viewKey && viewKey + ':wide', false);
   const [compact, setCompact] = useState(false);
   const [colsOpen, setColsOpen] = useState(false);
   const [page, setPage] = useWorkspaceValue(viewKey && viewKey + ':page', 1);
@@ -353,7 +389,8 @@ export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, em
   }
 
   return (
-    <div className={compact ? "tbl-block tbl-compact" : "tbl-block"}>
+    <div className={compact ? "tbl-block tbl-compact" : "tbl-block"}
+      data-layout={wideTable ? 'table' : 'auto'}>
         {dimension && groups.length > 0 && <AnalyticsChart title={breakdown.title}
           description={breakdown.description || 'Trong danh sách đã tải · Chọn nhóm để lọc bảng'}
           type={groups.length > 6 ? 'bar' : (breakdown.type || 'distribution')}
@@ -385,6 +422,25 @@ export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, em
               {[...new Set([20, 50, 100, defaultSize])].sort((a,b) => a-b).map(n => <option key={n} value={n}>{n} dòng / trang</option>)}
             </select>
           )}
+          <div className="tbl-layout-tools">
+            {!wideTable && canSort && <select aria-label="Sắp xếp bản ghi" className="record-select"
+              value={sort ? JSON.stringify([sort.key, sort.dir]) : ''}
+              onChange={event => {
+                const [key, dir] = event.target.value ? JSON.parse(event.target.value) : [];
+                setSort(dir ? { key, dir } : null);
+                setPage(1);
+                viewportRef.current?.scrollTo?.({ top: 0 });
+              }}>
+              <option value="">Sắp xếp mặc định</option>
+              {visibleCols.filter(sortableColumn).flatMap(c => ['asc', 'desc'].map(dir =>
+                <option key={c.key + dir} value={JSON.stringify([c.key, dir])}>
+                  {c.head || c.label || c.key} · {dir === 'asc' ? 'Tăng dần' : 'Giảm dần'}
+                </option>))}
+            </select>}
+            <button type="button" className="btn ghost small" onClick={() => setWideTable(v => !v)}>
+              {wideTable ? 'Dạng thẻ' : 'Dạng bảng'}
+            </button>
+          </div>
           {overflow.inline && <span className="tbl-scroll-hint" id={scrollHintId}><Icon name="arrowRight" size={13} />Cuộn ngang để xem thêm cột</span>}
           {columns.length > 2 && <div className="pop-wrap" ref={colsRef} onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setColsOpen(false);
@@ -468,12 +524,15 @@ export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, em
                   aria-selected={onRowClick ? isSelected : undefined}
                 >
                   {visibleCols.map((c, j) => (
-                    <td key={c.key} className={c.align === 'right' ? 'num' : actionColumn(c) ? 'tbl-actions' : undefined}>
-                      {detailTitle && j === 0 && <button type="button" className="record-open" aria-haspopup="dialog"
-                        aria-label={detailTitle + ' · dòng ' + ((safePage - 1) * (pageSize || 0) + i + 1)} onClick={() => setDetailKey(k)}>
-                        <Icon name="arrowRight" size={14} />
-                      </button>}
-                      {cell(r, c)}
+                    <td key={c.key} data-field={c.head || c.label || (actionColumn(c) ? 'Thao tác' : c.key)}
+                      className={c.align === 'right' ? 'num' : actionColumn(c) ? 'tbl-actions' : undefined}>
+                      <div className="cell-content">
+                        {detailTitle && j === 0 && <button type="button" className="record-open" aria-haspopup="dialog"
+                          aria-label={detailTitle + ' · dòng ' + ((safePage - 1) * (pageSize || 0) + i + 1)} onClick={() => setDetailKey(k)}>
+                          <Icon name="arrowRight" size={14} />
+                        </button>}
+                        {cell(r, c)}
+                      </div>
                     </td>
                   ))}
                 </tr>
@@ -659,6 +718,18 @@ export function Drawer({ open, title, onClose, children, footer }) {
    ←/→/Home/End di chuyển và kích hoạt tab — người dùng bàn phím không phải Tab qua từng tab. */
 export function Tabs({ items, value, onChange, ariaLabel = 'Chọn mục', panelId }) {
   const instanceId = useId();
+  const tabList = useActiveMarker(value);
+  const previousTab = useRef(value);
+  useLayoutEffect(() => {
+    const changed = previousTab.current !== value;
+    previousTab.current = value;
+    if (!changed || !panelId || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const panel = document.getElementById(panelId);
+    const motion = panel?.animate?.([
+      { opacity: .48, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' },
+    ], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    return () => motion?.cancel();
+  }, [value, panelId]);
   const tabId = (id) => `${panelId || instanceId}-tab-${id}`;
   function onKeyDown(e) {
     const i = items.findIndex((it) => it.id === value);
@@ -675,7 +746,7 @@ export function Tabs({ items, value, onChange, ariaLabel = 'Chọn mục', panel
     requestAnimationFrame(() => document.getElementById(tabId(items[next].id))?.focus());
   }
   return (
-    <div className="tabset" role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown}>
+    <div ref={tabList} className="tabset" role="tablist" aria-label={ariaLabel} onKeyDown={onKeyDown}>
       {items.map((it) => (
         <button
           key={it.id}
@@ -688,6 +759,7 @@ export function Tabs({ items, value, onChange, ariaLabel = 'Chọn mục', panel
           className={'tab' + (value === it.id ? ' active' : '')}
           onClick={() => onChange(it.id)}
         >
+          {value === it.id && <span aria-hidden="true" className="tab-marker" />}
           {it.icon && <Icon name={it.icon} size={15} />}
           {it.label}
           {it.count != null && <span className="tab-count">{it.count}</span>}
@@ -777,12 +849,13 @@ export function KpiHero({ label, value, delta, hint, tone = 'brand', icon = 'cha
 
 export function KpiCard({ label, value, hint, tone = 'neutral', icon, onDetails }) {
   return (
-    <article className={'kpi kpi-' + tone}>
+    <article className={'kpi kpi-' + tone} data-long={String(value ?? '').length >= 13 || undefined}>
       <div className="kpi-top">
         <span className="kpi-label">{label}</span>
         {icon && <span className="kpi-icon"><Icon name={icon} size={15} /></span>}
       </div>
-      <div className="kpi-value">{value ?? 'Chưa có dữ liệu'}</div>
+      <div className="kpi-value" style={typeof value === 'string' && /\d/.test(value)
+        ? { '--metric-width': Math.max(1, value.length) } : undefined}>{value ?? 'Chưa có dữ liệu'}</div>
       {hint && <div className="kpi-hint">{hint}</div>}
       {onDetails && <button type="button" className="btn ghost small" aria-label={'Xem bản ghi · ' + label} aria-haspopup="dialog" onClick={onDetails}>Xem bản ghi</button>}
     </article>

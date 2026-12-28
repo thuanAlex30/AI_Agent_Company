@@ -156,7 +156,7 @@ function Distribution({ points, active, control, preview, pick }) {
             <span
               key={point.item.id}
               className="analytics-chart__segment"
-              data-variant={index % 5}
+              data-variant={index % 6}
               data-tone={point.tone}
               data-active={point.item.id === active || undefined}
               style={{ '--share': `${point.magnitude / total * 100}%` }}
@@ -172,7 +172,7 @@ function Distribution({ points, active, control, preview, pick }) {
       <ul className="analytics-chart__list analytics-chart__legend" data-chart-controls>
         {points.map((point, index) => (
           <li key={point.item.id}>
-            <button {...control(point, index)} data-variant={index % 5}>
+            <button {...control(point, index)} data-variant={index % 6}>
               <span className="analytics-chart__key" aria-hidden="true" />
               <PointCopy point={point} />
             </button>
@@ -291,7 +291,7 @@ export function AnalyticsChart({ title, description, type = 'bar', items = [], u
           {points.map(({ item }, index) => item.detail ? (
             <span className="analytics-chart__sr" id={`${id}-detail-${index}`} key={item.id}>{item.detail}</span>
           ) : null)}
-          <div className="analytics-chart__detail">
+          {(type !== 'distribution' || missing > 0 || items.some(item => item.detail != null)) && <div className="analytics-chart__detail">
             {active ? (
               <>
                 <strong>{active.item.label}</strong>
@@ -300,7 +300,7 @@ export function AnalyticsChart({ title, description, type = 'bar', items = [], u
                 {active.item.detail != null && <span className="analytics-chart__detail-copy">{active.item.detail}</span>}
               </>
             ) : <span>{points.length} mục{missing > 0 && ` · ${missing} mục thiếu dữ liệu`}</span>}
-          </div>
+          </div>}
           <ChartTable title={title} points={points} unit={unit} selected={selectedId} />
         </>
       )}

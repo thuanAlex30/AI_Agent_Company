@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, fmtVND, wholeVND, sumVND, timeLeft, uuid, apiUpload } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
-import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, KpiCard, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // Finance: công nợ, thanh toán, đối soát, sao kê. Toàn bộ logic nghiệp vụ giữ nguyên.
@@ -117,15 +117,23 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   return (
     <>
       <PageHeader
+        shortcuts={[
+          ['finance-ar', 'Phải thu'],
+          ['finance-ap', 'Phải trả'],
+          canPay && ['finance-record', 'Thanh toán'],
+          ['finance-held', 'Chờ phân bổ'],
+          canPay && ['finance-import', 'Sao kê'],
+          ['finance-unmatched', 'Đối soát'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Tài chính"
-        eyebrow="Finance Workspace"
-        desc="Công nợ, thanh toán, đối soát và nhập sao kê. Thanh toán là nghiệp vụ ghi sổ — luôn xác nhận trước khi gửi."
+        eyebrow="Dòng tiền và đối soát"
+        desc="Đối soát công nợ và sao kê. Xác nhận khoản thanh toán trước khi ghi sổ."
         actions={(
           <span className="btn-row">
             {canRemind && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'remind-all'})}>Nhắc tất cả</button>}
             {canPay && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'reconcile'})}>Chạy đối soát</button>}
-            <button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>
+            <RefreshButton onRefresh={reload} busy={refreshing} />
           </span>
         )}
       />
@@ -134,9 +142,9 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       {stale && <p className="alert warn" role="status">Một số khoản chưa cập nhật. Hãy tải lại trước khi ghi sổ.</p>}
       {!data.errors.slice(0, 3).some(Boolean) && (
       <div className="stat-strip" aria-label="Tóm tắt sổ công nợ">
-        <div className="stat-box"><span>Phải thu đã tải</span><b>{fmtVND(arTotal)}</b><em>{recv.length} khoản</em></div>
-        <div className="stat-box"><span>Phải trả đã tải</span><b>{fmtVND(apTotal)}</b><em>{paya.length} khoản</em></div>
-        <div className="stat-box"><span>Tiền giữ và chờ hoàn</span><b>{fmtVND(sumVND(heldList, (h) => h.amount))}</b><em>{heldList.length} khoản</em></div>
+        <div className="stat-box stat-amount"><span>Phải thu đã tải</span><b>{fmtVND(arTotal)}</b><em>{recv.length} khoản</em></div>
+        <div className="stat-box stat-amount"><span>Phải trả đã tải</span><b>{fmtVND(apTotal)}</b><em>{paya.length} khoản</em></div>
+        <div className="stat-box stat-amount"><span>Tiền giữ và chờ hoàn</span><b>{fmtVND(sumVND(heldList, (h) => h.amount))}</b><em>{heldList.length} khoản</em></div>
         <div className="stat-box"><span>Giao dịch chưa khớp</span><b>{unmatched.length}</b><em>trong danh sách đã tải</em></div>
       </div>
 
@@ -144,10 +152,10 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       {data.errors[3] && data.errors[3].status !== 403 && <ErrorState error={data.errors[3]} onRetry={reload} />}
       {kpi && (
         <div className="kpis">
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Công nợ phải thu (AR)</span><span className="kpi-icon"><Icon name="finance" size={15} /></span></div><div className="kpi-value">{kpi.ar == null ? '—' : fmtVND(kpi.ar)}</div></div>
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">DSO</span><span className="kpi-icon"><Icon name="clock" size={15} /></span></div><div className="kpi-value">{kpi.dso != null ? kpi.dso + ' ngày' : '—'}</div></div>
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Thu</span><span className="kpi-icon"><Icon name="arrowDown" size={15} /></span></div><div className="kpi-value">{kpi.thu == null ? '—' : fmtVND(kpi.thu)}</div></div>
-          <div className="kpi"><div className="kpi-top"><span className="kpi-label">Chi</span><span className="kpi-icon"><Icon name="arrowUp" size={15} /></span></div><div className="kpi-value">{kpi.chi == null ? '—' : fmtVND(kpi.chi)}</div></div>
+          <KpiCard label="Công nợ phải thu (AR)" icon="finance" value={kpi.ar == null ? '—' : fmtVND(kpi.ar)} />
+          <KpiCard label="DSO" icon="clock" value={kpi.dso != null ? kpi.dso + ' ngày' : '—'} />
+          <KpiCard label="Thu" icon="arrowDown" value={kpi.thu == null ? '—' : fmtVND(kpi.thu)} />
+          <KpiCard label="Chi" icon="arrowUp" value={kpi.chi == null ? '—' : fmtVND(kpi.chi)} />
         </div>
       )}
 
@@ -209,7 +217,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
         </form>
       </SectionCard>}
 
-      <SectionCard title="Tiền chờ phân bổ" desc="Để xác nhận hoàn, nhập mã giao dịch chi có cùng số tiền và ghi mã khoản gốc trong nội dung sao kê.">
+      <SectionCard id="finance-held" command="Mở Tiền chờ phân bổ" title="Tiền chờ phân bổ" desc="Để xác nhận hoàn, nhập mã giao dịch chi có cùng số tiền và ghi mã khoản gốc trong nội dung sao kê.">
         <DataTable detailTitle="Tiền chờ phân bổ" caption="Khoản tiền chờ phân bổ"
           columns={[
             { key: 'bank_ref', head: 'Mã ngân hàng', render: (h) => <code>{h.bank_ref}</code> },
@@ -233,7 +241,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       </SectionCard>
 
       <div className="split-2">
-        {canPay && <SectionCard title="Nhập sao kê ngân hàng" desc="Tải lên file sao kê định dạng bảng (CSV).">
+        {canPay && <SectionCard id="finance-import" command="Mở Nhập sao kê ngân hàng" title="Nhập sao kê ngân hàng" desc="Tải lên file sao kê định dạng bảng (CSV).">
           <div className="row">
             <FormField label="File sao kê"><input className="input" type="file" accept=".csv" onChange={uploadCsv} disabled={uploading} aria-label="Chọn file sao kê" /></FormField>
             {uploading && <span className="muted">Đang tải lên…</span>}

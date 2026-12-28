@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { api, fmtVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
-import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { BarList, ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 async function loadOps({ signal, previous, events } = {}) {
@@ -133,11 +133,18 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          ['ops-stock', 'Tồn kho'],
+          canWriteStock && ['ops-movement', 'Nhập và xuất'],
+          ['ops-shipping', 'Vận đơn'],
+          ['ops-po', 'Đơn mua'],
+          canWritePo && ['ops-create', 'Lập đơn mua'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Kho & Vận hành"
-        eyebrow="Operations Control"
+        eyebrow="Điều phối hàng hóa"
         desc="Theo dõi tồn kho, nhập xuất, vận đơn và đơn mua hàng."
-        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
@@ -177,7 +184,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
             <BarList items={distribution} valueFmt={(v) => v.toLocaleString('vi-VN')} />
           </SectionCard>}
 
-          {canWriteStock && <SectionCard title="Nhập / Xuất kho" desc="Xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
+          {canWriteStock && <SectionCard id="ops-movement" command="Mở Nhập / Xuất kho" title="Nhập / Xuất kho" desc="Xác nhận SKU, số lượng và loại giao dịch trước khi gửi.">
             <form data-unsaved={!!(sku || qty) || undefined} className="row" onSubmit={(e) => e.preventDefault()}>
               <FormField label="SKU"><input className="input" value={sku} onChange={(e) => setSku(e.target.value)} placeholder="SKU" /></FormField>
               <FormField label="Số lượng"><input className="input" value={qty} onChange={(e) => setQty(e.target.value)} type="number" min="1" /></FormField>
@@ -188,7 +195,7 @@ export default function OpsTab({ toast, permissions, unconfirmedRequests }) {
             </form>
           </SectionCard>}
 
-          {canWritePo && <SectionCard title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
+          {canWritePo && <SectionCard id="ops-create" command="Mở Tạo đơn mua" title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
             <form data-unsaved={!!(poCode || poAmt) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
               <FormField label="Mã đơn mua"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} required /></FormField>
               <FormField label="Giá trị (VND)"><input className="input" value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>

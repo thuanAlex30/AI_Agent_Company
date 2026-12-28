@@ -63,7 +63,12 @@ export default function SalesTrend({ canReadOrders }) {
     Date.parse(draft.to) - Date.parse(draft.from) <= 365 * dayMs;
   const { data, error, loading, refreshing, reload, lastUpdated, stale } = useQuery(({ signal }) =>
     api('/api/sales/trend?from=' + from + '&to=' + to, { signal }), [from, to], { topics });
-  const days = data?.from === from && data?.to === to && Array.isArray(data.days) ? data.days : [];
+  const series = data?.from === from && data?.to === to && Array.isArray(data.days) ? data.days : [];
+  const days = series.filter(d => {
+    if (typeof d?.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.day)) return false;
+    const time = Date.parse(d.day);
+    return Number.isFinite(time) && dateOf(time) === d.day;
+  });
   const selectedDay = days.find(d => d.day === selected);
   function apply(next) {
     setPeriod(next); setDraft(null); select(null); setOpen(false);
@@ -91,6 +96,7 @@ export default function SalesTrend({ canReadOrders }) {
     </form>}
     {loading && <LoadingState label="Đang tải doanh thu…" />}
     {error && <ErrorState error={error} onRetry={reload} />}
+    {days.length !== series.length && <p className="alert warn" role="status">Một số bản ghi thiếu ngày hợp lệ nên chưa thể hiển thị trên biểu đồ.</p>}
     {data && <div className="trend-pair">
       <AnalyticsChart title={'Doanh thu · ' + fmtVND(data.revenue)} type={days.length > 1 ? 'line' : 'column'}
         items={days.map(d => ({ id: d.day, label: label(d.day), value: d.revenue }))}

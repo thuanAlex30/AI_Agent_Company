@@ -121,3 +121,16 @@ describe('Drawer: dialog có thể truy cập', () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+it('đổi cách xem bản ghi vẫn giữ thứ tự và mở đúng chi tiết', async () => {
+  const user = userEvent.setup();
+  const { container } = renderTable(<DataTable columns={columns} rows={rows}
+    keyOf={row => row.id} detailTitle="Chi tiết tồn kho" />);
+  const sort = screen.getByLabelText('Sắp xếp bản ghi');
+  await user.selectOptions(sort, screen.getByRole('option', { name: 'Số lượng · Giảm dần' }));
+  await user.click(screen.getByText('Dạng bảng'));
+  expect(container.querySelector('tbody tr')).toHaveTextContent('SKU-12');
+  await user.click(screen.getByText('Dạng thẻ'));
+  await user.click(screen.getByRole('button', { name: 'Chi tiết tồn kho · dòng 1' }));
+  expect(screen.getByRole('dialog')).toHaveTextContent('SKU-12');
+});

@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 export default function ItTab({ toast, permissions, scope }) {
   const canWrite = !permissions || permissions.includes('it.write');
   const canViewHealth = !permissions || (permissions.includes('it.health.read') && (scope?.all_depts || scope?.depts === 'ALL'));
-  const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal, previous }) =>
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal, previous }) =>
     readSections({
       rows: api('/api/it-incidents', { signal }),
       health: canViewHealth ? api('/api/it/health', { signal }) : null,
@@ -33,11 +33,16 @@ export default function ItTab({ toast, permissions, scope }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          ['it-incidents', 'Danh sách sự cố'],
+          ['it-open', 'Cần theo dõi'],
+          canWrite && ['it-create', 'Báo sự cố'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Công nghệ"
-        eyebrow="IT Service Management"
+        eyebrow="Vận hành hệ thống"
         desc="Theo dõi sự cố và thời gian khắc phục trong phạm vi phụ trách."
-        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
@@ -45,12 +50,12 @@ export default function ItTab({ toast, permissions, scope }) {
       {health && <div className="kpis" role="list" aria-label="Chỉ số vận hành IT">
         <KpiCard label="Sự cố chưa đóng" value={health?.open ?? '—'} hint="đang mở hoặc khắc phục" icon="it" tone={Number(health?.open) > 0 ? 'warn' : 'ok'} />
         <KpiCard label="P1 đang mở" value={health?.p1_open ?? '—'} hint="sự cố nghiêm trọng nhất" icon="alert" tone={Number(health?.p1_open) > 0 ? 'err' : 'ok'} />
-        <KpiCard label="MTTR" value={health?.mttr_min != null ? health.mttr_min + ' phút' : '—'} hint="thời gian khắc phục TB" icon="clock" />
+        <KpiCard label="MTTR" value={health?.mttr_min != null ? health.mttr_min + ' phút' : '—'} hint="thời gian khắc phục trung bình" icon="clock" />
       </div>}
       {health?.note && <p className="muted">{health.note} — uptime là ước tính từ API, không phải SLA cam kết.</p>}
 
       <div className="split-main-side">
-        <SectionCard title="Sự cố" desc="Tiếp nhận xử lý và xác nhận khi đã khắc phục.">
+        <SectionCard id="it-incidents" command="Mở Sự cố" title="Sự cố" desc="Tiếp nhận xử lý và xác nhận khi đã khắc phục.">
           <DataTable detailTitle="Chi tiết sự cố"
             columns={[
               { key: 'code', head: 'Mã', render: (r) => <code>{r.code}</code> },
@@ -70,16 +75,16 @@ export default function ItTab({ toast, permissions, scope }) {
         </SectionCard>
 
         <div className="stack">
-          {canWrite && <SectionCard title="Tạo sự cố">
+          {canWrite && <SectionCard id="it-create" command="Mở Tạo sự cố" title="Tạo sự cố">
             <form data-unsaved={!!(code || title) || undefined} onSubmit={(e) => { e.preventDefault(); if (!code.trim() || !title.trim()) { toast('Nhập mã và tiêu đề', 'err'); return; } m.run('create', { code: code.trim(), title: title.trim(), sev }).catch((e2) => toast(friendlyErr(e2), 'err')); }}>
-              <FormField label="Mã"><input className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="mã (INC-...)" /></FormField>
-              <FormField label="Tiêu đề"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="tiêu đề" /></FormField>
-              <FormField label="Mức độ"><select className="input" value={sev} onChange={(e) => setSev(e.target.value)}><option value="p1">p1 · nghiêm trọng</option><option value="p2">p2 · cao</option><option value="p3">p3 · trung bình</option><option value="p4">p4 · thấp</option></select></FormField>
+              <FormField label="Mã"><input className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Ví dụ INC-001" /></FormField>
+              <FormField label="Tiêu đề"><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tóm tắt sự cố" /></FormField>
+              <FormField label="Mức độ"><select className="input" value={sev} onChange={(e) => setSev(e.target.value)}><option value="p1">P1 · nghiêm trọng</option><option value="p2">P2 · cao</option><option value="p3">P3 · trung bình</option><option value="p4">P4 · thấp</option></select></FormField>
               <button className="btn" type="submit" disabled={m.busy} style={{ width: '100%' }}>Tạo sự cố</button>
             </form>
           </SectionCard>}
 
-          <SectionCard title="Đang mở" desc="Sự cố cần tiếp tục theo dõi.">
+          <SectionCard id="it-open" command="Mở Đang mở" title="Đang mở" desc="Sự cố cần tiếp tục theo dõi.">
             <div className="stat-box"><span>Đang xử lý</span><b>{openRows.length}</b><em>{rows.length} tổng sự cố</em></div>
           </SectionCard>
         </div>

@@ -2,7 +2,7 @@ import { RecordIntent } from '../hooks/useWorkspaceValue.js';
 import { useContext, useState } from 'react';
 import { api, fmtVND, sumVND } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, PageHeader, SectionCard, StatusBadge, Tabs, useMutation } from '../components/ui.jsx';
+import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, jumpToSection, PageHeader, RefreshButton, SectionCard, StatusBadge, Tabs, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 // [U2] Tab Phê duyệt riêng: mã chứng từ, số tiền, người đề xuất, ngày; xác nhận + lý do trước khi quyết định.
@@ -57,16 +57,19 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
   return (
     <>
       <PageHeader
+        eyebrow="Luồng quyết định"
         updatedAt={lastUpdated} stale={stale}
         title="Phê duyệt"
         desc={`Xem và quyết định phê duyệt trong ${data.length} chứng từ đã tải theo phạm vi của bạn.`}
-        actions={<button type="button" className="btn small ghost" onClick={reload} disabled={refreshing}><Icon name="refresh" size={14} />{refreshing ? 'Đang tải…' : 'Tải lại'}</button>}
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
       <div className="stat-strip" aria-label="Tóm tắt phê duyệt">
-        <div className="stat-box"><span>Chờ quyết định</span><b>{pending.length}</b><em>trên {data ? data.length : 0} chứng từ</em></div>
-        <div className="stat-box"><span>Giá trị chờ duyệt</span><b>{pendingValue == null ? '—' : pendingValue.toLocaleString('vi-VN') + ' VND'}</b><em>chứng từ đã tải</em></div>
-        <div className="stat-box"><span>Đã xử lý</span><b>{decided.length}</b><em>chứng từ đã tải</em></div>
+        <button type="button" className="stat-box" aria-controls="approvals-list"
+          onClick={() => { setTab('pending'); jumpToSection('approvals-list'); }}><span>Chờ quyết định</span><b>{pending.length}</b><em>trên {data ? data.length : 0} chứng từ</em></button>
+        <div className="stat-box stat-amount"><span>Giá trị chờ duyệt</span><b>{pendingValue == null ? '—' : pendingValue.toLocaleString('vi-VN') + ' VND'}</b><em>chứng từ đã tải</em></div>
+        <button type="button" className="stat-box" aria-controls="approvals-list"
+          onClick={() => { setTab('history'); jumpToSection('approvals-list'); }}><span>Đã xử lý</span><b>{decided.length}</b><em>chứng từ đã tải</em></button>
         <div className="stat-box"><span>Quyền quyết định</span><b>{canDecide ? 'Có' : 'Chỉ xem'}</b></div>
       </div>
 

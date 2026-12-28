@@ -1,9 +1,29 @@
+import { useActiveMarker } from '../hooks/useActiveMarker.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon, NAV_ICON } from './icons.jsx';
+import { usePresence } from '../hooks/usePresence.js';
 import { NotificationBell } from './NotificationCenter.jsx';
 
+export function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="32" height="32" role="presentation">
+        <path fill="#76E6D3" d="M4 3h15a8 8 0 0 1 0 16H4l6-7h9a1 1 0 0 0 0-2H4Z" />
+        <path fill="#F2FFFC" d="M4 22h16a2 2 0 0 0 1.6-3.2 11 11 0 0 0 5.1-3.6A8.5 8.5 0 0 1 20 29H4Z" />
+      </svg>
+    </span>
+  );
+}
+
 /* ================= Sidebar ================= */
-export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleCollapse, mobileOpen, onCloseMobile, footer, version }) {
+export function AppSidebar({ groups, active, onNavigate, onPrepare, collapsed, onToggleCollapse, mobileOpen, onCloseMobile, footer, version }) {
+  const nav = useActiveMarker(active, true);
+  const warmup = useRef(null);
+  useEffect(() => () => clearTimeout(warmup.current), []);
+  function prepare(id) {
+    clearTimeout(warmup.current);
+    if (onPrepare && id !== active) warmup.current = setTimeout(() => onPrepare(id), 120);
+  }
   return (
     <aside
       id="app-sidebar"
@@ -13,13 +33,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
       aria-modal={mobileOpen ? true : undefined}
     >
       <div className="erp-brand">
-        <span className="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="26" height="26" role="presentation">
-            <rect x="1" y="1" width="30" height="30" rx="8" fill="var(--primary)" />
-            <path d="M10 9h7.2a4.1 4.1 0 0 1 0 8.2H10V9z" fill="var(--on-primary)" />
-            <path d="M10 17.2h7.9a4.1 4.1 0 0 1 0 8.2H10v-8.2z" fill="var(--on-primary)" opacity=".72" />
-          </svg>
-        </span>
+        <BrandMark />
         <span className="brand-text">
           <b>BizOps AI</b>
           <em>Enterprise OS</em>
@@ -28,7 +42,7 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
         <button type="button" className="icon-btn side-close" aria-label="Đóng menu" onClick={onCloseMobile}><Icon name="close" size={16} /></button>
       </div>
 
-      <nav id="workspace-nav" className="erp-nav" aria-label="Module nghiệp vụ">
+      <nav ref={nav} id="workspace-nav" className="erp-nav" aria-label="Module nghiệp vụ">
         {groups.map((g) => (
           <div className="nav-group" key={g.name}>
             <div className="erp-nav-group">{g.name}</div>
@@ -40,7 +54,11 @@ export function AppSidebar({ groups, active, onNavigate, collapsed, onToggleColl
                 aria-label={t.label}
                 aria-current={active === t.id ? 'page' : undefined}
                 title={collapsed ? t.label : undefined}
-                onClick={() => onNavigate(t.id)}
+                onPointerEnter={event => { if (event.pointerType === 'mouse') prepare(t.id); }}
+                onPointerLeave={() => clearTimeout(warmup.current)}
+                onFocus={() => prepare(t.id)}
+                onBlur={() => clearTimeout(warmup.current)}
+                onClick={() => { clearTimeout(warmup.current); onNavigate(t.id); }}
               >
                 <span className="nav-icon"><Icon name={NAV_ICON[t.id] || 'info'} size={18} /></span>
                 <span className="nav-label">{t.label}</span>
@@ -80,6 +98,7 @@ function ThemeToggle({ theme, onToggle }) {
 /* ================= Topbar / Command bar ================= */
 export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuBtnRef, user, role, scopePill, onLogout, actions, searchValue = '', searchRef, onSearch, onOpenPalette, onOpenHelp, theme, onThemeToggle, onThemeSystem, notif, onNavigate }) {
   const [accountOpen, setAccountOpen] = useState(false);
+  const showAccount = usePresence(accountOpen);
   const accountRef = useRef(null);
   const accountBtnRef = useRef(null);
 
@@ -124,13 +143,13 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
           {onOpenPalette && (
             <button type="button" className="palette-trigger" onClick={onOpenPalette} aria-label={`Mở bảng lệnh (${commandShortcut})`} aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog" title={`Bảng lệnh · ${commandShortcut}`}>
               <Icon name="search" size={15} />
-              <span className="palette-trigger-text">Tìm module hoặc lệnh</span>
+              <span className="palette-trigger-text">Tìm nhanh</span>
               <kbd aria-hidden="true">{commandShortcut}</kbd>
             </button>
           )}
           {onSearch && (
             <div className="top-search">
-              <Icon name="search" size={14} />
+              <Icon name="filter" size={16} />
               <input
                 ref={searchRef}
                 type="search"
@@ -142,7 +161,7 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
                     onSearch('');
                   }
                 }}
-                placeholder="Lọc bảng trong trang…"
+                placeholder="Lọc dữ liệu…"
                 aria-label="Lọc bảng trong trang"
               />
               {searchValue ? (
@@ -174,8 +193,8 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
             </span>
             <Icon name="chevronDown" size={13} />
           </button>
-          {accountOpen && (
-            <div id="account-menu" className="popover popover-account" role="group" aria-label="Tài khoản">
+          {showAccount && (
+            <div id="account-menu" aria-hidden={!accountOpen} inert={accountOpen ? undefined : ''} className="popover popover-account" role="group" aria-label="Tài khoản">
               <div className="popover-head">
                 <span className="avatar" aria-hidden="true">{initial}</span>
                 <span>

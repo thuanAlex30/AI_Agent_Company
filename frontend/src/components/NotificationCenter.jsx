@@ -2,7 +2,8 @@
 //
 // Du lieu den tu useNotifications (realtime SSE + API lich su). KHONG tu goi API
 // rieng: 1 nguon su that, tranh 2 ket noi / 2 lan tai.
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
+import { usePresence } from '../hooks/usePresence.js';
 import { Icon } from './icons.jsx';
 
 // Phan tu co the focus trong popover (dung cho roving bang phim mui ten).
@@ -36,14 +37,84 @@ export function categoryIcon(category) { return CATEGORY_ICON[category] || 'bell
 export function priorityLabel(p) { return PRIORITY_LABEL[p] || PRIORITY_LABEL.normal; }
 export function priorityTone(p) { return PRIORITY_TONE[p] || 'neutral'; }
 
+// Only move existing rows when a notification arrives or leaves. A read-state
+// update or a minute tick must not replay the animation.
+export function NotificationList({ items, compact = false, lastEvent, onOpen, onRead, onRemove }) {
+  const list = useRef(null);
+  const previous = useRef(null);
+  // Retain only IDs while reading. Read/delete events still update the rows.
+  const [baseline, setBaseline] = useState(null);
+  const [initialEvent] = useState(lastEvent);
+  const reading = useRef(false);
+  const waiting = baseline ? Math.max(0, items.findIndex(n => baseline.has(n.id))) : 0;
+  const shown = items.slice(waiting, compact ? waiting + 6 : undefined);
+  const order = shown.map(n => n.id).join(',');
+  function hold() {
+    if (!waiting && !baseline) setBaseline(new Set(items.map(n => n.id)));
+  }
+  function release() {
+    const node = list.current;
+    if (!waiting && !node.scrollTop && !reading.current && !node.contains(document.activeElement)) setBaseline(null);
+  }
+  function reveal() {
+    setBaseline(null);
+    requestAnimationFrame(() => {
+      const node = list.current;
+      if (!node) return;
+      node.scrollTop = 0;
+      node.querySelector('.notif-row-main')?.focus();
+    });
+  }
+  useLayoutEffect(() => {
+    const panel = list.current;
+    const before = previous.current;
+    const positions = new Map();
+    if (shown.length < 2 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      previous.current = null;
+      return;
+    }
+    const first = panel.scrollTop;
+    const end = first + panel.clientHeight;
+    for (const row of panel.children) {
+      const y = row.offsetTop;
+      if (y > end) break;
+      if (y + row.offsetHeight > first) positions.set(row, y);
+    }
+    previous.current = { positions, width: panel.clientWidth, first };
+    if (!before || before.width !== panel.clientWidth || before.first !== first) return;
+    const animations = [];
+    for (const [row, top] of positions) {
+      const delta = before.positions.get(row) - top;
+      if (!delta || Math.abs(delta) > 240) continue;
+      const motion = row.animate?.([{ transform: 'translateY(' + delta + 'px)' }, { transform: 'none' }],
+        { duration: 230, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      if (motion) animations.push(motion);
+    }
+    return () => animations.forEach(motion => motion.cancel());
+  }, [order, shown.length]);
+  return <>
+    <div className="notif-position" aria-live="polite">
+      {waiting ? <button type="button" onClick={reveal}>
+        <Icon name="arrowUp" size={14} />Xem {waiting} thông báo mới
+      </button> : <span>{shown.length} thông báo{compact ? ' gần nhất' : ' đang hiển thị'}</span>}
+    </div>
+    <ul ref={list} className={compact ? 'notif-list' : 'notif-list full'}
+      onPointerEnter={event => { reading.current = event.pointerType !== 'touch'; hold(); }}
+      onPointerLeave={() => { reading.current = false; release(); }}
+      onFocus={hold} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) release(); }}
+      onScroll={e => { if (e.currentTarget.scrollTop > 0) { if (!baseline) hold(); } else release(); }}>
+    {shown.map(n => <NotificationRow key={n.id} n={n} compact={compact} flash={initialEvent !== lastEvent && lastEvent?.id === n.id}
+      onOpen={onOpen} onRead={onRead} onRemove={onRemove} />)}
+    </ul>
+  </>;
+}
+
 /**
  * 1 dong thong bao (dung chung dropdown + trang day du).
  * Toan bo noi dung do React escape => khong co XSS tu title/body.
  */
 export function NotificationRow({ n, onOpen, onRead, onRemove, compact, flash }) {
   const unread = !n.read_at;
-  // `flash` = moc thoi gian su kien moi nhat cua dong nay. Dong MOI duoc them vao
-  // list da co key rieng => animation tu chay 1 lan, khong can setTimeout.
   return (
     <li className={'notif-row' + (unread ? ' unread' : '') + (compact ? ' compact' : '') + (flash ? ' fresh' : '')}>
       <button
@@ -89,6 +160,13 @@ export function NotificationRow({ n, onOpen, onRead, onRemove, compact, flash })
  */
 export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   const [open, setOpen] = useState(false);
+  const showPanel = usePresence(open);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const timer = setInterval(() => tick(t => t + 1), 60000);
+    return () => clearInterval(timer);
+  }, [open]);
   const wrapRef = useRef(null);
 
   const triggerRef = useRef(null);
@@ -97,6 +175,17 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
   const unread = notif ? notif.unread : 0;
   const items = notif ? notif.items : [];
   const state = notif ? notif.state : 'idle';
+  const lastUnread = useRef(unread);
+  useEffect(() => {
+    const increased = unread > lastUnread.current;
+    lastUnread.current = unread;
+    if (!increased || open || document.hidden || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const icon = triggerRef.current?.querySelector('svg');
+    if (icon?.getAnimations?.().length) return;
+    icon?.animate?.([0, -12, 9, -4, 0].map(angle => ({ transform: 'rotate(' + angle + 'deg)' })), {
+      duration: 390, easing: 'ease-out',
+    });
+  }, [unread, open]);
 
   // Dong popover. `restoreFocus` CHI bat khi nguoi dung chu dong dong (Escape):
   // voi click ra ngoai, trinh duyet da chuyen focus sang phan tu vua bam, gianh
@@ -186,8 +275,8 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
         {unread > 0 && <span className="notif-dot" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>}
         {BUSY.includes(state) && <span className="notif-retry" aria-hidden="true" />}
       </button>
-      {open && (
-        <div ref={panelRef} id={panelId} className="popover popover-notif" role="dialog" aria-label="Thông báo gần đây">
+      {showPanel && (
+        <div ref={panelRef} aria-hidden={!open} inert={open ? undefined : ''} id={panelId} className="popover popover-notif" role="dialog" aria-label="Thông báo gần đây">
           <div className="popover-head notif-head">
             <span><b>Thông báo</b><em>{unread ? unread + ' chưa đọc' : 'Đã đọc hết'}</em></span>
             {unread > 0 && (
@@ -195,7 +284,7 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
             )}
           </div>
           {state === 'connecting' && <div className="notif-banner neutral" role="status">Đang kết nối thông báo…</div>}
-          {state === 'live' && <div className="notif-banner neutral">Đã kết nối kênh thông báo</div>}
+          {state === 'live' && <div className="notif-banner neutral notif-live"><i aria-hidden="true" />Đã kết nối kênh thông báo</div>}
           {BUSY.includes(state) && <div className="notif-banner warn"><Icon name="refresh" size={13} />Mất kết nối tạm thời, đang tự kết nối lại…</div>}
           {state === 'expired' && <div className="notif-banner warn"><Icon name="lock" size={13} />Phiên đã hết hiệu lực. Vui lòng đăng nhập lại.</div>}
           {state === 'offline' && <div className="notif-banner neutral"><Icon name="offline" size={13} />Ngoại tuyến — nội dung có thể cũ. Bấm tải lại khi có mạng.</div>}
@@ -203,12 +292,8 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
           {notif?.loading && !items.length ? <div className="popover-empty" role="status">Đang tải thông báo…</div> : !items.length && !notif?.loadError ? (
             <div className="popover-empty"><Icon name="bell" size={18} /><span>Không có thông báo</span></div>
           ) : items.length > 0 && (
-            <ul className="notif-list">
-              {items.slice(0, 6).map((n) => (
-                <NotificationRow key={n.id} n={n} onOpen={openItem}
-                  onRead={(id) => notif.markRead(id)} compact />
-              ))}
-            </ul>
+            <NotificationList compact items={items} lastEvent={notif.lastEvent}
+              onOpen={openItem} onRead={(id) => notif.markRead(id)} />
           )}
           <button type="button" className="popover-item notif-more"
             onClick={() => { setOpen(false); onOpenAll ? onOpenAll() : onNavigate && onNavigate('/notifications'); }}>

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
-import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
+import { DataTable, ErrorState, FormField, KpiCard, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
 export default function QaTab({ toast, permissions }) {
-  const { data, loading, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/qa-checks', { signal }), []);
+  const canWrite = !permissions || permissions.includes('qa.write');
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(({ signal }) => api('/api/qa-checks', { signal }), []);
   const [type, setType] = useState('order');
   const [ref, setRef] = useState('');
   const [res, setRes] = useState('pass');
@@ -27,11 +28,15 @@ export default function QaTab({ toast, permissions }) {
   return (
     <>
       <PageHeader
+        shortcuts={[
+          ['qa-list', 'Kết quả'],
+          canWrite && ['qa-create', 'Ghi kết quả'],
+        ]}
         updatedAt={lastUpdated} stale={stale}
         title="Chất lượng"
-        eyebrow="Quality Management"
+        eyebrow="Kiểm soát chất lượng"
         desc="Ghi nhận kết quả kiểm tra đơn hàng, vận đơn và sản phẩm."
-        actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Tải lại</button>}
+        actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
@@ -43,7 +48,7 @@ export default function QaTab({ toast, permissions }) {
       </div>
 
       <div className="split-main-side">
-        <SectionCard title="Lịch sử kiểm tra" desc="Lọc theo kết quả để xem các lần kiểm tra chưa đạt.">
+        <SectionCard id="qa-list" command="Mở Lịch sử kiểm tra" title="Lịch sử kiểm tra" desc="Lọc theo kết quả để xem các lần kiểm tra chưa đạt.">
           <DataTable detailTitle="Chi tiết kiểm tra"
             columns={[
               { key: 'ref', head: 'Ref', render: (r) => <code>{r.ref_type}#{r.ref_id}</code> },
@@ -56,7 +61,7 @@ export default function QaTab({ toast, permissions }) {
             empty={{ title: 'Chưa có kiểm tra QA', hint: 'Ghi lượt kiểm tra đầu tiên bằng form bên cạnh.', icon: 'qa' }} />
         </SectionCard>
 
-        {(!permissions || permissions.includes('qa.write')) && <SectionCard title="Ghi kiểm tra" desc="Nếu không đạt, ghi rõ lỗi phát hiện được.">
+        {canWrite && <SectionCard id="qa-create" command="Mở Ghi kiểm tra" title="Ghi kiểm tra" desc="Nếu không đạt, ghi rõ lỗi phát hiện được.">
           <form data-unsaved={!!(ref || defect) || undefined} onSubmit={(e) => { e.preventDefault(); if (!ref.trim() || (type !== 'product' && (!/^[0-9]+$/.test(ref) || !Number.isSafeInteger(Number(ref)) || Number(ref) < 1))) { toast('Nhập mã tham chiếu hợp lệ', 'err'); return; } if (res === 'fail' && !defect.trim()) { toast('Cần mô tả lỗi khi không đạt', 'err'); return; } m.run().catch((e2) => toast(friendlyErr(e2), 'err')); }}>
             <FormField label="Đối tượng"><select className="input" value={type} onChange={(e) => { setType(e.target.value); setRef(''); }}><option value="order">Đơn hàng</option><option value="shipment">Vận đơn</option><option value="product">Sản phẩm</option></select></FormField>
             <FormField label={type === 'product' ? 'Mã SKU' : 'Mã tham chiếu'}><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} type={type === 'product' ? 'text' : 'number'} min="1" required /></FormField>
