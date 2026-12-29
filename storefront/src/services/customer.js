@@ -41,18 +41,68 @@ export function setSessionExpiredHandler(fn) { onSessionExpired = typeof fn === 
 // do await CHUNG promise nay thay vi refresh rieng.
 let refreshing = null;
 let generation = 0;
-export function resetSession() { generation++; refreshing = null; }
+let session = new AbortController();
+let refreshSerial = 0;
+export const sessionChangeKey = 'bizops-auth-change';
+function sessionMarker() {
+  try { return localStorage.getItem(sessionChangeKey); } catch { return null; }
+}
+export function announceSessionChange() {
+  try { localStorage.setItem(sessionChangeKey, crypto.randomUUID()); } catch { /* Storage is optional. */ }
+}
+export function resetSession() {
+  generation++;
+  refreshing = null;
+  const previous = session;
+  session = new AbortController();
+  previous.abort();
+}
 export const sessionGeneration = () => generation;
-function checkSession(start) {
-  if (start !== generation) throw Object.assign(new Error('Phiên đã thay đổi.'), {code:'SESSION_CHANGED'});
+function checkSession(start, marker) {
+  if (start !== generation || marker !== sessionMarker()) throw Object.assign(new Error('Phiên đã thay đổi.'), {code:'SESSION_CHANGED'});
 }
 
-function doRefresh() {
+async function withSessionLock(signal, operation) {
+  const locks = globalThis.navigator?.locks;
+  if (!locks?.request) return operation();
+  const wait = new AbortController();
+  const cancel = () => wait.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, 15000);
+  let entered = false;
+  try {
+    if (signal.aborted) cancel();
+    return await locks.request('bizops-customer-session', { signal: wait.signal }, () => {
+      entered = true;
+      clearTimeout(timer);
+      return operation();
+    });
+  } catch (error) {
+    if (entered) throw error;
+    if (wait.signal.aborted) throw Object.assign(new Error('Không thể chờ làm mới phiên.'), { code: signal.aborted ? 'SESSION_CHANGED' : 'TIMEOUT' });
+    return operation();
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+function doRefresh(start, marker, serial, sentCsrf, force = false) {
   if (!refreshing) {
-    const start = generation;
-    refreshing = raw('/api/public/customer/refresh', 'POST', {})
-      .then((d) => (d && d.account ? d.account : null))
-      .catch((e) => { if (generation === start && e.status === 401) onSessionExpired(); throw e; })
+    const signal = session.signal;
+    refreshing = withSessionLock(signal, async () => {
+      checkSession(start, marker);
+      const currentCsrf = csrfToken();
+      if (!force && (serial !== refreshSerial || (currentCsrf && currentCsrf !== sentCsrf))) return null;
+      const result = await raw('/api/public/customer/refresh', 'POST', {}, {}, signal);
+      checkSession(start, marker);
+      refreshSerial++;
+      return result?.account ?? null;
+    }).catch((error) => {
+      checkSession(start, marker);
+      if (error.status === 401) onSessionExpired();
+      throw error;
+    })
       .finally(() => { if (generation === start) refreshing = null; });
   }
   return refreshing;
@@ -74,29 +124,48 @@ function isAuthExpired(e) {
 // Mutation can CSRF khi dang dung cookie phien + tu refresh 1 lan khi 401.
 export async function mut(path, method, body, headers = {}, signal) {
   const start = generation;
-  const send = () => raw(path, method, body, headers, signal);
+  const marker = sessionMarker();
+  const serial = refreshSerial;
+  const sentCsrf = csrfToken();
+  const requestSignal = signal ? AbortSignal.any([signal, session.signal]) : session.signal;
+  const send = () => raw(path, method, body, headers, requestSignal);
   let result;
   try { result = await send(); }
   catch (e) {
-    checkSession(start);
-    const guestCheckout = path.startsWith('/api/public/orders') && !csrfToken();
+    checkSession(start, marker);
+    const guestCheckout = path.startsWith('/api/public/orders') && !sentCsrf;
     if (!isAuthExpired(e) || guestCheckout || NO_REFRESH.includes(path)) throw e;
-    await doRefresh();
-    checkSession(start);
-    result = await send();
+    await doRefresh(start, marker, serial, sentCsrf);
+    checkSession(start, marker);
+    try { result = await send(); }
+    catch (error) {
+      checkSession(start, marker);
+      if (isAuthExpired(error)) onSessionExpired();
+      throw error;
+    }
   }
-  checkSession(start);
+  checkSession(start, marker);
   return result;
 }
 const authGet = (path, signal) => mut(path,'GET',undefined,{},signal);
+async function changeSession(path, body) {
+  const start = generation;
+  const marker = sessionMarker();
+  return withSessionLock(session.signal, async () => {
+    checkSession(start, marker);
+    const result = await mut(path, 'POST', body);
+    announceSessionChange();
+    return result;
+  });
+}
 
 export const customerApi = {
   me: () => authGet('/api/public/customer/me'),
-  login: (email, password) => mut('/api/public/customer/login', 'POST', { email, password }),
+  login: (email, password) => changeSession('/api/public/customer/login', { email, password }),
   register: (body) => mut('/api/public/customer/register', 'POST', body),
-  refresh: () => doRefresh().then((account) => ({ account })),
-  logout: () => mut('/api/public/customer/logout', 'POST', {}),
-  logoutAll: () => mut('/api/public/customer/logout-all', 'POST', {}),
+  refresh: () => doRefresh(generation, sessionMarker(), refreshSerial, csrfToken(), true).then((account) => ({ account })),
+  logout: () => changeSession('/api/public/customer/logout', {}),
+  logoutAll: () => changeSession('/api/public/customer/logout-all', {}),
   forgotPassword: (email) => mut('/api/public/customer/forgot-password', 'POST', { email }),
   resetPassword: (token, password) => mut('/api/public/customer/reset-password', 'POST', { token, password }),
   changePassword: (old_password, new_password) => mut('/api/public/customer/change-password', 'POST', { old_password, new_password }),

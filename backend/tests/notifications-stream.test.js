@@ -166,14 +166,38 @@ test('SSE: logout dong stream cua user do', async () => {
   const st = await openStream(u.token);
   assert.ok(await waitFor(() => hub.connectionCount(u.id) === 1));
 
+  const other = await request(app).post('/api/auth/login').send({ username: `st_logout_${S}`, password:'Stream@12345' }).expect(200);
+  const second = await openStream(other.body.data.token);
+  assert.ok(await waitFor(() => hub.connectionCount(u.id) === 2));
   const lo = await request(app).post('/api/auth/logout')
     .set('Authorization', 'Bearer ' + u.token)
     .send({ refresh: 'dummy-refresh-to-trigger-path' });
   assert.equal(lo.status, 200, JSON.stringify(lo.body));
 
-  const gone = await waitFor(() => hub.connectionCount(u.id) === 0, 2000);
+  const gone = await waitFor(() => hub.connectionCount(u.id) === 1, 2000);
+  await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + u.token).expect(401);
+  await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + other.body.data.token).expect(200);
+  second.close();
+  assert.ok(await waitFor(() => hub.connectionCount(u.id) === 0));
   assert.ok(gone, 'logout phai dong ket noi realtime (neu khong, token chet ma stream van song)');
   st.close();
+});
+
+test('V29 slow SSE subscriber cannot block another tab or leak drain listeners', async () => {
+  const slow = new (require('node:events').EventEmitter)();
+  slow.write = () => { slow.writableNeedDrain = true; return false; };
+  slow.destroy = () => slow.emit('close');
+  const id = 987654321;
+  const sub = hub.createSubscriber({userId:id,res:slow});
+  const other = hub.createSubscriber({userId:id,res:{write:()=>true}});
+  try {
+    assert.equal(hub.publish(id, 'notice', {}), 2);
+    const pending = sub.drainWait;
+    assert.equal(hub.publish(id, 'notice', {}), 1);
+    await pending;
+    assert.equal(hub.connectionCount(id), 1);
+    assert.equal(slow.eventNames().length, 0);
+  } finally { hub.removeSubscriber(sub); hub.removeSubscriber(other); }
 });
 
 test('SSE: server shutdown dong het, khong de lai subscriber', async () => {

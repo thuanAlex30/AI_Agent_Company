@@ -53,7 +53,8 @@ async function postOnce(url, key, payload, idempotencyKey) {
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
     // Idempotency-Key: provider nao ho tro se khong gui trung khi retry.
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
-    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload), signal: ctrl.signal });
+    const res = await fetch(url, { method: 'POST', redirect: 'manual', headers, body: JSON.stringify(payload), signal: ctrl.signal });
+    await res.body?.cancel?.().catch(() => {});
     // Khong doc body cua provider vao log (co the phan hoi lai noi dung tin).
     if (res.ok) return { delivery: 'accepted', status: res.status, reason: null, retryable: false };
     // 4xx (tru 408/429) = provider tu choi vinh vien: retry khong the sua.
@@ -63,6 +64,10 @@ async function postOnce(url, key, payload, idempotencyKey) {
     const aborted = e && e.name === 'AbortError';
     // Timeout = KHONG BIET provider da xu ly hay chua => khong retry (co the gui trung).
     if (aborted) return { delivery: 'unknown', status: 0, reason: 'provider_timeout', retryable: false };
+    const code = e?.cause?.code || e?.code || e?.message;
+    if (!['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH'].includes(code)) {
+      return { delivery: 'unknown', status: 0, reason: 'provider_unconfirmed', retryable: false };
+    }
     // Khong ket noi duoc: chac chan provider chua nhan => retry duoc.
     return { delivery: 'failed', status: 0, reason: 'provider_unreachable', retryable: true };
   } finally {

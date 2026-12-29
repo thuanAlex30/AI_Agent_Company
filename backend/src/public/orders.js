@@ -179,7 +179,8 @@ async function attemptIdentity(req, reconcile = false) {
   const customerAccountId = account?.id ?? null;
   if (payload.expected_account !== customerAccountId || (!account && (req.cookies?.cust_access || req.headers.authorization)))
     throw new AppError('UNAUTHORIZED','Vui lòng kiểm tra phiên đăng nhập.',401);
-  return { idemKey:key, idemHash:digest(JSON.stringify([proof,fingerprint,customerAccountId])), customerAccountId, proven:true };
+  return { idemKey:key, idemHash:digest(JSON.stringify([proof,fingerprint,customerAccountId])), customerAccountId,
+    recheck:account?.recheck, proven:true };
 }
 
 async function lockAttempt(c,key) {
@@ -191,6 +192,7 @@ router.post('/orders/reconcile', reconcileLimiter, customerCsrf, async (req,res)
   try {
     const owner = await attemptIdentity(req,true);
     const result = await tx(async c => {
+      await owner.recheck?.(c);
       const dup = await lockAttempt(c,owner.idemKey);
       if (dup) return dedupeOrderResponse(c,dup,owner.idemHash,owner);
       await c.query('INSERT INTO checkout_closed_attempts(attempt_key) VALUES (?) ON CONFLICT DO NOTHING',[owner.idemKey]);
@@ -230,6 +232,7 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
     const owner = await attemptIdentity(req);
     const { customerAccountId, idemKey, idemHash } = owner;
     const out = await tx(async c => {
+      await owner.recheck?.(c);
       const dup = await lockAttempt(c,idemKey);
       if (dup) return dedupeOrderResponse(c,dup,idemHash,owner);
       if (await c.get('SELECT 1 FROM checkout_closed_attempts WHERE attempt_key=?',[idemKey]))

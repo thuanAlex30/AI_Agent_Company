@@ -4,10 +4,10 @@
 // boc toan bo cay (giu bundle nho). Token nam trong cookie httpOnly; o day chi
 // giu `account` (du lieu hien thi) va `status`.
 import { useSyncExternalStore } from 'react';
-import { csrfToken, customerApi, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
+import { announceSessionChange, csrfToken, customerApi, sessionChangeKey, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
 import { readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft, clearOrderReceipts } from '../services/checkout.js';
 
-// status: 'unknown' (chua biet) | 'guest' | 'authed'
+// status: 'unknown' | 'guest' | 'authed' | 'unavailable'
 let state = { status: 'unknown', account: null };
 const listeners = new Set();
 let booted = null;
@@ -29,15 +29,11 @@ function snapshot() { return state; }
  * bo trang thai da dang nhap NGAY, de UI khong hien "dang nhap" trong khi
  * moi API deu 401. `booted` duoc reset de lan kiem tra sau hoi lai server.
  */
-const syncKey = 'bizops-auth-change';
 function clearCheckoutIdentity() {
-  const account = state.account?.id ?? null;
+  const account = state.account?.id;
+  if (account == null) return;
   clearCheckoutDraft(account);
   clearOrderReceipts(account);
-  if (account !== null) {
-    clearCheckoutDraft(null);
-    clearOrderReceipts(null);
-  }
 }
 
 function transition(next, guestDraft) {
@@ -46,10 +42,9 @@ function transition(next, guestDraft) {
   resetSession();
   booted = null;
   set(next);
-  try { localStorage.setItem(syncKey,crypto.randomUUID()); } catch {}
 }
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
-  if (event.key !== syncKey) return;
+  if (event.key !== sessionChangeKey) return;
   clearCheckoutIdentity();
   resetSession();
   booted = null;
@@ -72,14 +67,16 @@ export function bootAuth() {
     set({ status: 'guest', account: null });
     return (booted = Promise.resolve());
   }
+  if (state.status === 'unavailable') set({ status: 'unknown', account: null });
   const start = sessionGeneration();
   booted = (async () => {
     try {
       const d = await customerApi.me();
       if (start === sessionGeneration()) set({ status: 'authed', account: d.account });
-    } catch {
-      // Khong co phien (hoac het han): coi la khach vang lai, KHONG chan duyet web.
-      if (start === sessionGeneration()) set({ status: 'guest', account: null });
+    } catch (error) {
+      if (start !== sessionGeneration() || error.code === 'SESSION_CHANGED') return;
+      booted = null;
+      set({ status: error.status === 401 ? 'guest' : 'unavailable', account: null });
     }
   })();
   return booted;
@@ -120,4 +117,5 @@ export function updateAccount(account) {
 /** Quen trang thai cu (vd sau khi doi mat khau => moi phien bi thu hoi). */
 export function invalidateAuth() {
   transition({ status: 'guest', account: null });
+  announceSessionChange();
 }

@@ -572,7 +572,8 @@ async function refundOrder(conn, orderId, actor, actor_id = null) {
     await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-refunded' });
     const debts = await c.query("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id FOR UPDATE", [orderId]);
     const refundAmount = debts.reduce((total, d) => total + Number(d.paid), 0);
-    if (!Number.isSafeInteger(refundAmount) || refundAmount <= 0 || refundAmount > Number(o.amount)) {
+    if (!Number.isSafeInteger(Number(o.amount)) || debts.some(d => !Number.isSafeInteger(Number(d.paid)) || Number(d.paid) < 0) ||
+        !Number.isSafeInteger(refundAmount) || refundAmount <= 0 || refundAmount > Number(o.amount)) {
       throw new AppError('CONFLICT', 'So tien hoan can doi soat lai', 409);
     }
     for (const d of debts) {

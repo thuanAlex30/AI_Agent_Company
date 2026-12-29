@@ -30,6 +30,7 @@ const remainOf = d => {
 };
 const aging = { key: 'bucket', head: 'Tuổi nợ', render: d => d.bucket === 'overdue' ? 'Quá hạn 1–30 ngày'
   : d.bucket ? <StatusBadge value={d.bucket} /> : '—' };
+const requiresReview = new Set(['reconcile', 'match', 'allocate-held', 'refund-held']);
 
 export default function FinanceTab({ toast, unconfirmedRequests, permissions }) {
   const canPay = !permissions || permissions.includes('payments.write');
@@ -44,14 +45,18 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   const [confirm, setConfirm] = useState(null);
   const [reconciliation, setReconciliation] = useState(null);
   const payment = useUnconfirmedRequest(unconfirmedRequests, 'payment');
+  const review = useUnconfirmedRequest(unconfirmedRequests, 'finance-reconciliation');
   const [refundRefs,setRefundRefs] = useState({});
   const [manualOrder, setManualOrder] = useState({}); // txId -> orderId text
 
   const m = useMutation(async (kind, payload) => {
+    const sendForReview = (path, body) => review.submit({ bankRef: payload.bankRef, started: Date.now() }, () =>
+      api(path, { method: 'POST', body: JSON.stringify(body) }),
+      error => error.status >= 400 && error.status < 500 && error.code !== 'UNKNOWN_COMMIT');
     if (kind === 'payment') {
       const result = await payment.submit(payload, (original) => api('/api/payments', {
         method: 'POST', headers: { 'Idempotency-Key': original.idem },
-        body: JSON.stringify({ debt_id: Number(original.debtId), amount: Number(original.amt), method: original.method }),
+        body: JSON.stringify({ debt_id: original.debtId, amount: original.amt, method: original.method }),
       }));
       toast(`Đã ghi khoản thanh toán${result?.id != null ? ` #${result.id}` : ''} cho khoản nợ #${payload.debtId}`, 'ok');
       setDebtId(''); setAmt('');
@@ -62,16 +67,16 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       const r = await api('/api/debts/remind-all', { method: 'POST' });
       toast('Nhắc nợ xong: đã gửi ' + r.sent + '/' + r.total, 'ok');
     } else if (kind === 'reconcile') {
-      const r = await api('/api/reconcile/run', { method: 'POST', body: JSON.stringify({ afterId: payload.afterId, limit: 100 }) });
+      const r = await sendForReview('/api/reconcile/run', { afterId: payload.afterId, limit: 100 });
       setReconciliation(r);
     } else if (kind === 'match') {
-      await api('/api/transactions/' + payload.txId + '/match', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
+      await sendForReview('/api/transactions/' + payload.txId + '/match', { order_id: payload.orderId });
       toast('Đã ghép giao dịch vào đơn ' + payload.orderId, 'ok');
     } else if (kind === 'allocate-held') {
-      const result = await api('/api/unallocated-payments/' + payload.id + '/allocate', { method: 'POST', body: JSON.stringify({ order_id: Number(payload.orderId) }) });
+      const result = await sendForReview('/api/unallocated-payments/' + payload.id + '/allocate', { order_id: payload.orderId });
       toast(result.refund_queued ? 'Chờ hoàn phần dư ' + fmtVND(result.refund_queued) : 'Đã phân bổ khoản tiền chờ', 'ok');
     } else if (kind === 'refund-held') {
-      await api('/api/unallocated-payments/' + payload.id + '/mark-refunded', { method: 'POST', body: JSON.stringify({refund_ref:payload.reference}) });
+      await sendForReview('/api/unallocated-payments/' + payload.id + '/mark-refunded', { refund_ref: payload.reference });
       toast('Đã đánh dấu hoàn khoản tiền chờ', 'ok');
     }
     setConfirm(null);
@@ -106,6 +111,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   const heldList = (held || []).filter((h) => ['held', 'refund_queued'].includes(String(h.status)));
   const blocked = confirm && (refreshing || !!error ||
     (confirm.kind.startsWith('remind') ? !canRemind : !canPay) ||
+    (requiresReview.has(confirm.kind) && review.pending) ||
     (confirm.kind === 'remind' && !recv.some(d => d.id === confirm.payload.id && remainOf(d) === remainOf(confirm.payload) && remainOf(d) > 0n)) ||
     (confirm.kind === 'match' && (data.errors[1] || !unmatched.some(x => x.id === confirm.payload.txId))) ||
     (['allocate-held', 'refund-held'].includes(confirm.kind) && (data.errors[2] || !heldList.some(x => x.id === confirm.payload.id))) ||
@@ -136,7 +142,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
         actions={(
           <span className="btn-row">
             {canRemind && <button type="button" className="btn small ghost" disabled={m.busy} onClick={() => setConfirm({kind:'remind-all'})}>Nhắc tất cả</button>}
-            {canPay && <button type="button" className="btn small ghost" disabled={m.busy}
+            {canPay && <button type="button" className="btn small ghost" disabled={m.busy || !!review.pending}
               onClick={() => setConfirm({ kind: 'reconcile', payload: { afterId: reconciliation?.next ?? 0 } })}>
               {reconciliation?.next != null ? 'Đối soát lô tiếp theo' : 'Chạy đối soát'}
             </button>}
@@ -146,6 +152,12 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {canPay && review.pending && !review.sending && <div className="alert warn" role="status">
+        <div className="alert-body">Chưa xác nhận kết quả đối soát{review.pending.bankRef ? ` cho giao dịch ${review.pending.bankRef}` : ''}. Tải lại và kiểm tra sao kê trước khi đối soát tiếp.</div>
+        <button type="button" className="btn small ghost" disabled={refreshing} onClick={reload}>Tải lại sao kê</button>
+        <button type="button" className="btn small ghost" disabled={refreshing || !!error || !!data.errors[1] || !!data.errors[2] || !(lastUpdated > review.pending.started)}
+          onClick={review.clear}>Đã kiểm tra sao kê</button>
+      </div>}
       {canPay && reconciliation && <p className="alert" role="status">
         Đã khớp {reconciliation.matched}/{reconciliation.total} giao dịch trong lô này.
         {' '}{reconciliation.next != null ? 'Còn lô giao dịch cần kiểm tra.' : 'Đã kiểm tra hết phạm vi đối soát.'}
@@ -242,10 +254,10 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
               <span className="btn-row">
                 {h.status === 'held' && <>
                   <input type="number" min="1" className="input" placeholder="Mã đơn đích" aria-label={'Mã đơn cho ' + h.bank_ref} value={manualOrder[h.id] || ''} onChange={e=>setManualOrder({...manualOrder,[h.id]:e.target.value})}/>
-                  <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
+                  <button type="button" className="btn small ghost" disabled={m.busy || !!review.pending || !manualOrder[h.id]} onClick={() => setConfirm({ kind: 'allocate-held', payload: { id: h.id, orderId: manualOrder[h.id], bankRef: h.bank_ref } })}>Phân bổ vào đơn</button>
                 </>}
                 <input className="input" aria-label={'Mã giao dịch chi hoàn ' + h.bank_ref} placeholder="Mã giao dịch chi hoàn" value={refundRefs[h.id] || ''} maxLength={128} onChange={e=>setRefundRefs({...refundRefs,[h.id]:e.target.value})}/>
-                <button type="button" className="btn small ghost" disabled={m.busy || !refundRefs[h.id]?.trim()} onClick={() => setConfirm({kind:'refund-held',payload:{id:h.id,bankRef:h.bank_ref,reference:refundRefs[h.id].trim()}})}>Đối chiếu hoàn tiền</button>
+                <button type="button" className="btn small ghost" disabled={m.busy || !!review.pending || !refundRefs[h.id]?.trim()} onClick={() => setConfirm({kind:'refund-held',payload:{id:h.id,bankRef:h.bank_ref,reference:refundRefs[h.id].trim()}})}>Đối chiếu hoàn tiền</button>
               </span>
             ) },
           ]}
@@ -270,10 +282,10 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
               { key: 'bank_ref', head: 'Mã ngân hàng', render: (x) => <code>{x.bank_ref}</code> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (x) => fmtVND(x.amount) },
               { key: 'content', head: 'Nội dung' },
-              { key: 'act', head: 'Thao tác', render: (x) => !canPay ? '—' : Number(x.amount) < 0 ? 'Khoản chi' : (
+              { key: 'act', head: 'Thao tác', render: (x) => !canPay ? '—' : wholeVND(x.amount) < 0n ? 'Khoản chi' : (
                 <span className="btn-row">
                   <input aria-label={`Mã đơn cho giao dịch ${x.bank_ref}`} className="input" style={{ width: 110, minHeight: 32 }} type="number" min="1" placeholder="Mã đơn" value={manualOrder['tx' + x.id] || ''} onChange={(e) => setManualOrder((s) => ({ ...s, ['tx' + x.id]: e.target.value }))} />
-                  <button type="button" className="btn small ghost" disabled={m.busy || !manualOrder['tx' + x.id]} onClick={() => setConfirm({ kind: 'match', payload: { txId: x.id, orderId: manualOrder['tx' + x.id], bankRef: x.bank_ref } })}>Ghép</button>
+                  <button type="button" className="btn small ghost" disabled={m.busy || !!review.pending || !manualOrder['tx' + x.id]} onClick={() => setConfirm({ kind: 'match', payload: { txId: x.id, orderId: manualOrder['tx' + x.id], bankRef: x.bank_ref } })}>Ghép</button>
                 </span>
               ) },
             ]}
@@ -308,7 +320,14 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
           : ''}
         confirmLabel={confirm?.kind === 'payment' ? 'Ghi thanh toán' : confirm?.kind === 'remind' ? 'Gửi nhắc nợ' : 'Xác nhận'}
         busy={m.busy} onCancel={() => setConfirm(null)}
-        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => toast(friendlyErr(e), 'err'))} />
+        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => {
+          if (e.name === 'AbortError') return;
+          if (requiresReview.has(confirm.kind) && (!(e.status >= 400 && e.status < 500) || e.code === 'UNKNOWN_COMMIT')) {
+            setConfirm(null);
+            return;
+          }
+          toast(friendlyErr(e), 'err');
+        })} />
     </>
   );
 }

@@ -1,7 +1,7 @@
 // gate6-money.test.js — PHASE 6 (GATE 6): A8, A9, A10, A11.
 //
 //   g6-1 (A8): khong thu tien tren cong no da huy / da tra du.
-//   g6-2 (A8): hoan tien mo lai trang thai (done -> open khi hoan 1 phan).
+//   g6-2 (A8): hoan tien mo lai trang thai (done -> open qua quy trinh hoan don).
 //   g6-3 (A8): huy don KHONG ghi de cong no da tra du, KHONG dung toi payable.
 //   g6-4 (A9): reconcile khong sup ca lan chay khi 1 giao dich loi.
 //   g6-5 (A10): classifyDebts khong coi cancelled la overdue; co aging 30/60/90.
@@ -44,14 +44,18 @@ test('g6-1: khong thu tien tren cong no da huy / da tra du (A8)', async () => {
 
 test('g6-2: hoan tien mo lai trang thai cong no (A8)', async () => {
   const c = await mkCustomer('B');
-  const d = await financeService.createReceivable(null, { customer_id: c.id, amount: 500000, created_by: null });
+  await run("INSERT INTO orders(code,customer_id,amount,status,order_date) VALUES(?,?,?,'pending',date('now'))", [`G6-B-${S}`, c.id, 500000]);
+  const o = await get('SELECT * FROM orders WHERE code=?', [`G6-B-${S}`]);
+  const d = await financeService.createReceivable(null, { order_id: o.id, customer_id: c.id, amount: 500000, created_by: null });
   await financeService.recordPayment(null, { debt_id: d.id, amount: 500000, method: 'cash', actor: 'test' });
   let cur = await get('SELECT * FROM debts WHERE id=?', [d.id]);
   assert.equal(cur.status, 'done');
-  // Hoan 1 phan => khong con la 'done'
-  await financeService.recordPayment(null, { debt_id: d.id, amount: -200000, method: 'cash', actor: 'test' });
+  assert.throws(() => financeService.recordPayment(null, { debt_id: d.id, amount: -200000, method: 'cash', actor: 'test' }), {code:'VALIDATION'});
+  assert.equal(Number((await get('SELECT paid FROM debts WHERE id=?', [d.id])).paid), 500000);
+  await require('../src/modules/sales/service').refundOrder(null, o.id, 'test');
   cur = await get('SELECT * FROM debts WHERE id=?', [d.id]);
-  assert.equal(Number(cur.paid), 300000);
+  assert.equal(Number(cur.paid), 0);
+  assert.equal(Number((await get('SELECT SUM(amount) total FROM payments WHERE debt_id=?',[d.id])).total), 0);
   assert.notEqual(cur.status, 'done', 'hoan tien phai mo lai trang thai');
 });
 

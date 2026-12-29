@@ -296,8 +296,15 @@ async function run(sql, params = []) {
   const txConn = activeTransaction();
   if (txConn) return txConn.run(sql, params);
   const p = normalizeParamsForSql(sql, params);
-  const r = await getPool().query(qmarksToPg(withReturning(sql), p), p);
-  return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
+  try {
+    const r = await getPool().query(qmarksToPg(withReturning(sql), p), p);
+    return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
+  } catch (e) {
+    // An autocommit write can finish after the response deadline.
+    if (e.message === 'Query read timeout' || e.message === 'Connection terminated unexpectedly' ||
+        ['ECONNRESET','EPIPE','08007','40003'].includes(e.code)) throw unknownCommit();
+    throw e;
+  }
 }
 
 /** Tra ve gia tri so hop le neu `v` la so nguyen duong, nguoc lai null. */
@@ -337,6 +344,11 @@ function activeTransaction() {
   return context?.active ? context : null;
 }
 let transactionRetries = 0;
+let unknownCommits = 0;
+function unknownCommit() {
+  unknownCommits++;
+  return new AppError('COMMIT_UNKNOWN', 'Chưa xác định kết quả. Kiểm tra lại bằng mã giao dịch cũ.', 503);
+}
 const mutationGuard = new (require('node:async_hooks').AsyncLocalStorage)();
 async function tx(fn, opts = {}) {
   const parent = activeTransaction();
@@ -434,9 +446,17 @@ async function tx(fn, opts = {}) {
       return out;
     } catch (e) {
       // A transport failure after COMMIT was sent is not evidence of rollback.
-      if (committing && (!/^[0-9A-Z]{5}$/.test(e.code || '') || /^(08|57P|40003)/.test(e.code))) {
+      const serverRejected = (e.severity === 'ERROR' && /^[0-9A-Z]{5}$/.test(e.code || '') &&
+        !/^(08|57P|40003)/.test(e.code)) || ['40001', '40P01'].includes(e.code);
+      if (committing && !serverRejected) {
         releaseOnce(e);
-        throw new AppError('COMMIT_UNKNOWN', 'Chưa xác định kết quả. Kiểm tra lại bằng mã giao dịch cũ.', 503);
+        throw unknownCommit();
+      }
+      // The socket may still be busy after pg's client-side read deadline.
+      // Discard it instead of queueing a rollback behind an unresponsive query.
+      if (e.message === 'Query read timeout') {
+        releaseOnce(e);
+        throw new AppError('DB_UNAVAILABLE', 'Dịch vụ dữ liệu tạm thời không khả dụng.', 503);
       }
       let rollbackError = null;
       try { await client.query('ROLLBACK'); } catch (rbErr) { rollbackError = rbErr; }
@@ -471,7 +491,7 @@ module.exports = {
     const pool = getPool();
     const max = pool.options.max;
     return { total:pool.totalCount, idle:pool.idleCount, waiting:pool.waitingCount, max,
-      utilization:(pool.totalCount-pool.idleCount)/max, transactionRetries };
+      utilization:(pool.totalCount-pool.idleCount)/max, transactionRetries, unknownCommits };
   },
   getPool, closePool,
 };

@@ -22,6 +22,11 @@ async function getOverview(conn, user) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
   const out = {};
+  const sections = [];
+  function collect(name, read) {
+    out[name] = null;
+    sections.push(async () => { out[name] = await safe(read); });
+  }
   // `user` = null => goi NỘI BỘ (CLI/agent) khong gắn user => xem het
   // (tuong thich ham goc). Route HTTP LUON truyen req.user => co scope that.
   const internal = !user;
@@ -40,7 +45,7 @@ async function getOverview(conn, user) {
   const revenue = () => (salesTotals ??= require('../sales/service').revenue30d(c, user));
   // --- CEO: chi owner/ceo/director (khoi) ---------------------------------
   if (isGlobal || want('ceo')) {
-    out.ceo = await safe(async () => {
+    collect('ceo', async () => {
       const emp = await byDept("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
       // PHASE 4 (A10): doanh thu chi tinh don DA DUYET (khong tinh don cho duyet).
       const rev = await revenue();
@@ -53,19 +58,20 @@ async function getOverview(conn, user) {
 
   // --- SALES --------------------------------------------------------------
   if (want('sales')) {
-    out.sales = await safe(async () => {
+    collect('sales', async () => {
       // PHASE 4 (A10): chi tinh don DA DUYET.
       const rev = await revenue();
-      const won = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='won'");
-      const lost = await one('leads', "SELECT COUNT(*) c FROM leads l WHERE stage='lost'");
-      const w = Number(won?.c || 0), l = Number(lost?.c || 0);
+      const leads = await one('leads', `SELECT COUNT(*) FILTER (WHERE stage='won') AS won,
+        COUNT(*) FILTER (WHERE stage='lost') AS lost FROM leads l WHERE stage IN ('won','lost')`);
+      const w = Number(leads?.won || 0), l = Number(leads?.lost || 0);
       const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : null;
       // retention = khach >=2 don / khach >=1 don (glossary v6.1)
       // PHASE 4 (A10): cung dieu kien "da duyet" cho retention.
       const revSql = require('../sales/service').APPROVED_REVENUE_SQL;
-      const r1 = await one('orders', `SELECT COUNT(DISTINCT customer_id) c FROM orders o WHERE ${revSql}`);
-      const r2 = await one('orders', `SELECT COUNT(*) c FROM (SELECT customer_id FROM orders o WHERE ${revSql} GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers`);
-      const retention = Number(r1?.c) ? Math.round(Number(r2.c) / Number(r1.c) * 1000) / 10 : null;
+      const customers = await one('orders', `SELECT COUNT(customer_id) AS total,
+        COUNT(*) FILTER (WHERE n >= 2) AS returning_count
+        FROM (SELECT customer_id, COUNT(*) AS n FROM orders o WHERE ${revSql} GROUP BY customer_id) AS customer_orders`);
+      const retention = Number(customers?.total) ? Math.round(Number(customers.returning_count) / Number(customers.total) * 1000) / 10 : null;
       return { revenue30d: rev.revenue30d, orders30d: rev.orders30d, win_rate, retention };
     });
   } else {
@@ -74,7 +80,7 @@ async function getOverview(conn, user) {
 
   // --- MARKETING ----------------------------------------------------------
   if (want('marketing')) {
-    out.marketing = await safe(async () => {
+    collect('marketing', async () => {
       return one('campaigns', `SELECT COUNT(*) AS campaigns, COALESCE(SUM(v.leads),0) AS leads,
          COALESCE(SUM(v.orders),0) AS orders, COALESCE(SUM(v.cost),0) AS cost
          FROM campaigns m JOIN v_campaign_roi v ON v.campaign_id=m.id`);
@@ -85,15 +91,16 @@ async function getOverview(conn, user) {
 
   // --- CSKH ---------------------------------------------------------------
   if (want('cskh')) {
-    out.cskh = await safe(async () => {
-      const open = await one('tickets', "SELECT COUNT(*) c FROM tickets t WHERE status IN ('open','processing')");
+    collect('cskh', async () => {
+      const tickets = await one('tickets', `SELECT COUNT(*) FILTER (WHERE status IN ('open','processing')) AS open_count,
+        COUNT(*) FILTER (WHERE status IN ('resolved','closed')) AS resolved,
+        SUM(reopen_count) FILTER (WHERE status IN ('resolved','closed')) AS reopened FROM tickets t`);
       const breach = await one('tickets', 'SELECT COUNT(*) c FROM tickets t JOIN v_sla_breach v ON v.id=t.id');
       const csat = isGlobal ? await c.get('SELECT AVG(stars) a, COUNT(*) c FROM ratings')
         : await one('tickets', 'SELECT AVG(r.stars) a, COUNT(*) c FROM tickets t JOIN ratings r ON r.ticket_id=t.id');
-      const res = await one('tickets', "SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets t WHERE status IN ('resolved','closed')");
-      const rc = Number(res?.c || 0), rs = Number(res?.s || 0);
+      const rc = Number(tickets?.resolved || 0), rs = Number(tickets?.reopened || 0);
       const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : null;
-      return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a != null ? Math.round(Number(csat.a) * 100) / 100 : null, fcr };
+      return { open: Number(tickets?.open_count || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a != null ? Math.round(Number(csat.a) * 100) / 100 : null, fcr };
     });
   } else {
     out.cskh = HIDDEN;
@@ -101,7 +108,7 @@ async function getOverview(conn, user) {
 
   // --- OPS (van hanh) -----------------------------------------------------
   if (want('ops')) {
-    out.ops = await safe(async () => {
+    collect('ops', async () => {
       // Stock belongs to supply. An operations-only department can still see
       // its shipments, without receiving company-wide inventory indicators.
       const alerts = want('supply') ? await one('stock_moves', `WITH stock AS (
@@ -118,7 +125,7 @@ async function getOverview(conn, user) {
 
   // --- SUPPLY -------------------------------------------------------------
   if (want('supply')) {
-    out.supply = await safe(async () => {
+    collect('supply', async () => {
       const po = await one('purchase_orders', "SELECT COUNT(*) c FROM purchase_orders po WHERE status IN ('draft','pending_approval','approved','sent')");
       const sup = await one('suppliers', 'SELECT COUNT(*) c FROM suppliers sp');
       return { po_open: Number(po?.c || 0), suppliers: Number(sup?.c || 0) };
@@ -131,7 +138,7 @@ async function getOverview(conn, user) {
   // Chinh sach: ke toan/CFO xem KPI tai chinh toan cong ty. Nhung KHONG duoc
   // thay luong hay ton kho chi tiet (phan `hr`/`ops` xu ly rieng).
   if (want('finance')) {
-    out.finance = await safe(async () => {
+    collect('finance', async () => {
       const financeService = require('../finance/service');
       // P0-05: truyen `user` de KPI tai chinh cung bi loc theo phong ban.
       // Truoc day goi financeKpis(c) khong user => bat ke ai (ke toan phong ban
@@ -148,12 +155,12 @@ async function getOverview(conn, user) {
   const hrRole = user && user.role;
   const hrScopeAll = isGlobal || hrRole === 'hr' || want('hr');
   if (hrScopeAll) {
-    out.hr = await safe(async () => {
+    collect('hr', async () => {
       const allHr = isGlobal || scopeMod.canReadAllDepts(user);
-      const total = await byDept("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')", [], allHr);
-      const left = await byDept('SELECT COUNT(*) c FROM employees WHERE left_date IS NOT NULL AND left_date >= ?', [sinceVN(30)], allHr);
-      const t = Number(total?.c || 0);
-      const turnover = t ? Math.round(Number(left?.c || 0) / t * 1000) / 10 : 0;
+      const employees = await byDept(`SELECT COUNT(*) FILTER (WHERE status IN ('active','probation')) AS headcount,
+        COUNT(*) FILTER (WHERE left_date IS NOT NULL AND left_date >= ?) AS departed FROM employees WHERE TRUE`, [sinceVN(30)], allHr);
+      const t = Number(employees?.headcount || 0);
+      const turnover = t ? Math.round(Number(employees?.departed || 0) / t * 1000) / 10 : 0;
       const today = todayVN();
       const present = await byDept("SELECT COUNT(*) c FROM attendance a JOIN employees e ON e.id=a.employee_id WHERE a.work_date=? AND a.status IN ('present','late')", [today], allHr);
       return { headcount: t, turnover_30d: turnover, present_today: Number(present?.c || 0) };
@@ -164,7 +171,7 @@ async function getOverview(conn, user) {
 
   // --- IT -----------------------------------------------------------------
   if (want('it')) {
-    out.it = await safe(async () => {
+    collect('it', async () => {
       const itService = require('../it/service');
       return itService.health(c, user);
     });
@@ -174,7 +181,7 @@ async function getOverview(conn, user) {
 
   // --- LEGAL --------------------------------------------------------------
   if (want('legal')) {
-    out.legal = await safe(async () => {
+    collect('legal', async () => {
       const pend = await one('contracts', "SELECT COUNT(*) c FROM contracts ct WHERE status IN ('pending_approval','legal_review')");
       const risks = await one('risks', "SELECT COUNT(*) c FROM risks rk WHERE status='open'");
       return { contracts_pending: Number(pend?.c || 0), risks_open: Number(risks?.c || 0) };
@@ -185,7 +192,7 @@ async function getOverview(conn, user) {
 
   // --- QA -----------------------------------------------------------------
   if (want('qa')) {
-    out.qa = await safe(async () => {
+    collect('qa', async () => {
       const qaService = require('../qa/service');
       return qaService.stats(c, user);
     });
@@ -195,7 +202,7 @@ async function getOverview(conn, user) {
 
   // --- PRODUCT ------------------------------------------------------------
   if (want('product')) {
-    out.product = await safe(async () => {
+    collect('product', async () => {
       const sql = 'SELECT stage, COUNT(*) c FROM product_features pf GROUP BY stage';
       const rows = isGlobal ? await c.query(sql) : await scopeMod.scopedList(c, user, 'product_features', sql);
       const byStage = {};
@@ -205,6 +212,12 @@ async function getOverview(conn, user) {
   } else {
     out.product = HIDDEN;
   }
+
+  // Bound pool use per dashboard. A transaction owns only one client.
+  async function consume() {
+    while (sections.length) await sections.shift()();
+  }
+  await Promise.all(Array.from({ length: conn ? 1 : Math.min(4, sections.length) }, consume));
 
   // agent_suggestion: viec can lam THAT, moi viec co RACI + api + deadline.
   // P0-05: KHONG duoc doan noi dung.

@@ -24,7 +24,9 @@ function mapDbError(err) {
   if (!err || err instanceof AppError) return err;
   const code = String(err.code || '');
   if (err.name === 'MulterError') return new AppError('VALIDATION', 'Tệp tải lên không hợp lệ hoặc quá lớn.', code === 'LIMIT_FILE_SIZE' ? 413 : 400);
-  if (['57014','55P03','57P01','57P03','53300','40001','40P01','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(code) || /^08[0-9A-Z]{3}$/.test(code)) {
+  if (['Query read timeout', 'timeout exceeded when trying to connect',
+    'Connection terminated due to connection timeout', 'Connection terminated unexpectedly'].includes(err.message) ||
+      ['57014','55P03','57P01','57P03','53300','40001','40P01','ECONNRESET','ECONNREFUSED','ETIMEDOUT'].includes(code) || /^08[0-9A-Z]{3}$/.test(code)) {
     return new AppError('DB_UNAVAILABLE', 'Dịch vụ dữ liệu tạm thời không khả dụng.', 503);
   }
   const msg = String(err.message || '');

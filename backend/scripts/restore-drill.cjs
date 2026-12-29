@@ -190,6 +190,9 @@ function check(name, value, okResult) {
       check('business invariants', violations, results.length > 0 && results.every(r => r.command === 'SELECT') && violations === 0);
       // Both readers use the same logical snapshot exported for pg_dump.
       for (const [name, sql] of [
+        ['orders by state','SELECT payment_status,fulfillment_status,count(*)::text AS n,SUM(amount)::text AS total FROM orders GROUP BY 1,2 ORDER BY 1,2'],
+        ...['approvals','ai_tasks','ai_events'].map(table => [table + ' by state',
+          `SELECT status,count(*)::text AS n, SUM(id)::text AS ids FROM ${table} GROUP BY status ORDER BY status`]),
         ['payment totals','SELECT method,SUM(amount)::text AS total FROM payments GROUP BY method ORDER BY method'],
         ['debt totals','SELECT type,SUM(amount)::text AS billed,SUM(paid)::text AS paid FROM debts GROUP BY type ORDER BY type'],
         ['stock balances','SELECT product_sku,SUM(qty)::text AS qty FROM stock_moves GROUP BY product_sku ORDER BY product_sku'],

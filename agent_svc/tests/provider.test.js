@@ -208,6 +208,37 @@ test('pv10: classifyError phan loai dung cac nhom', () => {
   assert.ok(!provider.RETRYABLE.has('auth') && !provider.RETRYABLE.has('invalid_request') && !provider.RETRYABLE.has('quota'));
 });
 
+test('V29 embedding rejects duplicate indices, nonnumeric values and endpoint leaks', async t => {
+  const embeddings = require('../src/ai/embeddings');
+  let data;
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => new Response(JSON.stringify({ data }));
+  await withEnv({ EMBEDDING_PROVIDER:'http', EMBEDDING_BASE_URL:'http://stub.invalid/?key=private-value',
+    EMBEDDING_DIM:'2', EMBEDDING_BATCH:'2' }, async () => {
+    assert.equal(JSON.stringify(provider.health()).includes('private-value'), false);
+    data = [{index:0, embedding:[1,2]}, {index:0, embedding:[3,4]}];
+    await assert.rejects(embeddings.embedBatch(['a','b']), {code:'BAD_JSON'});
+    data[1] = {index:1, embedding:['3',4]};
+    await assert.rejects(embeddings.embedBatch(['a','b']), {code:'BAD_JSON'});
+    data[1].embedding = [3,4];
+    data.reverse();
+    assert.deepEqual((await embeddings.embedBatch(['a','b'])).vectors, [[1,2],[3,4]]);
+  });
+});
+
+test('V29 transport loss after stream dispatch settles the reserved budget', async () => {
+  const restore = mockFetch(async () => { throw new Error('connection lost'); });
+  try {
+    await withEnv({ OPENROUTER_API_KEY:'k' }, async () => {
+      const stream = provider.streamChat({messages:[{role:'user',content:'test'}]});
+      await assert.rejects(stream.next(), /connection lost/);
+      assert.equal(budget.settle.mock.callCount(),1);
+      assert.equal(provider.health().concurrency.active,0);
+    });
+  } finally { restore(); }
+});
+
 test('pv11: embed dung model embedding rieng (khong di qua LLM), sai chieu => ok:false', async () => {
   let llmCalls = 0;
   const restore = mockFetch(async () => { llmCalls++; return okResp('x'); });

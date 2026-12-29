@@ -88,7 +88,7 @@ router.post('/login', loginLimiter, loginUserLimiter, async (req, res) => {
 
 router.post('/refresh', refreshLimiter, async (req, res) => {
   try {
-    const t = (req.body && req.body.refresh) || req.cookies?.refresh_token;
+    const t = req.cookies?.refresh_token || req.body?.refresh;
     const out = await refresh(t, req);
     res.cookie('access_token', out.token, cookieOptions(ACCESS_MAX_AGE));
     res.cookie('refresh_token', out.refresh, cookieOptions(REFRESH_MAX_AGE));
@@ -126,26 +126,9 @@ router.post('/activate', changePasswordLimiter, async (req, res) => {
 
 router.post('/logout', async (req, res) => {
   try {
-    const t = (req.body && req.body.refresh) || req.cookies?.refresh_token;
-    const out = await logout(t);
-    // REALTIME: dong ket noi SSE cua user nay. Neu khong, token da thu hoi
-    // nhung stream van song => tiep tuc nhan thong bao noi bo sau khi dang xuat.
-    //
-    // Route nay KHONG co `authenticate` (phai goi duoc ca khi token het han),
-    // nen thu ba nguon theo thu tu: user_id tu refresh token -> user_id tu
-    // access token (verify tai cho, bo qua het han) -> khong biet thi thoi.
-    try {
-      const hub = require('../common/notify-hub');
-      let targetId = out && out.user_id ? Number(out.user_id) : null;
-      if (!targetId) {
-        const bearer = require('../common/security').parseBearer(req.headers.authorization || '');
-        if (bearer) {
-          const payload = require('../common/auth').verifyAccess(bearer);
-          if (payload && payload.sub) targetId = Number(payload.sub);
-        }
-      }
-      if (targetId) hub.closeUser(targetId, 'logout');
-    } catch { /* token het han/hong: bo qua, khong lam hong logout */ }
+    const t = req.cookies?.refresh_token || req.body?.refresh;
+    const access = req.cookies?.access_token || require('../common/security').parseBearer(req.headers.authorization);
+    const out = await logout(t, access);
     // clearCookie PHAI dung cung options (path/sameSite/secure) neu set.
     const opts = cookieOptions(0);
     res.clearCookie('access_token', opts);

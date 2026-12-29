@@ -214,7 +214,7 @@ router.post('/payments', requireScoped('payments.write'), async (req, res) => {
         debt_id, expense_id, order_id, amount:reqIntPos(req.body, 'amount'),
         method: reqStr(req.body, 'method', { enum: ['cash', 'bank', 'ewallet'] }),
         actor: req.user.username, note: req.body.note || null, idempotency_key:key,
-      });
+      }, req.user);
     });
     return ok(res, out);
   } catch (e) { return fail(res, e); }

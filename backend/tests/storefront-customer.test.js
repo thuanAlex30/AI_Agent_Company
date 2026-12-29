@@ -32,6 +32,20 @@ let tokenA = null;
 let tokenB = null;
 let csrfA = null;
 
+async function checkoutRequest(name,phone,token = null) {
+  const crypto = require('node:crypto');
+  const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+  const headers = token ? bearer(token) : {};
+  const account = token ? (await request(app).get('/api/public/customer/me').set(headers).expect(200)).body.data.account.id : null;
+  const payload = { name,phone,pay_method:'cash',delivery_type:'pickup',shipping_method:'pickup',
+    items:[{sku:'BANH-01',qty:1}],expected_account:account };
+  const quote = await request(app).post('/api/public/orders/quote').set(headers).send(payload).expect(200);
+  payload.quote_id = quote.body.data.quote_id;
+  const proof = crypto.randomBytes(32).toString('hex');
+  const key = digest(proof + digest(JSON.stringify(payload)));
+  return { send: () => request(app).post('/api/public/orders').set(headers).set('Idempotency-Key',key).send({...payload,proof}), key };
+}
+
 function bearer(t) { return { Authorization: `Bearer ${t}` }; }
 
 test.before(async () => {
@@ -48,7 +62,7 @@ test('a1: dang ky khach A (khong tra token) roi dang nhap', async () => {
   const r = await request(app).post('/api/public/customer/register')
     .send({ name: 'Khach A', email: EMAIL_A, phone: '0955' + String(S).slice(-6), password: PW })
     .expect(200);
-  assert.equal(r.body.data.created, true);
+  assert.deepEqual(Object.keys(r.body.data), ['message']);
   const acc = await get('SELECT * FROM customer_accounts WHERE lower(email)=?', [EMAIL_A.toLowerCase()]);
   assert.ok(acc, 'tai khoan duoc tao trong DB');
   assert.notEqual(acc.password_hash, PW, 'mat khau KHONG duoc luu plaintext');
@@ -79,27 +93,24 @@ test('a3: /me can token; token sai => 401', async () => {
   assert.equal(r.body.data.account.role, undefined);
 });
 
-test('a4: refresh xoay vong token; race hop le khong revoke; replay that su thi revoke', async () => {
+test('a4: rotated token cannot issue a sibling session and replay revokes access', async () => {
   const lg = await request(app).post('/api/public/customer/login').send({ email: EMAIL_A, password: PW }).expect(200);
   const oldRefresh = lg.body.data.refresh;
   const r1 = await request(app).post('/api/public/customer/refresh').send({ refresh: oldRefresh }).expect(200);
   const newRefresh = r1.body.data.refresh;
   assert.notEqual(newRefresh, oldRefresh, 'refresh phai xoay vong');
 
-  // LAN 1 dung lai token cu, NGAY sau khi rotate: day la race hop le (2 tab /
-  // retry sau timeout) => phai thanh cong va KHONG thu hoi phien dang song.
-  const grace = await request(app).post('/api/public/customer/refresh').send({ refresh: oldRefresh }).expect(200);
-  assert.ok(grace.body.data.refresh, 'an han tra phien anh em');
-  // Phien ke nhiem van dung duoc (khong bi revoke oan).
-  await request(app).post('/api/public/customer/refresh').send({ refresh: newRefresh }).expect(200);
-
-  // LAN 2 dung lai CUNG token cu => an han da het luot => coi la replay that.
   await request(app).post('/api/public/customer/refresh').send({ refresh: oldRefresh }).expect(401);
+  await request(app).post('/api/public/customer/refresh').send({ refresh: newRefresh }).expect(401);
+  await request(app).get('/api/public/customer/me').set(bearer(r1.body.data.access)).expect(401);
   const alive = await get("SELECT COUNT(*) n FROM customer_sessions s JOIN customer_accounts a ON a.id=s.account_id WHERE lower(a.email)=? AND s.revoked IS NOT TRUE", [EMAIL_A.toLowerCase()]);
   assert.equal(Number(alive.n), 0, 'reuse detection phai thu hoi het phien');
+  const fresh = await request(app).post('/api/public/customer/login').send({ email:EMAIL_A,password:PW }).expect(200);
+  tokenA = fresh.body.data.access;
+  csrfA = fresh.body.data.csrf_token;
 });
 
-test('a5: 2 refresh DONG THOI cung token => ca hai hop le, khong thu hoi phien', async () => {
+test('a5: concurrent customer rotation issues at most one token and fences replay', async () => {
   const em = `raceR${S}@example.com`;
   await request(app).post('/api/public/customer/register').send({ name: 'RR', email: em, password: PW }).expect(200);
   const lg = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
@@ -109,15 +120,13 @@ test('a5: 2 refresh DONG THOI cung token => ca hai hop le, khong thu hoi phien',
     request(app).post('/api/public/customer/refresh').send({ refresh: tok }),
     request(app).post('/api/public/customer/refresh').send({ refresh: tok }),
   ]);
-  // Khong request nao duoc tra 401 do race (co the 1 thang rotate + 1 an han).
-  assert.equal(r1.status, 200, 'request 1: ' + JSON.stringify(r1.body));
-  assert.equal(r2.status, 200, 'request 2: ' + JSON.stringify(r2.body));
-  assert.notEqual(r1.body.data.refresh, r2.body.data.refresh, 'moi request phai co token rieng');
-  // Khong bi thu hoi oan: tai khoan con it nhat 2 phien song.
+  assert.deepEqual([r1.status,r2.status].sort(), [200,401]);
+  const winner = r1.status === 200 ? r1 : r2;
+  await request(app).get('/api/public/customer/me').set(bearer(winner.body.data.access)).expect(401);
   const accId = lg.body.data.account.id;
   const rows = await all('SELECT id, revoked, revoked_reason FROM customer_sessions WHERE account_id=? ORDER BY id', [accId]);
   const alive = rows.filter((x) => x.revoked !== true && x.revoked !== 1);
-  assert.ok(alive.length >= 2, 'phai con >=2 phien song: ' + JSON.stringify(rows));
+  assert.equal(alive.length,0);
 });
 
 test('a6: tai khoan bi vo hieu hoa KHONG refresh duoc', async () => {
@@ -136,6 +145,8 @@ test('a7: dung lai token cua phien DA LOGOUT => 401 nhung KHONG thu hoi phien kh
   const d2 = await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(200);
   // Thiet bi 1 dang xuat.
   await request(app).post('/api/public/customer/logout').send({ refresh: d1.body.data.refresh }).expect(200);
+  await request(app).get('/api/public/customer/me').set(bearer(d1.body.data.access)).expect(401);
+  await request(app).get('/api/public/customer/me').set(bearer(d2.body.data.access)).expect(200);
   // Tab cu con cam token da logout => 401, nhung KHONG duoc coi la "bi danh cap".
   await request(app).post('/api/public/customer/refresh').send({ refresh: d1.body.data.refresh }).expect(401);
   // Thiet bi 2 van dung duoc (truoc day bi revoke oan toan bo).
@@ -177,17 +188,15 @@ test('b2: token NHAN VIEN khong dung duoc o /api/public/customer', async () => {
 });
 
 test('c1: khach B khong xem duoc don cua khach A (IDOR)', async () => {
-  const order = await request(app).post('/api/public/orders')
-    .set(bearer(tokenA))
-    .send({ name: 'Khach A', phone: '0955' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
-    .expect(200);
+  const attempt = await checkoutRequest('Khach A','0955'+String(S).slice(-6),tokenA);
+  const order = await attempt.send().expect(200);
   const code = order.body.data.code;
   const mine = await request(app).get(`/api/public/customer/orders/${code}`).set(bearer(tokenA)).expect(200);
   assert.equal(mine.body.data.code, code);
 
   const rg = await request(app).post('/api/public/customer/register')
     .send({ name: 'Khach B', email: EMAIL_B, password: PW }).expect(200);
-  assert.equal(rg.body.data.created, true);
+  assert.deepEqual(Object.keys(rg.body.data), ['message']);
   const lgB = await request(app).post('/api/public/customer/login').send({ email: EMAIL_B, password: PW }).expect(200);
   tokenB = lgB.body.data.access;
   const other = await request(app).get(`/api/public/customer/orders/${code}`).set(bearer(tokenB));
@@ -393,12 +402,9 @@ test('h4: dang ky DONG THOI cung email => khong 500, khong tao trung, khong tiet
   const body = { name: 'Race', email: em, password: PW };
   const rs = await Promise.all([1, 2, 3].map(() => request(app).post('/api/public/customer/register').send(body)));
   for (const r of rs) assert.equal(r.status, 200, 'khong duoc 500: ' + JSON.stringify(r.body));
-  const created = rs.filter((r) => r.body.data && r.body.data.created === true);
-  assert.equal(created.length, 1, 'chi 1 request tao duoc tai khoan');
-  // Cac request con lai tra loi y het truong hop email da ton tai.
   const again = await request(app).post('/api/public/customer/register').send(body).expect(200);
-  assert.equal(again.body.data.created, false);
-  assert.equal(again.body.data.message, rs.find((r) => r.body.data.created === false).body.data.message);
+  for (const result of rs) assert.deepEqual(result.body.data,again.body.data);
+  assert.deepEqual(Object.keys(again.body.data),['message']);
   const n = await get('SELECT COUNT(*) n FROM customer_accounts WHERE lower(email)=?', [em]);
   assert.equal(Number(n.n), 1, 'khong tao tai khoan trung');
 });
@@ -445,12 +451,10 @@ test('h5: quen mat khau: token dai + chi luu hash + dung 1 lan + thu hoi phien',
 });
 
 test('h6: optional customer auth: token het hieu luc / auth_version cu KHONG gan vao don', async () => {
-  // Token cu cua A (auth_version da tang sau khi doi mat khau o test khac) van
-  // la guest-safe: dat don duoc nhung KHONG gan customer_account_id.
-  const r = await request(app).post('/api/public/orders')
-    .set('Authorization', 'Bearer token-khong-hop-le')
-    .send({ name: 'Guest', phone: '0966' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
-    .expect(200);
+  const attempt = await checkoutRequest('Guest','0966'+String(S).slice(-6));
+  await attempt.send().set('Authorization','Bearer token-khong-hop-le').expect(401);
+  assert.equal(await get('SELECT id FROM orders WHERE idempotency_key=?',[attempt.key]),null);
+  const r = await attempt.send().expect(200);
   const row = await get('SELECT * FROM orders WHERE id=?', [r.body.data.id]);
   assert.equal(row.customer_account_id, null, 'guest checkout van chay, khong gan tai khoan gia');
 });

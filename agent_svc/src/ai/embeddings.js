@@ -41,7 +41,7 @@ const modelName = () => (providerKind() === 'http'
   ? String(process.env.EMBEDDING_MODEL || 'multilingual-embedding')
   : `local-hash-ngram-${dim()}`);
 const baseUrl = () => String(process.env.EMBEDDING_BASE_URL || '').replace(/\/+$/, '');
-const batchSize = () => Math.max(1, Number(process.env.EMBEDDING_BATCH || 32));
+const batchSize = () => Math.min(128, Math.max(1, Math.trunc(Number(process.env.EMBEDDING_BATCH)) || 32));
 
 /** Co dung duoc khong: local luon duoc; http can base_url. */
 function isAvailable() {
@@ -113,17 +113,30 @@ function localEmbedOne(text, D = dim()) {
 async function httpEmbedBatch(texts) {
   const url = baseUrl() + '/embeddings';
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(new Error('embedding timeout')), Number(process.env.EMBEDDING_TIMEOUT_MS || 20000));
+  const timer = setTimeout(() => ctrl.abort(new Error('embedding timeout')), Math.max(1, Math.min(120000, Number(process.env.EMBEDDING_TIMEOUT_MS) || 20000)));
   try {
     const headers = { 'Content-Type': 'application/json' };
     if (process.env.EMBEDDING_API_KEY) headers.Authorization = `Bearer ${process.env.EMBEDDING_API_KEY}`;
-    const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ model: modelName(), input: texts }), signal: ctrl.signal });
+    const res = await fetch(url, { method: 'POST', redirect: 'error', headers, body: JSON.stringify({ model: modelName(), input: texts }), signal: ctrl.signal });
     if (!res.ok) throw Object.assign(new Error(`embedding HTTP ${res.status}`), { status: res.status });
-    const j = await res.json();
+    let bytes = 0;
+    const chunks = [];
+    for await (const chunk of res.body) {
+      bytes += chunk.byteLength;
+      if (bytes > 16 * 1024 * 1024) throw Object.assign(new Error('Embedding response too large'), { code: 'RESPONSE_TOO_LARGE' });
+      chunks.push(chunk);
+    }
+    let j;
+    try { j = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+    catch { throw Object.assign(new Error('Malformed embedding response'), { code: 'BAD_JSON' }); }
     const rows = Array.isArray(j?.data) ? j.data : [];
     if (rows.length !== texts.length) throw new Error('embedding tra ve sai so luong');
-    return rows.sort((a, b) => Number(a.index) - Number(b.index)).map((r) => r.embedding);
-  } finally { clearTimeout(timer); }
+    return rows.sort((a, b) => a.index - b.index).map((row, index) => {
+      if (row.index !== index || !Array.isArray(row.embedding) || row.embedding.length !== dim() ||
+          !row.embedding.every(Number.isFinite)) throw Object.assign(new Error('Invalid embedding vector'), {code:'BAD_JSON'});
+      return row.embedding;
+    });
+  } finally { clearTimeout(timer); ctrl.abort(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -140,10 +153,6 @@ async function embedBatch(texts = []) {
     if (!baseUrl()) throw Object.assign(new Error('EMBEDDING_BASE_URL chua cau hinh'), { code: 'NOT_CONFIGURED' });
     const out = [];
     for (let i = 0; i < list.length; i += batchSize()) out.push(...await httpEmbedBatch(list.slice(i, i + batchSize())));
-    // Kiem tra chieu: cot DB la co dinh, sai chieu la ghi loi.
-    for (const v of out) {
-      if (!Array.isArray(v) || v.length !== dim()) throw new Error(`embedding sai chieu (${Array.isArray(v) ? v.length : 'n/a'} != ${dim()})`);
-    }
     return { vectors: out, model: modelName(), dim: dim() };
   }
   return { vectors: list.map((t) => localEmbedOne(t)), model: modelName(), dim: dim() };
@@ -162,7 +171,7 @@ function info() {
     model: modelName(),
     dim: dim(),
     available: isAvailable(),
-    base_url: providerKind() === 'http' ? (baseUrl() || null) : null,
+    base_url: null,
   };
 }
 

@@ -7,7 +7,7 @@ import { sessionGeneration } from '../services/customer.js';
 import {
   checkout, checkoutState, storageKey, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../services/checkout.js';
-import { useAuth } from '../store/auth.js';
+import { bootAuth, useAuth } from '../store/auth.js';
 import Stepper from '../components/ui/Stepper.jsx';
 import Button from '../components/ui/Button.jsx';
 import Field, { Input, Select, Textarea } from '../components/ui/Field.jsx';
@@ -72,6 +72,8 @@ export default function Checkout(props) {
   const auth = useAuth();
   const account = auth.account?.id ?? null;
   if (auth.status === 'unknown') return <div className="cf-page cafe-scope"><p role="status">Đang tải thông tin thanh toán…</p></div>;
+  if (auth.status === 'unavailable') return <div className="cf-page cafe-scope"><ErrorState heading="Thanh toán"
+    title="Chưa xác minh được phiên đăng nhập" description="Hãy thử lại để tiếp tục với đúng tài khoản." onRetry={bootAuth} /></div>;
   return <CheckoutForm key={account ?? 'guest'} auth={auth} {...props}/>;
 }
 
@@ -249,7 +251,7 @@ function CheckoutForm({ toast, auth }) {
   }
 
   async function finish(payload) {
-    if (!payload && submitLock.current) return;
+    if (submitLock.current) return;
     submitLock.current = true;
     setBusy(true);
     setSubmitErr('');

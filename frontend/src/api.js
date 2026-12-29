@@ -37,6 +37,16 @@ let generation = 0;
 let session = new AbortController();
 let refreshSerial = 0;
 let refreshing = null;
+export const sessionChangeKey = 'bizops-erp-auth-change';
+const sessionMutations = new Set(['/api/auth/login', '/api/auth/logout', '/api/auth/logout-all', '/api/auth/change-password']);
+
+function sessionMarker() {
+  try { return localStorage.getItem(sessionChangeKey); } catch { return null; }
+}
+
+function checkSession(epoch, marker) {
+  if (epoch !== generation || marker !== sessionMarker()) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+}
 
 export function resetSession() {
   generation++;
@@ -116,30 +126,32 @@ function retrySeconds(value) {
   return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : undefined;
 }
 
-async function request(path, opts, epoch, retry, multipart) {
+async function request(path, opts, epoch, retry, multipart, marker = sessionMarker()) {
   const { timeoutMs, signal, ...init } = opts;
   const sessionSignal = session.signal;
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   const endSession = () => controller.abort(sessionSignal.reason);
   signal?.throwIfAborted();
-  if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+  checkSession(epoch, marker);
   signal?.addEventListener('abort', cancel, { once: true });
   sessionSignal.addEventListener('abort', endSession, { once: true });
   const duration = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 2147483647) : multipart ? 120000 : 30000;
   const timer = setTimeout(() => controller.abort(new DOMException('Quá thời gian chờ.', 'TimeoutError')), duration);
   const serial = refreshSerial;
+  const sentCsrf = readCsrf();
   try {
     const res = await untilAborted(controller.signal, () => fetch(path, {
       ...init, signal: controller.signal, credentials: 'include',
       headers: requestHeaders(opts.headers, multipart),
     }));
     controller.signal.throwIfAborted();
-    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
-    if (res.status === 401 && !path.startsWith('/api/auth/')) {
-      const renewed = retry && (serial !== refreshSerial || await untilAborted(controller.signal, tryRefresh));
+    checkSession(epoch, marker);
+    if (res.status === 401 && (!path.startsWith('/api/auth/') || (path === '/api/auth/me' && sentCsrf))) {
+      const renewed = retry && (serial !== refreshSerial || await untilAborted(controller.signal, () => tryRefresh(sentCsrf)));
       controller.signal.throwIfAborted();
-      if (renewed && epoch === generation) return await request(path, { ...opts, signal: controller.signal }, epoch, false, multipart);
+      checkSession(epoch, marker);
+      if (renewed) return await request(path, { ...opts, signal: controller.signal }, epoch, false, multipart, marker);
       if (epoch === generation) {
         resetSession();
         window.dispatchEvent(new CustomEvent('auth:expired'));
@@ -153,7 +165,7 @@ async function request(path, opts, epoch, retry, multipart) {
       if (res.ok) throw Object.assign(new Error('Phản hồi JSON không hợp lệ.', { cause }), { code: 'INVALID_JSON', status: res.status });
     }
     controller.signal.throwIfAborted();
-    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+    checkSession(epoch, marker);
     if (!res.ok || body?.ok !== true) {
       const err = Object.assign(new Error(body?.error?.message || 'HTTP ' + res.status), {
         status: res.status, code: body?.error?.code || (res.ok ? 'INVALID_RESPONSE' : 'HTTP_ERROR'),
@@ -166,7 +178,7 @@ async function request(path, opts, epoch, retry, multipart) {
     return body.data;
   } catch (error) {
     if (error.code === 'AUTH_EXPIRED') throw error;
-    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+    checkSession(epoch, marker);
     if (controller.signal.reason?.name === 'TimeoutError') {
       throw Object.assign(new Error('Quá thời gian chờ phản hồi.'), { code: 'TIMEOUT' });
     }
@@ -179,13 +191,17 @@ async function request(path, opts, epoch, retry, multipart) {
   }
 }
 
-export async function tryRefresh() {
+export async function tryRefresh(sentCsrf) {
   if (!refreshing) {
     const epoch = generation;
+    const marker = sessionMarker();
     refreshing = withSessionLock(async () => {
       try {
-        const data = await request('/api/auth/refresh', { method: 'POST', body: '{}' }, epoch, false);
-        if (epoch !== generation) return false;
+        checkSession(epoch, marker);
+        const currentCsrf = readCsrf();
+        if (sentCsrf !== undefined && currentCsrf && currentCsrf !== sentCsrf) return true;
+        const data = await request('/api/auth/refresh', { method: 'POST', body: '{}' }, epoch, false, false, marker);
+        checkSession(epoch, marker);
         refreshSerial++;
         if (data?.csrf_token) writeCsrf(data.csrf_token);
         return true;
@@ -202,15 +218,24 @@ export async function api(path, opts = {}) {
   const { signal, requestScope = '', _retry = false, ...init } = opts;
   signal?.throwIfAborted();
   if (_retry || Object.keys(init).length || typeof path !== 'string') {
-    if (['/api/auth/login', '/api/auth/logout', '/api/auth/logout-all', '/api/auth/change-password'].includes(path)) {
-      resetSession();
+    if (sessionMutations.has(path)) {
       const epoch = generation;
-      return withSessionLock(() => request(path, { ...init, signal }, epoch, false));
+      const marker = sessionMarker();
+      return withSessionLock(async () => {
+        checkSession(epoch, marker);
+        signal?.throwIfAborted();
+        resetSession();
+        const result = await request(path, { ...init, signal }, generation, false, false, marker);
+        if (result?.csrf_token) writeCsrf(result.csrf_token);
+        try { localStorage.setItem(sessionChangeKey, uuid()); } catch { /* Storage is optional. */ }
+        return result;
+      });
     }
     return request(path, { ...init, signal }, generation, !_retry);
   }
   const epoch = generation;
-  const key = JSON.stringify([requestScope, path, readCsrf()]);
+  const marker = sessionMarker();
+  const key = JSON.stringify([marker, requestScope, path, readCsrf()]);
   let shared = pending.get(key);
   if (!shared) {
     const controller = new AbortController();
@@ -224,7 +249,7 @@ export async function api(path, opts = {}) {
   try {
     const result = signal ? await untilAborted(signal, () => shared.result) : await shared.result;
     signal?.throwIfAborted();
-    if (epoch !== generation) throw new DOMException('Phiên đã thay đổi.', 'AbortError');
+    checkSession(epoch, marker);
     return result;
   } finally {
     // A cancelled subscriber owns the transport only when it is the last one.

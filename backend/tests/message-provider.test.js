@@ -23,6 +23,34 @@ function withFetch(impl, fn) {
   return Promise.resolve().then(fn).finally(() => { globalThis.fetch = prev; });
 }
 
+test('V29 lost delivery acknowledgement cannot trigger a blind retry', async () => {
+  let calls = 0;
+  await withEnv({ SMS_PROVIDER_URL:'http://stub', SMS_PROVIDER_KEY:'k' }, () => withFetch(async () => {
+    calls++;
+    throw Object.assign(new Error('lost'), {code:'ECONNRESET'});
+  }, async () => {
+    const r = await mp.sendSms({to:'0901234567',text:'test'});
+    assert.equal(r.delivery,'unknown');
+    assert.equal(calls,1);
+  }));
+});
+
+test('V29 agent request limits streamed bytes, hides upstream errors and detaches listeners', async () => {
+  const { agentRequest } = require('../src/common/agent-request');
+  const res = new (require('node:events').EventEmitter)();
+  for (const body of ['private diagnostic', 'x'.repeat(1024 * 1024 + 1)]) {
+    let options;
+    await withFetch(async (url, opts) => {
+      options = opts;
+      return new Response(body);
+    }, () => assert.rejects(agentRequest('/chat', { key:'local', res }), e =>
+      e.code === 'AGENT' && e.status === 502 && !e.message.includes('private')));
+    assert.equal(options.redirect,'error');
+    assert.equal(options.signal.aborted,true);
+    assert.equal(res.listenerCount('close'),0);
+  }
+});
+
 test('m1: thieu cau hinh => not_configured, KHONG bao da gui', async () => {
   await withEnv({ EMAIL_PROVIDER_URL: '', EMAIL_PROVIDER_KEY: '' }, async () => {
     const r = await mp.sendEmail({ to: 'a@b.c', subject: 's', text: 't' });

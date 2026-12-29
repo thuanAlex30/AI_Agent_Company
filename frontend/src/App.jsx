@@ -1,6 +1,6 @@
 import { RecordIntent, WorkspaceMemory, createWorkspaceMemory } from './hooks/useWorkspaceValue.js';
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { api } from './api.js';
+import { api, resetSession, sessionChangeKey } from './api.js';
 import Login from './components/Login.jsx';
 import ChangePassword from './components/ChangePassword.jsx';
 import ActivateAccount from './components/ActivateAccount.jsx';
@@ -9,7 +9,7 @@ import { AppSidebar, CommandBar, BrandMark } from './components/shell.jsx';
 import { Icon } from './components/icons.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
-import { ConfirmDialog, LoadingState, EmptyState } from './components/ui.jsx';
+import { ConfirmDialog, ErrorState, LoadingState, EmptyState } from './components/ui.jsx';
 import { SearchContext } from './hooks/useSearch.js';
 import { RefreshContext } from './hooks/useApi.js';
 import { useNotifications } from './hooks/useNotifications.js';
@@ -285,6 +285,7 @@ export default function App() {
   const [tab, setTab] = useState(routeFromLocation);
   // RBAC-04: chua biet phien dang nhap => hien loading, khong render dashboard nao.
   const [booting, setBooting] = useState(true);
+  const [sessionError, setSessionError] = useState(null);
   const [version, setVersion] = useState('');
   const [navOpen, setNavOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState('');
@@ -342,6 +343,7 @@ export default function App() {
     };
   }, [tab, memory, booting, user]);
   const workspaceId = JSON.stringify([user?.id ?? user?.username, user?.role, tab, perms, scope]);
+  const identity = user ? JSON.stringify([user.id ?? user.username, user.role, perms, scope]) : '';
   useEffect(() => () => {
     clearTimeout(batch.current?.timer);
     batch.current = null;
@@ -404,7 +406,7 @@ export default function App() {
     enabled: !!user && !mustChange,
     // V19.3: identity that dinh danh nguoi dung. Thay doi identity => xoa sach
     // state/BroadcastChannel cua nguoi cu (khong de thong bao A lo sang B).
-    identity: user ? String(user.id ?? user.username ?? '') : '',
+    identity,
     onNotify: n => {
       if (!n.silent && !n.read_at && !document.hidden && tab !== 'notifications' &&
           !document.querySelector('.notif-btn[aria-expanded="true"]')) notify(n);
@@ -414,12 +416,15 @@ export default function App() {
     onError: (message) => toast(message, 'err'),
   });
 
-  async function boot() {
+  const boot = useCallback(async (signal) => {
+    let stale = false;
     try {
-      const data = await api('/api/auth/me');
+      const data = await api('/api/auth/me', { signal });
+      if (signal?.aborted) return;
       setUser(data.user);
       setPerms(data.permissions || []);
       setScope(data.scope || null);
+      setSessionError(null);
       setMustChange(data.must_change_password === true);
       const role = data.user && data.user.role;
       const permsIn = data.permissions || [];
@@ -427,46 +432,27 @@ export default function App() {
         // Dung resolveTab: xu ly ca truong hop cur = null (chua chon tab nao).
         return resolveTab(cur, permsIn, role);
       });
-    } catch {
+    } catch (error) {
+      stale = signal?.aborted || error.name === 'AbortError';
+      if (stale) return;
       setUser(null);
       setPerms([]);
       setScope(null);
       setMustChange(false);
       setTab(null);
+      setSessionError(error.status === 401 ? null : error);
     } finally {
-      setBooting(false);
+      if (!stale && !signal?.aborted) setBooting(false);
     }
-  }
-
-  // Nạp phiên đầu tiên. Dùng `.then` trong effect (không setState đồng bộ trong effect body);
-  // `boot` vẫn giữ cho Login.onDone vì đó là sự kiện, không phải effect.
-  useEffect(() => {
-    let alive = true;
-    api('/api/auth/me')
-      .then((data) => {
-        if (!alive) return;
-        const permsIn = data.permissions || [];
-        const roleIn = data.user && data.user.role;
-        setUser(data.user);
-        setPerms(permsIn);
-        setScope(data.scope || null);
-        setMustChange(data.must_change_password === true);
-        setTab((cur) => {
-          // Dung resolveTab: xu ly ca truong hop cur = null (lan dang nhap dau).
-          return resolveTab(cur, permsIn, roleIn);
-        });
-        setBooting(false);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setUser(null);
-        setPerms([]);
-        setScope(null);
-        setTab(null);
-        setBooting(false);
-      });
-    return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) boot(controller.signal);
+    });
+    return () => controller.abort();
+  }, [boot]);
 
   // Lưu lựa chọn thu gọn sidebar (lỗi localStorage ở chế độ riêng tư thì bỏ qua im lặng).
   useEffect(() => {
@@ -492,28 +478,44 @@ export default function App() {
     return () => window.removeEventListener('auth:password-change-required', onMustChange);
   }, []);
 
-  // Nghe `auth:expired` (api.js phát khi refresh thất bại).
+  const clearWorkspace = useCallback(() => {
+    setUser(null);
+    setPerms([]);
+    setScope(null);
+    setMustChange(false);
+    setTab(null);
+    setSearch('');
+    clearToasts();
+    setPaletteOpen(false);
+    setHelpOpen(false);
+    setRecentModules([]);
+    setNavOpen(false);
+    setRouteNotice('');
+    setRecordIntent(null);
+    unconfirmedRequests.clear();
+  }, [unconfirmedRequests, clearToasts]);
+
   useEffect(() => {
     function onExpired() {
-      setUser(null);
-      setPerms([]);
-      setScope(null);
-      setMustChange(false);
-      setTab(null);
-      setSearch('');
-      clearToasts();
-      setPaletteOpen(false);
-      setHelpOpen(false);
-      setRecentModules([]);
-      setNavOpen(false);
-      setRouteNotice('');
-      unconfirmedRequests.clear();
+      clearWorkspace();
+      setBooting(false);
       if (routeFromLocation()) replaceRoute(null);
       toast('Phiên đăng nhập đã hết, vui lòng đăng nhập lại', 'err');
     }
+    function onSessionChange(event) {
+      if (event.key !== sessionChangeKey) return;
+      resetSession();
+      clearWorkspace();
+      setBooting(true);
+      boot();
+    }
     window.addEventListener('auth:expired', onExpired);
-    return () => window.removeEventListener('auth:expired', onExpired);
-  }, [unconfirmedRequests, clearToasts, toast]);
+    window.addEventListener('storage', onSessionChange);
+    return () => {
+      window.removeEventListener('auth:expired', onExpired);
+      window.removeEventListener('storage', onSessionChange);
+    };
+  }, [boot, clearWorkspace, toast]);
 
   useEffect(() => {
     if (!user || mustChange) return undefined;
@@ -631,19 +633,7 @@ export default function App() {
     // RBAC-08 (cross-account isolation): xoa TOAN BO state cua tai khoan truoc,
     // ke ca tab dang mo va du lieu cache cua cac tab. Neu khong, tab cua tai khoan
     // truoc con nguyen khi dang nhap tai khoan khac.
-    setUser(null);
-    setPerms([]);
-    setScope(null);
-    setMustChange(false);
-    setTab(null);
-    setSearch('');
-    setNavOpen(false);
-    setPaletteOpen(false);
-    setHelpOpen(false);
-    setRecentModules([]);
-    clearToasts();
-    setRouteNotice('');
-    unconfirmedRequests.clear();
+    clearWorkspace();
     if (routeFromLocation()) replaceRoute(null);
   }
 
@@ -704,7 +694,8 @@ export default function App() {
           {/* Link kich hoat (?token=...) tu HR/IT: dat mat khau truoc khi dang nhap. */}
           {activationToken
             ? <ActivateAccount toast={toast} onDone={() => { window.location.href = window.location.pathname; }} />
-            : <Login onDone={boot} toast={toast} />}
+            : sessionError ? <ErrorState error={sessionError} onRetry={() => { setBooting(true); boot(); }} />
+              : <Login onDone={boot} toast={toast} />}
         </main>
         {toastViewport}
       </div>
@@ -719,7 +710,7 @@ export default function App() {
         <main id="main" className="auth-main">
           <ChangePassword
             toast={toast}
-            onDone={() => { setMustChange(false); setUser(null); setPerms([]); setScope(null); setTab(null); }}
+            onDone={clearWorkspace}
           />
         </main>
         {toastViewport}

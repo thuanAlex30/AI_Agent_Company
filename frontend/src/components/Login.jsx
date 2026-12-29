@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { writeCsrf } from '../api.js';
 import { api } from '../api.js';
 import { Icon } from './icons.jsx';
 
@@ -20,8 +19,7 @@ export default function Login({ onDone, toast }) {
     setBusy(true);
     setErr('');
     try {
-      const out = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: u.trim(), password: p }) });
-      if (out && out.csrf_token) writeCsrf(out.csrf_token);
+      await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: u.trim(), password: p }) });
       onDone();
     } catch (e2) {
       const msg = e2.status === 401 ? 'Sai tài khoản hoặc mật khẩu.' : ('Đăng nhập lỗi: ' + (e2.message || 'unknown'));

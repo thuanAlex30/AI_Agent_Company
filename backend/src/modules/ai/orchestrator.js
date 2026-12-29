@@ -17,6 +17,7 @@
 const crypto = require('crypto');
 const db = require('../../common/db');
 const logger = require('../../common/logger');
+const { AppError } = require('../../common/errors');
 const registry = require('./registry');
 const diagnoseLib = require('./diagnose');
 const workforce = require('./workforce');
@@ -137,12 +138,18 @@ async function claimEvents(limit = MAX_EVENTS_PER_RUN, conn = db) {
   // 1. Thu hoi lease het han (chua xu ly xong, khong phai 'done'). Tang generation
   // de consumer cu (da treo) khong the ghi de sau khi tinh day.
   await conn.run(
-    `UPDATE ai_events SET status=CASE WHEN attempts >= ? THEN 'dead' ELSE 'pending' END,
+    `WITH expired AS (
+       SELECT e.id, EXISTS (SELECT 1 FROM ai_plans p WHERE p.trigger_event_id=e.id) AS committed
+       FROM ai_events e WHERE e.status='processing' AND e.locked_until <= NOW()
+       ORDER BY e.locked_until, e.id LIMIT ? FOR UPDATE OF e SKIP LOCKED
+     )
+     UPDATE ai_events AS target
+        SET status=CASE WHEN expired.committed THEN 'done' WHEN attempts >= ? THEN 'dead' ELSE 'pending' END,
+            processed_at=CASE WHEN expired.committed THEN clock_timestamp() ELSE processed_at END,
             locked_until=NULL, locked_by=NULL,
             locked_generation=COALESCE(locked_generation,0)+1,
-            last_error='lease het han'
-      WHERE id IN (SELECT id FROM ai_events WHERE status='processing' AND locked_until <= NOW()
-                    ORDER BY locked_until, id LIMIT ? FOR UPDATE SKIP LOCKED)`, [MAX_ATTEMPTS, batch]
+            last_error=CASE WHEN expired.committed THEN NULL ELSE 'lease het han' END
+       FROM expired WHERE target.id=expired.id`, [batch, MAX_ATTEMPTS]
   );
   // 2. Claim nguyen tu: UPDATE ... RETURNING de 2 instance khong cung xu ly 1 event.
   //    locked_generation tang moi lan => token cua lan chiem huu nay.
@@ -476,10 +483,6 @@ async function handleEvent(ev) {
         decision: { action: 'noop', reason: diagnosis.finding || 'Khong co van de tu du lieu hien tai' },
         trigger_event_id: ev.id, status: 'completed', autonomy_level: 1,
       });
-      await c.run(
-        'INSERT INTO ai_learnings(plan_id,outcome,actual,notes) VALUES(?,?,?,?)',
-        [plan.id, 'success', JSON.stringify({ issue, is_problem: false }).slice(0, 4000), 'Khong can hanh dong']
-      );
       return { plan_id: plan.id, status: 'noop' };
     });
   }
@@ -566,8 +569,12 @@ async function handleEvent(ev) {
  */
 async function handleAgentFinding(ev) {
   const payload = typeof ev.payload === 'string' ? JSON.parse(ev.payload || '{}') : (ev.payload || {});
-  const agentKey = payload.agent || null;
-  const dept = ev.dept_code || (agentKey && registry.getAgent(agentKey).dept) || null;
+  const agent = ev.dept_code && registry.agentForDept(ev.dept_code);
+  if (!agent || agent.key !== payload.agent) {
+    throw new AppError('FORBIDDEN', 'Agent khong khop phong ban cua su kien', 403);
+  }
+  const agentKey = agent.key;
+  const dept = agent.dept;
   const findings = Array.isArray(payload.findings) ? payload.findings : [];
   const actions = Array.isArray(payload.actions) ? payload.actions : [];
 
@@ -585,6 +592,10 @@ async function handleAgentFinding(ev) {
     const rejected = [];
     const { TOOL_OWNER_DEPT } = require('./gateway');
     for (const a of actions.slice(0, 5)) {
+      if (!a || typeof a.tool !== 'string' || (a.args != null && (typeof a.args !== 'object' || Array.isArray(a.args)))) {
+        rejected.push({ tool: null, reason: 'De xuat hoac tham so khong hop le' });
+        continue;
+      }
       if (a.requires_human) {
         const r = await c.run(
           "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(NULL,?,?,?,'open',?)",
@@ -611,21 +622,23 @@ async function handleAgentFinding(ev) {
           continue;
         }
       }
-      const assignee = agentKey ? registry.getAgent(agentKey) : registry.agentForDept(dept);
+      // Only the plan and tool policy grant autonomy. The gateway routes
+      // actions above the plan's ceiling to human review.
+      const level = require('./policy').getToolSpec(toolName).maxLevel;
       const t = await tasks.createTask(c, {
         objective: String(a.why || `Thuc thi ${a.tool}`).slice(0, 2000),
         instructions: JSON.stringify({ plan: plan.code, tool: toolName, args: a.args || null }),
         dept_code: dept,
-        assignee_agent: assignee ? assignee.key : null,
+        assignee_agent: agentKey,
         priority: findings.some((f) => f.severity === 'critical' || f.severity === 'high') ? 'high' : 'normal',
         plan_id: plan.id, source: 'plan',
-        autonomy_level: Number(a.level || 1),
+        autonomy_level: Math.min(level, Number(plan.autonomy_level) || 1),
         requires_verification: true,
         verification_method: toolName,
         idempotency_key: `agent_finding:${plan.id}:${toolName}:${crypto.createHash('sha1').update(JSON.stringify(a.args || {})).digest('hex').slice(0, 10)}`,
         created_by_agent: 'orchestrator',
       });
-      created.push({ task_id: t.id, code: t.code, tool: toolName, agent: assignee ? assignee.key : null });
+      created.push({ task_id: t.id, code: t.code, tool: toolName, agent: agentKey });
     }
 
     if (!actions.length) {
@@ -644,13 +657,6 @@ async function handleAgentFinding(ev) {
           'normal', JSON.stringify({ plan: plan.code, rejected }).slice(0, 3000)]
       );
     }
-    await c.run(
-      'INSERT INTO ai_learnings(plan_id,outcome,predicted,actual,notes) VALUES(?,?,?,?,?)',
-      [plan.id, created.length ? 'partial' : 'abandoned',
-        JSON.stringify({ findings: findings.length, actions: actions.length }).slice(0, 4000),
-        JSON.stringify({ tasks: created.length, human: humanQueued.length, rejected: rejected.length }).slice(0, 4000),
-        String(findings[0]?.message || '').slice(0, 1000)]
-    );
     return { plan_id: plan.id, status: 'running', waiting_human: !actions.length || !!(humanQueued.length || rejected.length), tasks: created, human: humanQueued, rejected };
   });
 }

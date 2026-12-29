@@ -47,8 +47,8 @@ const MAX_QUEUE = () => Math.min(4096, Math.max(0, Math.trunc(Number(process.env
 const QUEUE_TIMEOUT_MS = () => bounded(process.env.OPENROUTER_QUEUE_TIMEOUT_MS, 10000, 3600000);
 const STREAM_IDLE_MS = () => bounded(process.env.OPENROUTER_STREAM_IDLE_MS, 15000, 3600000);
 const MAX_CONCURRENT = () => Math.min(128, Math.max(1, Math.trunc(Number(process.env.OPENROUTER_MAX_CONCURRENT || process.env.OPENROUTER_MAX_CONCURRENCY)) || 4));
-const CIRCUIT_THRESHOLD = () => Math.max(1, Number(process.env.AI_CIRCUIT_FAIL_THRESHOLD || 5));
-const CIRCUIT_RESET_MS = () => Math.max(1000, Number(process.env.AI_CIRCUIT_RESET_MS || 60000));
+const CIRCUIT_THRESHOLD = () => bounded(process.env.AI_CIRCUIT_FAIL_THRESHOLD, 5, 1000);
+const CIRCUIT_RESET_MS = () => Math.max(1000, bounded(process.env.AI_CIRCUIT_RESET_MS, 60000, 86400000));
 const CACHE_TTL_MS = () => Math.max(0, Number(process.env.AI_CACHE_TTL_MS || 0));
 
 /**
@@ -118,13 +118,16 @@ function classifyError(e) {
   const code = String((e && e.code) || '');
   const name = String((e && e.name) || '');
   if (status === 401 || status === 403 || code === 'invalid_api_key') return 'auth';
+  if (status === 402 || code === 'insufficient_quota') return 'quota';
+  if (['model_not_found', 'invalid_model'].includes(code)) return 'invalid_model';
+  if (code === 'context_length_exceeded') return 'context_overflow';
+  if (code === 'invalid_tool_arguments') return 'invalid_tool_arguments';
   if (status === 429) return 'rate_limit';
   if (status === 408 || name === 'TimeoutError') return 'timeout';
   if (['BAD_JSON', 'STREAM_ERROR', 'RESPONSE_TOO_LARGE'].includes(code)) return 'invalid_response';
   if (code === 'STREAM_TRUNCATED') return 'truncated';
   if (code === 'STREAM_IDLE') return 'stream_idle';
   if (code === 'ABORT_ERR' || name === 'AbortError') return 'cancelled';
-  if (status === 402) return 'quota'; // het credit: retry vo nghia
   if (status === 400 || status === 404 || status === 422) return 'invalid_request';
   if (status >= 500) return 'server';
   if (code === 'ETIMEDOUT' || /timeout|timed out/i.test(String(e && e.message || ''))) return 'timeout';
@@ -134,7 +137,7 @@ function classifyError(e) {
 
 // Loi tam thoi moi retry. `auth`, `quota` va `invalid_request` retry chi ton them thoi gian.
 const RETRYABLE = new Set(['rate_limit', 'server', 'timeout', 'network']);
-const CIRCUIT_COUNTED = new Set(['rate_limit', 'server', 'timeout', 'network', 'unknown', 'invalid_response']);
+const CIRCUIT_COUNTED = new Set([...RETRYABLE, 'unknown', 'invalid_response', 'stream_idle', 'truncated', 'invalid_model']);
 
 function backoffMs(attempt, retryAfterMs = null) {
   if (retryAfterMs != null && retryAfterMs > 0) return Math.min(MAX_DELAY_MS(), retryAfterMs);
@@ -165,25 +168,30 @@ function tokenUsage(raw) {
 // Circuit breaker (provider la FREE endpoint: co the 429/chet hang loat).
 //   closed -> (du loi) open -> (het cooldown) half_open (DUNG 1 lan thu) -> closed
 // ---------------------------------------------------------------------------
-const circuit = { state: 'closed', fails: 0, openedAt: 0, probe: false };
-
-function circuitAllows() {
-  if (circuit.state === 'closed') return true;
-  if (circuit.state === 'open') {
-    if (Date.now() - circuit.openedAt < CIRCUIT_RESET_MS()) return false;
-    // Gianh quyen thu: chi 1 request doi duoc open -> half_open.
-    circuit.state = 'half_open';
-    circuit.probe = true;
-    return true;
+// Model names come from the configured task routes only. Replace the object
+// for a probe so completions admitted before the outage cannot settle it.
+const circuits = new Map();
+function admitModel(model) {
+  let circuit = circuits.get(model);
+  if (!circuit) {
+    circuit = { state: 'closed', fails: 0, openedAt: 0 };
+    circuits.set(model, circuit);
   }
-  // half_open: dang co 1 lan thu khac.
-  return false;
+  if (circuit.state === 'closed') return circuit;
+  if (circuit.state !== 'open' || Date.now() - circuit.openedAt < CIRCUIT_RESET_MS()) return null;
+  const probe = { ...circuit, state: 'half_open' };
+  circuits.set(model, probe);
+  return probe;
 }
-function circuitSuccess() { circuit.state = 'closed'; circuit.fails = 0; circuit.probe = false; }
-function circuitFailure() {
+function circuitSuccess(circuit) {
+  if (circuit.state === 'open') return;
+  circuit.state = 'closed'; circuit.fails = 0; circuit.openedAt = 0;
+}
+function circuitFailure(circuit, kind) {
+  if (circuit.state === 'open' || (circuit.state !== 'half_open' && !CIRCUIT_COUNTED.has(kind))) return;
   circuit.fails += 1;
   if (circuit.state === 'half_open' || circuit.fails >= CIRCUIT_THRESHOLD()) {
-    circuit.state = 'open'; circuit.openedAt = Date.now(); circuit.probe = false;
+    circuit.state = 'open'; circuit.openedAt = Date.now();
   }
 }
 
@@ -299,7 +307,7 @@ function resetMetrics() { stats = emptyStats(); }
 /** Xoa cache/client state (test, hoac sau khi doi key/model). */
 function _reset() {
   resetMetrics();
-  circuit.state = 'closed'; circuit.fails = 0; circuit.openedAt = 0; circuit.probe = false;
+  circuits.clear();
   inflight.clear(); resultCache.clear(); active = 0; waiters.length = 0;
 }
 
@@ -370,7 +378,19 @@ async function responseText(res, signal) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function postJson(path, body, { timeoutMs, signal } = {}) {
+function providerError(res, text) {
+  let code;
+  try {
+    const { error } = JSON.parse(text);
+    code = [error?.code, error?.type].find((value) => ['invalid_api_key', 'insufficient_quota',
+      'model_not_found', 'invalid_model', 'context_length_exceeded', 'invalid_tool_arguments'].includes(value));
+  } catch { /* Keep only the HTTP status. */ }
+  return Object.assign(new Error(`provider HTTP ${res.status}`), {
+    status: res.status, code: code || String(res.status), retryAfter: retryAfterMs(res),
+  });
+}
+
+async function postJson(path, body, { timeoutMs, signal, ledger } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeoutMs);
   const onAbort = () => ctrl.abort(signal.reason || new Error('aborted'));
@@ -386,19 +406,15 @@ async function postJson(path, body, { timeoutMs, signal } = {}) {
     // OpenRouter khuyen nghi gui 2 header nay (chi la nhan dien ung dung, khong phai secret).
     if (process.env.OPENROUTER_SITE_URL) headers['HTTP-Referer'] = process.env.OPENROUTER_SITE_URL;
     if (process.env.OPENROUTER_APP_NAME) headers['X-Title'] = process.env.OPENROUTER_APP_NAME;
+    // Until a rejection is received, transport loss leaves usage unknown.
+    ledger.billable = true;
     const res = await fetchImpl(BASE_URL() + path, {
-      method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal,
+      method: 'POST', redirect: 'error', headers, body: JSON.stringify(body), signal: ctrl.signal,
     });
+    ledger.billable = res.ok;
     const text = await responseText(res, ctrl.signal);
     ctrl.signal.throwIfAborted();
-    if (!res.ok) {
-      let code = '';
-      try { const j = JSON.parse(text); code = String(j?.error?.code || j?.error?.type || ''); } catch { /* body khong phai JSON */ }
-      const err = new Error(`provider HTTP ${res.status}`);
-      err.status = res.status; err.code = code === 'invalid_api_key' ? code : String(res.status);
-      err.retryAfter = retryAfterMs(res);
-      throw err;
-    }
+    if (!res.ok) throw providerError(res, text);
     try { return JSON.parse(text); } catch (e) {
       throw Object.assign(new Error('provider tra ve khong phai JSON'), { code: 'BAD_JSON' });
     }
@@ -477,12 +493,12 @@ async function chat(opts = {}) {
         return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'budget_unavailable', code: String((e && e.code) || 'ERR') } };
       }
 
-      const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal: deadline, caller: signal });
+      const out = await doChat({ task, model, req, responseSchema, timeoutMs, signal: deadline, caller: signal, ledger });
       if (out.ok && !signal && !responseSchema) cacheSet(key, out, cacheTtlMs);
       // Actual usage (hoac estimate an toan) luon duoc ghi lai de cap dung
       // tong thuc te, khong phai tong gia dinh luc reserve.
       try {
-        if (out.ok || out.billable) await budget.settle({ ...ledger, usage: out.usage });
+        if (ledger.billable) await budget.settle({ ...ledger, usage: out.usage });
         else if (reserved.inserted) await budget.release(ledger);
       } catch (e) {
         logger.warn('budget settle fail', { task });
@@ -498,11 +514,12 @@ async function chat(opts = {}) {
   }
 }
 
-async function doChat({ task, model, req, responseSchema, timeoutMs, signal, caller }) {
+async function doChat({ task, model, req, responseSchema, timeoutMs, signal, caller, ledger }) {
   const t0 = Date.now();
-  if (!circuitAllows()) {
+  const circuit = admitModel(model);
+  if (!circuit) {
     record({ task, model, usage: null, latencyMs: 0, errorKind: 'circuit_open' });
-    return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'circuit_open', code: circuit.state } };
+    return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'circuit_open', code: circuits.get(model).state } };
   }
   let attempt = 0;
   let lastKind = 'unknown';
@@ -512,33 +529,35 @@ async function doChat({ task, model, req, responseSchema, timeoutMs, signal, cal
     try {
       const body = { model, messages: req.messages, temperature: req.temperature, max_tokens: req.max_tokens };
       if (req.json) body.response_format = { type: 'json_object' };
-      const r = await postJson('/chat/completions', body, { timeoutMs, signal });
+      const r = await postJson('/chat/completions', body, { timeoutMs, signal, ledger });
       const text = r?.choices?.[0]?.message?.content;
       const usage = tokenUsage(r?.usage);
       const latencyMs = Date.now() - t0;
       let data = text;
       try {
-        if (typeof text !== 'string' || !text.trim() || r?.choices?.[0]?.finish_reason === 'length') throw new Error();
+        const choice = r?.choices?.[0];
+        if (r?.error || typeof text !== 'string' || !text.trim() || choice.message.tool_calls || choice.message.function_call
+            || (choice.finish_reason != null && choice.finish_reason !== 'stop')) throw new Error();
         if (responseSchema) data = responseSchema.parse(text);
         else if (req.json) JSON.parse(text);
       } catch {
-        circuitFailure();
+        circuitFailure(circuit, 'invalid_response');
         record({ task, model, usage, latencyMs, errorKind: 'invalid_response', retries: attempt - 1 });
         return { ok: false, billable: true, usage, latencyMs, retries: attempt - 1, error: { kind: 'invalid_response' } };
       }
-      circuitSuccess();
+      circuitSuccess(circuit);
       record({ task, model, usage, latencyMs, retries: attempt - 1 });
       return { ok: true, data, text, model: r?.model || model, usage, latencyMs, retries: attempt - 1 };
     } catch (e) {
       if (signal?.aborted) {
         lastKind = caller?.aborted ? 'cancelled' : 'timeout';
-        if (lastKind === 'timeout' || circuit.state === 'half_open') circuitFailure();
+        circuitFailure(circuit, lastKind);
         break;
       }
       lastKind = classifyError(e);
       lastCode = String((e && e.code) || (e && e.status) || '');
-      if (CIRCUIT_COUNTED.has(lastKind)) circuitFailure(); else circuitSuccess();
-      const retryable = circuit.state === 'closed' && RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
+      circuitFailure(circuit, lastKind);
+      const retryable = !ledger.billable && circuit.state === 'closed' && RETRYABLE.has(lastKind) && attempt < MAX_ATTEMPTS();
       if (!retryable) break;
       // Longer Retry-After values cannot be honored inside this budget.
       if (e?.retryAfter > MAX_DELAY_MS()) break;
@@ -622,7 +641,8 @@ async function* streamReserved(opts, ledger) {
   const t0 = Date.now();
   const ctrl = new AbortController();
   const streamSignal = AbortSignal.any([deadline, ctrl.signal]);
-  if (!circuitAllows()) {
+  const circuit = admitModel(model);
+  if (!circuit) {
     record({ task, model, latencyMs: Date.now() - t0, errorKind: 'circuit_open' });
     throw Object.assign(new Error('provider tam ngung (circuit open)'), { code: 'CIRCUIT_OPEN' });
   }
@@ -634,8 +654,9 @@ async function* streamReserved(opts, ledger) {
   try {
     let res;
     try {
+      ledger.billable = true;
       res = await fetchImpl(BASE_URL() + '/chat/completions', {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${API_KEY()}`,
@@ -647,18 +668,19 @@ async function* streamReserved(opts, ledger) {
       });
     } catch (e) {
       errorKind = signal?.aborted ? 'cancelled' : classifyError(e);
-      if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure();
+      if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure(circuit, errorKind);
       throw e;
     }
+    ledger.billable = res.ok;
     if (!res.ok || !res.body) {
+      await res.body?.cancel?.().catch(() => {});
       const e = new Error(`provider HTTP ${res.status}`);
       e.status = res.status;
       e.retryAfter = retryAfterMs(res);
       errorKind = classifyError(e);
-      circuitFailure();
+      circuitFailure(circuit, errorKind);
       throw e;
     }
-    ledger.billable = true;
     try {
       idleTimer = setTimeout(() => ctrl.abort(Object.assign(new Error('Provider stream idle'), { code: 'STREAM_IDLE' })), STREAM_IDLE_MS());
       for await (const payload of streamPayloads(res.body, streamSignal)) {
@@ -686,7 +708,7 @@ async function* streamReserved(opts, ledger) {
     } catch (e) {
       const failure = streamSignal.aborted && !signal?.aborted ? streamSignal.reason : e;
       errorKind = signal?.aborted ? 'cancelled' : classifyError(failure);
-      if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure();
+      if (errorKind !== 'cancelled' || circuit.state === 'half_open') circuitFailure(circuit, errorKind);
       throw failure;
     }
   } finally {
@@ -695,10 +717,10 @@ async function* streamReserved(opts, ledger) {
     ledger.usage = usage;
     if (!finished && !errorKind) {
       errorKind = 'cancelled';
-      if (circuit.state === 'half_open') circuitFailure();
+      if (circuit.state === 'half_open') circuitFailure(circuit, errorKind);
     }
     // Chi success khi stream ket thuc hop le (da gap [DONE]).
-    if (finished && !errorKind) circuitSuccess();
+    if (finished && !errorKind) circuitSuccess(circuit);
     record({ task, model, usage, latencyMs: Date.now() - t0, errorKind });
   }
 }
@@ -716,7 +738,7 @@ async function embed({ input } = {}) {
     return { ok: true, vectors: out.vectors, model: out.model, latencyMs: Date.now() - t0 };
   } catch (e) {
     const kind = classifyError(e);
-    logger.warn('embedding that bai', { kind, code: String((e && e.code) || ''), msg: String((e && e.message) || e).slice(0, 120) });
+    logger.warn('embedding that bai', { kind });
     return { ok: false, latencyMs: Date.now() - t0, error: { kind, code: String((e && e.code) || '') } };
   }
 }
@@ -729,10 +751,11 @@ function canEmbed() { return embeddings.isAvailable(); }
 
 /** Trang thai provider de hien thi (khong co key/prompt). */
 function health() {
+  const circuit = circuits.get(modelFor('reasoning')) || { state: 'closed', fails: 0 };
   return {
     provider: 'openrouter',
     configured: isConfigured(),
-    base_url: BASE_URL(),
+    base_url: null,
     model: modelFor('reasoning'),
     models: {
       reasoning: modelFor('reasoning'), planning: modelFor('planning'),

@@ -50,6 +50,10 @@ test('pay1: Idempotency-Key chong double-click (bam dup khong dup payment)', asy
   const r2 = await financeService.recordPayment(null, { debt_id: debtId, order_id: orderId, amount: 10000, method: 'cash', actor: 'test', idempotency_key: k });
   assert.equal(r2.deduped, true);
   assert.equal(r2.id, r1.id);
+  for (const change of [{ actor: 'other' }, { note: 'changed' }]) {
+    await assert.rejects(financeService.recordPayment(null, { debt_id: debtId, amount: 10000,
+      method: 'cash', actor: 'test', idempotency_key: k, ...change }), { code: 'CONFLICT' });
+  }
   const c = await get('SELECT COUNT(*) c FROM payments WHERE debt_id=?', [debtId]);
   assert.equal(Number(c.c), 1);
   const d2 = await get('SELECT * FROM debts WHERE id=?', [debtId]);

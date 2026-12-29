@@ -18,12 +18,25 @@ async function assertOwnerInScope(conn, user, body) {
   return ownerId;
 }
 
+// Only share a pending read between tabs with the same verified identity.
+const pendingOverview = new Map();
+function readOverview(user) {
+  if (!user.sid) return ov.getOverview(null, user);
+  const key = JSON.stringify([user.id, user.sid, user.av, user.role, user.employee_code, user.dept_code]);
+  const pending = pendingOverview.get(key);
+  if (pending) return pending;
+  if (pendingOverview.size >= 64) return ov.getOverview(null, user);
+  const result = ov.getOverview(null, user).finally(() => pendingOverview.delete(key));
+  pendingOverview.set(key, result);
+  return result;
+}
+
 // Phase 3 (P0-5): overview phan quyen theo vai + header X-Scope-Depts de audit.
 router.get('/departments/overview', requireScoped('departments.overview.read'), async (req, res) => {
   try {
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
-    const data = await ov.getOverview(null, req.user);
+    const data = await readOverview(req.user);
     res.setHeader('X-Scope-Depts', s.allDepts ? 'ALL' : s.depts.join(','));
     return ok(res, data);
   } catch (e) { return fail(res, e); }
@@ -32,7 +45,7 @@ router.get('/agent/brief', requireScoped('executive.reports.read'), async (req, 
   try {
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
-    const data = await ov.getOverview(null, req.user);
+    const data = await readOverview(req.user);
     res.setHeader('X-Scope-Depts', s.allDepts ? 'ALL' : s.depts.join(','));
     return ok(res, { markdown: ov.dailyBrief(data), generated_at: data.generated_at });
   } catch (e) { return fail(res, e); }

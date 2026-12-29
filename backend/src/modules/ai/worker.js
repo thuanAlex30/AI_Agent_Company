@@ -140,8 +140,8 @@ async function executorFor(task) {
       assignee_user: Number(task.assignee_user),
     };
   }
-  const configured = Number(process.env.AI_EXECUTOR_USER || 0);
-  if (Number.isInteger(configured) && configured > 0) {
+  const configured = db.asNumericId(process.env.AI_EXECUTOR_USER);
+  if (Number.isSafeInteger(configured) && configured > 0) {
     const u = await db.get('SELECT id, username, role, employee_code, account_status FROM users WHERE id=?', [configured]);
     if (u && String(u.account_status || 'active') === 'active') {
       const emp = u.employee_code ? await db.get('SELECT dept_code, status FROM employees WHERE code=?', [u.employee_code]) : null;
@@ -398,6 +398,10 @@ async function runClaimedTask(task, signal) {
     signal.throwIfAborted();
     done = await db.tx(async (c) => {
       const claimed = await tasks.lockWorkerClaim(c, task.id, fenceOf(task));
+      // The gateway committed in a previous transaction. Recheck delegated
+      // authority under the task lock before attaching verified evidence.
+      await require('./gateway-identity').lockExecutor(c, actor, require('./registry').getAgent(claimed.assignee_agent));
+      signal.throwIfAborted();
       verification = await tasks.buildVerification(c, claimed, { actor, actionId: out.actionId });
       const completed = await tasks.transition(c, task.id, 'completed', {
         actor: task.assignee_agent || 'orchestrator', actorType: 'ai',
@@ -410,13 +414,17 @@ async function runClaimedTask(task, signal) {
       await finishClaim(c, task);
       signal.throwIfAborted();
       return completed;
-    });
+    }, { signal });
   } catch (e) {
     signal.throwIfAborted();
     // FENCING: worker cu khong duoc ghi ket qua len task da bi nguoi/worker khac tiep quan.
     if (isStaleError(e)) {
       await markStale(task, 'verification');
       return { task_id: task.id, code: task.code, status: 'stale', reason: 'worker khac da tiep quan task' };
+    }
+    if (e.code === 'FORBIDDEN') {
+      const failed = await noteFailure(task, e.message, { retryable: false });
+      return { task_id: task.id, status: failed.stale ? 'stale' : 'needs_human', action_id: out.actionId };
     }
     const isDbError = e.code === 'VERIFICATION_DB_ERROR';
     const outcome = String(e.details?.verification?.outcome || '');

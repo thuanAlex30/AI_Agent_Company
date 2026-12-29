@@ -53,23 +53,11 @@ test('F07-005: khong co token that => van 401 (header khong thay the auth)', asy
 });
 
 test('F07-006: token hop le van di qua binh thuong', async () => {
-  // User RIENG cho test nay: `admin` bi cac suite khac khoa/doi mat khau khi chay
-  // song song => khong duoc phu thuoc trang thai dung chung.
-  const { run, get } = require('../src/common/db');
-  const uname = `tb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  // password_hash that (dung cua admin) de loadAuthContext khong tu choi vi hash rong.
-  const hash = (await get("SELECT password_hash h FROM users WHERE username='admin'"))?.h;
-  await run("INSERT INTO users(username,password_hash,role,account_status) VALUES(?,?,'staff','active')", [uname, hash]);
-  const user = await get('SELECT * FROM users WHERE username=?', [uname]);
-  try {
-    const token = auth.signAccess(user);
-    const req = fakeReq({ authorization: `Bearer ${token}` });
-    const err = await runAuth(req);
-    assert.equal(err, null);
-    assert.ok(req.user && req.user.id);
-  } finally {
-    await run('DELETE FROM users WHERE username=?', [uname]);
-  }
+  const { token } = await auth.login('admin','Admin@123');
+  const req = fakeReq({ authorization: `Bearer ${token}` });
+  const err = await runAuth(req);
+  assert.equal(err, null);
+  assert.ok(req.user && req.user.id);
 });
 
 test('F07-007: token gia mao (sai chu ky) bi tu choi', async () => {

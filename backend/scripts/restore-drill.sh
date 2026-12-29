@@ -23,6 +23,19 @@ if [ ! -f "$BACKUP_FILE" ]; then
   exit 1
 fi
 
+# A checked archive and its digest must travel together. Never execute paths
+# supplied in a checksum file. Older dumps still require full restore checks.
+if [[ $BACKUP_FILE == *-checked.dump || -e $BACKUP_FILE.sha256 ]]; then
+  [[ -f $BACKUP_FILE.sha256 && ! -L $BACKUP_FILE.sha256 && $(wc -c < "$BACKUP_FILE.sha256") -eq 65 ]] ||
+    { echo '[drill] missing or malformed checksum' >&2; exit 1; }
+  expected="$(< "$BACKUP_FILE.sha256")"
+  actual="$(timeout -k 10 "$deadline" sha256sum < "$BACKUP_FILE")"
+  [[ $expected =~ ^[0-9a-f]{64}$ && ${actual%% *} == "$expected" ]] ||
+    { echo '[drill] checksum mismatch' >&2; exit 1; }
+else
+  echo '[drill] legacy archive without checksum' >&2
+fi
+
 DRILL_DB="${PG_DRILL_DB:-bizops_restore_drill_$(node -p "require('crypto').randomBytes(12).toString('hex')")}"
 
 # ---------------------------------------------------------------------------

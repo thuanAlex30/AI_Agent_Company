@@ -290,6 +290,10 @@ async function assertBusinessScope(conn, user, table, id) {
 /** Ghi/overwrite dept cho resource (dung trong service so huu, TRONG tx). */
 async function setBusinessScope(conn, table, id, deptCode, ownerEmployeeId = null) {
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
+  const { asNumericId } = require('./db');
+  const resource = asNumericId(id);
+  const owner = ownerEmployeeId == null ? null : asNumericId(ownerEmployeeId);
+  if (!resource || (ownerEmployeeId != null && !owner)) throw new AppError('VALIDATION','Mã phạm vi không hợp lệ.',400);
   if (!deptCode) throw new AppError('VALIDATION', 'dept_code bat buoc khi gan phong ban', 400);
   await db.run(
     `INSERT INTO resource_dept(table_name, record_id, dept_code, owner_employee_id)
@@ -298,7 +302,7 @@ async function setBusinessScope(conn, table, id, deptCode, ownerEmployeeId = nul
        dept_code=excluded.dept_code,
        owner_employee_id=excluded.owner_employee_id,
        updated_at=CURRENT_TIMESTAMP`,
-    [table, Number(id), deptCode, ownerEmployeeId == null ? null : Number(ownerEmployeeId)]
+    [table, resource, deptCode, owner]
   );
   return true;
 }

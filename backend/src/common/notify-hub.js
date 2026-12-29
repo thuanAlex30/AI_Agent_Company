@@ -142,10 +142,10 @@ function publish(userId, event, data) {
  * => luon tra ve 0, nen khong the biet da dong bao nhieu ket noi. Gio dem TRUOC
  * khi xoa va tra ve so thuc.
  */
-function closeUser(userId, reason = 'revoked') {
+function closeUser(userId, reason = 'revoked', family = null) {
   const set = rooms.get(Number(userId));
   if (!set) return 0;
-  const subs = [...set];
+  const subs = [...set].filter(sub => !family || sub.user?.sid === family);
   const closed = subs.length;
   for (const sub of subs) {
     // Bao cho client biet phien bi thu hoi de no khong reconnect vo han.
@@ -153,7 +153,6 @@ function closeUser(userId, reason = 'revoked') {
     try { sub.res.end(); } catch { /* da dong */ }
     removeSubscriber(sub);
   }
-  rooms.delete(Number(userId));
   return closed;
 }
 
@@ -212,17 +211,21 @@ async function validateRoom(userId) {
   const identities = new Set();
   for (const sub of [...room]) {
     if (!sub.user?.role) continue;
-    const key = JSON.stringify([sub.user.av, sub.user.role, sub.user.employee_code, sub.user.dept_code]);
+    const key = JSON.stringify([sub.user.sid, sub.user.av, sub.user.role, sub.user.employee_code, sub.user.dept_code]);
     if (identities.has(key)) continue;
     const valid = await require('./auth').isSessionStillValid(userId, sub.user.av, sub.user);
     if (rooms.get(userId) !== room) return false;
     if (!valid) {
-      if (room.has(sub)) closeUser(userId);
-      return false;
+      if (room.has(sub)) {
+        writeFrame(sub, { event:'session', data:{ reason:'revoked' } });
+        removeSubscriber(sub);
+        sub.res.end();
+      }
+      continue;
     }
     identities.add(key);
   }
-  return true;
+  return rooms.get(userId) === room && room.size > 0;
 }
 
 module.exports = { validateRoom, invalidate, waitForDrain, createSubscriber, removeSubscriber, publish, connectionCount, totalConnections, connectedUserIds, closeUser, closeAll, writeFrame, writeRaw };

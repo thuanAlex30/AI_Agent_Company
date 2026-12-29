@@ -47,13 +47,16 @@ function hasConfig(env = process.env) {
 
 function buildPoolConfig(env = process.env) {
   const positive = (raw, fallback) => Number.isSafeInteger(Number(raw)) && Number(raw) > 0 ? Number(raw) : fallback;
+  const statementMs = positive(env.PG_STATEMENT_TIMEOUT_MS, 15000);
   const common = {
     max: positive(env.PG_POOL_MAX, 10),
     idleTimeoutMillis: positive(env.PG_IDLE_TIMEOUT_MS, 30000),
     connectionTimeoutMillis: positive(env.PG_CONN_TIMEOUT_MS, 5000),
     lock_timeout: positive(env.PG_LOCK_TIMEOUT_MS, 5000),
     idle_in_transaction_session_timeout: positive(env.PG_TX_IDLE_MS, 30000),
-    statement_timeout: positive(env.PG_STATEMENT_TIMEOUT_MS, 15000),
+    statement_timeout: statementMs,
+    // The server cannot enforce its statement deadline during a network stall.
+    query_timeout: Math.min(statementMs + 1500, 2147483647),
     // PG-TYPE-01: driver `pg` mac dinh tra BIGINT/NUMERIC/INT4/INT8 dang CHUOI
     // (de khong mat do chinh xac). Cac module nghiep vu lai so sanh bang so
     // (`r1.id === r2.id`, `Number(debt.amount)`), nen giu parser tra Number /

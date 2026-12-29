@@ -54,17 +54,23 @@ app.get('/ai/status', internalLimiter, async (req, res) => {
 });
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
 let shuttingDown = false;
+let readinessQuery;
+async function databaseReady() {
+  // Share only pending work and include pool acquisition in the probe budget.
+  readinessQuery ??= require('./src/db').getPool().query({ text:'SELECT 1', query_timeout:1800 })
+    .then(() => true, () => false)
+    .finally(() => { readinessQuery = null; });
+  let timer;
+  try {
+    return await Promise.race([readinessQuery, new Promise(resolve => {
+      timer = setTimeout(() => resolve(false), 2500);
+    })]);
+  } finally { clearTimeout(timer); }
+}
 app.get('/ready', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (shuttingDown) return res.status(503).json({ ok:false, status:'draining' });
-  const { get } = require('./src/db');
-  const checks = { db: false, ai: false };
-  try {
-    await get('SELECT 1 AS ok');
-    checks.db = true;
-  } catch {
-    checks.db = false;
-  }
+  const checks = { db: await databaseReady().catch(() => false), ai: false };
   // AI KHONG phai dieu kien de service ready (doanh nghiep van chay khi AI hong):
   // chi bao trang thai de backend/UI biet co degrade hay khong.
   try { checks.ai = agent.aiStatus().available; } catch { checks.ai = false; }

@@ -898,9 +898,10 @@ function mutationRoutes(src) {
   ok(/\/api\/auth\/refresh/.test(feApi), 'Phase 5: co goi /api/auth/refresh');
   ok(/X-CSRF-Token/.test(feApi), 'Phase 5: gui header X-CSRF-Token');
   ok(/csrf_token/.test(feApi), 'Phase 5: doc cookie csrf_token');
-  ok(/res\.status === 401/.test(feApi) && /tryRefresh\(\)/.test(feApi), 'Phase 5: 401 => refresh roi retry');
-  ok(/const renewed = retry && \(serial !== refreshSerial \|\| await untilAborted\(controller\.signal, tryRefresh\)\);/.test(feApi)
-    && /controller\.signal\.throwIfAborted\(\);\s*if \(renewed && epoch === generation\) return await request\(path, \{ \.\.\.opts, signal: controller\.signal \}, epoch, false, multipart\)/.test(feApi),
+  ok(/res\.status === 401/.test(feApi) && /tryRefresh\(sentCsrf\)/.test(feApi), 'Phase 5: 401 => refresh roi retry');
+  ok(/const renewed = retry && \(serial !== refreshSerial \|\| await untilAborted\(controller\.signal, \(\) => tryRefresh\(sentCsrf\)\)\);/.test(feApi)
+    && /function checkSession\(epoch, marker\) \{\s*if \(epoch !== generation \|\| marker !== sessionMarker\(\)\) throw/.test(feApi)
+    && /controller\.signal\.throwIfAborted\(\);\s*checkSession\(epoch, marker\);\s*if \(renewed\) return await request\(path, \{ \.\.\.opts, signal: controller\.signal \}, epoch, false, multipart, marker\)/.test(feApi),
   'Phase 5: retry guarded by generation and disabled on replay');
   ok(/auth:expired/.test(feApi), 'Phase 5: phat event auth:expired khi refresh that bai');
   ok(/fetch\(path,\s*\{\s*\.\.\.init,[^}]*credentials: 'include',\s*headers: requestHeaders\(opts.headers, multipart\),?\s*\}/.test(feApi)
@@ -1101,9 +1102,10 @@ function mutationRoutes(src) {
   // (b) reuse-detection thu hoi TOAN BO session.
   ok(/revoked_reason='reuse'/.test(auth) || /revoked_reason=\\?'reuse\\?'/.test(auth), 'AUTH: reuse -> revoked_reason=reuse');
   ok(/revoked IS NOT TRUE/.test(auth), 'AUTH: revoke-all dung dieu kien atomic');
-  // (c) revoke-all phai NGOAI transaction (de khong rollback khi nem loi).
-  const reuseBlock = auth.slice(Math.max(0, auth.indexOf('reuse') - 2000), auth.indexOf('reuse') + 2000);
-  ok(!/db\.tx\(|tx\(async/.test(reuseBlock), 'AUTH: revoke-all session KHONG chay trong transaction');
+  // The transaction must commit the revocation before returning the 401.
+  const reuseBlock = auth.slice(auth.indexOf('async function refresh('), auth.indexOf('async function logout('));
+  ok(/await withUserLock[\s\S]+row\.revoked_reason === 'rotated'[\s\S]+revoked_reason='reuse' WHERE user_id=\? AND revoked IS NOT TRUE[\s\S]+security\.refresh_reuse[\s\S]+return null;[\s\S]+\}\);\s*if \(!out\) throw invalid\(\)/.test(reuseBlock),
+    'AUTH: rotated refresh replay commits revocation before rejecting');
   // (d) auth_version.
   ok(/auth_version/i.test(mig), 'AUTH: users co cot auth_version');
   ok(/bumpAuthVersion/.test(auth), 'AUTH: co ham bumpAuthVersion');

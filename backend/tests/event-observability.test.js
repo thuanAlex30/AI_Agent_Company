@@ -28,14 +28,21 @@ test('V27: pending legacy rows separate versioned runs, retry and a live owner b
   const rollback = new Error('rollback isolated queue');
   await assert.rejects(db.tx(async (c) => {
     await c.query('CREATE TEMP TABLE ai_events AS SELECT * FROM ai_events WITH NO DATA');
+    await c.query('CREATE TEMP TABLE ai_plans AS SELECT * FROM ai_plans WITH NO DATA');
+    await c.query('INSERT INTO ai_plans(trigger_event_id) VALUES (6)');
     await c.query(`INSERT INTO ai_events(id,entity_type,entity_id,status,attempts,aggregate_version)
       VALUES (1,'order',7,'pending',0,5), (2,'order',7,'pending',0,4),
              (3,'order',7,'pending',0,NULL), (4,'order',7,'pending',0,1),
-             (5,'order',8,'processing',?,1)`, [orchestrator.MAX_ATTEMPTS]);
-    await c.query("UPDATE ai_events SET locked_until=clock_timestamp()-interval '1 second' WHERE id=5");
+             (5,'order',8,'processing',?,1), (6,'order',9,'processing',?,1)`,
+    [orchestrator.MAX_ATTEMPTS, orchestrator.MAX_ATTEMPTS]);
+    await c.query("UPDATE ai_events SET locked_until=clock_timestamp()-interval '1 second' WHERE id IN (5,6)");
     const claim = async () => (await orchestrator.claimEvents(5, c)).map((r) => Number(r.id));
     assert.deepEqual(await claim(), [2]);
     assert.equal((await c.get('SELECT status FROM ai_events WHERE id=5')).status, 'dead');
+    const ack = await c.get('SELECT status,processed_at,locked_until FROM ai_events WHERE id=6');
+    assert.equal(ack.status, 'done', 'lost acknowledgement after the final committed plan');
+    assert.ok(ack.processed_at);
+    assert.equal(ack.locked_until, null);
     await c.query("UPDATE ai_events SET status='pending',locked_until=clock_timestamp()+interval '1 hour' WHERE id=2");
     assert.deepEqual(await claim(), []);
     await c.query("UPDATE ai_events SET status='dead' WHERE id=2");

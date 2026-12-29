@@ -31,6 +31,12 @@ test('V27 uncertain commit destroys the client without retrying the mutation', a
   assert.equal(connect.mock.callCount(),1);
   assert.equal(release.mock.callCount(),1);
   assert.equal(release.mock.calls[0].arguments[0],error);
+  const before = db.poolMetrics().unknownCommits;
+  error.code = 'EPIPE';
+  await assert.rejects(db.tx(async () => 1), {code:'COMMIT_UNKNOWN',status:503});
+  assert.equal(connect.mock.callCount(),2);
+  assert.equal(release.mock.callCount(),2);
+  assert.equal(db.poolMetrics().unknownCommits,before+1);
 });
 
 test('rejects bad bind counts without including values, preserves large decimal identifiers', () => {

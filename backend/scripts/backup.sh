@@ -28,7 +28,7 @@ run_id="$(node -p "require('node:crypto').randomBytes(16).toString('hex')")"
 [[ $run_id =~ ^[0-9a-f]{32}$ ]] || exit 2
 verify_db="bizops_verify_$run_id"
 [[ $verify_db != "$PG_DB" ]] || exit 2
-out="$OUT_DIR/bizops-$STAMP-$run_id.dump"
+out="$OUT_DIR/bizops-$STAMP-$run_id-checked.dump"
 pending="$out.unverified"
 tmp="$(mktemp "$OUT_DIR/.backup.XXXXXXXX")"
 owned_oid=''
@@ -58,7 +58,7 @@ finish() {
     echo "[backup] VERIFY_FAILED: could not safely remove $verify_db" >&2
     rc=1
   fi
-  rm -f -- "$tmp"
+  rm -f -- "$tmp" "$tmp.sha256"
   if (( rc != 0 )); then echo "[backup] $stage: $pending" >&2; fi
   exit "$rc"
 }
@@ -69,6 +69,9 @@ trap 'exit 143' TERM
 timeout -k 10 "$deadline" pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner --no-acl -f "$tmp"
 [[ -s $tmp ]]
 timeout -k 10 "$deadline" pg_restore --list "$tmp" >/dev/null
+digest="$(timeout -k 10 "$deadline" sha256sum < "$tmp")"
+digest="${digest%% *}"
+[[ $digest =~ ^[0-9a-f]{64}$ ]]
 mv -- "$tmp" "$pending"
 if [[ $VERIFY_MODE == skip ]]; then
   stage=VERIFY_SKIPPED
@@ -94,6 +97,10 @@ actual="$(sql -d "$verify_db" -c "$ledger")"
 violations="$(sql -d "$verify_db" -f "$INVARIANTS")"
 [[ -z $violations ]] || { echo '[backup] restored data violates contract' >&2; exit 1; }
 release_verify_db
+verified="$(timeout -k 10 "$deadline" sha256sum < "$pending")"
+[[ ${verified%% *} == "$digest" ]] || { echo '[backup] checksum mismatch' >&2; exit 1; }
+printf '%s\n' "$digest" > "$tmp.sha256"
+mv -- "$tmp.sha256" "$out.sha256"
 mv -- "$pending" "$out"
 echo "[backup] VERIFIED: $out"
 
@@ -101,5 +108,5 @@ echo "[backup] VERIFIED: $out"
 stage=RETENTION_FAILED
 if (( 10#$RETENTION_DAYS > 0 )); then
   find "$OUT_DIR" -maxdepth 1 -type f -name 'bizops-*.dump' \
-    ! -name "${out##*/}" -mtime "+$RETENTION_DAYS" -delete
+    ! -name "${out##*/}" -mtime "+$RETENTION_DAYS" -delete -exec rm -f -- '{}.sha256' \;
 fi

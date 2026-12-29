@@ -79,11 +79,14 @@ function getPool() {
         '(va PG_PASSWORD neu can). Hien tai: ' + describeConfig()
       );
     }
+    const configured = Number(process.env.PG_STATEMENT_TIMEOUT_MS);
+    const statementMs = Number.isSafeInteger(configured) && configured > 0 ? configured : 15000;
     const common = {
       max: Number(process.env.PG_POOL_MAX || 10),
       idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30000),
       connectionTimeoutMillis: Number(process.env.PG_CONN_TIMEOUT_MS || 5000),
-      statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15000),
+      statement_timeout: statementMs,
+      query_timeout: Math.min(statementMs + 1500, 2147483647),
       // PARITY backend (PG-TYPE-01): pg tra BIGINT/NUMERIC dang chuoi, con code
       // nghiep vu so sanh bang so => gan parser de giong hanh vi da test.
       types: {
@@ -202,6 +205,7 @@ async function run(sql, params = []) {
 
 async function tx(fn) {
   const client = await getPool().connect();
+  let discard = false;
   try {
     await client.query('BEGIN');
     const conn = {
@@ -220,9 +224,12 @@ async function tx(fn) {
     await client.query('COMMIT');
     return out;
   } catch (e) {
-    try { await client.query('ROLLBACK'); } catch { /* rollback fail */ }
+    if (e.message === 'Query read timeout') discard = true;
+    else {
+      try { await client.query('ROLLBACK'); } catch { discard = true; }
+    }
     throw e;
-  } finally { client.release(); }
+  } finally { client.release(discard); }
 }
 
 module.exports = {

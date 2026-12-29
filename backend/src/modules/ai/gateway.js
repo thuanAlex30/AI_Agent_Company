@@ -258,6 +258,10 @@ async function execute({ agentKey, tool, actor: caller, args = {}, taskId = null
       if (['completed', 'cancelled', 'failed'].includes(String(task.status))) {
         throw new AppError('VALIDATION', `Task ${task.code} da dong (${task.status})`, 400);
       }
+      if (!fence && (task.claimed_by || !['assigned', 'accepted', 'in_progress'].includes(task.status)
+          || await c.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over')", [taskId]))) {
+        throw new AppError('CONFLICT', 'Task dang co worker hoac dang cho nguoi xu ly', 409);
+      }
       // Agent thuc thi phai dung agent duoc giao task (khong muon quyen cua agent khac).
       if (task.assignee_agent !== agent.key) {
         throw new AppError('FORBIDDEN', `Task ${task.code} duoc giao cho ${task.assignee_agent}, khong phai ${agent.key}`, 403);
@@ -276,10 +280,12 @@ async function execute({ agentKey, tool, actor: caller, args = {}, taskId = null
         throw new AppError('FORBIDDEN', 'Task dang giao cho nguoi khac', 403);
       }
       const instruction = parseJson(task.instructions);
-      if (instruction?.tool && (instruction.tool !== name || !isDeepStrictEqual(instruction.args ?? {}, args))) {
+      if ((fence && (!instruction?.tool || ['analysis', 'human'].includes(instruction.kind)
+            || task.verification_method !== name
+            || String(task.assignee_user ?? db.asNumericId(process.env.AI_EXECUTOR_USER)) !== String(actor.id)))
+          || (instruction?.tool && (instruction.tool !== name || !isDeepStrictEqual(instruction.args ?? {}, args)))) {
         throw new AppError('CONFLICT', 'Hanh dong khong khop noi dung task', 409);
       }
-      if (!fence && task.claimed_by) throw new AppError('CONFLICT', 'Task dang co worker', 409);
     }
     const scope = require('../../common/scope').resolveScope(actor);
     decision.context = {
@@ -402,7 +408,7 @@ async function checkReplayScope(c, actor, name, args, output) {
   } else if (name === 'notification.send') {
     const rows = await c.query('SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=ANY(?::bigint[])', [args.user_ids]);
     if (rows.length !== new Set(args.user_ids.map(Number)).size) throw new AppError('FORBIDDEN', 'Nguoi nhan khong hop le', 403);
-    for (const row of rows) if (row.dept_code) enforceDept(actor, row.dept_code);
+    for (const row of rows) if (String(row.id) !== String(actor.id)) enforceDept(actor, row.dept_code);
   }
 }
 

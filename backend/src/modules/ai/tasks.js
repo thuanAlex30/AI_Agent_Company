@@ -249,16 +249,21 @@ async function addEvidence(conn, id, evidence, { actor = 'system', actorType = '
 }
 
 /** Danh sach task theo bo loc (scope do caller quyet dinh). */
-async function listTasks(conn, { status = null, dept_code = null, assignee_user = null, assignee_agent = null, limit = 100 } = {}) {
+async function listTasks(conn, { status = null, dept_code = null, assignee_user = null, assignee_agent = null, limit = 100, actor = null } = {}) {
   const db = require('../../common/db');
   const c = (conn && conn.run) ? conn : db;
   const where = [];
   const params = [];
+  if (actor) {
+    const scope = require('./scope-guard').deptScopeWhere(actor);
+    where.push(scope.sql);
+    params.push(...scope.params);
+  }
   if (status) { where.push('status=?'); params.push(status); }
   if (dept_code) { where.push('dept_code=?'); params.push(dept_code); }
   if (assignee_user) { where.push('assignee_user=?'); params.push(assignee_user); }
   if (assignee_agent) { where.push('assignee_agent=?'); params.push(assignee_agent); }
-  const lim = Math.min(Math.max(Number(limit) || 100, 1), 500);
+  const lim = Math.min(Math.max(Math.trunc(Number(limit)) || 100, 1), 500);
   return c.query(`SELECT * FROM ai_tasks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ${lim}`, params);
 }
 

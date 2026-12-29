@@ -67,6 +67,20 @@ test('reasoning: department reasoning is persisted in the Central AI plan diagno
   }
 });
 
+test('V29: agent findings cannot impersonate another department or grant their own autonomy', async () => {
+  const payload = { agent: 'finance', actions: [{ level: 3, tool: 'reminder.send', args: { scope: 'all' } }] };
+  await assert.rejects(orchestrator.handleAgentFinding({ dept_code: 'sales', payload }), { code: 'FORBIDDEN' });
+  const rollback = new Error('isolated finding');
+  await assert.rejects(db.tx(async (c) => {
+    const event = await c.get("INSERT INTO ai_events(event_type,dept_code,payload,dedupe_key) VALUES('agent_finding','finance',?,?) RETURNING *",
+      [JSON.stringify(payload), uniq('FINDING')]);
+    const result = await orchestrator.handleAgentFinding(event);
+    assert.equal(Number((await c.get('SELECT autonomy_level FROM ai_tasks WHERE id=?', [result.tasks[0].task_id])).autonomy_level), 1);
+    assert.equal(await c.get('SELECT id FROM ai_learnings WHERE plan_id=?', [result.plan_id]), null);
+    throw rollback;
+  }), (error) => error === rollback);
+});
+
 test('sec1: khong gia danh agent ngoai phong ban (agent_key tu body bi bo qua)', async () => {
   const sale = await aUser('sales');
   // Nguoi phong ban sales khong duoc chay nhu agent cua supply.

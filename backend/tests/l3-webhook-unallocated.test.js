@@ -96,8 +96,17 @@ test('l3e: mark-refunded ghi audit + doi trang thai', async () => {
   await postWebhook({ bank_ref: ref, order_code: order.code, amount: 200000 });
   const un = await get('SELECT * FROM unallocated_payments WHERE bank_ref=?', [ref]);
   const login = await request(app).post('/api/auth/login').send({ username: 'ketoan', password: 'User@123' });
-  const r = await request(app).post(`/api/unallocated-payments/${un.id}/mark-refunded`)
+  const mark = () => request(app).post(`/api/unallocated-payments/${un.id}/mark-refunded`)
     .set('Authorization', 'Bearer ' + login.body.data.token);
+  await mark().send({}).expect(400);
+  const refund_ref = 'DEBIT-' + ref;
+  await mark().send({refund_ref}).expect(409);
+  await run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(?,?,?,?,'unmatched')",
+    [todayVN(),-200000,ref,refund_ref]);
+  await mark().send({refund_ref}).expect(403);
+  const debit = await get('SELECT id FROM transactions WHERE bank_ref=?', [refund_ref]);
+  await require('../src/common/scope').setBusinessScope(null, 'transactions', debit.id, 'finance');
+  const r = await mark().send({refund_ref});
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const after = await get('SELECT * FROM unallocated_payments WHERE id=?', [un.id]);
   assert.equal(after.status, 'refunded');

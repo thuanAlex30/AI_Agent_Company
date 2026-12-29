@@ -86,6 +86,8 @@ test('p503: mutation cookie-session thieu X-CSRF-Token bi 403 (CSRF guard)', asy
     .send({ name: 'CSRF test', phone: '0900000001' });
   assert.equal(res.status, 403, 'phai 403 khi thieu CSRF, thay ' + res.status);
   assert.equal(res.body.error.code, 'FORBIDDEN');
+  await request(app).post('/api/auth/refresh').set('Cookie', cookies)
+    .set('Authorization', 'Bearer ' + r.body.data.token).send({}).expect(403);
 });
 
 // ---------------------------------------------------------------------------

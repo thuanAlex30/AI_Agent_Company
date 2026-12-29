@@ -21,6 +21,20 @@ test.before(async () => {
 
 async function cust() { return get("SELECT * FROM customers WHERE code='KH001'"); }
 
+test('V29 reversal validates the source and concurrent retries credit stock once', async () => {
+  const sku = 'CF-SUA-01';
+  const code = 'REV29-' + S;
+  const { id } = await salesService.createOrder(null, { code, customer_id: (await cust()).id,
+    items: [{ sku, qty: 2 }], created_by: 'test' });
+  const m = await get("SELECT * FROM stock_moves WHERE order_id=? AND type='out'", [id]);
+  const input = { sku, type: 'in', qty: 2, ref_code: 'REV-' + code, order_id: id, reversal_of: m.id };
+  await assert.rejects(supplyService.moveStock(null, { ...input, qty: 3 }), { code: 'CONFLICT' });
+  const results = await Promise.all([1,2].map(() => supplyService.reverseStockForOrder(null, { order_id: id, code })));
+  assert.equal(results[0].reversed + results[1].reversed, 1);
+  await assert.rejects(supplyService.moveStock(null, { ...input, sku: 'BANH-01' }), { code: 'CONFLICT' });
+  assert.equal(Number((await get('SELECT SUM(qty) AS total FROM stock_moves WHERE order_id=?', [id])).total), 0);
+});
+
 test('parallel PO creation and receipts are bound to a single request', async () => {
   const input = {code:'PO26-'+S, amount:123400, idempotency_key:'PO26-create-'+S};
   const [a,b] = await Promise.all([1,2].map(() => supplyService.createPO(null,input)));

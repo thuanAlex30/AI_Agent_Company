@@ -20,8 +20,9 @@ export function useUnconfirmedRequest(requests, operation) {
   const [store] = useState(() => requests || createUnconfirmedRequests());
   const record = useSyncExternalStore(store.subscribe, () => store.get(operation));
 
-  async function submit(payload, send) {
+  async function submit(payload, send, rejected = error => REJECTED_BEFORE_COMMIT.has(error?.code)) {
     const previous = store.get(operation);
+    if (previous?.sending) throw Object.assign(new Error('Thao tác đang được xử lý.'), { code: 'OPERATION_IN_PROGRESS' });
     const original = previous?.payload || payload;
     const current = { payload: original, sending: true };
     store.set(operation, current);
@@ -35,11 +36,11 @@ export function useUnconfirmedRequest(requests, operation) {
       clear();
       return result;
     } catch (error) {
-      if (!previous && REJECTED_BEFORE_COMMIT.has(error?.code)) clear();
+      if (!previous && rejected(error)) clear();
       else if (store.get(operation) === current) store.set(operation, { payload: original, sending: false });
       throw error;
     }
   }
 
-  return { pending: record?.payload, sending: record?.sending, submit };
+  return { pending: record?.payload, sending: record?.sending, submit, clear: () => store.delete(operation) };
 }

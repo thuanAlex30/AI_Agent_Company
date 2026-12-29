@@ -31,7 +31,9 @@ const DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8aQ8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8
 // Coalesce concurrent reads only. Completed authorization decisions cannot be
 // reused after another replica has changed the role or disabled the account.
 const _authCache = new Map();
-function authCacheInvalidate(uid) { _authCache.delete(String(uid)); }
+function authCacheInvalidate(uid) {
+  for (const key of _authCache.keys()) if (key.startsWith(String(uid) + ':')) _authCache.delete(key);
+}
 // UTC ISO cho khoa/thoi han (khong dung gio VN).
 // B1: PHAI co 'Z' — chuoi khong tz bi PG hieu theo timezone phien (VN, +7)
 // => moc luu bi lech 7h => khoa tai khoan vo hieu. ISO co Z dung ca 2 dialect.
@@ -128,10 +130,12 @@ function assertPasswordRotated(user, reqPath = '') {
   throw new AppError('FORBIDDEN', 'Bat buoc doi mat khau tam truoc khi tiep tuc', 403, { code: 'PASSWORD_CHANGE_REQUIRED' });
 }
 
-function signAccess(user) {
+function signAccess(user, family) {
+  if (!family) throw new AppError('AUTH', 'Thiếu phiên làm việc.', 401);
   return jwt.sign(
     {
       sub: user.id,
+      sid: family, typ: 'employee',
       username: user.username,
       role: user.role,
       employee_code: user.employee_code || null,
@@ -141,12 +145,15 @@ function signAccess(user) {
       av: Number(user.auth_version || 1),
     },
     JWT_SECRET,
-    { expiresIn: ACCESS_TTL, algorithm: 'HS256' }
+    { expiresIn: ACCESS_TTL, algorithm: 'HS256', issuer:'bizops-erp', audience:'bizops-erp' }
   );
 }
 function verifyAccess(token) {
   // PHASE 2 (B9): khoa thuat toan HS256, tu choi alg:none / secret mac dinh.
-  return jwt.verify(token, JWT_SECRET, { algorithms: JWT_ALGORITHMS });
+  const p = jwt.verify(token, JWT_SECRET, { algorithms: JWT_ALGORITHMS, issuer:'bizops-erp', audience:'bizops-erp' });
+  if (p.typ !== 'employee' || !p.sid || !Number.isSafeInteger(p.sub) || p.sub <= 0)
+    throw new AppError('AUTH', 'Phiên không hợp lệ.', 401);
+  return p;
 }
 // PHASE 2 (B10): dung chung parseBearer voi csrfGuard.
 function parseBearerLocal(h) {
@@ -203,6 +210,15 @@ async function enforceSessionLimit(userId) {
     excess
   );
   return excess.length;
+}
+
+// Always acquire the account before changing a session family.
+function withUserLock(id, fn) {
+  return require('./db').tx(async c => {
+    const user = await c.lock('SELECT * FROM users WHERE id=?',[id]);
+    if (!user) throw new AppError('AUTH','Tài khoản không tồn tại.',401);
+    return fn(user,c);
+  });
 }
 
 async function login(username, password, req = null) {
@@ -277,116 +293,57 @@ async function login(username, password, req = null) {
   // `pending` (chua kich hoat, chua dat mat khau) van dang nhap duoc bang mat
   // khau cu. Chan ngay tai login, fail-closed voi moi gia tri la khac 'active'.
   assertAccountUsable(user);
-  await run('UPDATE users SET failed_attempts=0, failed_window_start=NULL, locked_until=NULL WHERE id=?', [user.id]);
-  try { await run('UPDATE login_throttles SET fails=0, window_start=NULL, locked_until=NULL WHERE username=? AND ip=?', [uname.toLowerCase(), ip]); } catch { /* best-effort */ }
-  const access = signAccess(user);
-  const refresh = crypto.randomBytes(32).toString('hex');
-  const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : null;
-  await run(
-    `INSERT INTO refresh_tokens(user_id,token_hash,expires_at,user_agent,ip,device_label,last_used_at)
-     VALUES(?,?,?,?,?,?,?)`,
-    [
-      user.id, hashToken(refresh), toSqlDateTime(new Date(Date.now() + REFRESH_DAYS * 86400000)),
-      ua, req ? requestIp(req) : null, ua ? deviceLabel(ua) : null, nowISO(),
-    ]
-  );
-  await enforceSessionLimit(user.id);
-  return {
-    token: access,
-    refresh,
-    user: { id: user.id, username: user.username, role: user.role, employee_code: user.employee_code },
-  };
+  return withUserLock(user.id, async (current,c) => {
+    if (current.password_hash !== user.password_hash || current.auth_version !== user.auth_version ||
+        (current.locked_until && parseUtc(current.locked_until) > new Date()))
+      throw new AppError('AUTH','Tài khoản đã thay đổi.',401);
+    assertAccountUsable(current);
+    await c.run('UPDATE users SET failed_attempts=0, failed_window_start=NULL, locked_until=NULL WHERE id=?', [user.id]);
+    await c.run('UPDATE login_throttles SET fails=0, window_start=NULL, locked_until=NULL WHERE username=? AND ip=?', [uname.toLowerCase(),ip]);
+    const family = crypto.randomUUID();
+    const refresh = crypto.randomBytes(32).toString('hex');
+    const ua = req ? String(req.headers['user-agent'] || '').slice(0,200) : null;
+    await c.run(`INSERT INTO refresh_tokens(user_id,token_hash,expires_at,user_agent,ip,device_label,last_used_at,session_family)
+      VALUES(?,?,?,?,?,?,?,?)`, [current.id,hashToken(refresh),toSqlDateTime(new Date(Date.now()+REFRESH_DAYS*86400000)),
+      ua,req ? requestIp(req) : null,ua ? deviceLabel(ua) : null,nowISO(),family]);
+    await enforceSessionLimit(current.id);
+    return { token:signAccess(current,family), refresh,
+      user:{id:current.id,username:current.username,role:current.role,employee_code:current.employee_code} };
+  });
 }
 
-/**
- * SEC-02 / AUTH-REFRESH-RACE-001 + Phase 2 (P0-2): xoay vong refresh token
- * ATOMIC + phat hien tai su dung lai (reuse) — va lan nay la ban THAT.
- *
- * BUG GOC (P0-2): nhanh "reuse detected" chay `UPDATE refresh_tokens SET
- * revoked=TRUE WHERE user_id=?` **TRONG transaction**, roi `throw` => ROLLBACK
- * => lenh thu hoi bi huy => token cu van ACTIVE => attacker giu token van dung
- * duoc. => "reuse detection" chi la hien thi, khong co tac dung bao ve.
- *
- * FIX: viet lanh thu hoi (revoke-all) **NGOAI transaction** truoc khi throw.
- * Day la hanh dong bao mat: no phai COMMIT du chung giao dich xoay vong that
- * bao loi. Comment nay de reviewer khong "sua nham" ve sau.
- *
- * Ngoai ra:
- *   - Xoay vong (rotate) van ATOMIC trong 1 tx (UPDATE co dieu kien + INSERT).
- *   - Audit ghi TRONG cung tx cua rotate (INV-2).
- */
+// Return a sentinel on reuse so revocation commits before the HTTP 401.
 async function refresh(refreshToken, req = null) {
-  if (!refreshToken) throw new AppError('AUTH', 'Refresh token het han', 401);
+  const invalid = () => new AppError('AUTH','Refresh token het han',401);
+  if (typeof refreshToken !== 'string' || !/^[0-9a-f]{64}$/.test(refreshToken)) throw invalid();
   const h = hashToken(refreshToken);
-  const db = require('./db');
-
-  // --- Bước 1: đọc + kiểm tra NGOÀI tx -------------------------------------
-  const row = await db.get('SELECT * FROM refresh_tokens WHERE token_hash=?', [h]);
-  if (!row) throw new AppError('AUTH', 'Refresh token het han', 401);
-
-  // PHASE 2 (B9/B1): so sanh Date-voi-Date qua Time (khong so chuoi).
-  const expired = Time.isExpired(row.expires_at, new Date());
-  const revoked = row.revoked === 1 || row.revoked === true;
-
-  if (revoked) {
-    // PHASE 2 (B2): reuse-detection CHI khi revoked_reason='rotated'.
-    // Token bi revoke vi logout/session_limit/password_change/expired/logout_all/
-    // revoked_by_user => 401 thuong, KHONG thu hoi ca ho.
-    if (String(row.revoked_reason || '') === 'rotated') {
-      // REUSE DETECTED -> thu hoi TOAN BO session cua user.
-      // GHI NGOAI TX (khong rollback) — bat buoc, xem comment o tren.
-      await db.run(
-        "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='reuse' WHERE user_id=? AND revoked IS NOT TRUE",
-        [row.user_id]
-      );
-      logger.warn('refresh token reuse detected — thu hoi toan bo session', {
-        user_id: row.user_id, token_id: row.id,
-      });
-      await db.run(
-        "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
-        [String(row.user_id), 'security.refresh_reuse', 'refresh_tokens', row.id, null, JSON.stringify({ revoked_all: true })]
-      );
+  const pre = await get('SELECT user_id FROM refresh_tokens WHERE token_hash=?',[h]);
+  if (!pre) throw invalid();
+  const out = await withUserLock(pre.user_id, async (user,c) => {
+    const row = await c.lock('SELECT * FROM refresh_tokens WHERE token_hash=? AND user_id=?',[h,user.id]);
+    if (!row) return null;
+    if (row.revoked) {
+      if (row.revoked_reason === 'rotated') {
+        await c.run("UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='reuse' WHERE user_id=? AND revoked IS NOT TRUE",[user.id]);
+        await c.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
+          [user.username,'security.refresh_reuse','refresh_tokens',row.id,null,JSON.stringify({revoked_all:true})]);
+      }
+      return null;
     }
-    throw new AppError('AUTH', 'Refresh token het han', 401);
-  }
-  if (expired) {
-    await db.run(
-      "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='expired' WHERE id=?",
-      [row.id]
-    );
-    throw new AppError('AUTH', 'Refresh token het han', 401);
-  }
-
-  // --- Bước 2: binding UA/IP (mềm) ----------------------------------------
-  // PHASE 2 (B2): BO so sanh UA cung; UA doi chi log canh bao + tang risk_score.
-  const ua = req ? String(req.headers['user-agent'] || '').slice(0, 200) : null;
-  const ip = req ? requestIp(req) : null;
-  if (row.user_agent && ua && row.user_agent !== ua) {
-    try {
-      await db.run('UPDATE refresh_tokens SET risk_score=COALESCE(risk_score,0)+1 WHERE id=?', [row.id]);
-    } catch { /* cot risk_score chua migrate -> bo qua */ }
-    try {
-      await db.run(
-        "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
-        [String(row.user_id), 'security.refresh_ua_mismatch', 'refresh_tokens', row.id, null,
-          JSON.stringify({ expected: row.user_agent, actual: ua })]
-      );
-    } catch { /* best-effort */ }
-    logger.warn('refresh token user-agent mismatch (chi canh bao + risk_score)', { user_id: row.user_id });
-  }
-  if (row.ip && ip && row.ip !== ip) {
-    // IP khac (NAT doi IP la binh thuong) -> CHI ghi canh bao, KHONG chan.
-    await db.run(
-      "INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)",
-      [String(row.user_id), 'security.refresh_ip_mismatch', 'refresh_tokens', row.id, null,
-        JSON.stringify({ expected: row.ip, actual: ip })]
-    );
-    logger.warn('refresh token ip mismatch (khong chan)', { user_id: row.user_id });
-  }
-
-  // --- Bước 3: xoay vong ATOMIC trong 1 tx ---------------------------------
-  const out = await db.tx(async (c) => {
-    // Conditional update: chi request "thang" moi thay doi 1 dong.
+    if (Time.isExpired(row.expires_at,new Date())) {
+      await c.run("UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='expired' WHERE id=?", [row.id]);
+      return null;
+    }
+    const ua = req ? String(req.headers['user-agent'] || '').slice(0,200) : null;
+    const ip = req ? requestIp(req) : null;
+    if (row.user_agent && ua && row.user_agent !== ua) {
+      await c.run('UPDATE refresh_tokens SET risk_score=COALESCE(risk_score,0)+1 WHERE id=?',[row.id]);
+      await c.run('INSERT INTO audit_log(actor,action,table_name,record_id) VALUES(?,?,?,?)',
+        [user.username,'security.refresh_ua_mismatch','refresh_tokens',row.id]);
+    }
+    if (row.ip && ip && row.ip !== ip)
+      await c.run('INSERT INTO audit_log(actor,action,table_name,record_id) VALUES(?,?,?,?)',
+        [user.username,'security.refresh_ip_mismatch','refresh_tokens',row.id]);
     const upd = await c.run(
       'UPDATE refresh_tokens SET revoked=TRUE, revoked_reason=\'rotated\' WHERE id=? AND revoked IS NOT TRUE',
       [row.id]
@@ -395,22 +352,21 @@ async function refresh(refreshToken, req = null) {
       // Request khac da xoay vong truoc -> 401 (chi 1 request duoc phep).
       throw new AppError('AUTH', 'Refresh token het han', 401);
     }
-    const user = await c.get('SELECT * FROM users WHERE id=?', [row.user_id]);
-    if (!user) throw new AppError('AUTH', 'Tai khoan khong ton tai', 401);
     const _lu = parseUtc(user.locked_until);
     if (_lu && _lu > new Date()) {
       throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi', 401);
     }
     // IAM-01: tai khoan bi vo hieu hoa/khoa thi KHONG duoc cap access token moi.
     assertAccountUsable(user);
-    const access = signAccess(user);
+    const family = row.session_family || crypto.randomUUID();
+    const access = signAccess(user,family);
     const next = crypto.randomBytes(32).toString('hex');
     const r = await c.run(
-      `INSERT INTO refresh_tokens(user_id,token_hash,expires_at,user_agent,ip,device_label,rotated_from_id,last_used_at)
-       VALUES(?,?,?,?,?,?,?,?)`,
+      `INSERT INTO refresh_tokens(user_id,token_hash,expires_at,user_agent,ip,device_label,rotated_from_id,last_used_at,session_family)
+       VALUES(?,?,?,?,?,?,?,?,?)`,
       [
         user.id, hashToken(next), toSqlDateTime(new Date(Date.now() + REFRESH_DAYS * 86400000)),
-        ua || row.user_agent, ip || row.ip, row.device_label, row.id, nowISO(),
+        ua || row.user_agent, ip || row.ip, row.device_label, row.id, nowISO(), family,
       ]
     );
     // P1-8: ID ban ghi vua tao (KHONG fallback ve id token cu — se ghi
@@ -424,30 +380,37 @@ async function refresh(refreshToken, req = null) {
     return { token: access, refresh: next, user_id: user.id };
   });
 
-  await enforceSessionLimit(out.user_id);
+  if (!out) throw invalid();
   return { token: out.token, refresh: out.refresh };
 }
 
 /** Thu hoi 1 phien (token hien tai). */
-async function logout(refreshToken) {
-  if (!refreshToken) return { revoked: false };
-  // Doc user_id TRUOC khi thu hoi de route co the dong ket noi realtime cua
-  // dung nguoi (neu khong, token da chet nhung SSE van song => ro ri thong bao).
-  const row = await get('SELECT user_id FROM refresh_tokens WHERE token_hash=?', [hashToken(refreshToken)]);
-  await run(
-    "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='logout' WHERE token_hash=?",
-    [hashToken(refreshToken)]
-  );
-  return { revoked: true, user_id: row ? Number(row.user_id) : null };
+async function logout(refreshToken, accessToken) {
+  const hash = typeof refreshToken === 'string' && refreshToken ? hashToken(refreshToken) : null;
+  const row = hash && await get('SELECT user_id,session_family FROM refresh_tokens WHERE token_hash=?',[hash]);
+  let userId = row?.user_id;
+  let family = row?.session_family;
+  if (!row) {
+    try {
+      const token = verifyAccess(accessToken);
+      userId = token.sub;
+      family = token.sid;
+    } catch { return { revoked:false }; }
+  }
+  await withUserLock(userId, async (user,c) => {
+    await c.run(`UPDATE refresh_tokens SET revoked=TRUE,revoked_reason='logout' WHERE user_id=?
+      AND (token_hash=? OR session_family=?) AND revoked IS NOT TRUE`, [user.id,hash,family]);
+  });
+  if (family) require('./notify-hub').closeUser(userId, 'logout', family);
+  return { revoked:true, user_id:userId };
 }
 
 /** Thu hoi TOAN BO phien cua user. */
 async function logoutAll(userId) {
-  const r = await run(
-    "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='logout_all' WHERE user_id=? AND revoked IS NOT TRUE",
-    [userId]
-  );
-  return { revoked: true, changes: Number(r?.changes || 0) };
+  return withUserLock(userId, async (user,c) => {
+    const r = await c.run("UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='logout_all' WHERE user_id=? AND revoked IS NOT TRUE",[user.id]);
+    return { revoked:true, changes:r.changes };
+  });
 }
 
 /** Danh sach phien dang active — CHI phien cua chinh user goi (P0-2 / INV-9). */
@@ -464,15 +427,17 @@ async function listSessions(userId) {
 
 /** Thu hoi 1 phien theo id — phai thuoc user goi (khong IDOR). */
 async function revokeSession(userId, sessionId) {
-  const id = Number(sessionId);
+  const id = require('./db').asNumericId(sessionId);
   if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION', 'Session id khong hop le', 400);
-  const row = await get('SELECT id FROM refresh_tokens WHERE id=? AND user_id=?', [id, userId]);
-  if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay phien', 404);
-  await run(
-    "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='revoked_by_user' WHERE id=? AND user_id=?",
-    [id, userId]
-  );
-  return { revoked: true, id };
+  const family = await withUserLock(userId, async (user,c) => {
+    const row = await c.get('SELECT session_family FROM refresh_tokens WHERE id=? AND user_id=?',[id,user.id]);
+    if (!row) throw new AppError('NOT_FOUND','Khong tim thay phien',404);
+    await c.run("UPDATE refresh_tokens SET revoked=TRUE,revoked_reason='revoked_by_user' WHERE user_id=? AND (id=? OR session_family=?) AND revoked IS NOT TRUE",
+      [user.id,id,row.session_family]);
+    return row.session_family;
+  });
+  if (family) require('./notify-hub').closeUser(userId, 'revoked', family);
+  return { revoked:true,id };
 }
 
 /** Tang auth_version -> vohieu hoa toan bo access token dang hieu luc. */
@@ -483,14 +448,15 @@ async function bumpAuthVersion(userId) {
 }
 
 // PHASE 2 (B9): 1 truy van duy nhat cho authenticate (gom dept_code + auth_version).
-async function loadAuthContext(userId, employeeCode, role) {
+async function loadAuthContext(userId, employeeCode, role, family) {
   const db = require('./db');
-  const key = String(userId);
+  const key = String(userId) + ':' + family;
   let pending = _authCache.get(key);
   if (!pending) {
     pending = db.get(`SELECT u.auth_version,u.account_status,u.locked_until,u.must_change_password,
       u.role,u.employee_code,e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code
-      WHERE u.id=?`, [userId]);
+      WHERE u.id=? AND EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.user_id=u.id
+        AND s.session_family=? AND s.revoked IS NOT TRUE AND s.expires_at>to_char(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI:SS'))`, [userId,family]);
     _authCache.set(key, pending);
   }
   let u;
@@ -517,7 +483,10 @@ async function isSessionStillValid(userId, tokenAv, identity = null) {
     // Bo qua cache: kiem tra dinh ky 25s/lan nen di thang DB la chap nhan duoc,
     // va cache 15s co the lam stream song them 15s sau khi bi thu hoi.
     const u = await db.get(`SELECT u.auth_version,u.locked_until,u.account_status,u.role,u.employee_code,e.dept_code
-      FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?`, [userId]);
+      FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?
+      AND (?::uuid IS NULL OR EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.user_id=u.id
+        AND s.session_family=? AND s.revoked IS NOT TRUE AND s.expires_at>to_char(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI:SS')))`,
+    [userId,identity?.sid ?? null,identity?.sid ?? null]);
     if (!u) return false;                       // tai khoan da bi xoa
     if (u.locked_until && new Date(u.locked_until).getTime() > Date.now()) return false;
     // IAM-01: stream phai dong khi tai khoan bi vo hieu hoa/khoa.
@@ -649,6 +618,10 @@ async function adminResetPassword(targetId, newPassword, actorUsername) {
   return { id: rid, changed: true };
 }
 
+// Several routers mounted on /api run this guard before matching the route.
+// Never carry a verified identity to another request, even on the same socket.
+const verifiedReads = new WeakMap();
+
 async function authenticate(req, res, next) {  // dev-only: x-user-code (mac dinh TAT)
   // F-07: header dinh danh dev chi duoc chap nhan khi BAT TUONG MINH
   // (DEV_IDENTITY_HEADER=1) va khong phai production (config.js fail-fast).
@@ -666,6 +639,10 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
   // PHASE 2 (B10): dung chung parseBearer voi csrfGuard.
   const token = parseBearerLocal(req.headers.authorization || '') || (req.cookies && req.cookies.access_token) || '';
   if (!token) return next(new AppError('AUTH', 'Thieu token', 401));
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  const verified = read && verifiedReads.get(req);
+  if (verified && verified.token === token && verified.user === req.user &&
+      verified.url === req.originalUrl && verified.expiresAt > Date.now()) return next();
   let p;
   try {
     p = verifyAccess(token);
@@ -676,11 +653,12 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
   // (isSessionStillValid). Thieu av => kiem tra version bi bo qua => stream song
   // mai sau khi doi mat khau / doi role / khoa tai khoan.
   req.user = { id: p.sub, username: p.username, role: p.role, employee_code: p.employee_code, av: p.av };
+  Object.defineProperty(req.user, 'sid', { value:p.sid });
   req.tokenExpiresAt = Number(p.exp) * 1000;
   // Phase 2 (P1-13) + B9: auth_version — doi mat khau / doi role / khoa user
   // => token cu 401 NGAY. Fail-closed: loi DB => 503, khong next().
   try {
-    const ctx = await loadAuthContext(p.sub, req.user.employee_code, p.role);
+    const ctx = await loadAuthContext(p.sub, req.user.employee_code, p.role, p.sid);
     if (ctx.deptCode) req.user.dept_code = ctx.deptCode;
     if (ctx.mustChangePassword === true) req.user.must_change_password = true;
     const lu = parseUtc(ctx.lockedUntil);
@@ -702,8 +680,11 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
     logger.warn('auth_version check fail (fail-closed 503)', { msg: e.message });
     return next(new AppError('INTERNAL', 'Khong xac thuc duoc phien (loi dich vu)', 503));
   }
+  if (read) verifiedReads.set(req, {
+    token, user: Object.freeze(req.user), url: req.originalUrl, expiresAt: req.tokenExpiresAt,
+  });
   if (!['GET','HEAD','OPTIONS'].includes(req.method) && !req.originalUrl?.startsWith('/api/auth/')) {
-    const identity = { ...req.user };
+    const identity = { ...req.user, sid:p.sid };
     return require('./db').mutationGuard.run(c => verifyMutationIdentity(c, identity, req.tokenExpiresAt), next);
   }
   return next();
@@ -717,6 +698,9 @@ async function verifyMutationIdentity(c, user, expiresAt) {
       (row.locked_until && parseUtc(row.locked_until) > new Date()))
     throw new AppError('AUTH', 'Phiên làm việc đã thay đổi.', 401);
   assertAccountUsable(row);
+  const live = await c.get(`SELECT id FROM refresh_tokens WHERE user_id=? AND session_family=?
+    AND revoked IS NOT TRUE AND expires_at>to_char(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI:SS') FOR SHARE`, [user.id,user.sid]);
+  if (!live) throw new AppError('AUTH','Phiên đã bị thu hồi.',401);
   if (row.employee_code) {
     const emp = await c.get('SELECT dept_code FROM employees WHERE code=? FOR SHARE', [row.employee_code]);
     if (!emp || (emp.dept_code ?? null) !== (user.dept_code ?? null))

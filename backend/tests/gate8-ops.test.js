@@ -19,6 +19,18 @@ require('./setup');
 const ROOT = path.join(__dirname, '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
+test('V29 abandoned scheduler window stops at five attempts', async t => {
+  const scheduler = require('../src/common/scheduler');
+  const db = require('../src/common/db');
+  const day = new Date(Date.UTC(2100, 0, 1 + Math.floor(Math.random() * 100000))).toISOString().slice(0,10);
+  await db.query("INSERT INTO scheduler_runs(job_name,window_key,attempts) VALUES('cleanup',?,5)", [day]);
+  const run = t.mock.method(db, 'run', async () => { throw new Error('Unexpected cleanup'); });
+  await scheduler.dailyJobs(new Date(day + 'T04:00:00+07:00'));
+  assert.equal(run.mock.callCount(),0);
+  const row = await db.get("SELECT status,attempts FROM scheduler_runs WHERE job_name='cleanup' AND window_key=?", [day]);
+  assert.deepEqual(row, {status:'failed',attempts:5});
+});
+
 test('g8-1: withLeader chi cho 1 nguoi chay, lock duoc giai phong (C6)', async () => {
   const { withLeader } = require('../src/common/scheduler');
   let ran = 0;

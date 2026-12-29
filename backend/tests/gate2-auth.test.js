@@ -26,6 +26,41 @@ async function mkUser(role = 'staff') {
 }
 
 // ---------------------------------------------------------------------------
+test('V29 nested routers share only the current GET identity check', async t => {
+  const u = await mkUser('sales');
+  const auth = require('../src/common/auth');
+  const session = await auth.login(u.username, u.password);
+  const get = db.get;
+  let checks = 0;
+  t.mock.method(db, 'get', async (sql, ...args) => {
+    if (sql.includes('s.session_family') && sql.includes('u.auth_version')) checks++;
+    return get(sql, ...args);
+  });
+  const read = () => request(app).get('/api/notifications').set('Authorization', 'Bearer ' + session.token);
+  await read().expect(200);
+  assert.equal(checks, 1);
+  await auth.logout(session.refresh);
+  await read().expect(401);
+  assert.equal(checks, 2);
+});
+
+test('V29 concurrent rotation detects reuse and logout follows only its own family', async () => {
+  const u = await mkUser('sales');
+  const auth = require('../src/common/auth');
+  const login = () => auth.login(u.username, u.password);
+  const me = s => request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + s.token);
+  const first = await login();
+  const pair = await Promise.allSettled([auth.refresh(first.refresh), auth.refresh(first.refresh)]);
+  assert.equal(pair.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal((await me(pair.find(x => x.status === 'fulfilled').value)).status, 401);
+  const a = await login();
+  const b = await login();
+  const next = await auth.refresh(a.refresh);
+  await auth.logout(a.refresh);
+  assert.equal((await me(next)).status, 401);
+  assert.equal((await me(b)).status, 200);
+});
+
 // g2-1: khoa tai khoan 15 phut, dung o 2 timezone
 // ---------------------------------------------------------------------------
 test('g2-1: 6 lan sai => locked_until = now+15 phut (2 timezone)', async () => {

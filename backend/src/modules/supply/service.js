@@ -13,17 +13,16 @@ async function withTx(fn, conn) {
 // NOTE: supply so huu products/purchase_orders/shipments/stock_moves/sop_tasks/suppliers.
 // Payable di qua financeService.createPayable (khong INSERT bang cua finance).
 
-// TX-02: doc ton kho co khoa dong hang.
-//   - Buoc 1: khoa ROW cua product (SELECT ... FROM products WHERE sku=? FOR UPDATE).
-//     Day la "mutex" theo SKU: moi giao dich ghi ton kho cung SKU se cho
-//     den khi transaction truoc release -> khong con oversell.
-//   - Buoc 2: tinh tong ton kho tu stock_moves (append-only).
-//   - SQLite: khong co row lock -> tx da serialize toan bo (TX-01) nen
-//     read+write trong cung transaction van atomic.
+// The order_items foreign key already holds KEY SHARE. NO KEY UPDATE
+// serializes stock writers without forcing concurrent checkouts to upgrade
+// each other's foreign-key locks. Read the sum in a NEW statement after waiting.
+async function lockStockSku(c, sku) {
+  const row = await c.get('SELECT sku FROM products WHERE sku=? FOR NO KEY UPDATE', [sku]);
+  if (!row) throw new AppError('NOT_FOUND', 'Không tìm thấy sản phẩm.', 404);
+}
+
 async function readOnhand(c, sku) {
-  if (typeof c.lock === 'function') {
-    await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
-  }
+  if (typeof c.lock === 'function') await lockStockSku(c, sku);
   const row = await c.get('SELECT COALESCE(SUM(qty),0) s FROM stock_moves WHERE product_sku=?', [sku]);
   const qty = Number(row?.s ?? 0);
   if (!Number.isSafeInteger(qty)) throw new AppError('CONFLICT', 'Tồn kho vượt giới hạn số nguyên an toàn.', 409);
@@ -44,15 +43,17 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
     if (!['in', 'out', 'adjust'].includes(type)) throw new AppError('VALIDATION', 'type kho khong hop le', 400);
     if (type === 'in' && qty <= 0) throw new AppError('VALIDATION', 'in phai qty>0', 400);
     if (type === 'out' && qty >= 0) throw new AppError('VALIDATION', 'out phai qty<0', 400);
+    if (order_id != null) order_id = reqIntPos({ order_id }, 'order_id');
+    if (reversal_of != null) reversal_of = reqIntPos({ reversal_of }, 'reversal_of');
+    const sameMove = row => row.product_sku === sku && Number(row.qty) === qty && row.type === type &&
+      row.ref_code === ref_code && String(row.reversal_of) === String(reversal_of) &&
+      String(row.order_id) === String(order_id) && (order_id != null || String(row.created_by) === String(created_by));
     if (idempotency_key) {
       // A retry can arrive while the first writer is still waiting for the SKU.
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['stock:' + idempotency_key]);
       const dup = await c.get('SELECT * FROM stock_moves WHERE idempotency_key=?', [idempotency_key]);
       if (dup) {
-        if (dup.product_sku !== sku || Number(dup.qty) !== qty || dup.type !== type ||
-            dup.ref_code !== ref_code || Number(dup.reversal_of) !== Number(reversal_of) ||
-            Number(dup.order_id) !== Number(order_id) ||
-            (order_id == null && Number(dup.created_by) !== Number(created_by))) {
+        if (!sameMove(dup)) {
           throw new AppError('CONFLICT', 'Idempotency-Key da dung cho bien dong kho khac', 409);
         }
         return { id: dup.id, deduped: true };
@@ -60,7 +61,14 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
     }
     // PHASE 5 (A3): 1 move goc chi bi dao 1 lan (UNIQUE reversal_of).
     if (reversal_of) {
+      const original = await c.lock('SELECT * FROM stock_moves WHERE id=?', [reversal_of]);
+      const sourceOrder = original?.order_id ?? (await c.get('SELECT order_id FROM order_stock_moves WHERE id=?', [reversal_of]))?.order_id;
+      if (!original || original.reversal_of != null || original.product_sku !== sku || original.type !== 'out' ||
+          type !== 'in' || qty !== -Number(original.qty) || order_id == null || String(sourceOrder) !== String(order_id)) {
+        throw new AppError('CONFLICT', 'Bút toán đảo không khớp lần xuất kho.', 409);
+      }
       const dupRev = await c.get('SELECT * FROM stock_moves WHERE reversal_of=?', [reversal_of]);
+      if (dupRev && !sameMove(dupRev)) throw new AppError('CONFLICT', 'Lần xuất kho đã được đảo với nội dung khác.', 409);
       if (dupRev) return { id: dupRev.id, deduped: true };
     }
     // PHASE 5 (A6): moi move AM ('out' va 'adjust' am) deu phai giu onhand >= 0.
@@ -71,7 +79,7 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
       if (onhand + qty < 0) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
     } else {
       // khoa dong san pham de dong bo voi cac giao dich tru kho cung SKU.
-      if (typeof c.lock === 'function') await c.lock('SELECT sku FROM products WHERE sku=?', [sku]);
+      await lockStockSku(c, sku);
     }
     const r = await c.run(
       'INSERT INTO stock_moves(product_sku,type,qty,ref_code,created_by,idempotency_key,reversal_of,order_id) VALUES(?,?,?,?,?,?,?,?)',
@@ -143,7 +151,7 @@ async function reverseStockForOrder(conn, { order_id, code, actor = null, actor_
     for (const m of rows.sort((a,b) => String(a.product_sku).localeCompare(String(b.product_sku)))) {
       const revQty = -Number(m.qty);
       if (!revQty) continue;
-      await moveStock(c, {
+      const result = await moveStock(c, {
         sku: m.product_sku,
         type: revQty > 0 ? 'in' : 'out',
         qty: revQty,
@@ -152,7 +160,7 @@ async function reverseStockForOrder(conn, { order_id, code, actor = null, actor_
         idempotency_key: `rev-${m.id}`,
         reversal_of: m.id,
       });
-      n++;
+      if (!result.deduped) n++;
     }
     return { reversed: n, order_id };
   }, conn);

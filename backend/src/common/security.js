@@ -53,6 +53,9 @@ function applySecurity(app) {
   app.use((req, res, next) => {
     req.requestId = crypto.randomUUID();
     res.setHeader('X-Request-Id', req.requestId);
+    if (req.headers.authorization || req.cookies?.access_token || req.cookies?.cust_access ||
+        req.path.startsWith('/api/auth/') || req.path.startsWith('/api/public/customer/') ||
+        req.path.startsWith('/api/public/orders')) res.setHeader('Cache-Control','private, no-store');
     next();
   });
 }
@@ -128,7 +131,13 @@ const loginLimiter = rateLimit({
 // dung chung wifi/NAT). Neu ap ca 2, storefront het quota ERP truoc.
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false,
-  keyGenerator: (req) => clientIp(req),
+  // Health checks keep their own bounded quota even when an ERP burst
+  // exhausts the shared IP budget. Only exact, read-only probes qualify.
+  keyGenerator: (req) => {
+    const path = req.originalUrl.split('?')[0];
+    const probe = ['GET','HEAD'].includes(req.method) && ['/api/health','/api/ready'].includes(path);
+    return probe ? 'probe:' + clientIp(req) : clientIp(req);
+  },
   skip: (req) => String(req.originalUrl || '').startsWith('/api/public'),
 });
 // API public storefront (dung o server.js truoc public/limiters.js): bucket
@@ -228,7 +237,7 @@ function csrfGuard(req, res, next) {
   // ALLOW_BEARER=1 (mac dinh browser cookie => Bearer khong mien CSRF).
   // NODE_ENV=test: cho phep de test dung Bearer nhu client CLI.
   const bearerAllowed = (process.env.ALLOW_BEARER || '') === '1' || process.env.NODE_ENV === 'test';
-  if (hasBearer && bearerAllowed) return next();
+  if (hasBearer && bearerAllowed && !req.cookies?.access_token && !req.cookies?.refresh_token) return next();
 
   const cookieToken = (req.cookies && req.cookies.csrf_token) || '';
   const headerToken = req.headers['x-csrf-token'] || '';

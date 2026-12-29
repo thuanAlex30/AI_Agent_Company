@@ -124,6 +124,7 @@ const lag = require('node:perf_hooks').monitorEventLoopDelay({ resolution:50 });
 lag.enable();
 const bounds = [10,50,100,250,500,1000,2500,5000,15000];
 const http = { requests:0, in_flight:0, aborted:0, duration_ms:0,
+  responses:{ '2xx':0, '3xx':0, '4xx':0, '5xx':0, throttled:0 },
   latency_ms:Object.fromEntries([...bounds,'overflow'].map(key => [key,0])),
   checkout_failures:{ validation:0, authorization:0, conflict:0, throttled:0, infrastructure:0 } };
 function httpMetrics() {
@@ -145,6 +146,8 @@ function measureRequest(req, res, next) {
     http.duration_ms += elapsed;
     http.latency_ms[bounds.find(max => elapsed <= max) ?? 'overflow']++;
     const code = res.statusCode;
+    if (code >= 200 && code < 600) http.responses[Math.floor(code/100) + 'xx']++;
+    if (code === 429) http.responses.throttled++;
     if (checkout && code >= 400) {
       const category = code >= 500 ? 'infrastructure' : code === 429 ? 'throttled'
         : code === 409 ? 'conflict' : [401,403].includes(code) ? 'authorization' : 'validation';

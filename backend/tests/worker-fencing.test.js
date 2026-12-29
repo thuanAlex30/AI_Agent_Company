@@ -74,6 +74,23 @@ test('V26: recovery verifies an existing action without repeating its mutation',
   }
 });
 
+test('V29: a manual tool cannot bypass a live human takeover or forge worker instructions', async () => {
+  await require('../src/modules/ai/orchestrator').ensureAgents();
+  const task = await newTask('takeover');
+  const gateway = require('../src/modules/ai/gateway');
+  const request = { actor: await worker.executorFor(task), agentKey: 'orchestrator', taskId: task.id,
+    tool: 'order.check_fulfillment', args: { order_id: 1 } };
+  try {
+    const claim = await worker.claimTask(task.id);
+    await db.run('UPDATE ai_tasks SET instructions=? WHERE id=?', [JSON.stringify({ kind: 'human' }), task.id]);
+    await assert.rejects(gateway.execute({ ...request, fence: worker.fenceOf(claim) }), { code: 'CONFLICT' });
+    assert.equal(await worker.releaseClaim(task.id, claim), true);
+    await tasks.openFallbackOnce(db, { taskId: task.id, reason: 'human review' });
+    await assert.rejects(gateway.execute(request), { code: 'CONFLICT' });
+    assert.equal(await db.get('SELECT id FROM ai_actions WHERE task_id=?', [task.id]), null);
+  } finally { await cleanup(task.id); }
+});
+
 test('V26: cancellation releases only a live claim and does not consume a retry', async () => {
   const task = await newTask('cancelled');
   try {

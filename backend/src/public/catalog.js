@@ -24,58 +24,76 @@ function pubProduct(row, stock, priceInfo) {
 
 const { availability } = require('./pricing-engine');
 
+// Share only identical pending public reads, after rate limiting.
+// Pricing at checkout still runs independently inside its transaction.
+const pendingLists = new Map();
+
 // GET /api/public/products?page&limit&search&category&sort
 router.get('/products', __lim, async (req, res) => {
   try {
-    const requested = Number(req.query.page);
-    const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
-    const limit = Math.min(50, Math.max(1, Math.trunc(Number(req.query.limit)) || 20));
-    const category = String(req.query.category || '').trim();
-    const sort = String(req.query.sort || 'sort').trim();
-    const search = norm(String(req.query.search || '').slice(0,150));
-    const channel = 'web';
-    const band = /^(\d{1,10})-(\d{0,10})$/.exec(String(req.query.price || ''));
-    const priceSort = sort === 'price_asc' || sort === 'price_desc';
-    const params = [];
-    let where = 'COALESCE(is_published, TRUE) IS TRUE';
-    if (req.query.sku != null) {
-      const skus = [].concat(req.query.sku);
-      if (skus.length > 20 || skus.some(v=>typeof v !== 'string' || v.length>32 || !v.trim()))
-        throw new AppError('VALIDATION','Danh sách mã sản phẩm không hợp lệ.',400);
-      where += ' AND sku=ANY(?::text[])';
-      params.push(skus);
+    const key = req.originalUrl;
+    let pending = pendingLists.get(key);
+    if (!pending) {
+      pending = listProducts(req.query);
+      if (pendingLists.size < 64) {
+        pending = pending.finally(() => pendingLists.delete(key));
+        pendingLists.set(key, pending);
+      }
     }
-    if (category) {
-      where += " AND (COALESCE(NULLIF(category,''),'cafe')=? OR (?='combo' AND is_combo))";
-      params.push(category,category);
-    }
-    for (const word of search.split(' ').filter(Boolean)) {
-      where += " AND regexp_replace(translate(normalize(lower(concat_ws(' ',name,sku,slug,description)),NFD),'đ','d'),'[\u0300-\u036f]','','g') LIKE ?";
-      params.push('%'+word+'%');
-    }
-    let prices;
-    const offset = Math.min(Number.MAX_SAFE_INTEGER,(page-1)*limit);
-    const byPrice = band || priceSort;
-    const order = sort === 'new' ? 'sort_order DESC,name DESC,sku DESC' : 'sort_order,name,sku';
-    const query = 'SELECT * FROM products WHERE '+where+' ORDER BY '+order;
-    let rows = byPrice ? await all(query,params) : await all(query+' LIMIT ? OFFSET ?',[...params,limit,offset]);
-    if (byPrice) {
-      prices = await resolvePrices(rows, channel);
-      const price = row => Number(prices.get(row.sku).price);
-      if (band) rows = rows.filter(row => price(row) >= Number(band[1]) && (!band[2] || price(row) < Number(band[2])));
-      if (priceSort) rows.sort((a,b) => (price(a) - price(b)) * (sort === 'price_asc' ? 1 : -1));
-    }
-
-
-    const total = byPrice ? rows.length : Number((await get('SELECT COUNT(*) AS n FROM products WHERE '+where,params)).n);
-    const visible = byPrice ? rows.slice(offset,offset+limit) : rows;
-    prices ||= await resolvePrices(visible, channel);
-    const stock = await availability(null, visible);
-    const items = visible.map(r => pubProduct(r, stock.get(r.sku), prices.get(r.sku)));
+    const data = await pending;
     res.set('Cache-Control', 'public, max-age=10');
-    return ok(res, { items, meta: { page, limit, total } });
+    return ok(res, data);
   } catch (e) { return fail(res, e); }
 });
+
+async function listProducts(queryParams) {
+  const requested = Number(queryParams.page);
+  const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+  const limit = Math.min(50, Math.max(1, Math.trunc(Number(queryParams.limit)) || 20));
+  const category = String(queryParams.category || '').trim();
+  const sort = String(queryParams.sort || 'sort').trim();
+  const search = norm(String(queryParams.search || '').slice(0,150));
+  const channel = 'web';
+  const band = /^(\d{1,10})-(\d{0,10})$/.exec(String(queryParams.price || ''));
+  const priceSort = sort === 'price_asc' || sort === 'price_desc';
+  const params = [];
+  let where = 'COALESCE(is_published, TRUE) IS TRUE';
+  if (queryParams.sku != null) {
+    const skus = [].concat(queryParams.sku);
+    if (skus.length > 20 || skus.some(v=>typeof v !== 'string' || v.length>32 || !v.trim()))
+      throw new AppError('VALIDATION','Danh sách mã sản phẩm không hợp lệ.',400);
+    where += ' AND sku=ANY(?::text[])';
+    params.push(skus);
+  }
+  if (category) {
+    where += " AND (COALESCE(NULLIF(category,''),'cafe')=? OR (?='combo' AND is_combo))";
+    params.push(category,category);
+  }
+  for (const word of search.split(' ').filter(Boolean)) {
+    where += " AND regexp_replace(translate(normalize(lower(concat_ws(' ',name,sku,slug,description)),NFD),'đ','d'),'[\u0300-\u036f]','','g') LIKE ?";
+    params.push('%'+word+'%');
+  }
+  let prices;
+  const offset = Math.min(Number.MAX_SAFE_INTEGER,(page-1)*limit);
+  const byPrice = band || priceSort;
+  const order = sort === 'new' ? 'sort_order DESC,name DESC,sku DESC' : 'sort_order,name,sku';
+  const fields = byPrice ? '*' : '*, COUNT(*) OVER () AS matched_count';
+  const query = 'SELECT '+fields+' FROM products WHERE '+where+' ORDER BY '+order;
+  let rows = byPrice ? await all(query,params) : await all(query+' LIMIT ? OFFSET ?',[...params,limit,offset]);
+  if (byPrice) {
+    prices = await resolvePrices(rows, channel);
+    const price = row => Number(prices.get(row.sku).price);
+    if (band) rows = rows.filter(row => price(row) >= Number(band[1]) && (!band[2] || price(row) < Number(band[2])));
+    if (priceSort) rows.sort((a,b) => (price(a) - price(b)) * (sort === 'price_asc' ? 1 : -1));
+  }
+  let total = rows.length;
+  if (!byPrice && rows.length) total = Number(rows[0].matched_count);
+  else if (!byPrice && offset) total = Number((await get('SELECT COUNT(*) AS n FROM products WHERE '+where,params)).n);
+  const visible = byPrice ? rows.slice(offset,offset+limit) : rows;
+  const [resolved, stock] = await Promise.all([prices || resolvePrices(visible, channel), availability(null, visible)]);
+  const items = visible.map(r => pubProduct(r, stock.get(r.sku), resolved.get(r.sku)));
+  return { items, meta: { page, limit, total } };
+}
 
 router.get('/products/:slug', __lim, async (req, res) => {
   try {

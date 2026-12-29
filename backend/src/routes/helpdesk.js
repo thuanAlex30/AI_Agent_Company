@@ -10,7 +10,7 @@ const notify = require('../common/notify');
 const router = express.Router();
 router.use(authenticate);
 
-const AGENT_URL = process.env.AGENT_URL || 'http://localhost:3100';
+const { agentRequest } = require('../common/agent-request');
 const cfgKeys = require('../config');
 const AGENT_KEY = cfgKeys.AGENT_INTERNAL_KEY;
 
@@ -18,26 +18,15 @@ const AGENT_KEY = cfgKeys.AGENT_INTERNAL_KEY;
 // Backend giu auth + RBAC + rate-limit; agent giu rule-engine + RAG + guardrail.
 router.post('/cskh/chat', requirePerm('chat.write'), chatLimiter, async (req, res) => {
   try {
-    const r = await fetch(AGENT_URL + '/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-agent-key': AGENT_KEY },
-      body: JSON.stringify({
-        message: req.body.message || '',
-        phone: req.body.phone || null,
-        otp: req.body.otp || null,
-        customer_id: req.body.customer_id || null,
-        actor: req.user.username,
-      }),
+    const customerId = require('../common/validate').reqIntPos(req.body, 'customer_id', { optional: true }) ?? null;
+    if (customerId != null) await assertBusinessScope(null, req.user, 'customers', customerId);
+    const data = await agentRequest('/chat', {
+      key: AGENT_KEY, res, headers: { 'x-request-id': req.requestId || '' },
+      payload: { message: req.body.message || '', phone: req.body.phone || null,
+        otp: req.body.otp || null, customer_id: customerId, actor: req.user.username },
     });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok || body.ok === false) {
-      const msg = (body.error && body.error.message) || ('Agent HTTP ' + r.status);
-      return fail(res, { status: r.status === 503 ? 503 : 502, code: 'AGENT', message: msg });
-    }
-    return ok(res, { ...body.data, channel: 'web' });
-  } catch (e) {
-    return fail(res, { status: 503, code: 'AGENT', message: 'Agent offline: ' + String(e.message).slice(0, 150) });
-  }
+    return ok(res, { ...data, channel: 'web' });
+  } catch (e) { return fail(res, e); }
 });
 
 // Phase 3: tickets theo resource_dept (cskh xem het ticket; sales chi thay

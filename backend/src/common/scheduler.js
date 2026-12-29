@@ -43,19 +43,21 @@ async function withLeader(fn, name = 'tick') {
   const client = standalone ? new (require('pg').Client)(buildPoolConfig()) : await require('./db').getPool().connect();
   let held = false;
   let destroy = false;
+  const onError = () => { destroy = true; };
+  client.on('error', onError);
   try {
-    if (standalone) {
-      client.on('error', () => { destroy = true; });
-      await client.connect();
-    }
+    if (standalone) await client.connect();
     const lock = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [key]);
     held = !!lock.rows[0]?.ok;
     if (!held) return null;
-    return await fn(client);
+    const result = await fn(client);
+    if (destroy) throw new Error('Scheduler lock connection lost');
+    return result;
   } finally {
     try {
       if (held) await client.query('SELECT pg_advisory_unlock($1)', [key]);
     } catch { destroy = true; }
+    client.off('error', onError);
     if (standalone) await client.end();
     else client.release(destroy);
   }
@@ -68,9 +70,12 @@ async function runWindow(client, name, window, fn) {
     `INSERT INTO scheduler_runs(job_name,window_key) VALUES($1,$2)
      ON CONFLICT(job_name,window_key) DO UPDATE
         SET attempts=scheduler_runs.attempts+1,status='running',started_at=NOW(),finished_at=NULL
-      WHERE scheduler_runs.status='running' OR (scheduler_runs.status='failed' AND scheduler_runs.attempts < 5)
+      WHERE scheduler_runs.status IN ('running','failed') AND scheduler_runs.attempts < 5
      RETURNING attempts`, [name, window]);
   if (!claim.rows.length) {
+    // The session lock proves no other runner owns this abandoned window.
+    await client.query(`UPDATE scheduler_runs SET status='failed', finished_at=NOW()
+      WHERE job_name=$1 AND window_key=$2 AND status='running' AND attempts>=5`, [name, window]);
     const row = await client.query('SELECT status FROM scheduler_runs WHERE job_name=$1 AND window_key=$2', [name, window]);
     last.set(name, { window, status: row.rows[0]?.status || 'unknown' });
     return;
@@ -79,18 +84,19 @@ async function runWindow(client, name, window, fn) {
   const started = performance.now();
   const finish = async (status) => {
     const result = await client.query(
-      'UPDATE scheduler_runs SET status=$1,finished_at=NOW() WHERE job_name=$2 AND window_key=$3 AND attempts=$4',
+      'UPDATE scheduler_runs SET status=$1,finished_at=NOW() WHERE job_name=$2 AND window_key=$3 AND attempts=$4 AND status=\'running\'',
       [status, name, window, attempt]);
     if (result.rowCount !== 1) throw new Error('Scheduler window ownership changed');
     last.set(name, { window, status, attempt, duration_ms:Math.round(performance.now()-started), finished_at: new Date().toISOString() });
   };
   try {
     await fn();
-    await finish('completed');
   } catch (err) {
     await finish('failed');
     throw err;
   }
+  // A lost completion acknowledgement must never overwrite a committed result.
+  await finish('completed');
 }
 
 function runJob(name, window, fn) {
@@ -281,17 +287,13 @@ function kickAiRealtime(reason = 'event') {
 }
 
 async function morningBrief(day) {
-  const url = process.env.AGENT_URL || 'http://localhost:3100';
-  const response = await fetch(url + '/brief?include_agents=1', {
-    signal: AbortSignal.timeout(90000),
-    headers: { 'x-agent-key': require('../config').AGENT_INTERNAL_KEY },
+  const data = await require('./agent-request').agentRequest('/brief?include_agents=1', {
+    key: require('../config').AGENT_INTERNAL_KEY, timeoutMs: 90000,
   });
-  if (!response.ok) throw new Error(`Agent brief HTTP ${response.status}`);
-  const body = await response.json();
-  if (!body.ok || !body.data?.agents || !body.data.markdown) throw new Error('Incomplete agent brief');
+  if (!data.agents || !data.markdown) throw new Error('Incomplete agent brief');
   const orc = require('../modules/ai/orchestrator');
   let queued = 0;
-  for (const [key, a] of Object.entries(body.data.agents)) {
+  for (const [key, a] of Object.entries(data.agents)) {
     if (!a || !['critical', 'attention'].includes(a.status)) continue;
     const ev = await orc.emitEvent({
       event_type: 'agent_finding', entity_type: 'ai_agents', dept_code: a.dept || null, required: true,
@@ -301,7 +303,7 @@ async function morningBrief(day) {
     });
     if (ev?.queued) queued += 1;
   }
-  logger.info('cron 8h05: agent brief', { queued, length: body.data.markdown.length });
+  logger.info('cron 8h05: agent brief', { queued, length: data.markdown.length });
 }
 
 function runBackup() {

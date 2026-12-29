@@ -37,6 +37,26 @@ async function onhand(sku) {
   return Number(r?.s || 0);
 }
 
+test('V29 stock lock admits order item references while excluding a second stock writer', async () => {
+  const { Client } = require('pg');
+  const peer = new Client(require('../src/db/database').buildPoolConfig());
+  await peer.connect();
+  try {
+    await peer.query('BEGIN');
+    const sku = 'BANH-01';
+    const key = await peer.query('SELECT sku FROM products WHERE sku=$1 FOR KEY SHARE', [sku]);
+    assert.equal(key.rowCount, 1);
+    await db.tx(async c => {
+      await c.query("SET LOCAL lock_timeout='1s'");
+      const count = await supplyService.readOnhand(c, sku);
+      assert.ok(Number.isSafeInteger(count));
+      await assert.rejects(peer.query('SELECT sku FROM products WHERE sku=$1 FOR NO KEY UPDATE NOWAIT', [sku]), {code:'55P03'});
+    }, { retries:0 });
+  } finally {
+    await peer.end();
+  }
+});
+
 // --- TX-02: khong oversell --------------------------------------------------
 test('tx02: hai don song song khong lam ton kho am (khong oversell)', async () => {
   const sku = uid('RACE-SKU');

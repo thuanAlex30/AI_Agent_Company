@@ -16,6 +16,10 @@ const { reqIntPos } = require('../../common/validate');
 
 function validateArguments(args) {
   const invalid = () => { throw new AppError('VALIDATION', 'Tham so tool khong hop le', 400); };
+  if (!args || typeof args !== 'object' || Array.isArray(args)) invalid();
+  for (const key of ['actor', 'role', 'permissions', 'delegated_user', 'self_requested', 'fence', 'claim_generation', 'claimed_by', 'verification', 'verified']) {
+    if (Object.hasOwn(args, key)) invalid();
+  }
   function check(value, depth) {
     if (depth > 16) invalid();
     if (!value || typeof value !== 'object') return;
@@ -48,7 +52,8 @@ function checkDelegation(ctx, instructions, assignee, level) {
   if (typeof parsed === 'string') {
     try { parsed = JSON.parse(parsed); } catch { return; } // Free text is for human review.
   }
-  if (parsed?.tool && (String(assignee ?? '') !== String(ctx.actor.id) || !(Number(level) <= ctx.level))) {
+  if (parsed?.tool && (parsed.tool === 'task.create' || String(assignee ?? '') !== String(ctx.actor.id)
+      || !Number.isInteger(Number(level)) || Number(level) < 1 || Number(level) > ctx.level)) {
     throw new AppError('FORBIDDEN', 'Khong duoc tu uy quyen thuc thi cho danh tinh khac hoac nang muc tu chu', 403);
   }
 }
@@ -85,11 +90,9 @@ const TOOLS = {
       const rows = await require('./tasks').listTasks(ctx.conn, {
         status: optStr(args.status, 40), dept_code: optStr(args.dept_code, 40),
         assignee_user: args.assignee_user || null, assignee_agent: optStr(args.assignee_agent, 40),
-        limit: args.limit || 100,
+        limit: args.limit || 100, actor: ctx.actor,
       });
-      // Loc lai theo pham vi that (ke ca khi khong truyen dept_code).
-      const visible = s.allDepts ? rows : rows.filter((r) => r.dept_code && s.depts.includes(String(r.dept_code)));
-      return { output: visible, entity: { type: 'ai_tasks', id: null } };
+      return { output: rows, entity: { type: 'ai_tasks', id: null } };
     },
   },
   'event.list': {
@@ -161,6 +164,16 @@ const TOOLS = {
       // Giao cho nguoi khac phai trong cung pham vi va la tai khoan that.
       const assigneeUser = args.assignee_user ? Number(args.assignee_user) : null;
       checkDelegation(ctx, args.instructions, assigneeUser, args.autonomy_level ?? 1);
+      if (args.parent_task_id != null) {
+        if (ctx.taskId != null && String(args.parent_task_id) !== String(ctx.taskId)) {
+          throw new AppError('CONFLICT', 'Task cha khong khop', 409);
+        }
+        const parent = await ctx.conn.get('SELECT dept_code, status FROM ai_tasks WHERE id=? FOR SHARE', [args.parent_task_id]);
+        if (!parent || !['assigned', 'accepted', 'in_progress'].includes(parent.status)) {
+          throw new AppError('CONFLICT', 'Task cha khong con mo', 409);
+        }
+        enforceDept(ctx.actor, parent.dept_code, 'ai_tasks');
+      }
       if (args.plan_id != null) {
         const plan = await ctx.conn.get('SELECT dept_code,status FROM ai_plans WHERE id=? FOR SHARE', [args.plan_id]);
         if (!plan || !['proposed', 'running', 'needs_human'].includes(plan.status)) {
@@ -172,7 +185,7 @@ const TOOLS = {
         const u = await ctx.conn.get('SELECT u.id, u.role, u.account_status, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?', [assigneeUser]);
         if (!u) throw new AppError('VALIDATION', 'assignee_user khong ton tai', 400);
         if (String(u.account_status || 'active') !== 'active') throw new AppError('VALIDATION', 'assignee_user khong hoat dong', 400);
-        if (u.dept_code && !canAccessDept(ctx.actor, u.dept_code)) {
+        if (String(u.id) !== String(ctx.actor.id) && !canAccessDept(ctx.actor, u.dept_code)) {
           throw new AppError('FORBIDDEN', `Khong duoc giao viec cho nhan su phong ban ${u.dept_code}`, 403);
         }
       }
@@ -212,7 +225,7 @@ const TOOLS = {
       if (args.user_id) {
         const u = await ctx.conn.get('SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?', [Number(args.user_id)]);
         if (!u) throw new AppError('VALIDATION', 'user_id khong ton tai', 400);
-        if (u.dept_code && !require('../../common/scope').canAccessDept(ctx.actor, u.dept_code)) {
+        if (String(u.id) !== String(ctx.actor.id) && !require('../../common/scope').canAccessDept(ctx.actor, u.dept_code)) {
           throw new AppError('FORBIDDEN', `Khong duoc giao viec cho nhan su phong ban ${u.dept_code}`, 403);
         }
       }
@@ -231,10 +244,16 @@ const TOOLS = {
         throw new AppError('VALIDATION', 'Can task dich khac va trang thai hoac bang chung', 400);
       }
       const tasks = require('./tasks');
-      const target = await ctx.conn.lock('SELECT id, dept_code, claimed_by FROM ai_tasks WHERE id=?', [id]);
+      const target = await ctx.conn.lock('SELECT id, dept_code, claimed_by, assignee_user, status FROM ai_tasks WHERE id=?', [id]);
       if (!target) throw new AppError('NOT_FOUND', 'Khong tim thay task', 404);
       require('../../common/scope').enforceDept(ctx.actor, target.dept_code, 'ai_tasks');
-      if (target.claimed_by) throw new AppError('CONFLICT', 'Task dang co worker', 409);
+      if (target.assignee_user && String(target.assignee_user) !== String(ctx.actor.id)) {
+        throw new AppError('FORBIDDEN', 'Task dang giao cho nguoi khac', 403);
+      }
+      if (target.claimed_by || ['completed', 'cancelled', 'escalated'].includes(target.status)
+          || await ctx.conn.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over')", [id])) {
+        throw new AppError('CONFLICT', 'Task da dong hoac dang co nguoi xu ly', 409);
+      }
       if (args.evidence && typeof args.evidence === 'object') {
         await tasks.addEvidence(ctx.conn, id, args.evidence, { actor: ctx.agentKey || 'orchestrator', actorType: 'ai' });
       }
@@ -271,7 +290,7 @@ const TOOLS = {
         `SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id IN (${ph})`, recipients);
       if (rows.length !== recipients.length) throw new AppError('VALIDATION', 'user_ids co tai khoan khong ton tai', 400);
       for (const r of rows) {
-        if (r.dept_code && !canAccessDept(ctx.actor, r.dept_code)) {
+        if (String(r.id) !== String(ctx.actor.id) && !canAccessDept(ctx.actor, r.dept_code)) {
           throw new AppError('FORBIDDEN', `Khong duoc gui thong bao cho nhan su phong ban ${r.dept_code}`, 403);
         }
       }
