@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import OpsTab from './OpsTab.jsx';
+import { createUnconfirmedRequests } from '../hooks/useUnconfirmedRequest.js';
 import ProductTab from './ProductTab.jsx';
 import CeoTab from './CeoTab.jsx';
 import HrTab from './HrTab.jsx';
@@ -128,6 +129,38 @@ describe('Tab: loading / error / empty / CRUD', () => {
     // Header cua tab render (khong crash khi danh sach rong)
     expect(screen.getAllByText('Nhân sự').length).toBeGreaterThan(0);
   });
+});
+
+it('replays the original receipt after COMMIT_UNKNOWN and tab remount', async () => {
+  const requests = [];
+  const store = createUnconfirmedRequests();
+  mockFetch({
+    '/api/products': () => ({ body: okBody([{ sku: 'CF1', name: 'Cà phê' }]) }),
+    '/api/purchase-orders': () => ({ body: okBody([
+      { id: 12, code: 'P12', amount: 120000, status: requests.length ? 'received' : 'approved' },
+    ]) }),
+    '/api/purchase-orders/12/receive': ({ init }) => {
+      requests.push(init);
+      if (requests.length === 1) return { status: 503, body: { ok: false, error: { code: 'COMMIT_UNKNOWN' } } };
+      return { body: okBody({ id: 12, status: 'received', deduped: true }) };
+    },
+  });
+  const tab = <OpsTab toast={noop} permissions={['products.read', 'purchase_orders.read', 'po.write']} unconfirmedRequests={store} />;
+  const first = render(tab);
+  await userEvent.click(await screen.findByRole('button', { name: 'Nhập hàng' }));
+  await userEvent.selectOptions(screen.getByLabelText('Sản phẩm 1'), 'CF1');
+  fireEvent.change(screen.getByLabelText('Số lượng nhận 1'), { target: { value: '3' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Xác nhận nhập hàng' }));
+  await screen.findByRole('button', { name: 'Gửi lại phiếu cũ' });
+  first.unmount();
+  render(tab);
+  await userEvent.click(await screen.findByRole('button', { name: 'Xem lại phiếu nhập' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Gửi lại phiếu cũ' }));
+  await waitFor(() => expect(store.get('po-receipt')).toBeNull());
+  expect(requests).toHaveLength(2);
+  expect(requests[0].headers['Idempotency-Key']).toBeTruthy();
+  expect(requests[1].headers['Idempotency-Key']).toBe(requests[0].headers['Idempotency-Key']);
+  expect(requests[1].body).toBe(requests[0].body);
 });
 
 it('nhận đơn mua đã duyệt bằng SKU và số lượng thực nhận, ngăn nhập trùng', async () => {

@@ -62,7 +62,7 @@ export default function HrTab({ toast, permissions }) {
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="stat-strip" aria-label="Tóm tắt nhân sự">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt nhân sự">
         <div className="stat-box"><span>Nhân sự</span><b>{list.length}</b><em>trong danh sách đã tải</em></div>
         <div className="stat-box"><span>Có mặt hôm nay</span><b>{today ? presentToday : '—'}</b><em>{today ? today.length + ' bản ghi chấm công' : 'bấm “Hôm nay” để tải'}</em></div>
         <div className="stat-box"><span>Hồ sơ có lương</span><b>{withSalary}</b><em>đã lọc theo quyền</em></div>

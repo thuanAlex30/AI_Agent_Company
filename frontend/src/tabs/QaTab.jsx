@@ -40,7 +40,7 @@ export default function QaTab({ toast, permissions }) {
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="kpis" role="list" aria-label="Chỉ số chất lượng">
+      <div className="kpis" role="group" aria-label="Chỉ số chất lượng">
         <KpiCard label="Tỷ lệ đạt" value={passPct == null ? '—' : passPct + '%'} hint="trên số lượt có kết quả" icon="qa" tone={passPct == null ? 'neutral' : passPct >= 95 ? 'ok' : passPct >= 80 ? 'warn' : 'err'} />
         <KpiCard label="Đạt / đã tải" value={`${passed}/${t}`} hint="lượt kiểm tra đã ghi" icon="chart" />
         <KpiCard label="Không đạt" value={f} hint="trong lịch sử đã tải" icon="alert" tone={f ? 'err' : 'ok'} />

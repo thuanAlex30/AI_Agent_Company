@@ -9,7 +9,21 @@ import { Icon } from '../components/icons.jsx';
 // [U2] Tab Phê duyệt riêng: mã chứng từ, số tiền, người đề xuất, ngày; xác nhận + lý do trước khi quyết định.
 const PAGE_SIZE = 20;
 const APPROVAL_LIMIT = 100;
-const fmtDate = (v) => (v ? String(v).replace('T', ' ').slice(0, 16) : '—');
+const dateFormat = new Intl.DateTimeFormat('vi-VN', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
+});
+function fmtDate(value) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? dateFormat.format(time) : '—';
+}
+
+function waitingTime(createdAt, updatedAt) {
+  const minutes = Math.floor((new Date(updatedAt).getTime() - Date.parse(createdAt)) / 60000);
+  if (!updatedAt || !Number.isFinite(minutes) || minutes < 0) return '—';
+  if (minutes < 60) return minutes + ' phút';
+  if (minutes < 1440) return Math.floor(minutes / 60) + ' giờ';
+  return Math.floor(minutes / 1440) + ' ngày';
+}
 const requesterName = (a) => a.requester_username || (a.requester != null ? 'Người dùng #' + a.requester : 'Hệ thống');
 const summaryColumns = [
   { key: 'ref_code', head: 'Mã chứng từ', render: (a) => <>
@@ -80,7 +94,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
-      <div className="stat-strip" aria-label="Tóm tắt phê duyệt">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt phê duyệt">
         <button type="button" className="stat-box" aria-controls="approvals-list"
           onClick={() => { setTab('pending'); jumpToSection('approvals-list'); }}><span>Chờ quyết định</span><b>{waiting}</b><em>trên {waiting + history} bước duyệt</em></button>
         <div className="stat-box stat-amount"><span>Giá trị chờ duyệt</span><b>{pendingValue == null ? '—' : fmtVND(pendingValue)}</b><em>mỗi chứng từ tính một lần</em></div>
@@ -109,6 +123,8 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
         {tab === 'pending' ? <DataTable detailTitle="Chi tiết đề xuất" caption="Danh sách phê duyệt đang chờ"
           columns={[
             ...summaryColumns,
+            { key: 'waiting', head: 'Đã chờ lúc tải', sortValue: a => -Date.parse(a.created_at),
+              render: a => waitingTime(a.created_at, lastUpdated) },
             ...(canDecide ? [{
               key: 'act', head: 'Thao tác', render: (a) => user?.id != null && String(a.requester) === String(user.id) ? <span>Do bạn đề xuất</span> : (
                 <span className="btn-row">
@@ -144,6 +160,7 @@ export default function ApprovalsTab({ toast, canDecide, user }) {
               {confirm.approval.ref_type === 'contract' && <div><dt>Phiên bản hợp đồng</dt><dd>{confirm.approval.contract_revision ?? '—'}</dd></div>}
               {confirm.approval.ref_amount != null && <div><dt>Số tiền</dt><dd>{fmtVND(confirm.approval.ref_amount)}</dd></div>}
               <div><dt>Người đề xuất</dt><dd>{requesterName(confirm.approval)}</dd></div>
+              <div><dt>Đã chờ lúc tải</dt><dd>{waitingTime(confirm.approval.created_at, lastUpdated)}</dd></div>
               <div><dt>Thời điểm đề xuất</dt><dd>{fmtDate(confirm.approval.created_at)}</dd></div>
               {confirm.approval.note && <div><dt>Lý do đề xuất</dt><dd>{confirm.approval.note}</dd></div>}
             </dl>

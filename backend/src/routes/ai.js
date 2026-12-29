@@ -250,9 +250,9 @@ router.get('/ai/me', async (req, res) => {
     const takeover = await db.query(
       `SELECT f.id, f.task_id, f.agent_key, f.reason, f.severity, f.status, f.created_at, t.code AS task_code, t.dept_code
          FROM ai_fallback f LEFT JOIN ai_tasks t ON t.id=f.task_id
-        WHERE f.status='open' AND (f.assigned_user=? OR (? IS NOT NULL AND t.dept_code=?))
+        WHERE f.status='open' AND (f.assigned_user=? OR t.dept_code=?)
         ORDER BY CASE f.severity WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, f.id DESC
-        LIMIT 50`, [uid, dept, dept]
+        LIMIT 50`, [uid, dept]
     );
     const overdue = myTasks.filter((t) => t.sla_due_at && new Date(t.sla_due_at).getTime() < Date.now()
       && !['completed', 'cancelled'].includes(String(t.status))).length;

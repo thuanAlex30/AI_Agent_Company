@@ -88,6 +88,7 @@ const TONE = {
   ok: 'ok', success: 'ok', done: 'ok', pass: 'ok', resolved: 'ok', approved: 'ok', active: 'ok', matched: 'ok', present: 'ok', delivered: 'ok', signed: 'ok', won: 'ok', paid: 'ok',
   warn: 'warn', pending: 'warn', processing: 'warn', fixing: 'warn', shipping: 'warn', normal: 'warn', medium: 'warn', in_progress: 'warn', pending_approval: 'warn', open: 'warn', draft: 'warn', partial: 'warn', idea: 'info',
   err: 'err', bad: 'err', fail: 'err', failed: 'err', rejected: 'err', urgent: 'err', critical: 'err', high: 'err', p1: 'err', overdue: 'err', cancelled: 'err', canceled: 'err', refunded: 'err', lost: 'err',
+  verified: 'ok', retrying: 'warn', verification_pending: 'warn', human_takeover: 'warn', degraded: 'warn', unavailable: 'err',
   info: 'info', low: 'info', easy: 'info', spec: 'info', unpaid: 'info', current: 'info', held: 'warn', refund_queued: 'warn',
 };
 const LABEL_VI = {
@@ -110,6 +111,9 @@ const LABEL_VI = {
   fact: 'Đã xác minh', strong_inference: 'Suy luận mạnh', weak_inference: 'Suy luận yếu', hypothesis: 'Giả thuyết',
   online: 'Trực tuyến', offline: 'Ngoại tuyến', degraded: 'Suy giảm', disabled: 'Đã tắt',
   completed: 'Đã hoàn thành', failed: 'Thất bại', executed: 'Đã thực thi', denied: 'Bị từ chối',
+  verified: 'Đã xác minh', verification_pending: 'Chờ xác minh', retrying: 'Đang thử lại',
+  human_takeover: 'Người tiếp quản', unavailable: 'Không khả dụng',
+  sql: 'Lead đủ điều kiện bán hàng', mql: 'Lead đủ điều kiện tiếp thị',
   escalated: 'Đã chuyển cấp', unknown: 'Chưa xác định', not_registered: 'Chưa đăng ký',
 };
 export function statusLabel(value) {
@@ -441,7 +445,19 @@ export function DataTable({ entity, breakdown, caption, columns, rows, keyOf, em
               {wideTable ? 'Dạng thẻ' : 'Dạng bảng'}
             </button>
           </div>
-          {overflow.inline && <span className="tbl-scroll-hint" id={scrollHintId}><Icon name="arrowRight" size={13} />Cuộn ngang để xem thêm cột</span>}
+          {overflow.inline && <div className="tbl-scroll-hint" role="group" aria-label="Cuộn cột">
+            <span id={scrollHintId}>Cuộn ngang</span>
+            {[-1, 1].map(direction => (
+              <button key={direction} type="button" className="btn small ghost"
+                aria-label={direction < 0 ? 'Xem cột bên trái' : 'Xem cột bên phải'}
+                onClick={() => {
+                  const region = viewportRef.current;
+                  region.scrollBy({ left: direction * Math.floor(region.clientWidth * 0.8) });
+                }}>
+                <Icon name="chevronRight" size={16} />
+              </button>
+            ))}
+          </div>}
           {columns.length > 2 && <div className="pop-wrap" ref={colsRef} onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setColsOpen(false);
           }}>
@@ -639,8 +655,10 @@ export function ConfirmDialog({ open, title, body, confirmLabel = 'Xác nhận',
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
-    if (open && busy && !dlgRef.current?.contains(document.activeElement)) dlgRef.current?.focus({ preventScroll: true });
-  }, [open, busy]);
+    if (open && document.activeElement === document.body) {
+      dlgRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, busy, disabled]);
   if (!open) return null;
   return createPortal(
     <div className="dlg-scrim" onClick={(e) => { if (e.target === e.currentTarget && !busy) close?.(); }}>

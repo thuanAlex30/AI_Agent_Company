@@ -89,7 +89,9 @@ export default function NotificationsTab({ notif, toast, onNotificationNavigate 
           <span className="page-meta-line">
             <Icon name="bell" size={13} />
             {notif?.loading && !items.length ? 'Đang tải' : notif?.loadError && !notif.lastSynced ? 'Chưa tải được' : unread ? unread + ' chưa đọc' : '0 chưa đọc'}
-            {notif && notif.state === 'live' && <span className="badge mini ok"><i className="badge-dot" />Đã kết nối</span>}
+            {notif?.state === 'live' && (notif.loadError
+              ? <span className="badge mini warn" role="status">Đã kết nối · Lịch sử chưa đồng bộ</span>
+              : <span className="badge mini ok"><i className="badge-dot" />Đã kết nối</span>)}
             {notif && notif.state === 'connecting' && <span className="badge mini neutral"><i className="badge-dot" />Đang kết nối…</span>}
             {(notif && (notif.state === 'reconnecting' || notif.state === 'retrying')) && <span className="badge mini warn"><i className="badge-dot" />Đang kết nối lại</span>}
             {notif && notif.state === 'offline' && <span className="badge mini neutral"><i className="badge-dot" />Chưa kết nối trực tiếp</span>}

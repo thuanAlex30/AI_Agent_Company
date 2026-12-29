@@ -1,13 +1,16 @@
 import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import SalesTrend from '../components/SalesTrend.jsx';
 import { useEffect, useMemo, useState } from 'react';
-import { api, fmtVND, sumVND, uuid } from '../api.js';
+import { api, fmtVND, sumVND, wholeVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { normText } from '../hooks/useSearch.js';
 import { ConfirmDialog, DataTable, EmptyState, ErrorState, FormField, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, Timeline, useMutation } from '../components/ui.jsx';
 import { Icon } from '../components/icons.jsx';
 
+const approvalStates = new Set(['approved', 'rejected', 'pending_approval']);
+const approvalOf = order => order.approval_status || [order.fulfillment_status, order.status].find(state => approvalStates.has(state));
+const shippingOf = order => approvalStates.has(order.fulfillment_status) ? null : order.fulfillment_status;
 const paymentOf = o => o.payment_status || (['paid', 'partial', 'refunded', 'unpaid'].includes(o.status) ? o.status : null);
 
 async function loadSales(access, { signal, previous, events } = {}) {
@@ -172,6 +175,17 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
   const custOptions = customers.map((c) => ({ value: String(c.id), label: `${c.name}${c.code ? ' (' + c.code + ')' : ''}${c.phone ? ' · ' + c.phone : ''}` }));
   const prodOptions = products.map((p) => ({ value: p.sku, label: `${p.name ? p.name + ' — ' : ''}${p.sku}` }));
 
+  const prices = new Map(products.map(product => [product.sku, wholeVND(product.price)]));
+  function estimateFor(items) {
+    if (productError || error || !items.length || order.pending) return null;
+    return sumVND(items, line => {
+      const price = prices.get(line.sku);
+      const qty = Number(line.qty);
+      return price == null || !Number.isSafeInteger(qty) || qty < 1 ? null : price * BigInt(qty);
+    });
+  }
+  const estimate = estimateFor(shownLines);
+
   const canCancel = (o) => {
     const pay = paymentOf(o);
     const ful = o.fulfillment_status || '';
@@ -205,7 +219,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
         actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
 
-      <div className="stat-strip" aria-label="Tóm tắt kinh doanh">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt kinh doanh">
         {leadsAllowed && <div className="stat-box"><span>Cơ hội đang mở</span><b>{leadError ? '—' : openLeads}</b><em>{leadError ? 'Chưa tải được' : leads.length + ' khách tiềm năng'}</em></div>}
         <div className="stat-box"><span>Đơn hàng</span><b>{orderError ? '—' : orders.length}</b><em>trong danh sách đã tải</em></div>
         <div className="stat-box stat-amount"><span>Giá trị đơn hiển thị</span><b>{orderError ? '—' : fmtVND(orderValue)}</b><em>không phải doanh thu đã duyệt</em></div>
@@ -230,27 +244,47 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
             <form data-unsaved={!!(cust || lines.length > 1 || lines.some(line => line.sku || String(line.qty) !== "1")) || undefined} onSubmit={(e) => {
               e.preventDefault();
               if (order.pending) return;
-              if (!cust) { toast('Chọn khách hàng', 'err'); return; }
-              if (shownLines.some((l) => !l.sku || !Number.isSafeInteger(Number(l.qty)) || Number(l.qty) < 1)) { toast('Chọn sản phẩm và nhập số lượng hợp lệ cho từng dòng.', 'err'); return; }
+              if (!cust) {
+                e.currentTarget.querySelector('#order-customer').focus();
+                toast('Chọn khách hàng', 'err');
+                return;
+              }
+              const invalid = shownLines.findIndex(l => !l.sku || !Number.isSafeInteger(Number(l.qty)) || Number(l.qty) < 1);
+              if (invalid >= 0) {
+                const field = shownLines[invalid].sku ? 'qty' : 'sku';
+                e.currentTarget.querySelector(`#order-${field}-${invalid}`).focus();
+                toast('Chọn sản phẩm và nhập số lượng hợp lệ cho từng dòng.', 'err');
+                return;
+              }
               const items = shownLines.map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
               m.setError(null);
               setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: uuid() } });
             }}>
-              <fieldset className="workspace-fieldset" disabled={!!order.pending || m.busy || !ordersWritable || !!customerError || !!productError}>
-              <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" value={cust?.id} onPick={(o) => setCust(o && { id: o.value, label: o.label })} />
+              <fieldset className="workspace-fieldset order-draft" disabled={!!order.pending || m.busy || !ordersWritable || !!customerError || !!productError}>
+              <div className="order-items">
+                <Combobox id="order-customer" label="Khách hàng" options={custOptions} placeholder="Tìm khách hàng…" value={cust?.id} onPick={(o) => setCust(o && { id: o.value, label: o.label })} />
               <div className="stack" style={{ gap: 10 }}>
                 {shownLines.map((line, i) => (
-                  <div className="row" key={line.key} style={{ alignItems: 'flex-start' }}>
+                  <div className="order-line" key={line.key}>
                     <Combobox id={`order-sku-${i}`} label="Sản phẩm" options={prodOptions} placeholder="Tìm sản phẩm…" value={line.sku} onPick={(o) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, sku: o?.value || '' } : l))} />
                     <FormField label="Số lượng" htmlFor={`order-qty-${i}`}><input id={`order-qty-${i}`} className="input" value={line.qty} onChange={(e) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, qty: e.target.value } : l))} type="number" min="1" required /></FormField>
-                    {shownLines.length > 1 && <button type="button" className="btn small ghost" style={{ marginBottom: 20 }} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Icon name="close" size={13} />Xóa dòng</button>}
+                    <span className="order-price">Đơn giá <b>{productError || error ? '—' : fmtVND(prices.get(line.sku))}</b></span>
+                    {shownLines.length > 1 && <button type="button" className="btn small ghost" aria-label={`Xóa dòng ${i + 1}`} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}><Icon name="close" size={13} />Xóa dòng</button>}
                   </div>
                 ))}
               </div>
               <div className="btn-row" style={{ marginTop: 4 }}>
                 <button type="button" className="btn small ghost" onClick={() => setLines((ls) => [...ls, orderLine(prodOptions[0]?.value || '')])}><Icon name="plus" size={13} />Thêm dòng</button>
-                <button className="btn" type="submit" disabled={m.busy}>Tạo đơn</button>
               </div>
+              </div>
+              {!order.pending && <aside className="order-summary" aria-label="Tóm tắt đơn">
+                <span>Tạm tính · {shownLines.length} dòng</span>
+                <strong aria-live="polite">{fmtVND(estimate).split(/(?<=\.)/).map((group, index) =>
+                  <span key={index}>{index > 0 && <wbr />}{group}</span>
+                )}</strong>
+                <small>{estimate == null ? 'Chưa đủ dữ liệu để tính tổng.' : 'Theo đơn giá hiện tại. Kiểm tra số tiền trên đơn sau khi tạo.'}</small>
+                <button className="btn" type="submit" disabled={m.busy}>Tạo đơn</button>
+              </aside>}
               </fieldset>
             </form>
           </SectionCard>}
@@ -261,6 +295,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                 const customer = o.customer_id == null ? null : customers.find(c => String(c.id) === String(o.customer_id));
                 return <>
                   <dl className="record-fields">
+                    {o.status && <div><dt>Trạng thái đơn</dt><dd><StatusBadge value={o.status} /></dd></div>}
                     <div><dt>Ngày đặt</dt><dd>{o.order_date || '—'}</dd></div>
                     <div><dt>Khách hàng</dt><dd>{customer?.name || '—'}</dd></div>
                     {customer?.code && <div><dt>Mã khách</dt><dd>{customer.code}</dd></div>}
@@ -271,7 +306,8 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
               columns={[
                 { key: 'code', head: 'Mã đơn', render: (o) => <b>{o.code}</b> },
                 { key: 'amount', head: 'Tổng tiền', align: 'right', render: (o) => fmtVND(o.amount) },
-                { key: 'fulfillment_status', head: 'Giao hàng', render: (o) => <StatusBadge value={o.fulfillment_status || '—'} /> },
+                { key: 'approval_status', head: 'Phê duyệt', searchValue: approvalOf, filterValue: approvalOf, sortValue: approvalOf, render: o => <StatusBadge value={approvalOf(o)} /> },
+                { key: 'fulfillment_status', head: 'Giao hàng', filterValue: shippingOf, sortValue: shippingOf, render: o => <StatusBadge value={shippingOf(o)} /> },
                 { key: 'payment_status', filterValue: paymentOf, sortValue: paymentOf, head: 'Thanh toán', render: (o) => <StatusBadge value={paymentOf(o)} /> },
                 { key: 'act', head: '', render: (o) => (
                   <span className="btn-row">
@@ -313,7 +349,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
 
       <ConfirmDialog open={!!confirm} danger={confirm?.kind === 'cancel' || confirm?.kind === 'refund'}
         title={confirm?.kind === 'convert' ? 'Chuyển đổi khách tiềm năng?' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn hàng?' : confirm?.kind === 'cancel' ? 'Xác nhận hủy đơn?' : 'Xác nhận hoàn tiền?'}
-        body={orderChanged ? 'Dữ liệu đơn đã thay đổi hoặc chưa cập nhật được. Hãy tải lại trước khi tiếp tục.' : confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'ghi bút toán hoàn và chờ đối soát chi trả?'}`}
+        body={orderChanged ? 'Dữ liệu đơn đã thay đổi hoặc chưa cập nhật được. Hãy tải lại trước khi tiếp tục.' : confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?${order.pending ? '' : ' Tạm tính theo đơn giá hiện tại: ' + fmtVND(estimateFor(confirm.payload.items)) + '.'}` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'ghi bút toán hoàn và chờ đối soát chi trả?'}`}
         confirmLabel={confirm?.kind === 'convert' ? 'Chuyển đổi' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn' : confirm?.kind === 'cancel' ? 'Hủy đơn' : 'Hoàn đơn'}
         busy={m.busy} disabled={orderChanged} onCancel={() => setConfirm(null)}
         onConfirm={() => {

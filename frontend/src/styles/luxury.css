@@ -141,9 +141,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   position: relative;
   overflow: hidden;
   border-radius: var(--r-lg);
-  padding: clamp(16px, 2.4vw, 26px);
+  padding: clamp(16px, 2vw, 24px);
   margin-bottom: var(--workspace-gap);
-  background: linear-gradient(112deg, var(--surface) 40%, var(--accent-soft));
+  background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-1);
 }
@@ -159,8 +159,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .exec-strip-item {
   display: flex; flex-direction: column; justify-content: space-between;
-  gap: 8px; padding: 16px; background: var(--surface); overflow-wrap: anywhere;
+  gap: 4px; padding: 12px 16px; background: var(--surface-2); overflow-wrap: anywhere;
 }
+.exec-strip-item[data-attention] dd { color: var(--warn); }
+.exec-strip-item[data-attention] dd::after { content: " cần xem"; font-size: var(--fs-xs); font-weight: 500; }
 .exec-strip-item dt { font-size: var(--fs-xs); color: var(--text-secondary); }
 .exec-strip-item dd { margin: 0; font-size: var(--fs-num); font-weight: 700; font-variant-numeric: tabular-nums; }
 @container workspace (width < 48rem) {

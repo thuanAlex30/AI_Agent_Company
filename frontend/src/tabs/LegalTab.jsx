@@ -74,7 +74,7 @@ export default function LegalTab({ toast, permissions }) {
       {riskError && <SectionCard title="Không tải được sổ rủi ro"><ErrorState error={riskError} onRetry={reload} /></SectionCard>}
       {auditError && <SectionCard title="Không tải được nhật ký kiểm tra"><ErrorState error={auditError} onRetry={reload} /></SectionCard>}
 
-      <div className="stat-strip" aria-label="Tóm tắt pháp chế">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt pháp chế">
         <div className="stat-box"><span>Rủi ro</span><b>{risksOk ? (risks || []).length : '—'}</b><em>{risksOk ? openRisks + ' đang mở' : (riskError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
         <div className="stat-box"><span>Sự kiện kiểm tra</span><b>{auditOk ? (audit || []).length : '—'}</b><em>{auditOk ? 'chỉ xem' : (auditError?.status === 403 ? 'không có quyền' : 'chưa tải được')}</em></div>
       </div>

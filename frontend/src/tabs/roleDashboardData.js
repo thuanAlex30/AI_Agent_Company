@@ -276,6 +276,7 @@ function overviewScope(role, scope) {
 export const blocksFor = (role, permissions, scope) => focusForRole(role).panels
   .filter((id) => {
     if (id === 'ov' && !overviewScope(role, scope)) return false;
+    if (id === 'ops' && !fullScope(scope) && !(Array.isArray(scope?.depts) && scope.depts.includes('supply'))) return false;
     const { permission, allDepts } = DATASETS[id];
     return (!allDepts || fullScope(scope)) && (!permissions || permissions.includes(permission)) && (!scope?.denied || id === 'mine');
   })

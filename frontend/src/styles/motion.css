@@ -163,10 +163,6 @@
 .tbl tbody tr.updated,
 .tbl tbody tr.is-flash { animation: bz-row-flash 1.4s var(--ease-out) both; }
 
-/* Dòng clickable: nhích 1px sang phải để gợi "mở chi tiết". */
-.tbl tbody tr.clickable:hover { transform: translate3d(1px, 0, 0); }
-.tbl tbody tr { transition: background-color var(--dur-1), box-shadow var(--dur-2), transform var(--dur-2) var(--ease); }
-
 /* -------------------------------------------------------------------------
    8. ĐIỀU KHIỂN (BUTTON / INPUT / TAB)
    ------------------------------------------------------------------------- */

@@ -65,6 +65,12 @@ function connectedUserIds() {
   return out;
 }
 
+// A detached stream must reconnect. Otherwise heartbeats can keep a tab
+// apparently live after its subscription has already been removed.
+function disconnectStream(res) {
+  try { if (res && !res.destroyed && !res.writableEnded) res.destroy?.(); } catch { /* socket closed */ }
+}
+
 /** Ghi 1 frame SSE cho 1 subscriber. Tra false neu ket noi da hong. */
 function writeFrame(sub, { id, event, data }) {
   if (!sub.alive) return false;
@@ -81,7 +87,7 @@ function writeFrame(sub, { id, event, data }) {
     if (event) frame += `event: ${event}\n`;
     frame += `data: ${JSON.stringify(data == null ? {} : data)}\n\n`;
     if (res.writableNeedDrain) {
-      res.destroy?.();
+      disconnectStream(res);
       sub.alive = false;
       return false;
     }
@@ -94,6 +100,7 @@ function writeFrame(sub, { id, event, data }) {
     return true;
   } catch {
     sub.alive = false;
+    disconnectStream(sub.res);
     return false;
   }
 }
@@ -111,7 +118,7 @@ function publish(userId, event, data) {
     if (!sub.alive) { removeSubscriber(sub); continue; }
     if (sub.replaying && event === 'notification') {
       // The initial snapshot and concurrent delivery overlap. Drain once replay finishes.
-      if (sub.pending.size >= 1000) { sub.res.destroy?.(); removeSubscriber(sub); continue; }
+      if (sub.pending.size >= 1000 && !sub.pending.has(data.id)) { disconnectStream(sub.res); removeSubscriber(sub); continue; }
       sub.pending.set(data.id, data);
       sent++;
       continue;
@@ -166,10 +173,10 @@ function closeAll() {
 function writeRaw(res, text) {
   try {
     if (!res || res.writableEnded || res.destroyed || (res.socket && res.socket.destroyed)) return false;
-    if (res.writableNeedDrain) { res.destroy?.(); return false; }
+    if (res.writableNeedDrain) { disconnectStream(res); return false; }
     res.write(text);
     return true;
-  } catch { return false; }
+  } catch { disconnectStream(res); return false; }
 }
 
 // Replay can await drain. Live publishers never block other users behind a slow tab.
@@ -186,7 +193,7 @@ function waitForDrain(res, timeoutMs = 10000) {
     };
     const drained = () => finish(true);
     const closed = () => finish(false);
-    const timer = setTimeout(() => { closed(); res.destroy?.(); }, timeoutMs);
+    const timer = setTimeout(() => { closed(); disconnectStream(res); }, timeoutMs);
     timer.unref?.();
     res.once('drain', drained);
     res.once('close', closed);

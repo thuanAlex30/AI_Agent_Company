@@ -99,9 +99,9 @@ export default function SalesTrend({ canReadOrders }) {
     {error && <ErrorState error={error} onRetry={reload} />}
     {days.length !== series.length && <p className="alert warn" role="status">Một số bản ghi thiếu ngày hợp lệ nên chưa thể hiển thị trên biểu đồ.</p>}
     {currentPeriod && data.grossRevenue != null && data.refundedRevenue != null && <div className="trend-summary">
-      <span>Gộp <b>{fmtVND(data.grossRevenue)}</b></span>
-      <span>Đơn hoàn <b>{fmtVND(data.refundedRevenue)}</b></span>
-      <span>Ròng <b>{fmtVND(data.netRevenue ?? data.revenue)}</b></span>
+      <span>Doanh thu gộp <b>{fmtVND(data.grossRevenue)}</b></span>
+      <span>Giá trị đơn hoàn <b>{fmtVND(data.refundedRevenue)}</b></span>
+      <span>Doanh thu ròng <b>{fmtVND(data.netRevenue ?? data.revenue)}</b></span>
     </div>}
     {currentPeriod && <div className="trend-pair">
       <AnalyticsChart title={'Doanh thu ròng · ' + fmtVND(data.revenue)} type={days.length > 1 ? 'line' : 'column'}

@@ -3,7 +3,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config();
 const cfg = require('./src/config');
-const { ok } = require('./src/errors');
+const { ok, fail } = require('./src/errors');
 const chatRoutes = require('./src/routes/chat');
 const agent = require('./src/agent');
 
@@ -50,7 +50,7 @@ app.get('/ai/status', internalLimiter, async (req, res) => {
       return res.status(401).json({ ok: false, error: { code: 'AUTH', message: 'Agent key khong hop le' } });
     }
     return ok(res, agent.aiStatus());
-  } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
+  } catch (e) { return fail(res, e); }
 });
 // OPS-03: readiness — kiem tra DB san sang (khong phai chi process con song).
 let shuttingDown = false;
@@ -71,6 +71,7 @@ app.get('/ready', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (shuttingDown) return res.status(503).json({ ok:false, status:'draining' });
   const checks = { db: await databaseReady().catch(() => false), ai: false };
+  if (shuttingDown) return res.status(503).json({ ok:false, status:'draining' });
   // AI KHONG phai dieu kien de service ready (doanh nghiep van chay khi AI hong):
   // chi bao trang thai de backend/UI biet co degrade hay khong.
   try { checks.ai = agent.aiStatus().available; } catch { checks.ai = false; }
@@ -97,7 +98,7 @@ app.get('/brief', internalLimiter, async (req, res) => {
       return ok(res, { ...report, markdown: require('./src/agents').renderBrief(report) });
     }
     return ok(res, { markdown: await agent.brief(null) });
-  } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
+  } catch (e) { return fail(res, e); }
 });
 app.get('/skills', internalLimiter, async (req, res) => {
   try {
@@ -105,7 +106,7 @@ app.get('/skills', internalLimiter, async (req, res) => {
       return res.status(401).json({ ok: false, error: { code: 'AUTH', message: 'Agent key khong hop le' } });
     }
     return ok(res, await agent.runAll(null));
-  } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
+  } catch (e) { return fail(res, e); }
 });
 // Chay 1 hoac nhieu agent chuyen mon: /agents?only=finance,sales
 // Tra ve finding + hanh dong de xuat (agent_svc READ-ONLY, khong tu thuc thi).
@@ -116,7 +117,7 @@ app.get('/agents', internalLimiter, async (req, res) => {
     }
     const only = req.query.only ? String(req.query.only).split(',').map((s) => s.trim()).filter(Boolean) : null;
     return ok(res, await agent.runAgents(null, only ? { only } : {}));
-  } catch (e) { return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: e.message } }); }
+  } catch (e) { return fail(res, e); }
 });
 
 app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Khong tim thay agent API' } }));

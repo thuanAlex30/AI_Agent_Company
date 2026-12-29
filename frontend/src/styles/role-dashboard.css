@@ -8,7 +8,7 @@
 .role-space > .panel, .role-trend > .panel, .role-source > .panel { margin: 0; }
 .role-intro {
   scroll-margin-block-start: calc(var(--topbar-h) + 18px);
-  background: linear-gradient(110deg, var(--surface) 28%, color-mix(in srgb,var(--accent-soft) 62%,var(--surface)));
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-xl);
   padding: clamp(14px, 2cqi, 28px);
@@ -26,7 +26,7 @@
 }
 .role-queues {
   margin-block-start: var(--workspace-gap);
-  grid-template-columns: repeat(auto-fit, minmax(min(215px,100%),1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(180px,100%),1fr));
   align-items: stretch;
 }
 .role-queues button {
@@ -36,7 +36,7 @@
   grid-template-rows: 1fr auto auto;
   align-items: center;
   gap: 6px 9px;
-  padding: 14px 16px;
+  padding: 12px;
   font: inherit;
   color: var(--text);
   text-align: start;
@@ -54,6 +54,11 @@
 .role-queues [data-tone=err] { --cue: var(--err); }
 .role-queues [data-tone=warn] { --cue: var(--warn); }
 .role-queues [data-tone=ok] { --cue: var(--ok); }
+.role-queues button[aria-pressed=true] {
+  background: color-mix(in srgb, var(--cue) 8%, var(--surface));
+  outline: 2px solid var(--cue);
+  outline-offset: -2px;
+}
 .role-queues button:is(:hover,[aria-pressed=true]) { border-color: var(--cue); box-shadow: var(--shadow-2); }
 .queue-track { grid-column: 1/-1; border-radius: 6px; height: 4px; overflow: hidden; background: var(--surface-3); }
 .queue-track i { display: block; height: 100%; border-radius: inherit; background: var(--cue); transform-origin: left; transition: transform 280ms var(--ease); }

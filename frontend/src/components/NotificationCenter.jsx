@@ -2,7 +2,7 @@
 //
 // Du lieu den tu useNotifications (realtime SSE + API lich su). KHONG tu goi API
 // rieng: 1 nguon su that, tranh 2 ket noi / 2 lan tai.
-import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import { usePresence } from '../hooks/usePresence.js';
 import { Icon } from './icons.jsx';
 
@@ -36,6 +36,12 @@ const PRIORITY_TONE = { low: 'info', normal: 'neutral', high: 'warn', urgent: 'e
 export function categoryIcon(category) { return CATEGORY_ICON[category] || 'bell'; }
 export function priorityLabel(p) { return PRIORITY_LABEL[p] || PRIORITY_LABEL.normal; }
 export function priorityTone(p) { return PRIORITY_TONE[p] || 'neutral'; }
+
+const dateFormat = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'long', timeZone: 'Asia/Ho_Chi_Minh' });
+function notificationDay(value) {
+  const day = value && new Date(value);
+  return day && Number.isFinite(day.getTime()) ? dateFormat.format(day) : 'Chưa rõ ngày';
+}
 
 // Only move existing rows when a notification arrives or leaves. A read-state
 // update or a minute tick must not replay the animation.
@@ -103,8 +109,15 @@ export function NotificationList({ items, compact = false, lastEvent, onOpen, on
       onPointerLeave={() => { reading.current = false; release(); }}
       onFocus={hold} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) release(); }}
       onScroll={e => { if (e.currentTarget.scrollTop > 0) { if (!baseline) hold(); } else release(); }}>
-    {shown.map(n => <NotificationRow key={n.id} n={n} compact={compact} flash={initialEvent !== lastEvent && lastEvent?.id === n.id}
-      onOpen={onOpen} onRead={onRead} onRemove={onRemove} />)}
+    {shown.map((n, index) => {
+      const day = !compact && notificationDay(n.created_at);
+      return <Fragment key={n.id}>
+        {day && (!index || day !== notificationDay(shown[index - 1].created_at)) &&
+          <li className="notif-day">{day}</li>}
+        <NotificationRow n={n} compact={compact} flash={initialEvent !== lastEvent && lastEvent?.id === n.id}
+          onOpen={onOpen} onRead={onRead} onRemove={onRemove} />
+      </Fragment>;
+    })}
     </ul>
   </>;
 }
@@ -284,7 +297,9 @@ export function NotificationBell({ notif, onNavigate, onOpenAll }) {
             )}
           </div>
           {state === 'connecting' && <div className="notif-banner neutral" role="status">Đang kết nối thông báo…</div>}
-          {state === 'live' && <div className="notif-banner neutral notif-live"><i aria-hidden="true" />Đã kết nối kênh thông báo</div>}
+          {state === 'live' && <div className={'notif-banner notif-live ' + (notif.loadError ? 'warn' : 'neutral')}>
+            <i aria-hidden="true" />{notif.loadError ? 'Kênh trực tiếp hoạt động · Lịch sử chưa đồng bộ' : 'Đã kết nối kênh thông báo'}
+          </div>}
           {BUSY.includes(state) && <div className="notif-banner warn"><Icon name="refresh" size={13} />Mất kết nối tạm thời, đang tự kết nối lại…</div>}
           {state === 'expired' && <div className="notif-banner warn"><Icon name="lock" size={13} />Phiên đã hết hiệu lực. Vui lòng đăng nhập lại.</div>}
           {state === 'offline' && <div className="notif-banner neutral"><Icon name="offline" size={13} />Ngoại tuyến — nội dung có thể cũ. Bấm tải lại khi có mạng.</div>}

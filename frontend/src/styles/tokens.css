@@ -2,19 +2,20 @@
 :root {
   color-scheme: light;
 
-  --canvas: #F3F6F9;
+  --canvas: #F5F7FA;
   --canvas-deep: #E9F0F4;
   --surface: #FFFFFF;
   --surface-2: #F5F8FA;
   --surface-3: #EBF0F5;
   --surface-elevated: #FFFFFF;
   --surface-inverse: #142639;
-  --text: #142639;
-  --text-secondary: #596C80;
-  --line: #DFE7ED;
+  --heading: #102A43;
+  --text: #243B53;
+  --text-secondary: #52667A;
+  --line: #DDE5EC;
   --line-strong: #C4D2DE;
   --line-faint: #EDF0F3;
-  --control-line: #9CABB9;
+  --control-line: #7B8D9E;
   --scrim: rgb(19 24 37 / 48%);
 
   --ink-950: #10131A;
@@ -89,7 +90,7 @@
   --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
 
   --fs-display: clamp(1.55rem, 1.3rem + .65vw, 2.15rem);
-  --fs-h1: clamp(1.35rem, 1.2rem + .45vw, 1.75rem);
+  --fs-h1: clamp(1.5rem, 1.22rem + .55vw, 1.875rem);
   --fs-h2: 1.1rem;
   --fs-h3: 1rem;
   --fs-body: .875rem;
@@ -99,7 +100,7 @@
   --fs-num-xl: clamp(1.8rem, 1.5rem + .65vw, 2.5rem);
   --fs-num: 1.35rem;
 
-  --lh-tight: 1.12;
+  --lh-tight: 1.24;
   --lh-snug: 1.34;
   --lh-body: 1.55;
   --tracking-tight: -.02em;
@@ -122,7 +123,7 @@
 
   --sidebar-w: 240px;
   --sidebar-w-collapsed: 64px;
-  --topbar-h: 64px;
+  --topbar-h: 60px;
   --workspace-gutter: clamp(14px, 2.1vw, 44px);
   --workspace-gap: clamp(14px, 1.35vw, 24px);
   --table-cell-pad: 11px 14px;
@@ -141,16 +142,17 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --canvas: #0C1622;
+  --canvas: #0B1220;
   --canvas-deep: #101D2A;
-  --surface: #152333;
+  --surface: #111C2D;
   --surface-2: #1B2C3E;
   --surface-3: #23364B;
-  --surface-elevated: #192B3E;
+  --surface-elevated: #17263A;
   --surface-inverse: #F5F6FA;
-  --text: #F5F6FA;
-  --text-secondary: #A5ADBC;
-  --line: #2B3E51;
+  --heading: #F1F5F9;
+  --text: #D8E2EE;
+  --text-secondary: #A5B4C7;
+  --line: #293A50;
   --line-strong: #474F5E;
   --line-faint: #223447;
   --control-line: #687486;
@@ -163,11 +165,11 @@
   --ink-300: #A5ADBC;
   --ink-200: #9AA4B6;
 
-  --primary: #5DE0C8;
+  --primary: #2DD4BF;
   --primary-hover: #8BECDD;
   --on-primary: #0C1622;
   --focus: #72E7D1;
-  --accent: #59D8C4;
+  --accent: var(--primary);
   --accent-strong: #76E7D1;
   --accent-ink: #9CEFE0;
   --accent-soft: #133935;

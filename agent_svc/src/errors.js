@@ -11,13 +11,18 @@ const CODES = {
   NOT_FOUND: 404, STOCK_SHORTAGE: 409, DUPLICATE: 409, SLA_BREACH: 422,
 };
 function fail(res, err) {
-  if (err instanceof AppError) {
+  if (err instanceof AppError && err.status < 500) {
     return res.status(err.status).json({ ok: false, error: { code: err.code, message: err.message, details: err.details || undefined } });
   }
   if (err && err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'File qua lon (toi da 2MB)' } });
   }
-  return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: (err && err.message) || 'Loi he thong' } });
+  if (err instanceof AppError && err.status >= 500) {
+    const message = err.code === 'COMMIT_UNKNOWN' ? 'Chưa xác định kết quả giao dịch. Kiểm tra trước khi thử lại.'
+      : err.status === 503 ? 'Dịch vụ tạm thời không khả dụng.' : 'Lỗi hệ thống.';
+    return res.status(err.status).json({ ok: false, error: { code: err.code, message } });
+  }
+  return res.status(500).json({ ok: false, error: { code: 'INTERNAL', message: 'Lỗi hệ thống.' } });
 }
 function errorHandler(err, req, res, next) { // eslint-disable-line
   return fail(res, err);

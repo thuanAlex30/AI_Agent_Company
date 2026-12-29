@@ -27,6 +27,9 @@ export function errText(e) {
   const k = errKind(e);
   if (k === 'unauthorized') return ERR_VI.AUTH_EXPIRED;
   if (e.status === 429) return e.retryAfter != null ? `Có quá nhiều yêu cầu. Thử lại sau ${e.retryAfter} giây.` : ERR_VI.RATE_LIMITED;
+  if (e.code === 'COMMIT_UNKNOWN' || e.code === 'UNKNOWN_COMMIT') {
+    return 'Chưa xác định kết quả giao dịch. Kiểm tra giao dịch cũ trước khi tiếp tục.';
+  }
   if (e.status >= 500) return ERR_VI.INTERNAL;
   if (e.code === 'INVALID_RESPONSE') return 'Máy chủ trả về dữ liệu không hợp lệ.';
   const mapped = e.code && ERR_VI[e.code];

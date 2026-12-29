@@ -20,6 +20,18 @@ async function loadOps(access, { signal, previous, events } = {}) {
   };
 }
 
+function stockTone(label) {
+  return label === 'Hết hàng' ? 'err' : label === 'Tồn thấp' ? 'warn' : label === 'Trên ngưỡng' ? 'ok' : undefined;
+}
+
+function stockLabel(product) {
+  const valid = value => value != null && String(value).trim() !== '' && Number.isFinite(Number(value));
+  if (!valid(product.stock)) return 'Chưa có dữ liệu';
+  if (Number(product.stock) === 0) return 'Hết hàng';
+  if (!valid(product.stock_alert)) return 'Chưa có ngưỡng';
+  return isLow(product) ? 'Tồn thấp' : 'Trên ngưỡng';
+}
+
 const isLow = (product) => product.stock != null && product.stock_alert != null && Number(product.stock) <= Number(product.stock_alert);
 const movementTopics = ['stock', 'order', 'purchase', 'approval'];
 const movementTitles = { in: 'Nhập kho', out: 'Xuất kho', adjust: 'Điều chỉnh' };
@@ -83,6 +95,7 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
   const [poAmt, setPoAmt] = useState('');
   const [confirm, setConfirm] = useState(null);
   const operation = useUnconfirmedRequest(unconfirmedRequests, 'ops');
+  const receipt = useUnconfirmedRequest(unconfirmedRequests, 'po-receipt');
   const inSupply = !scope?.denied && (scope?.all_depts === true || (Array.isArray(scope?.depts) && scope.depts.includes('supply')));
   const canWriteStock = inSupply && permissions?.includes('stock.write');
   const canReadMovements = inSupply && permissions?.includes('ops.alerts.read');
@@ -111,9 +124,9 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
       await api('/api/shipments/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.next }) });
       toast('Vận đơn → ' + payload.next, 'ok');
     } else if (kind === 'receive') {
-      await api('/api/purchase-orders/' + payload.id + '/receive', {
-        method: 'POST', headers: { 'Idempotency-Key': payload.idem }, body: JSON.stringify({ items: payload.items }),
-      });
+      await receipt.submit(payload, original => api('/api/purchase-orders/' + original.id + '/receive', {
+        method: 'POST', headers: { 'Idempotency-Key': original.idem }, body: JSON.stringify({ items: original.items }),
+      }), e => ['CONFLICT', 'VALIDATION', 'APPROVAL_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED'].includes(e?.code));
       toast('Đã ghi nhận nhập hàng cho ' + payload.code, 'ok');
     }
     setConfirm(null);
@@ -175,10 +188,15 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {receipt.pending && <div className="alert warn" role="status">
+        <div className="alert-body">{receipt.sending ? 'Đang gửi phiếu nhập' : 'Chưa xác nhận kết quả nhập hàng'} · {receipt.pending.code}</div>
+        <button type="button" className="btn small ghost" disabled={!canWritePo || receipt.sending || m.busy}
+          onClick={() => setConfirm({ kind: 'receive', payload: receipt.pending })}>Xem lại phiếu nhập</button>
+      </div>}
       {operation.pending && <div className="alert warn" role="status"><div className="alert-body">{operation.sending ? 'Đang gửi giao dịch…' : 'Chưa xác nhận kết quả giao dịch trước đó.'}</div>
         <button type="button" className="btn small ghost" disabled={operation.sending || m.busy} onClick={() => setConfirm(operation.pending)}>Xem lại giao dịch đang chờ</button></div>}
 
-      <div className="stat-strip" aria-label="Tóm tắt vận hành">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt vận hành">
         <div className="stat-box"><span>SKU theo dõi</span><b>{stockError ? '—' : stock.length}</b><em>trong danh sách đã tải</em></div>
         <div className="stat-box"><span>Tồn thấp</span><b style={{ color: low.length ? 'var(--err)' : undefined }}>{stockError ? '—' : low.length}</b><em>≤ ngưỡng cảnh báo</em></div>
         {shipsAllowed && <div className="stat-box"><span>Vận đơn</span><b>{shipmentError ? '—' : ships.length}</b><em>{shipmentError ? 'Chưa tải được vận đơn' : `${ships.filter((s) => s.status === 'pending' || s.status === 'shipping').length} đang chạy`}</em></div>}
@@ -198,10 +216,14 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
             columns={[
               { key: 'sku', head: 'SKU', render: (p) => <code>{p.sku}</code> },
               { key: 'name', head: 'Tên' },
-              { key: 'stock', filterValue: p => p.stock == null || p.stock_alert == null ? 'Chưa đủ dữ liệu' : isLow(p) ? 'Tồn thấp' : 'Trên ngưỡng', head: 'Tồn', align: 'right', render: (p) => isLow(p) ? <StatusBadge value={`${p.stock} · Tồn thấp`} tone="err" /> : <b className="num-tight">{p.stock ?? '—'}</b> },
+              { key: 'stock', filterValue: stockLabel, head: 'Tồn', align: 'right', render: p => {
+                const label = stockLabel(p);
+                const tone = stockTone(label) || 'neutral';
+                return <StatusBadge value={label === 'Chưa có dữ liệu' ? label : `${p.stock} · ${label}`} tone={tone} />;
+              } },
               { key: 'stock_alert', head: 'Ngưỡng', align: 'right', render: (p) => p.stock_alert ?? '—' },
             ]}
-            breakdown={{ key: 'stock', title: 'Tồn kho theo ngưỡng cảnh báo', type: 'distribution', unit: 'SKU', updatedAt: data.synced?.stock ?? lastUpdated, stale }}
+            breakdown={{ key: 'stock', tone: stockTone, title: 'Tồn kho theo ngưỡng cảnh báo', type: 'distribution', unit: 'SKU', updatedAt: data.synced?.stock ?? lastUpdated, stale }}
             rows={stock} keyOf={(p) => p.sku}
             empty={{ title: 'Chưa có sản phẩm' }} />}
         </SectionCard>
@@ -279,7 +301,7 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
               { key: 'code', head: 'Mã', render: (p) => <b>{p.code}</b> },
               { key: 'amount', head: 'Số tiền', align: 'right', render: (p) => fmtVND(p.amount) },
               { key: 'status', head: 'Trạng thái', render: (p) => <StatusBadge value={p.status} /> },
-              { key: 'act', head: '', render: (p) => canWritePo ? <button type="button" className="btn small ghost" disabled={m.busy || !canReceive(p)} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> : '—' },
+              { key: 'act', head: '', render: (p) => canWritePo ? <button type="button" className="btn small ghost" disabled={m.busy || !!receipt.pending || !canReceive(p)} onClick={() => setConfirm({ kind: 'receive', payload: p })}>Nhập hàng</button> : '—' },
             ]}
             breakdown={{ key: 'status', title: 'Tiến độ mua hàng', type: 'distribution', unit: 'đơn mua', updatedAt: data.synced?.pos ?? lastUpdated, stale }}
             entity="purchase_orders" rows={pos} keyOf={(p) => p.id} pageSize={10}
@@ -287,7 +309,15 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
         </SectionCard>}
       </div>}
 
-      {confirm?.kind === 'receive' ? (
+      {confirm?.kind === 'receive' && receipt.pending && (!receipt.sending || confirm.payload === receipt.pending) ? (
+        <ConfirmDialog open title={'Phiếu nhập · ' + receipt.pending.code} confirmLabel="Gửi lại phiếu cũ"
+          busy={m.busy || receipt.sending} disabled={!canWritePo} onCancel={() => setConfirm(null)}
+          onConfirm={() => submit('receive', receipt.pending)}
+          body={<div className="stack">
+            <p role="status">{receipt.sending ? 'Đang gửi phiếu nhập…' : 'Chưa xác nhận kết quả. Gửi lại cùng mã để kiểm tra hoặc hoàn tất nhập hàng.'}</p>
+            <p>{receipt.pending.items.map(item => item.sku + ' × ' + item.qty).join(', ')} · {fmtVND(receipt.pending.amount)}</p>
+          </div>} />
+      ) : confirm?.kind === 'receive' ? (
         <ReceiptDialog order={confirm.payload} stock={stock} busy={m.busy}
           available={pos.some(p => p.id === confirm.payload.id && p.amount === confirm.payload.amount && canReceive(p))}
           onCancel={() => setConfirm(null)} onReceive={payload => submit('receive', payload)} />

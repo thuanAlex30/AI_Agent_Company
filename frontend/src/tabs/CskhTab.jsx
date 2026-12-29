@@ -74,7 +74,7 @@ export default function CskhTab({ toast, permissions }) {
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="stat-strip" aria-label="Tóm tắt CSKH">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt CSKH">
         <div className="stat-box"><span>Ticket đang mở</span><b>{openTickets.length}</b><em>{tickets.length} yêu cầu đã tải</em></div>
         <div className="stat-box"><span>Đã xử lý</span><b>{resolved.length}</b><em>đã giải quyết hoặc đóng</em></div>
         <div className="stat-box"><span>CSAT trung bình</span><b>{csat?.count ? csat.avg : '—'}</b><em>{csatError ? 'Chưa tải được CSAT' : `${csat?.count || 0} lượt đánh giá`}</em></div>

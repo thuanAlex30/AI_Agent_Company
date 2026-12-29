@@ -1,20 +1,21 @@
+import PasswordInput from './PasswordInput.jsx';
 import { useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from './icons.jsx';
 
-// Chỉ gợi ý tài khoản demo ở môi trường development.
-// Production build: không điền sẵn, không render credential thật.
-const IS_DEV = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV;
-
 export default function Login({ onDone, toast }) {
-  const [u, setU] = useState(IS_DEV ? 'admin' : '');
+  const [u, setU] = useState('');
   const [p, setP] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
   async function submit(e) {
     e?.preventDefault();
-    if (!u.trim() || !p) { setErr('Nhập đủ username và mật khẩu.'); return; }
+    if (!u.trim() || !p) {
+      setErr(!u.trim() ? 'Nhập tên đăng nhập.' : 'Nhập mật khẩu.');
+      e.currentTarget.querySelector(!u.trim() ? '#login-u' : '#login-p').focus();
+      return;
+    }
     if (busy) return;
     setBusy(true);
     setErr('');
@@ -40,17 +41,15 @@ export default function Login({ onDone, toast }) {
       <p>Dùng tài khoản do doanh nghiệp cấp để vào không gian làm việc.</p>
       <form onSubmit={submit} noValidate>
         <label className="field" htmlFor="login-u"><span className="field-label">Tên đăng nhập</span>
-          <input id="login-u" className="input" value={u} onChange={(e) => setU(e.target.value)} placeholder="username" autoComplete="username" required />
+          <input id="login-u" aria-invalid={!!err && !u.trim()} aria-describedby={err ? "login-error" : undefined} className="input" value={u} onChange={(e) => { setU(e.target.value); setErr(''); }} placeholder="Tên đăng nhập nội bộ" autoComplete="username" required />
         </label>
-        <label className="field" htmlFor="login-p"><span className="field-label">Mật khẩu</span>
-          <input id="login-p" className="input" value={p} onChange={(e) => setP(e.target.value)} type="password" placeholder="mật khẩu" autoComplete="current-password" required />
-        </label>
-        {err && <div className="alert err" role="alert"><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{err}</div></div>}
+        <div className="field">
+          <label className="field-label" htmlFor="login-p">Mật khẩu</label>
+          <PasswordInput id="login-p" aria-invalid={!!err && !!u.trim() && !p} aria-describedby={err ? "login-error" : undefined} value={p} onChange={e => { setP(e.target.value); setErr(''); }} autoComplete="current-password" required />
+        </div>
+        {err && <div id="login-error" className="alert err" role="alert"><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{err}</div></div>}
         <button className="btn" type="submit" disabled={busy} style={{ width: '100%' }}>{busy ? 'Đang đăng nhập…' : <><Icon name="arrowRight" size={15} />Đăng nhập</>}</button>
       </form>
-      {IS_DEV && (
-        <p style={{ fontSize: 12, color: 'var(--ink-400)', marginTop: 14, marginBottom: 0 }}>Môi trường dev: dùng tài khoản được cấp (vd admin). Production không hiển thị gợi ý này.</p>
-      )}
     </div>
   );
 }

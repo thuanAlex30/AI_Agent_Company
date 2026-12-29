@@ -258,7 +258,7 @@ function useWorkspaceTheme() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101216' : '#F7F8FA');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0B1220' : '#F5F7FA');
   }, [theme]);
 
   function toggleTheme() {

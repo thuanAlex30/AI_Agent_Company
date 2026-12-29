@@ -19,6 +19,20 @@ async function loadTower({ signal, previous } = {}) {
   return { ...tower, model_status: model.value ?? null, errors: [null, model.error ?? null] };
 }
 
+const taskTime = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short',
+});
+function displayTime(value) {
+  const stamp = value && Date.parse(value);
+  return Number.isFinite(stamp) ? taskTime.format(stamp) : '—';
+}
+
+function verificationLabel(task) {
+  if (task.status === 'completed' && displayTime(task.verified_at) !== '—') return 'Đã xác minh';
+  if (task.status === 'verification_pending') return 'Chờ xác minh';
+  return task.requires_verification === false ? 'Không yêu cầu' : 'Chưa có xác nhận';
+}
+
 const KIND_TONE = { fact: 'ok', strong_inference: 'ok', weak_inference: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 const CONF_TONE = { verified: 'ok', strong: 'ok', weak: 'warn', hypothesis: 'warn', unknown: 'neutral' };
 
@@ -205,8 +219,8 @@ export default function AiControlTower({ toast, permissions = [] }) {
       {tab === 'overview' && (
         <div className="tower-overview">
           <nav className="tower-priorities" aria-label="Điều hành công việc">
-            <button type="button" onClick={() => setTab('fallback')}><span>Cần tiếp quản</span><strong>{openCount ?? '—'}</strong></button>
-            <button type="button" onClick={() => setTab('tasks')}><span>Nhiệm vụ quá hạn</span><strong>{tasks.overdue ?? '—'}</strong></button>
+            <button type="button" data-attention={openCount > 0 || undefined} onClick={() => setTab('fallback')}><span>Cần tiếp quản</span><strong>{openCount ?? '—'}</strong></button>
+            <button type="button" data-attention={tasks.overdue > 0 || undefined} onClick={() => setTab('tasks')}><span>Nhiệm vụ quá hạn</span><strong>{tasks.overdue ?? '—'}</strong></button>
             {permissions.includes('ai.tasks.read') && <button type="button" onClick={() => setTab('decisions')}><span>Chờ quyết định</span><strong>{data.decision_center?.needs_approval ?? '—'}</strong></button>}
             <button type="button" onClick={() => setTab('workforce')}><span>Hàng đợi gần đây</span><strong>{data.ai_workforce?.queue_depth ?? '—'}</strong></button>
           </nav>
@@ -353,7 +367,11 @@ export default function AiControlTower({ toast, permissions = [] }) {
               { key: 'assignee_agent', head: 'Giao cho', render: (r) => r.assignee_agent || (r.assignee_user ? `user#${r.assignee_user}` : '—') },
               { key: 'priority', head: 'Ưu tiên', render: (r) => <StatusBadge value={r.priority} /> },
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} /> },
-              { key: 'sla_due_at', head: 'Hạn xử lý', filterValue: t => !t.sla_due_at || ['completed', 'cancelled', 'failed'].includes(t.status) ? 'Không áp dụng' : Date.parse(t.sla_due_at) < Date.parse(data.generated_at) ? 'Quá hạn' : 'Trong hạn', render: (r) => (r.sla_due_at ? String(r.sla_due_at).slice(0, 16).replace('T', ' ') : '—') },
+              { key: 'verified_at', head: 'Xác minh', filterValue: verificationLabel,
+                render: row => <StatusBadge value={verificationLabel(row)} tone={row.status === 'verification_pending' ? 'warn'
+                  : row.status === 'completed' && displayTime(row.verified_at) !== '—' ? 'ok' : 'neutral'} />,
+                detail: row => <>{verificationLabel(row)}{row.verified_at && ' · ' + displayTime(row.verified_at)}</> },
+              { key: 'sla_due_at', head: 'Hạn xử lý (giờ VN)', filterValue: t => !t.sla_due_at || ['completed', 'cancelled', 'failed'].includes(t.status) ? 'Không áp dụng' : Date.parse(t.sla_due_at) < Date.parse(data.generated_at) ? 'Quá hạn' : 'Trong hạn', render: (r) => displayTime(r.sla_due_at) },
             ]}
           />
         </SectionCard>

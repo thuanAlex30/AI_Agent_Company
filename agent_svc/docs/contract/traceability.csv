@@ -169,3 +169,4 @@ PG-25,PostgreSQL binding and test isolation,schema_migrations,database-pool.unit
 BUS-25,Checkout and order contracts,orders,checkout-invariants.test.js|erp-order-idempotency.test.js|order-contract-gate.test.js,storefront
 SEC-25,Scoped dashboard and trend,orders,overview-owner-scope.unit.test.js|sales-trend.unit.test.js,tab-sales
 QA-25,Runtime and module validation,stock_moves,module-normalization.unit.test.js|runtime-normalization.unit.test.js,tab-ops
+US-AI-ME-01,GET /api/ai/me,"ai_fallback,ai_tasks,users",ai-me-scope.test.js,tab-ai

@@ -44,7 +44,7 @@ export default function MarketingTab({ toast, permissions }) {
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="stat-strip" aria-label="Tóm tắt marketing">
+      <div className="stat-strip" role="group" aria-label="Tóm tắt marketing">
         <div className="stat-box"><span>Chiến dịch</span><b>{roi.campaigns ?? '—'}</b><em>trong phạm vi của bạn</em></div>
         <div className="stat-box stat-amount"><span>Tổng chi phí</span><b>{roi.cost == null ? '—' : fmtVND(roi.cost)}</b><em>các chiến dịch đã tải</em></div>
         <div className="stat-box"><span>Khách tiềm năng</span><b>{roi.leads ?? '—'}</b><em>tổng thu được</em></div>

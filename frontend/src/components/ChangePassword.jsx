@@ -1,3 +1,4 @@
+import PasswordInput from './PasswordInput.jsx';
 import { useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from './icons.jsx';
@@ -19,8 +20,8 @@ export default function ChangePassword({ onDone, toast }) {
   async function submit(e) {
     e?.preventDefault();
     if (busy) return;
-    if (!oldPw || !pw) { setErr('Nhập mật khẩu hiện tại và mật khẩu mới.'); return; }
-    if (pw !== pw2) { setErr('Mật khẩu mới nhập lại không khớp.'); return; }
+    if (!oldPw || !pw) { setErr('Nhập mật khẩu hiện tại và mật khẩu mới.'); e.currentTarget.querySelector(!oldPw ? '#cp-old' : '#cp-new').focus(); return; }
+    if (pw !== pw2) { setErr('Mật khẩu mới nhập lại không khớp.'); e.currentTarget.querySelector('#cp-new2').focus(); return; }
     setBusy(true); setErr('');
     try {
       await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ old_password: oldPw, new_password: pw }) });
@@ -45,16 +46,16 @@ export default function ChangePassword({ onDone, toast }) {
       <h2>Đổi mật khẩu tạm</h2>
       <p>Tài khoản của bạn đang dùng mật khẩu tạm do quản trị cấp. Bắt buộc đổi trước khi tiếp tục.</p>
       <form onSubmit={submit} noValidate>
-        <label className="field" htmlFor="cp-old"><span className="field-label">Mật khẩu hiện tại</span>
-          <input id="cp-old" className="input" type="password" value={oldPw} onChange={(e) => setOldPw(e.target.value)} autoComplete="current-password" required />
-        </label>
-        <label className="field" htmlFor="cp-new"><span className="field-label">Mật khẩu mới</span>
-          <input id="cp-new" className="input" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" required />
-        </label>
-        <label className="field" htmlFor="cp-new2"><span className="field-label">Nhập lại mật khẩu mới</span>
-          <input id="cp-new2" className="input" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" required />
-        </label>
-        {err && <div className="alert err" role="alert"><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{err}</div></div>}
+        <div className="field"><label className="field-label" htmlFor="cp-old">Mật khẩu hiện tại</label>
+          <PasswordInput id="cp-old" aria-invalid={!!err && !oldPw} aria-describedby={err ? "password-error" : undefined} value={oldPw} onChange={(e) => { setOldPw(e.target.value); setErr(''); }} autoComplete="current-password" required />
+        </div>
+        <div className="field"><label className="field-label" htmlFor="cp-new">Mật khẩu mới</label>
+          <PasswordInput id="cp-new" aria-invalid={!!err && !pw} aria-describedby={err ? "password-error" : undefined} value={pw} onChange={(e) => { setPw(e.target.value); setErr(''); }} autoComplete="new-password" required />
+        </div>
+        <div className="field"><label className="field-label" htmlFor="cp-new2">Nhập lại mật khẩu mới</label>
+          <PasswordInput id="cp-new2" aria-invalid={!!err && pw !== pw2} aria-describedby={err ? "password-error" : undefined} value={pw2} onChange={(e) => { setPw2(e.target.value); setErr(''); }} autoComplete="new-password" required />
+        </div>
+        {err && <div id="password-error" className="alert err" role="alert"><span className="alert-icon"><Icon name="alert" size={18} /></span><div className="alert-body">{err}</div></div>}
         <button className="btn" type="submit" disabled={busy} style={{ width: '100%' }}>{busy ? 'Đang cập nhật…' : <><Icon name="check" size={15} />Đổi mật khẩu</>}</button>
       </form>
     </div>

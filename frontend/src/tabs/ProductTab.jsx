@@ -14,7 +14,7 @@ function KanbanColumn({ stage, items }) {
   const [limit, setLimit] = useState(12);
   const remaining = Math.max(0, items.length - limit);
   return (
-    <div className="kanban-col" aria-label={STAGE_LABEL[stage] || stage}>
+    <div className="kanban-col" role="group" aria-label={STAGE_LABEL[stage] || stage}>
       <div className="kanban-col-head"><b>{STAGE_LABEL[stage] || stage}</b><span className="kanban-count">{items.length}</span></div>
       {items.slice(0, limit).map((r, i) => <div className="kanban-card" key={r.id ?? r.title ?? i}>{r.title}</div>)}
       {!items.length && <div className="kanban-empty">Chưa có mục nào</div>}
@@ -55,7 +55,7 @@ export default function ProductTab({ toast, permissions }) {
       />
       {error && <ErrorState error={error} onRetry={reload} />}
 
-      <div className="stat-strip stage-strip" aria-label="Tóm tắt sản phẩm">
+      <div className="stat-strip stage-strip" role="group" aria-label="Tóm tắt sản phẩm">
         <button type="button" className="stat-box" aria-pressed={!selected} onClick={() => select(null)}><span>Tính năng</span><b>{rows.length}</b><em>trong danh sách</em></button>
         {STAGES.map((s) => (
           <button type="button" className="stat-box" key={s} aria-pressed={selected === s}

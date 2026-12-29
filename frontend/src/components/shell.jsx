@@ -132,7 +132,7 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
       <div className="top-context">
         <nav aria-label="Bạn đang ở">
           <ol className="crumbs">
-            {activeGroup && <li className="crumb-parent">{activeGroup}<Icon name="chevronRight" size={13} /></li>}
+            {activeGroup && activeGroup !== title && <li className="crumb-parent">{activeGroup}<Icon name="chevronRight" size={13} /></li>}
             <li className="crumb" aria-current="page">{title}</li>
           </ol>
         </nav>

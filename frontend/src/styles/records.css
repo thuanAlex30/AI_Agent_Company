@@ -24,11 +24,18 @@
 .tbl-block.tbl-compact .tbl :is(td, th) { padding-block: 5px; }
 .tower-overview { display: grid; gap: var(--workspace-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 510px), 1fr)); }
 .tower-overview > * { min-width: 0; }
+.decision-details { margin: 0 0 var(--s-4); padding: 0 var(--s-3); background: var(--surface-2); border-radius: var(--r-md); }
+.decision-details > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 10px 0; }
+.decision-details > div + div { border-block-start: 1px solid var(--line); }
+.decision-details dd { margin: 0; font-weight: 600; color: var(--heading); }
+.decision-option { border-block-start: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
+.decision-option summary { color: var(--accent-ink); font-weight: 600; cursor: pointer; }
 .tower-priorities { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 8px; grid-column: 1/-1; }
 .tower-priorities button { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; cursor: pointer; font: inherit; text-align: start; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .tower-priorities button:hover, .tower-priorities button:focus-visible { border-color: var(--accent); color: var(--accent-strong); }
+.tower-priorities button[data-attention] { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-line); }
 .tower-priorities strong { font-variant-numeric: tabular-nums; font-size: 1.25rem; }
-@media (max-width: 600px) { .tower-priorities { grid-template-columns: 1fr 1fr; } .tower-priorities button { flex-direction: column-reverse; align-items: start; } }
+@media (max-width: 600px) { .tower-priorities { grid-template-columns: repeat(2,minmax(0,1fr)); overflow-wrap: anywhere; } .tower-priorities button { flex-direction: column-reverse; align-items: start; } }
 
 .trend-pair, .bi-split { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap:clamp(12px,1.2vw,24px); min-inline-size:0 }
 .trend-pair > *, .bi-split > *, .tbl-block > .analytics-chart { min-inline-size:0; max-inline-size:100% }

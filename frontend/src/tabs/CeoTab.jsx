@@ -135,8 +135,8 @@ export default function CeoTab({ toast, user, permissions, scope, onNavigate }) 
         </div>
 
         <dl className="exec-strip exec-metrics" aria-label="Chỉ số nhanh điều hành">
-          <div className="exec-strip-item"><dt>Chờ duyệt · tối đa 200 đề xuất</dt><dd>{appr == null ? '—' : pending.length}</dd></div>
-          <div className="exec-strip-item"><dt>Tồn thấp (SKU)</dt><dd>{alerts?.length ?? '—'}</dd></div>
+          <div className="exec-strip-item" data-attention={appr && pending.length || undefined}><dt>Chờ duyệt · tối đa 200 đề xuất</dt><dd>{appr == null ? '—' : pending.length}</dd></div>
+          <div className="exec-strip-item" data-attention={alerts?.length || undefined}><dt>Tồn thấp (SKU)</dt><dd>{alerts?.length ?? '—'}</dd></div>
           <div className="exec-strip-item"><dt>Nhân sự</dt><dd>{overview?.ceo?.headcount ?? overview?.hr?.headcount ?? '—'}</dd></div>
           <div className="exec-strip-item"><dt>Phòng ban có dữ liệu</dt><dd>{overview ? Object.keys(overview).filter((k) => DEPT_METRICS[k] && overview[k] && !overview[k].hidden && overview[k].status !== 'error').length : '—'}</dd></div>
         </dl>

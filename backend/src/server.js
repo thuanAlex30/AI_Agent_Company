@@ -78,37 +78,14 @@ async function probeAgent() {
   const response = await fetch(endpoint, { signal: AbortSignal.timeout(1500), redirect: 'error' });
   if (!response.ok) { await response.body?.cancel(); return false; }
   const body = await response.json();
-  return body?.ok === true && body?.checks?.db === true;
+  return body?.ok === true && body?.checks?.db === true && body.checks.ai === true;
 }
 
-// One pending probe even with a saturated pool. The HTTP deadline also
-// includes time waiting for a connection, before pg's query timer starts.
-let databaseProbe;
-async function probeDatabase() {
-  const pool = require('./common/db').getPool();
-  const check = text => pool.query({ text, query_timeout: 1800 });
-  const checks = { db: false, schema: false };
-  try {
-    const { rows: [schema] } = await check(`SELECT to_regprocedure('bizops_workspace_changed()') IS NOT NULL AS events,
-      to_regclass('bank_payment_allocations') IS NOT NULL AS ledger,
-      to_regclass('scheduler_runs') IS NOT NULL AS jobs`);
-    checks.db = true;
-    await check('SELECT c.attempt_key, s.attempt_key, a.record_key, m.order_id, d.payable_key, d.payable_request, p.receipt_key, p.receipt_request, r.session_family, u.session_family FROM checkout_closed_attempts c, service_requests s, audit_log a, stock_moves m, debts d, purchase_orders p, refresh_tokens r, customer_sessions u LIMIT 0');
-    checks.schema = !!(schema?.events && schema?.ledger && schema?.jobs);
-  } catch (e) {
-    require('./common/logger').error('readiness db fail', { code: e.code || 'DB_UNAVAILABLE' });
-  }
-  return checks;
-}
-async function databaseReady() {
-  databaseProbe ??= probeDatabase().finally(() => { databaseProbe = null; });
-  let timer;
-  try {
-    return await Promise.race([databaseProbe, new Promise(resolve => {
-      timer = setTimeout(() => resolve({ db:false, schema:false }), 2500);
-    })]);
-  } finally { clearTimeout(timer); }
-}
+const { createDatabaseReady } = require('./common/readiness');
+const databaseReady = createDatabaseReady(
+  () => require('./common/db').getPool(),
+  (message, details) => require('./common/logger').error(message, details)
+);
 
 let schedulerFailed = false;
 let shuttingDown = false;
@@ -119,6 +96,7 @@ app.get('/api/ready', async (req, res) => {
     databaseReady().catch(() => ({ db:false, schema:false })),
     agentReady().catch(() => false),
   ]);
+  if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
   const checks = { ...database, agent, scheduler: !schedulerFailed };
   // DB la dependency BAT BUOC — backend khong the chay khong co DB.
   // Agent la dependency "soft" (degraded) — van ready de khong restart loop.
@@ -128,7 +106,7 @@ app.get('/api/ready', async (req, res) => {
       !['overdue','reminders','alerts','tick','plan','sop'].some(job => state.last[job]?.status === 'failed');
   }
   // Preserve the ERP during a background job outage. Surface a degraded state.
-  const ready = checks.db && checks.schema && !shuttingDown;
+  const ready = checks.db && checks.schema;
   // V19.3: public readiness CHI thong tin tien trinh + dependency boolean.
   // Khong expose queue depth, executor username/user id, DB error hay alerts:
   // nhung thong tin nay chi co tai /api/ai/control-tower (requirePerm ai.agents.read).

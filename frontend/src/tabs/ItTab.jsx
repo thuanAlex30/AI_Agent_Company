@@ -47,7 +47,7 @@ export default function ItTab({ toast, permissions, scope }) {
       {error && <ErrorState error={error} onRetry={reload} />}
 
       {data.errors.filter(e => e && e.status !== 403).map((e, i) => <ErrorState key={i} error={e} onRetry={reload} />)}
-      {health && <div className="kpis" role="list" aria-label="Chỉ số vận hành IT">
+      {health && <div className="kpis" role="group" aria-label="Chỉ số vận hành IT">
         <KpiCard label="Sự cố chưa đóng" value={health?.open ?? '—'} hint="đang mở hoặc khắc phục" icon="it" tone={Number(health?.open) > 0 ? 'warn' : 'ok'} />
         <KpiCard label="P1 đang mở" value={health?.p1_open ?? '—'} hint="sự cố nghiêm trọng nhất" icon="alert" tone={Number(health?.p1_open) > 0 ? 'err' : 'ok'} />
         <KpiCard label="MTTR" value={health?.mttr_min != null ? health.mttr_min + ' phút' : '—'} hint="thời gian khắc phục trung bình" icon="clock" />

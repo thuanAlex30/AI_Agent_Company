@@ -102,7 +102,7 @@
 
 .analytics-chart__label, .analytics-chart__value { min-inline-size: 0; overflow-wrap: anywhere; }
 .analytics-chart__label { font-size: var(--fs-sm); font-weight: 630; }
-.analytics-chart__value { font-size: var(--fs-xs); font-weight: 640; font-variant-numeric: tabular-nums; }
+.analytics-chart__value { font-size: var(--fs-sm); font-weight: 640; font-variant-numeric: tabular-nums; }
 .analytics-chart__point[data-missing] .analytics-chart__value { font-weight: 450; color: var(--ink-600); }
 
 .analytics-chart__ranking .analytics-chart__point {
@@ -306,7 +306,7 @@
   cursor: pointer;
 }
 
-.analytics-chart__table table { inline-size: 100%; border-spacing: 0; table-layout: fixed; font-size: var(--fs-xs); }
+.analytics-chart__table table { inline-size: 100%; border-spacing: 0; table-layout: fixed; font-size: var(--fs-sm); }
 .analytics-chart__table :is(th, td) {
   padding: var(--s-2);
   border-block-start: 1px solid var(--line);
@@ -357,7 +357,7 @@
 
 .analytics-chart { grid-template-columns: minmax(0, 1fr); }
 .analytics-chart__plot[data-calendar] .analytics-chart__point { padding-inline: 0; min-inline-size: 0; grid-template-columns:minmax(0,1fr); }
-.analytics-chart__plot[data-calendar] .chart-day { text-align:center; white-space:nowrap; justify-self:center; min-height:1.2rem; font-size:11px; color:var(--text-secondary); font-variant-numeric:tabular-nums }
+.analytics-chart__plot[data-calendar] .chart-day { text-align:center; white-space:nowrap; justify-self:center; min-height:1.2rem; font-size:var(--fs-xs); color:var(--text-secondary); font-variant-numeric:tabular-nums }
 .analytics-chart__plot[data-calendar] .analytics-chart__point[data-active] .analytics-chart__plot-field { background:color-mix(in srgb,var(--accent) 8%,transparent); border-inline:1px dashed var(--line-strong) }
 .analytics-chart__plot[data-calendar] .analytics-chart__point[aria-pressed=true] .analytics-chart__mark { outline: 2px solid var(--accent); outline-offset:2px }
 .analytics-chart__plot .analytics-chart__point { min-inline-size:0; grid-template-columns:minmax(0,1fr) }

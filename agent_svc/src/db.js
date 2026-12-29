@@ -79,21 +79,33 @@ function getPool() {
         '(va PG_PASSWORD neu can). Hien tai: ' + describeConfig()
       );
     }
-    const configured = Number(process.env.PG_STATEMENT_TIMEOUT_MS);
-    const statementMs = Number.isSafeInteger(configured) && configured > 0 ? configured : 15000;
+    const positive = (raw, fallback) => {
+      const n = Number(raw);
+      return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : fallback;
+    };
+    const statementMs = positive(process.env.PG_STATEMENT_TIMEOUT_MS, 15000);
     const common = {
-      max: Number(process.env.PG_POOL_MAX || 10),
-      idleTimeoutMillis: Number(process.env.PG_IDLE_TIMEOUT_MS || 30000),
-      connectionTimeoutMillis: Number(process.env.PG_CONN_TIMEOUT_MS || 5000),
+      max: positive(process.env.PG_POOL_MAX, 10),
+      idleTimeoutMillis: positive(process.env.PG_IDLE_TIMEOUT_MS, 30000),
+      connectionTimeoutMillis: positive(process.env.PG_CONN_TIMEOUT_MS, 5000),
+      lock_timeout: positive(process.env.PG_LOCK_TIMEOUT_MS, 5000),
+      idle_in_transaction_session_timeout: positive(process.env.PG_TX_IDLE_MS, 30000),
       statement_timeout: statementMs,
       query_timeout: Math.min(statementMs + 1500, 2147483647),
       // PARITY backend (PG-TYPE-01): pg tra BIGINT/NUMERIC dang chuoi, con code
       // nghiep vu so sanh bang so => gan parser de giong hanh vi da test.
       types: {
         getTypeParser: (oid, format) => {
-        // DATE is a calendar day, not a timestamp. Preserve the database day across time zones.
-        if (oid === 1082 && format !== 'binary') return value => value;
-          if ([20, 21, 23, 1700, 700, 701].includes(oid)) {
+          if (format === 'binary') return require('pg').types.getTypeParser(oid, format);
+          if (oid === 1082) return value => value;
+          if (oid === 20 || oid === 1700) {
+            return value => {
+              if (value == null) return null;
+              const n = Number(value);
+              return Number.isSafeInteger(n) && /^-?\d+(?:\.0+)?$/.test(value) ? n : value;
+            };
+          }
+          if ([21, 23, 700, 701].includes(oid)) {
             return (v) => (v === null ? null : Number(v));
           }
           if (oid === 16) {
@@ -189,11 +201,12 @@ const { AppError } = require('./errors');
 
 /** Lay ID ban ghi vua tao — fail-fast, khong fallback ORDER BY id DESC. */
 function insertedId(r, table, label = '') {
-  const id = r && r.lastInsertRowid != null ? Number(r.lastInsertRowid) : null;
-  if (!Number.isInteger(id) || id <= 0) {
+  const id = r?.lastInsertRowid;
+  if (!(typeof id === 'number' ? Number.isSafeInteger(id) && id > 0 :
+    typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n)) {
     throw new AppError('INTERNAL', `Khong lay duoc id ban ghi vua tao${label ? ' (' + label + ')' : ''}`, 500);
   }
-  return id;
+  return Number.isSafeInteger(Number(id)) ? Number(id) : id;
 }
 
 async function run(sql, params = []) {
@@ -204,27 +217,49 @@ async function run(sql, params = []) {
 }
 
 async function tx(fn) {
+  if (txStore.getStore()) throw new AppError('TX_NESTED', 'Nested transaction', 409);
   const client = await getPool().connect();
-  let discard = false;
+  let discard = false, active = false, committing = false;
+  async function execute(sql, params) {
+    if (!active) throw new AppError('TX_CLOSED', 'Transaction closed', 409);
+    try {
+      return await client.query(qmarksToPg(sql), params);
+    } catch (error) {
+      if (error.message === 'Query read timeout') discard = true;
+      throw error;
+    }
+  }
   try {
     await client.query('BEGIN');
+    active = true;
     const conn = {
-      query: (s, p = []) => client.query(qmarksToPg(s), p).then((r) => r.rows),
+      query: (s, p = []) => execute(s, p).then((r) => r.rows),
       get: async (s, p = []) => (await conn.query(s, p))[0] || null,
       run: async (s, p = []) => {
-        const r = await client.query(qmarksToPg(withReturning(s)), p);
+        const r = await execute(withReturning(s), p);
         return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
       },
       lock: async (s, p = []) => {
-        const r = await client.query(qmarksToPg(withForUpdate(s)), p);
+        const r = await execute(withForUpdate(s), p);
         return r.rows[0] || null;
       },
     };
     const out = await txStore.run(conn, () => fn(conn));
-    await client.query('COMMIT');
+    active = false;
+    if (discard) throw new AppError('DB_UNAVAILABLE', 'Database timeout', 503);
+    committing = true;
+    const result = await client.query('COMMIT');
+    committing = false;
+    if (result.command === 'ROLLBACK') throw new AppError('TX_ABORTED', 'Transaction aborted', 500);
     return out;
   } catch (e) {
-    if (e.message === 'Query read timeout') discard = true;
+    active = false;
+    const rejected = e.severity === 'ERROR' && /^[0-9A-Z]{5}$/.test(e.code || '') && !/^(08|57P|40003)/.test(e.code);
+    if (committing && !rejected) {
+      discard = true;
+      throw new AppError('COMMIT_UNKNOWN', 'Chưa xác định kết quả giao dịch. Kiểm tra trước khi thử lại.', 503);
+    }
+    if (discard || e.message === 'Query read timeout') discard = true;
     else {
       try { await client.query('ROLLBACK'); } catch { discard = true; }
     }

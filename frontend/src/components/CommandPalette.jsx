@@ -13,6 +13,30 @@ export default function CommandPalette({ open, ...rest }) {
   return <PaletteBody {...rest} />;
 }
 
+function highlightedLabel(label, query) {
+  const terms = normText(query).trim().split(/\s+/).filter(Boolean);
+  if (!terms.length) return label;
+  const text = String(label).normalize('NFC');
+  const normalized = normText(text);
+  const ranges = [];
+  for (const term of new Set(terms)) {
+    let start = normalized.indexOf(term);
+    while (start !== -1) {
+      ranges.push([start, start + term.length]);
+      start = normalized.indexOf(term, start + term.length);
+    }
+  }
+  let offset = 0;
+  const parts = [];
+  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (end <= offset) continue;
+    if (start > offset) parts.push(text.slice(offset, start));
+    parts.push(<mark key={end}>{text.slice(Math.max(start, offset), end)}</mark>);
+    offset = end;
+  }
+  return [...parts, text.slice(offset)];
+}
+
 function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actions = [], recentModules = [], returnFocusRef }) {
   const [q, setQ] = useState('');
   const [idx, setIdx] = useState(0);
@@ -146,7 +170,7 @@ function PaletteBody({ onClose, groups, titles = {}, onNavigate, onFilter, actio
               onMouseEnter={() => setIdx(i)}
               onClick={() => select(it)}>
               <span className={'cmdk-icon ' + (it.kind === 'Điều hướng' ? 'nav' : 'act')}><Icon name={it.icon} size={15} /></span>
-              <span className="cmdk-label">{it.label}</span>
+              <span className="cmdk-label">{highlightedLabel(it.label, q)}</span>
               <span className={isRecent(it) ? 'cmdk-kind cmdk-recent' : 'cmdk-kind'}>{isRecent(it) ? 'Gần đây' : (it.group || it.kind)}</span>
             </li>
           ))}

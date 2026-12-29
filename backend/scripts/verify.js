@@ -8,6 +8,7 @@ const roles = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/contract/roles-pe
 const ownership = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/contract/table-ownership.json'), 'utf8'));
 const approval = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/contract/approval-matrix.json'), 'utf8'));
 let fail = 0;
+let readinessWired = false;
 let assertCount = 0;
 const ok = (c, m) => { assertCount++; console.log((c ? 'PASS' : 'FAIL') + ' ' + m); if (!c) fail++; };
 const walk = (d, out = []) => { if (!fs.existsSync(d)) return out; for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) { if (['node_modules', '.git', 'data'].includes(f.name)) continue; walk(p, out); } else out.push(p); } return out; };
@@ -271,7 +272,11 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   ok(/function secureFlag/.test(routesAuthSrc) && /secure:\s*secureFlag\(\)/.test(routesAuthSrc) && /NODE_ENV\s*===\s*['"]production['"]/.test(routesAuthSrc), 'SEC-04: cookie secure o production (secureFlag dung COOKIE_SECURE ca access+csrf)');
   // OPS-03: readiness kiem tra DB that.
   ok(/\/api\/ready/.test(serverSrc), 'OPS-03: co endpoint /api/ready');
-  ok(/SELECT 1/.test(serverSrc), 'OPS-03: readiness kiem tra ket noi DB');
+  // Check route wiring here and exercise its real probe below without a live DB.
+  const readyRoute = serverSrc.match(/app\.get\('\/api\/ready'[\s\S]*?\n}\);/)?.[0] || '';
+  readinessWired = /databaseReady = createDatabaseReady\(/.test(serverSrc)
+    && /databaseReady\(\)/.test(readyRoute) && /ready = checks\.db && checks\.schema/.test(readyRoute)
+    && /status\(ready \? 200 : 503\)/.test(readyRoute);
   // QA-01: verify khong con dieu kien "luon true" (false-positive).
   const verifySrc = read(__filename);
   ok(!/\|\|\s*true\s*\)/.test(verifySrc), 'QA-01: verify khong con dieu kien "|| true" (false-positive)');
@@ -1625,5 +1630,29 @@ function mutationRoutes(src) {
     'ROLE-AUDIT: staff co khoi dashboard that va duoc ghi trong tai lieu');
 })();
 
-console.log(fail === 0 ? '\nVERIFY: ALL PASS (' + assertCount + ' asserts)' : '\nVERIFY: ' + fail + ' FAIL (' + assertCount + ' asserts)');
-process.exit(fail === 0 ? 0 : 1);
+async function verifyReadiness() {
+  const { createDatabaseReady } = require('../src/common/readiness');
+  const queries = [];
+  let online = false, jobs = false;
+  const pool = { async query(options) {
+    queries.push(options);
+    if (!online) throw new Error('offline');
+    return { rows: [{ events: true, ledger: true, jobs }] };
+  } };
+  const probe = createDatabaseReady(() => pool, () => {});
+  const down = await probe();
+  online = true;
+  const missing = await probe();
+  jobs = true;
+  queries.length = 0;
+  const recovered = await Promise.all([probe(), probe()]);
+  return readinessWired && !down.db && !down.schema && missing.db && !missing.schema
+    && recovered.every(result => result.db && result.schema)
+    && queries.length === 2 && queries.every(q => q.query_timeout > 0 && q.query_timeout < 2500)
+    && /to_regprocedure/i.test(queries[0].text) && /checkout_closed_attempts/i.test(queries[1].text);
+}
+verifyReadiness().catch(error => { console.error(error); return false; }).then(passed => {
+  ok(passed, 'OPS-03: readiness kiem tra ket noi DB');
+  console.log(fail === 0 ? '\nVERIFY: ALL PASS (' + assertCount + ' asserts)' : '\nVERIFY: ' + fail + ' FAIL (' + assertCount + ' asserts)');
+  process.exitCode = fail === 0 ? 0 : 1;
+});

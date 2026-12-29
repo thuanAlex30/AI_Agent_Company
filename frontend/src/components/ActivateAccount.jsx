@@ -1,3 +1,4 @@
+import PasswordInput from './PasswordInput.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from './icons.jsx';
@@ -36,8 +37,8 @@ export default function ActivateAccount({ onDone, toast }) {
   async function submit(e) {
     e?.preventDefault();
     if (busy) return;
-    if (!pw) { setErr('Nhập mật khẩu mới.'); return; }
-    if (pw !== pw2) { setErr('Mật khẩu nhập lại không khớp.'); return; }
+    if (!pw) { setErr('Nhập mật khẩu mới.'); e.currentTarget.querySelector('#act-pw').focus(); return; }
+    if (pw !== pw2) { setErr('Mật khẩu nhập lại không khớp.'); e.currentTarget.querySelector('#act-pw2').focus(); return; }
     setBusy(true); setErr('');
     try {
       await api('/api/auth/activate', { method: 'POST', body: JSON.stringify({ token, password: pw }) });
@@ -70,14 +71,14 @@ export default function ActivateAccount({ onDone, toast }) {
       </div>
       <h2>Đặt mật khẩu mới</h2>
       {done ? <p className="muted">Tài khoản đã kích hoạt. Bạn có thể đăng nhập.</p> : (
-        <form onSubmit={submit}>
+        <form onSubmit={submit} noValidate>
           <label htmlFor="act-pw">Mật khẩu mới</label>
-          <input id="act-pw" type="password" value={pw} autoComplete="new-password"
-            onChange={(e) => setPw(e.target.value)} disabled={busy} />
+          <PasswordInput id="act-pw" required aria-invalid={!!err && !pw} aria-describedby={err ? "activation-error" : undefined} value={pw} autoComplete="new-password"
+            onChange={(e) => { setPw(e.target.value); setErr(''); }} disabled={busy} />
           <label htmlFor="act-pw2">Nhập lại mật khẩu</label>
-          <input id="act-pw2" type="password" value={pw2} autoComplete="new-password"
-            onChange={(e) => setPw2(e.target.value)} disabled={busy} />
-          {err ? <p role="alert" className="err">{err}</p> : null}
+          <PasswordInput id="act-pw2" required aria-invalid={!!err && pw !== pw2} aria-describedby={err ? "activation-error" : undefined} value={pw2} autoComplete="new-password"
+            onChange={(e) => { setPw2(e.target.value); setErr(''); }} disabled={busy} />
+          {err ? <p id="activation-error" role="alert" className="err">{err}</p> : null}
           <button type="submit" className="btn primary" disabled={busy}>
             {busy ? 'Đang kích hoạt…' : 'Kích hoạt'}
           </button>
