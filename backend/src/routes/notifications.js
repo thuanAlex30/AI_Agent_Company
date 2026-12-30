@@ -389,7 +389,7 @@ router.post('/notifications/test', requirePerm('approvals.request'), async (req,
       body: 'Kênh realtime hoạt động.',
       link: '/notifications', idempotencyKey: 'test:' + req.user.id + ':' + Date.now(),
     });
-    await notify.flushOutbox();
+    await notify.flushAfterCommit();
     return ok(res, { created: out.ids.length });
   } catch (e) { return fail(res, e); }
 });

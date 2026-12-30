@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { randomInt } = require('node:crypto');
 const path = require('path');
 const { AppError } = require('../errors');
 const { writeAudit } = require('../audit');
@@ -10,32 +11,34 @@ function loadSlaHours() {
 
 function slaDue(priority, base = new Date()) {
   const h = loadSlaHours()[priority] ?? loadSlaHours().normal;
-  return new Date(base.getTime() + h * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  return new Date(base.getTime() + h * 3600000).toISOString();
 }
 
-let tckSeq = 0;
+// Match backend/common/codes without depending on the backend container.
+function ticketCode() {
+  const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let body = '', checksum = 0;
+  for (let i = 1; i <= 10; i++) {
+    const n = randomInt(alphabet.length);
+    body += alphabet[n];
+    checksum = (checksum * 2 + n * i) % alphabet.length;
+  }
+  return `TCK-${body}-${alphabet[checksum]}`;
+}
+
 async function createTicket(conn, { customer_id = null, category = 'easy', subject = null, content, priority = 'normal', actor = null }) {
   const db = require('../db');
   if (!content) throw new AppError('VALIDATION', 'Ticket can content', 400);
   if (!['easy', 'technical', 'legal', 'complaint', 'policy_inquiry'].includes(category)) throw new AppError('VALIDATION', 'category khong hop le', 400);
   if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw new AppError('VALIDATION', 'priority khong hop le', 400);
-  tckSeq += 1;
-  const code = `TCK-${String(Date.now()).slice(-6)}${tckSeq}`;
+  const code = ticketCode();
   const due = slaDue(priority);
-  // P1-8 parity backend: dung insertedId(), KHONG fallback ORDER BY id DESC.
-  // Lookup theo code (UNIQUE) chi de phuc hoi khi insert bi conflict.
   const doCreate = async (txc) => {
     const r = await txc.run(
       'INSERT INTO tickets(code,customer_id,category,subject,content,status,priority,sla_due) VALUES(?,?,?,?,?,?,?,?)',
       [code, customer_id, category, subject, content, 'open', priority, due]
     );
-    let id = null;
-    try {
-      id = db.insertedId(r, 'tickets', 'createTicket');
-    } catch {
-      id = (await txc.get('SELECT id FROM tickets WHERE code=?', [code]))?.id || null;
-    }
-    if (!id) throw new AppError('INTERNAL', 'Khong lay duoc id ticket vua tao', 500);
+    const id = db.insertedId(r, 'tickets', 'createTicket');
     // [L1 parity] Ban ghi tao tu agent cung phai co `resource_dept` trong CUNG tx,
     // neu khong assertBusinessScope se fail-closed 403 va invariant I9 bao dong.
     const cd = customer_id
@@ -61,14 +64,14 @@ async function setTicket(conn, id, { status, assignee = null }, actor) {
   const db = require('../db');
   // INV-2: mutation + audit PHAI cung transaction. Nhan biet tx-conn qua `lock`.
   const doSet = async (txc) => {
-    const t = await txc.get('SELECT * FROM tickets WHERE id=?', [id]);
+    const t = await txc.lock('SELECT * FROM tickets WHERE id=?', [id]);
     if (!t) throw new AppError('NOT_FOUND', 'Khong tim thay ticket', 404);
     if (!(TICKET_FLOW[t.status] || []).includes(status)) throw new AppError('VALIDATION', `Chuyen ${t.status}->${status} khong hop le`, 400);
-    const sets = ['status=?'];
-    const params = [status];
-    const { nowISO } = require('../db');
-    if (status === 'processing' && !t.first_response_at) { sets.push('first_response_at=?'); params.push(nowISO()); }
-    if (status === 'resolved') { sets.push('resolved_at=?'); params.push(nowISO()); }
+    const now = new Date().toISOString();
+    const sets = ['status=?', 'updated_at=?'];
+    const params = [status, now];
+    if (status === 'processing' && !t.first_response_at) { sets.push('first_response_at=?'); params.push(now); }
+    if (status === 'resolved') { sets.push('resolved_at=?'); params.push(now); }
     if (status === 'open' && t.status === 'resolved') {
       sets.push('reopen_count=?'); params.push(Number(t.reopen_count || 0) + 1);
       sets.push('resolved_at=?'); params.push(null);
@@ -87,8 +90,7 @@ async function listSLA(conn) {
   const db = require('../db');
   const c = (conn && conn.run) ? conn : db;
   // DB-01 parity backend: nguon thoi gian duy nhat o app, khong dung CURRENT_TIMESTAMP trong src.
-  const { nowISO } = require('../db');
-  return c.query('SELECT id, code, priority, sla_due FROM tickets WHERE status IN (\'open\',\'processing\') AND sla_due IS NOT NULL AND sla_due < ? ORDER BY sla_due', [nowISO()]);
+  return c.query('SELECT id, code, priority, sla_due FROM tickets WHERE status IN (\'open\',\'processing\') AND sla_due IS NOT NULL AND sla_due < ? ORDER BY sla_due', [new Date().toISOString()]);
 }
 
 async function csat(conn) {

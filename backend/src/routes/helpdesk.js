@@ -2,7 +2,7 @@ const express = require('express');
 const { authenticate, requirePerm, userPermissions } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
 const { tx } = require('../common/db');
-const { requireScoped, scopedList, assertBusinessScope, setBusinessScope, resolveResourceDept } = require('../common/scope');
+const { requireScoped, scopedList, assertBusinessScope, setBusinessScope } = require('../common/scope');
 const { chatLimiter } = require('../common/security');
 const hd = require('../modules/helpdesk/service');
 const notify = require('../common/notify');
@@ -65,23 +65,22 @@ router.post('/cskh/tickets', requirePerm('tickets.write'), async (req, res) => {
         subject: req.body.subject || null, content: req.body.content,
         priority: req.body.priority || 'normal', actor: req.user.username,
       });
-      // Phase 3: ticket thuoc phong ban cua KH (fallback cskh).
-      const dept = await resolveResourceDept(c, 'tickets', { customerId: req.body.customer_id || null });
-      await setBusinessScope(c, 'tickets', t.id, dept || 'cskh');
-      // REALTIME (cung transaction): bao cho CSKH trong phong ban.
-      await notify.onTicketCreated(c, { ticket: t, actorUsername: req.user.username });
+      await notify.onTicketCreated(c, {
+        ticket: { ...t, priority: req.body.priority || 'normal' }, actorUsername: req.user.username,
+      });
       return t;
     });
-    await notify.flushOutbox();
+    await notify.flushAfterCommit();
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 router.patch('/cskh/tickets/:id', requirePerm('tickets.write'), async (req, res) => {
   try {
     // Phase 3 (P0-4): IDOR — doi URL id ticket cua phong ban khac.
-    await assertBusinessScope(null, req.user, 'tickets', req.params.id);
-    // P1-14: mutation trong tx (audit cung tx — INV-2).
-    const out = await tx((conn) => hd.setTicket(conn, req.params.id, { status: req.body.status, assignee: req.body.assignee ?? null }, req.user.username));
+    const out = await tx(async conn => {
+      await assertBusinessScope(conn, req.user, 'tickets', req.params.id);
+      return hd.setTicket(conn, req.params.id, { status: req.body.status, assignee: req.body.assignee ?? null }, req.user.username);
+    });
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
@@ -95,9 +94,8 @@ router.get('/cskh/sla', requireScoped('cskh.sla.read'), async (req, res) => {
 router.get('/cskh/csat', requireScoped('cskh.csat.read'), async (req, res) => {
   try {
     const rows = await scopedList(null, req.user, 'ratings',
-      'SELECT r.stars FROM ratings r');
-    const avg = rows.length ? Math.round((rows.reduce((s, r) => s + Number(r.stars || 0), 0) / rows.length) * 100) / 100 : 0;
-    return ok(res, { avg, count: rows.length });
+      'SELECT ROUND(AVG(r.stars), 2) AS avg, COUNT(*) AS count FROM ratings r');
+    return ok(res, { avg: Number(rows[0]?.avg ?? 0), count: Number(rows[0]?.count ?? 0) });
   } catch (e) { return fail(res, e); }
 });
 router.post('/ratings', requirePerm('tickets.write'), async (req, res) => {

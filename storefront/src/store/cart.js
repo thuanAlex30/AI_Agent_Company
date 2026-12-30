@@ -160,6 +160,16 @@ function changeQty(sku, qty) {
 export function setQty(sku, qty) {
   return writeCart(() => changeQty(sku, qty));
 }
+export function stepQty(sku, delta, max = MAX_QTY) {
+  return writeCart(() => {
+    const row = cart.find(item => item.sku === sku);
+    if (!row || (delta !== 1 && delta !== -1)) return false;
+    const limit = Math.min(max, MAX_QTY);
+    const qty = delta === 1 ? row.qty + 1 : Math.min(limit, row.qty - 1);
+    if (qty < 1 || qty > limit) return false;
+    return changeQty(sku, qty);
+  });
+}
 export function removeRow(sku, toast) {
   return writeCart(() => {
     const start = generation;

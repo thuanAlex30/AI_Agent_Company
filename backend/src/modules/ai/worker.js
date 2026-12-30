@@ -234,6 +234,12 @@ async function noteFailure(task, reason, { retryable = true } = {}) {
           `UPDATE ai_tasks SET status='assigned', next_retry_at=clock_timestamp() + ? * INTERVAL '1 minute',
                   last_error=?, updated_at=clock_timestamp() WHERE id=? RETURNING next_retry_at`,
           [delay, msg, task.id]);
+        const from = current.status === 'verification_pending' ? 'in_progress' : current.status;
+        if (from !== 'assigned') {
+          await c.run(
+            "INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,'assigned','worker','system',?)",
+            [task.id, from, `retry after ${delay} minutes`]);
+        }
         await finishClaim(c, task);
         return { retry_at: row.next_retry_at, attempts };
       }
@@ -553,7 +559,7 @@ async function runOnce({ limit = 10, signal } = {}) {
   // khong quet toan bo plan moi nhip (tranh vong lap thuc thi <-> replan).
   const replanned = [];
   const failedPlanIds = new Set(results
-    .filter((r) => ['error', 'unverified', 'failed', 'needs_human'].includes(String(r.status)))
+    .filter((r) => r.fallback === true || ['error', 'unverified', 'failed', 'needs_human'].includes(String(r.status)))
     .map((r) => r.plan_id).filter(Boolean));
   if (failedPlanIds.size) {
     const replan = require('./replan');

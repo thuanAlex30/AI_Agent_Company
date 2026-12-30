@@ -77,6 +77,9 @@
 .nav-item:hover { background: var(--side-hover); color: #fff; }
 .nav-item.active { background-color: rgb(47 208 177 / 21%); border-color: rgb(101 229 203 / 24%); color: #ECFFFA; font-weight: 650; }
 .nav-item.active .nav-icon { color: var(--side-active); }
+@media (pointer:coarse) {
+  .erp-nav .nav-item { min-block-size:44px; }
+}
 .nav-active-rail {
   position: absolute;
   inset-block: 8px;

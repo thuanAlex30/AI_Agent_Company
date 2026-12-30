@@ -116,8 +116,13 @@ test('P-8: payment status moi KHONG bi che boi cache', async () => {
   assert.equal(r1.status, 200);
   assert.equal(r1.body.data.payment_status, 'unpaid');
   // Thanh toan xay ra giua hai lan kiem tra.
-  await run("UPDATE orders SET payment_status='paid' WHERE id=?", [o.id]);
+  const finance = require('../src/modules/finance/service');
+  const debt = await finance.createReceivable(null, {customer_id:A.id, order_id:o.id, amount:o.amount});
+  await finance.recordPayment(null, {debt_id:debt.id, order_id:o.id, amount:o.amount, method:'cash', actor:'test'});
   const r2 = await lookupContact(o, A.phone);
+  assert.equal(r2.status, 200);
+  assert.equal(r2.body.data.paid, o.amount);
+  assert.equal(r2.body.data.remain, 0);
   assert.equal(r2.body.data.payment_status, 'paid', 'khong duoc tra trang thai thanh toan cu');
 });
 

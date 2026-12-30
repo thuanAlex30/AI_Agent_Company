@@ -63,6 +63,29 @@ describe('Workspace refresh', () => {
     await waitFor(() => expect(pending[3]?.events).toEqual(new Set(['order.paid', 'approval.updated'])));
     await act(async () => pending[3].resolve({}));
   });
+  it('retries a failed live invalidation after backoff without periodic polling', async () => {
+    vi.useFakeTimers();
+    try {
+      const loader = vi.fn().mockResolvedValueOnce([{id:1,code:'A'}])
+        .mockRejectedValueOnce({status:429,retryAfter:5})
+        .mockResolvedValueOnce([{id:1,code:'B'}]);
+      const tree = revision => <RefreshContext.Provider value={revision}><Workspace loader={loader}/></RefreshContext.Provider>;
+      const view = render(tree(0));
+      await act(async () => {});
+      view.rerender(tree({background:true,events:new Set(['order.paid'])}));
+      await act(async () => {});
+      expect(screen.getByText('Dữ liệu cũ')).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTimeAsync(4999));
+      expect(loader).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText('B')).toBeInTheDocument();
+      expect(screen.queryByText('Dữ liệu cũ')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(10000));
+      expect(loader).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('retains only transient failures and ignores unrelated events and hidden values', async () => {
     const result = await readSections({a:Promise.reject({status:503}), b:Promise.reject({status:403})},{a:1,b:2});
     expect(result.a).toBe(1);

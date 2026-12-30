@@ -44,6 +44,8 @@ services:
       - PG_PASSWORD=${PG_PASSWORD:?dat PG_PASSWORD trong .env truoc khi up}
       - PG_DB=${PG_DB:-bizops}
       # Mat khau role runtime do bootstrap tao ra (KHONG dung chung voi admin).
+      - PG_BACKUP_USER=${PG_BACKUP_USER:-backup_ro}
+      - PG_BACKUP_PASSWORD=${PG_BACKUP_PASSWORD:?set dedicated backup reader password}
       - PG_AGENT_USER=${PG_AGENT_USER:-agent_ro}
       - PG_BACKEND_USER=${PG_BACKEND_USER:-backend_rw}
       - PG_AGENT_PASSWORD=${PG_AGENT_PASSWORD:?dat PG_AGENT_PASSWORD trong .env truoc khi up}
@@ -233,15 +235,39 @@ services:
   # mac dinh khong co). Chay theo schedule, luu vao volume persistent
   # `bizops-backups` (khong nam trong writable layer cua container).
   # ---------------------------------------------------------------------
+  backup-verify:
+    image: pgvector/pgvector:pg15
+    environment:
+      - POSTGRES_USER=restore_admin
+      - POSTGRES_DB=postgres
+      - POSTGRES_PASSWORD=${PG_VERIFY_PASSWORD:?set isolated verifier password}
+    networks: [restore_only]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "restore_admin", "-d", "postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
   backup:
+    networks: [default, restore_only]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
     build:
       context: ./backend
       dockerfile: Dockerfile.backup
     environment:
       - PG_HOST=postgres
       - PG_PORT=5432
-      - PG_USER=${PG_USER:-bizops}
-      - PG_PASSWORD=${PG_PASSWORD:?dat PG_PASSWORD trong .env truoc khi up}
+      - PG_USER=${PG_BACKUP_USER:-backup_ro}
+      - PG_PASSWORD=${PG_BACKUP_PASSWORD:?set dedicated backup reader password}
+      - PG_AGENT_USER=${PG_AGENT_USER:-agent_ro}
+      - PG_BACKEND_USER=${PG_BACKEND_USER:-backend_rw}
+      - PG_SOURCE_OWNER=${PG_USER:-bizops}
+      - PG_VERIFY_HOST=backup-verify
+      - PG_VERIFY_PASSWORD=${PG_VERIFY_PASSWORD:?set isolated verifier password}
       - PG_DB=${PG_DB:-bizops}
       - BACKUP_DIR=/backups
       - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
@@ -250,11 +276,17 @@ services:
     volumes:
       - bizops-backups:/backups
     depends_on:
+      backup-verify:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+
+networks:
+  restore_only:
+    internal: true
 
 volumes:
   bizops-pgdata:

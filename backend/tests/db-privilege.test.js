@@ -17,6 +17,21 @@ const ROOT = path.join(__dirname, '..', '..');
 const rolesSql = fs.readFileSync(path.join(ROOT, 'backend', 'src', 'db', 'roles.sql'), 'utf8');
 const compose = fs.readFileSync(path.join(ROOT, 'docker-compose.yml'), 'utf8');
 
+test('backup reader requires a distinct role and credentials', () => {
+  const { configuration } = require('../src/db/bootstrap-roles');
+  const env = { PG_HOST:'pg', PG_DB:'sample_test', PG_USER:'admin31', PG_PASSWORD:'one',
+    PG_AGENT_PASSWORD:'two', PG_BACKEND_PASSWORD:'three', PG_BACKUP_PASSWORD:'four' };
+  assert.equal(configuration(env).connection(2).user, 'backup_ro');
+  for (const name of ['admin31','agent_ro','backend_rw','pg_monitor'])
+    assert.throws(() => configuration({...env, PG_BACKUP_USER:name}));
+  for (const password of ['one','two','three',''])
+    assert.throws(() => configuration({...env, PG_BACKUP_USER:'backup_ro', PG_BACKUP_PASSWORD:password}));
+  const service = compose.split('\n  backup:')[1].split(/\n  \w/)[0];
+  assert.match(service, /PG_USER=\$\{PG_BACKUP_USER:-backup_ro\}/);
+  assert.match(service, /PG_VERIFY_HOST=backup-verify/);
+  assert.doesNotMatch(service, /\$\{PG_PASSWORD[:}]/);
+});
+
 test('roles.sql: tao ca 2 role va khong cap superuser', () => {
   const { configuration,renderRolesSql } = require('../src/db/bootstrap-roles');
   const env = {PG_HOST:'pg',PG_DB:'sample_test',PG_USER:'admin31',PG_AGENT_USER:'ops_reader',

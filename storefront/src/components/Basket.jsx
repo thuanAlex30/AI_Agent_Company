@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
-import {removeRow, setQty, setCoupon} from '../store/cart.js';
+import {removeRow, setQty, setCoupon, stepQty} from '../store/cart.js';
 import {fmtVND} from '../utils/format.js';
 import ProductMedia from './ProductMedia.jsx';
 import Icon from './ui/Icon.jsx';
@@ -18,7 +18,8 @@ export function BasketLines({basket, onClose}) {
       <div className="basket-item-name">{row.missing ? row.name : <Link onClick={onClose} to={'/san-pham/' + encodeURIComponent(row.slug || row.sku)}>{row.name}</Link>}
         <small>{row.missing ? 'Ngừng bán' : out ? 'Hết hàng' : line ? fmtVND(line.unit_price) : '—'}</small></div>
       <button type="button" className="icon-btn" aria-label={'Xóa ' + row.name} onClick={() => removeRow(row.sku,toast)}><Icon name="trash"/></button>
-      <QuantityInput label={'Số lượng ' + row.name} value={row.qty} max={Math.max(1,max)} disabled={out} onChange={v => setQty(row.sku,v)}/>
+      <QuantityInput label={'Số lượng ' + row.name} value={row.qty} max={Math.max(1,max)} disabled={out}
+        onChange={qty => setQty(row.sku, qty)} onStep={delta => stepQty(row.sku, delta, Math.max(1,max))}/>
       <strong>{line ? fmtVND(line.line_total) : '—'}{!out && row.qty >= max && <small>{row.qty > max ? 'Chỉ còn ' + max : 'Đã đạt tối đa'}</small>}</strong>
     </li>;
   })}</ul>;

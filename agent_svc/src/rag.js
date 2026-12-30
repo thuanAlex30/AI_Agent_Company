@@ -45,7 +45,11 @@ const KW_POOL = () => {
 
 async function keywordSearch(query, scope, topK) {
   const pool = Math.max(topK, topK * KW_POOL());
-  const rows = scope === 'public' ? require('./brain/public').ragPublic(query, pool) : require('./brain/cskh').rag(query, pool);
+  const candidates = scope === 'public' ? require('./brain/public').ragPublic(query, pool) : require('./brain/cskh').rag(query, pool);
+  // Revoked documents must neither satisfy the threshold nor consume a top-K slot.
+  const allowed = new Set(await require('./kb-lifecycle').filterActive(candidates.map(c => c.source), scope));
+  const rows = candidates.filter(c => allowed.has(c.source));
+  if (!rows.length) return [];
   // Nguong dung chung cho MOI duong truy xuat (vector va keyword), tren cung
   // mot tin hieu chuan hoa 0..1. Hai ranker keyword co thang diem khac nhau
   // (IDF vs so tu trung) nen khong the so nguong truc tiep vao score cua chung;
@@ -71,17 +75,13 @@ async function keywordSearch(query, scope, topK) {
   const kept = scored.length && best >= min
     ? scored.slice().sort((a, b) => b.s - a.s).slice(0, topK)
     : [];
-  // AI-02: loc theo vong doi DOC TU POSTGRES (nguon su that), khong dua vao RAM.
-  // Cung dieu kien cho ca duong keyword va vector.
-  const filtered = await require('./kb-lifecycle').filterActive(kept.map((x) => x.c.source), scope);
-  const allowed = new Set(filtered);
   if (!kept.length && rows.length) {
     warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
   }
   // score phai cung thang voi duong vector (0..1, da chuan hoa) vi caller dung no
   // de so nguong / hien thi. Truoc day cho nay tra thang diem tho cua ranker
   // keyword cu (vd 4.47) — khac han contract va khong so sanh duoc voi MIN_SCORE.
-  return kept.filter((x) => allowed.has(x.c.source)).map((x) => ({ ...x.c, score: x.s }));
+  return kept.map((x) => ({ ...x.c, score: x.s }));
 }
 
 function vectorLiteral(vec) {

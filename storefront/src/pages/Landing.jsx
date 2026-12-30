@@ -7,6 +7,7 @@
 // - AI Agent: rule engine + RAG top-3 + 12 skills + brief (agent_svc/src/*, docs/07-ai-design.md)
 // - Quan tri: RBAC roles-permissions.json + scope fail-closed + audit append-only + refresh xoay vong + CSRF
 // KHONG quang cao tinh nang chua xac minh; KHONG bia khach hang/SLA/gia/tich hop.
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import usePageMeta from '../hooks/usePageMeta.js';
 import Icon from '../components/ui/Icon.jsx';
@@ -19,15 +20,15 @@ import {erpLink} from '../components/Layout.jsx';
 // 12 khoi nghiep vu theo contract (departments12) + mo ta trich tu contract/module that.
 const DEPARTMENTS = [
   { key: 'sales', name: 'Bán hàng & CRM', icon: 'tag', desc: 'Lead → báo giá → hợp đồng → đơn hàng. Đơn qua cổng duyệt khi đạt ngưỡng.' },
-  { key: 'finance', name: 'Tài chính & công nợ', icon: 'wallet', desc: 'Công nợ phải thu/phải trả, ghi thanh toán có khóa chống double-credit, đối soát sao kê.' },
-  { key: 'supply', name: 'Mua hàng & kho', icon: 'truck', desc: 'PO qua duyệt mới được nhập kho. Xuất kho khóa theo SKU, thiếu hàng trả 409.' },
+  { key: 'finance', name: 'Tài chính & công nợ', icon: 'wallet', desc: 'Theo dõi khoản phải thu, phải trả, ngăn ghi nhận trùng và đối soát sao kê.' },
+  { key: 'supply', name: 'Mua hàng & kho', icon: 'truck', desc: 'Duyệt đơn mua trước khi nhập kho. Kiểm tra từng mã hàng để tránh xuất vượt tồn.' },
   { key: 'ops', name: 'Vận hành', icon: 'workflow', desc: 'Tồn kho, vận đơn, điều phối giao nhận trong cùng một luồng.' },
-  { key: 'hr', name: 'Nhân sự', icon: 'users', desc: 'Hồ sơ, chấm công gắn JWT, tuyển dụng, đào tạo, bảng lương tạm tính theo ngày present.' },
-  { key: 'cskh', name: 'CSKH & Helpdesk', icon: 'chat', desc: 'Ticket open → processing → resolved → closed, SLA theo giờ lịch, đánh giá sau hỗ trợ.' },
+  { key: 'hr', name: 'Nhân sự', icon: 'users', desc: 'Quản lý hồ sơ, tuyển dụng, đào tạo và tạm tính lương theo ngày làm việc.' },
+  { key: 'cskh', name: 'CSKH & Helpdesk', icon: 'chat', desc: 'Theo dõi yêu cầu từ lúc tiếp nhận đến khi đóng, thời hạn xử lý và đánh giá sau hỗ trợ.' },
   { key: 'marketing', name: 'Marketing', icon: 'target', desc: 'Chiến dịch, chi phí, lead và đơn quy về từng campaign.' },
   { key: 'it', name: 'IT Operations', icon: 'settings', desc: 'Theo dõi sự cố, mức ưu tiên và thời gian khắc phục.' },
   { key: 'legal', name: 'Pháp chế & tuân thủ', icon: 'scale', desc: 'Sổ rủi ro và nhật ký audit append-only cho mọi thay đổi.' },
-  { key: 'qa', name: 'Quality Assurance', icon: 'shield', desc: 'Kiểm tra chất lượng gắn theo ref_type (đơn, sản phẩm, lô).' },
+  { key: 'qa', name: 'Quality Assurance', icon: 'shield', desc: 'Ghi kết quả kiểm tra theo đơn hàng, vận đơn hoặc sản phẩm.' },
   { key: 'product', name: 'Product', icon: 'layers', desc: 'Tính năng theo giai đoạn: idea → spec → building → testing → released.' },
   { key: 'ceo', name: 'CEO Command Center', icon: 'chart', desc: 'Tổng hợp toàn doanh nghiệp: KPI, phê duyệt, cảnh báo, gợi ý hành động.' },
 ];
@@ -58,6 +59,38 @@ const FAQS = [
   { q: 'Đăng ký demo thế nào?', a: 'Hiện website chưa có form nhận lead public. Để đăng ký demo, gửi email cho chúng tôi (xem mục Liên hệ) kèm tên công ty, quy mô và module quan tâm.' },
 ];
 
+const ORDER_STEPS = [
+  ['receipt', 'Bán hàng', 'Lập đơn hàng', 'Chọn khách hàng, sản phẩm và số lượng. Đơn vượt ngưỡng được chuyển cho người có quyền duyệt.'],
+  ['truck', 'Kho', 'Kiểm tra tồn kho', 'Khi đơn được duyệt, kho kiểm tra từng mặt hàng trước khi xuất. Nếu thiếu hàng, hệ thống dừng giao dịch.'],
+  ['wallet', 'Công nợ', 'Theo dõi khoản phải thu', 'Kế toán đối chiếu giá trị đơn với khoản đã nhận và theo dõi số tiền khách còn phải trả.'],
+  ['check', 'Thanh toán', 'Đối chiếu thanh toán', 'Ghi nhận từng khoản thu theo đơn. Khi đã thu đủ, đơn được đánh dấu đã thanh toán.'],
+];
+
+function OrderWalkthrough() {
+  const [current, setCurrent] = useState(0);
+  const [, , title, detail] = ORDER_STEPS[current];
+  const next = (current + 1) % ORDER_STEPS.length;
+  return <figure className="b2b-workflow">
+    <figcaption>Luồng xử lý một đơn hàng <span>Minh họa</span></figcaption>
+    <ol>
+      {ORDER_STEPS.map(([icon, label], i) => <li key={label}>
+        <button type="button" aria-pressed={current === i} aria-controls="order-step" onClick={() => setCurrent(i)}>
+          <span className="b2b-workflow-icon"><Icon name={icon} size={21}/></span>
+          {label}
+        </button>
+      </li>)}
+    </ol>
+    <div id="order-step" aria-live="polite" aria-atomic="true">
+      <small>Bước {current + 1} / {ORDER_STEPS.length}</small>
+      <strong>{title}</strong>
+      <p>{detail}</p>
+    </div>
+    <button className="step-next" type="button" onClick={() => setCurrent(next)}>
+      {next ? 'Tiếp theo · ' + ORDER_STEPS[next][1] : 'Xem lại từ đầu'} <Icon name={next ? 'arrowRight' : 'arrowLeft'} size={17}/>
+    </button>
+  </figure>;
+}
+
 export default function Landing() {
   usePageMeta(
     'BizOps AI — ERP và AI Agent cho doanh nghiệp vừa và nhỏ',
@@ -77,7 +110,7 @@ export default function Landing() {
               Điều hành doanh nghiệp <em>trên một nền tảng.</em>
             </h1>
             <p className="lz-hero-lead">
-              Kết nối bán hàng, kho, tài chính và nhân sự. Theo dõi công việc theo phòng ban và dùng AI Agent để tra cứu thông tin kèm nguồn.
+              Theo dõi đơn hàng từ lúc bán đến khi thu tiền. Phối hợp giữa các phòng ban và tra cứu thông tin kèm nguồn với trợ lý AI.
             </p>
             <div className="lz-hero-cta">
               <Link className="ui-btn btn-primary ui-btn-lg" to="/nen-tang">
@@ -91,22 +124,7 @@ export default function Landing() {
             </div>
           </div>
 
-          <figure className="b2b-workflow">
-            <figcaption>Luồng xử lý một đơn hàng</figcaption>
-            <ol>
-              {[
-                ['receipt','Bán hàng','Tạo đơn và chuyển phê duyệt khi cần.'],
-                ['truck','Kho','Kiểm tra số lượng rồi cập nhật tồn kho.'],
-                ['wallet','Công nợ','Ghi nhận khoản phải thu và theo dõi giao hàng.'],
-                ['check','Thanh toán','Ghi nhận số tiền đã thanh toán.'],
-              ].map(([icon,label,description]) => (
-                <li key={label}>
-                  <span className="b2b-workflow-icon"><Icon name={icon} size={18}/></span>
-                  <div><strong>{label}</strong><span>{description}</span></div>
-                </li>
-              ))}
-            </ol>
-          </figure>
+          <OrderWalkthrough/>
         </div>
       </section>
 

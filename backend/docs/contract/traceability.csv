@@ -177,3 +177,7 @@ PAY-31,Payment and settlement operations,"finance_operations,refund_settlement_e
 PUR-31,Purchase receipt lines,"purchase_order_items,purchase_receipts,purchase_receipt_items",l12-receive-po-idempotent.test.js,tab-supply
 CART-31,Promotion and checkout recovery,"promotion_products,checkout_closed_attempts",checkout-invariants.test.js|storefront-customer.test.js,storefront
 DB-31,Operational table access and lifecycle,"import_batches,import_rows,scheduler_runs,notification_outbox_archive",db-privilege.test.js|notify-consistency.test.js,backend
+ERP-QUANTITY,Validate order lines and bound on-hand stock,"orders,order_items,stock_moves,purchase_receipts",ledger-quantity.unit.test.js,tab-supply
+ERP-CANCEL,Reconcile debt-linked receipts before cancellation,"orders,payments,debts,stock_moves",cancel-ledger.unit.test.js,tab-finance
+AGENT-WORKFLOW,Ticket transitions token settlement and revoked knowledge,"tickets,ai_token_usage_daily,kb_chunks",agent-workflow-unit.test.js,agent
+WORKER-RECOVERY,Retry events and terminal plan reconciliation,"ai_tasks,ai_task_events,ai_plans",worker-recovery-unit.test.js,tab-ai

@@ -21,7 +21,8 @@ fi
 mkdir -p "$OUT_DIR"
 export PGPASSWORD="${PG_PASSWORD:-${PGPASSWORD:-}}"
 connection=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
-sql() { timeout -k 10 "$deadline" psql "${connection[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+source_sql() { timeout -k 10 "$deadline" psql "${connection[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+source "$(dirname "$0")/backup-verify.sh"
 
 # No database name supplied by the operator is ever used as a DDL identifier.
 run_id="$(node -p "require('node:crypto').randomBytes(16).toString('hex')")"
@@ -80,18 +81,20 @@ fi
 
 stage=VERIFY_FAILED
 [[ -s $INVARIANTS ]]
+# Only NOLOGIN placeholders for object ACLs are created on the isolated verifier.
+prepare_verify_roles
 # Block all connections until the default PUBLIC privileges are removed.
 sql -d postgres -c "CREATE DATABASE $verify_db TEMPLATE template0 ALLOW_CONNECTIONS false"
 owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$verify_db' AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user")"
 [[ $owned_oid =~ ^[1-9][0-9]*$ ]]
 sql -d postgres -c "REVOKE ALL ON DATABASE $verify_db FROM PUBLIC" \
   -c "ALTER DATABASE $verify_db ALLOW_CONNECTIONS true"
-timeout -k 10 "$deadline" pg_restore "${connection[@]}" --exit-on-error --single-transaction --no-owner -d "$verify_db" "$pending"
+PGPASSWORD="$verify_password" timeout -k 10 "$deadline" pg_restore "${verify_connection[@]}" --exit-on-error --single-transaction --no-owner -d "$verify_db" "$pending"
 
 # Validate the actual migration ledger and all contract queries. SQL errors
 # and any rows returned by invariants.sql are failures, never empty success.
 ledger="SELECT version,checksum FROM public.schema_migrations ORDER BY version"
-expected="$(sql -d "$PG_DB" -c "$ledger")"
+expected="$(source_sql -d "$PG_DB" -c "$ledger")"
 actual="$(sql -d "$verify_db" -c "$ledger")"
 [[ -n $actual && $actual == "$expected" ]] || { echo '[backup] migration ledger mismatch' >&2; exit 1; }
 # A legacy archive without ACLs restores SECURITY DEFINER functions with PUBLIC execute.

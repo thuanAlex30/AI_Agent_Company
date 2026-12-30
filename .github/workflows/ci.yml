@@ -477,6 +477,8 @@ jobs:
         run: |
           cat > .env <<'EOF'
           PG_PASSWORD=bizops
+          PG_BACKUP_PASSWORD=ci-smoke-backup-reader
+          PG_VERIFY_PASSWORD=ci-smoke-restore-only
           PG_BACKEND_PASSWORD=ci-smoke-backend-pw
           PG_AGENT_PASSWORD=ci-smoke-agent-pw
           JWT_SECRET=ci-smoke-secret-32-chars-minimum-long
@@ -489,7 +491,7 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose build
-          docker compose up -d --wait --wait-timeout 150 frontend storefront
+          docker compose up -d --wait --wait-timeout 150 frontend storefront backup-verify
           test "$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps -aq migrate)")" = 0
       - name: Readiness phai 200 (OPS-03)
         run: |
@@ -552,19 +554,20 @@ jobs:
       - name: Verify backup and restore in disposable CI volumes
         run: |
           docker compose run -T --rm --no-deps backup bash -eu - <<'BASH'
-          export PGPASSWORD="$PG_PASSWORD"
-          sql() { psql -X -qAt -v ON_ERROR_STOP=1 -h "$PG_HOST" -U "$PG_USER" -d postgres "$@"; }
+          test "$(PGPASSWORD="$PG_PASSWORD" psql -X -qAt -h "$PG_HOST" -U "$PG_USER" -d "$PG_DB" -c "SELECT NOT rolcreatedb AND NOT rolsuper AND NOT has_table_privilege('payments','INSERT') FROM pg_roles WHERE rolname=current_user")" = t
+          sql() { PGPASSWORD="$PG_VERIFY_PASSWORD" psql -X -qAt -v ON_ERROR_STOP=1 -h "$PG_VERIFY_HOST" -U restore_admin -d postgres "$@"; }
           sql -c 'CREATE DATABASE bizops_restorecheck'
           sentinel="$(sql -c "SELECT oid FROM pg_database WHERE datname='bizops_restorecheck'")"
           [[ -n "$sentinel" ]]
           bash scripts/backup.sh /backups ci
           verified=(/backups/bizops-ci-*.dump)
           [[ ${#verified[@]} == 1 && -s "${verified[0]}" ]]
+          bash scripts/restore-drill.sh "${verified[0]}"
           rc=0
           BACKUP_VERIFY=skip bash scripts/backup.sh /backups skipped || rc=$?
           [[ "$rc" == 3 && -s "${verified[0]}" ]]
           [[ "$(sql -c "SELECT oid FROM pg_database WHERE datname='bizops_restorecheck'")" == "$sentinel" ]]
-          [[ "$(sql -c "SELECT count(*) FROM pg_database WHERE datname ~ '^bizops_verify_'")" == 0 ]]
+          [[ "$(sql -c "SELECT count(*) FROM pg_database WHERE datname ~ '^bizops_(verify_|restore_drill_)'")" == 0 ]]
           BASH
       - name: Docker compose down
         if: always()

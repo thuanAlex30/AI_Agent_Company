@@ -50,6 +50,8 @@ function buildPoolConfig(env = process.env) {
   const statementMs = positive(env.PG_STATEMENT_TIMEOUT_MS, 15000);
   const common = {
     max: positive(env.PG_POOL_MAX, 10),
+    // Test workers can exit once every checked-out client has been released.
+    allowExitOnIdle: env.NODE_ENV === 'test',
     idleTimeoutMillis: positive(env.PG_IDLE_TIMEOUT_MS, 30000),
     connectionTimeoutMillis: positive(env.PG_CONN_TIMEOUT_MS, 5000),
     lock_timeout: positive(env.PG_LOCK_TIMEOUT_MS, 5000),

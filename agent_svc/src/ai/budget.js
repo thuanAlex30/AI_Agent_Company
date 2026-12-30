@@ -22,7 +22,9 @@ function settings() {
 const valid = n => Number.isSafeInteger(n) && n >= 0;
 function usageOf(usage, messages, maxTokens) {
   const p = usage?.prompt_tokens, c = usage?.completion_tokens;
-  if (valid(p) && valid(c) && valid(p + c)) return { input: p, output: c, estimated: false };
+  // A larger reported total includes usage missing from the breakdown.
+  if (valid(p) && valid(c) && valid(p + c) && !(valid(usage.total_tokens) && usage.total_tokens > p + c))
+    return { input: p, output: c, estimated: false };
   const chars = Array.isArray(messages) ? messages.reduce((s, m) => s + String(m?.content || '').length, 0) : 0;
   const input = valid(p) ? p : Math.ceil(chars / settings().chars);
   let output = valid(c) ? c : maxTokens;

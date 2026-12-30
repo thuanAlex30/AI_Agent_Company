@@ -115,7 +115,7 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
 
   useEffect(() => {
     let active = true, current, timer, previous, failures = 0, next = 0, updated = null, queued = false, denied = false;
-    let pendingEvents = new Set(), runningEvents, rateLimitUntil = 0;
+    let pendingEvents = new Set(), runningEvents, runningInvalidation = false, rateLimitUntil = 0;
     const visible = () => !document.hidden && navigator.onLine !== false;
     function schedule() {
       clearTimeout(timer);
@@ -147,6 +147,8 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
       current = controller;
       const events = reason === 'background' && pendingEvents?.size ? pendingEvents : null;
       runningEvents = source ? new Set() : events;
+      const retryInvalidation = !source && (queued || runningInvalidation);
+      runningInvalidation = retryInvalidation;
       if (!source) {
         queued = false;
         pendingEvents = new Set();
@@ -171,7 +173,10 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
         failures = transient.length ? failures + 1 : 0;
         next = Date.now() + (failures ? retryDelay(transient, failures, pollMs) : pollMs);
         rateLimitUntil = Date.now() + 1000 * Math.max(0, ...errors.map(e => Number(e.retryAfter) || 0));
-        if (failures) pendingEvents = null;
+        if (failures) {
+          pendingEvents = null;
+          queued ||= retryInvalidation;
+        }
         setSnapshot({ keys: deps, data: data ?? null, loading: false, refreshing: false, lastUpdated: updated, lastAttempt, error: null });
       } catch (error) {
         if (!active || controller.signal.aborted) return;
@@ -179,12 +184,14 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
         if (denied) { updated = null; previous = undefined; }
         failures++;
         pendingEvents = null;
+        if (!error.status || error.status === 429 || error.status >= 500) queued ||= retryInvalidation;
         next = Date.now() + retryDelay([error], failures, pollMs);
         rateLimitUntil = Date.now() + 1000 * (Number(error.retryAfter) || 0);
         setSnapshot(old => ({ ...old, data: denied ? null : old.data, lastUpdated: updated, loading: false, refreshing: false, error }));
       } finally {
         if (current === controller && active) {
           current = null;
+          runningInvalidation = false;
           if (queued && !failures) next = 0;
           schedule();
         }
@@ -192,6 +199,7 @@ export function useQuery(loader, deps = [], { pollMs = 0, topics } = {}) {
     }
     run.current = (reason, events) => {
       if (reason === 'invalidate') {
+        queued = true;
         if (!events) pendingEvents = null;
         else for (const event of events) pendingEvents?.add(event);
         if (!failures) next = 0;

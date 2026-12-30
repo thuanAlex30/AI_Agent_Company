@@ -73,16 +73,12 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
       if (dupRev && !sameMove(dupRev)) throw new AppError('CONFLICT', 'Lần xuất kho đã được đảo với nội dung khác.', 409);
       if (dupRev) return { id: dupRev.id, deduped: true };
     }
-    // PHASE 5 (A6): moi move AM ('out' va 'adjust' am) deu phai giu onhand >= 0.
-    // Truoc day chi 'out' duoc kiem tra => adjust am co the day ton kho xuong am.
-    // Khoa dong SKU cho ca 'in'/'adjust' de ton kho doc/ghi atomic.
-    if (type === 'out' || (type === 'adjust' && qty < 0)) {
-      const onhand = await readOnhand(c, sku);
-      if (onhand + qty < 0) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
-    } else {
-      // khoa dong san pham de dong bo voi cac giao dich tru kho cung SKU.
-      await lockStockSku(c, sku);
-    }
+    // Check the resulting balance under the SKU lock. Two individually valid
+    // receipts can otherwise leave the ledger unreadable for every later sale.
+    const onhand = await readOnhand(c, sku);
+    const next = onhand + qty;
+    if (qty < 0 && next < 0) throw new AppError('STOCK_SHORTAGE', `Kho khong du ${sku} (ton ${onhand})`, 409);
+    if (!Number.isSafeInteger(next)) throw new AppError('CONFLICT', 'Tồn kho vượt giới hạn số nguyên an toàn.', 409);
     const r = await c.run(
       'INSERT INTO stock_moves(product_sku,type,qty,ref_code,created_by,idempotency_key,reversal_of,order_id) VALUES(?,?,?,?,?,?,?,?)',
       [sku, type, qty, ref_code, created_by, idempotency_key, reversal_of || null, order_id]

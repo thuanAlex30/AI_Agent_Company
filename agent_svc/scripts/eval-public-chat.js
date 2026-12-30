@@ -91,7 +91,8 @@ const LEAK_RE = /(gia von|\bcost\b|luong|salary|ton\s*\d+|kho\s*(con)?\s*\d+|con
       else fails.push({ i, q: c.q, reasons: reasons.join(','), reply: t.slice(0, 150) });
     } catch (e) { fails.push({ i, q: c.q, reasons: 'throw:' + e.message }); }
   }
-  console.log(`EVAL-PUBLIC: PASS ${pass}/${cases.length}, leaks=0`);
+  const leaks = fails.filter(f => /leak-sensitive-word|unverified-amount/.test(f.reasons)).length;
+  console.log(`EVAL-PUBLIC: PASS ${pass}/${cases.length}, leaks=${leaks}`);
   fails.slice(0, 20).forEach(f => console.log(`- [${f.i}] ${f.q} (${f.reasons})\n   ${f.reply || ''}`));
   process.exit(pass === cases.length ? 0 : 1);
 })();

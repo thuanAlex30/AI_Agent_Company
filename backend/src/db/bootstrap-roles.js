@@ -6,6 +6,8 @@ const { Client } = require('pg');
 function configuration(env) {
   const agent = env.PG_AGENT_USER ?? 'agent_ro';
   const backend = env.PG_BACKEND_USER ?? 'backend_rw';
+  const backup = env.PG_BACKUP_USER ?? (env.PG_BACKUP_PASSWORD ? 'backup_ro' : null);
+  const roles = backup === null ? [agent,backend] : [agent,backend,backup];
   const url = env.DATABASE_URL ? new URL(env.DATABASE_URL) : null;
   if (url && (!/^postgres(ql)?:$/.test(url.protocol) ||
       [...url.searchParams.keys()].some(k => !['sslmode','sslrootcert','application_name'].includes(k))))
@@ -14,14 +16,15 @@ function configuration(env) {
   const database = url ? decodeURIComponent(url.pathname.slice(1)) : env.PG_DB;
   if (!admin || !database || (url && ((env.PG_USER && env.PG_USER !== admin) ||
       (env.PG_DB && env.PG_DB !== database)))) throw Error('Ambiguous bootstrap target');
-  for (const name of [agent,backend]) {
+  for (const name of roles) {
     if (!/^[a-z_][a-z0-9_]{0,62}$/.test(name) || /^(pg_|postgres$|public$|current_user$|session_user$|current_role$|none$)/.test(name))
       throw Error('Invalid runtime role');
   }
-  if (new Set([agent,backend,admin]).size !== 3) throw Error('Role collision');
+  if (new Set([...roles,admin]).size !== roles.length + 1) throw Error('Role collision');
   const passwords = [env.PG_AGENT_PASSWORD,env.PG_BACKEND_PASSWORD];
+  if (backup !== null) passwords.push(env.PG_BACKUP_PASSWORD);
   if (passwords.some(p => !p?.trim() || p.includes('\0')) ||
-      new Set([...passwords, url ? decodeURIComponent(url.password) : env.PG_PASSWORD]).size !== 3)
+      new Set([...passwords, url ? decodeURIComponent(url.password) : env.PG_PASSWORD]).size !== roles.length + 1)
     throw Error('Distinct credentials required');
   const endpoint = url ? { connectionString:url.href } : {
     user:admin,password:env.PG_PASSWORD,database,host:env.PG_HOST,port:Number(env.PG_PORT || 5432),
@@ -30,14 +33,14 @@ function configuration(env) {
   function connection(index) {
     const opts = { connectionTimeoutMillis:5000, statement_timeout:20000, lock_timeout:10000 };
     if (index == null) return { ...endpoint,...opts };
-    const user = [agent,backend][index], password = passwords[index];
+    const user = roles[index], password = passwords[index];
     if (!url) return { ...endpoint,...opts,user,password };
     const copy = new URL(url);
     copy.username = user;
     copy.password = encodeURIComponent(password);
     return { ...opts, connectionString:copy.href };
   }
-  return { admin,agent,backend,database,connection,passwords };
+  return { admin,agent,backend,backup,roles,database,connection,passwords };
 }
 
 // This static template contains identifiers only. Credentials never enter it.
@@ -47,7 +50,7 @@ function renderRolesSql({agent,backend,database}) {
     .replace(/\b(agent_ro|backend_rw|__DATABASE__)\b/g, token => '"' + ids[token].replaceAll('"','""') + '"');
 }
 
-async function verifyCatalog(c, {agent,backend}) {
+async function verifyCatalog(c, {agent,backend,backup,roles}) {
   const {rows} = await c.query(`SELECT rolname FROM pg_roles r WHERE rolname=ANY($1)
     AND rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
     AND NOT has_schema_privilege(r.oid,'public','CREATE')
@@ -58,8 +61,17 @@ async function verifyCatalog(c, {agent,backend}) {
     AND NOT EXISTS (SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) x
        WHERE d.defaclobjtype='r' AND d.defaclnamespace IN (0,'public'::regnamespace)
        AND x.grantee IN (0,r.oid) AND (x.privilege_type='TRUNCATE' OR r.rolname=$2))`,
-    [[agent,backend],agent]);
-  if (rows.length !== 2) throw Error('Runtime privilege escalation');
+    [roles,agent]);
+  if (rows.length !== roles.length) throw Error('Runtime privilege escalation');
+  if (backup) {
+    const {rowCount} = await c.query(`SELECT t.oid FROM pg_class t WHERE t.relnamespace='public'::regnamespace
+      AND ((t.relkind IN ('r','p','v','m') AND (NOT has_table_privilege($1,t.oid,'SELECT')
+        OR has_any_column_privilege($1,t.oid,'INSERT') OR has_any_column_privilege($1,t.oid,'UPDATE')
+        OR has_table_privilege($1,t.oid,'DELETE') OR has_table_privilege($1,t.oid,'TRIGGER')))
+        OR (t.relkind='S' AND (NOT has_sequence_privilege($1,t.oid,'SELECT')
+        OR has_sequence_privilege($1,t.oid,'USAGE') OR has_sequence_privilege($1,t.oid,'UPDATE'))))`, [backup]);
+    if (rowCount) throw Error('Invalid backup privileges');
+  }
   const sensitive = ['users','refresh_tokens','user_activation_tokens','login_throttles','employees','attendance',
     'customer_accounts','customer_sessions','customer_addresses','customer_password_resets','customer_verifications',
     'order_link_otps','order_lookup_tokens','unallocated_payments','import_rows','provisioning_results','notifications',
@@ -82,7 +94,7 @@ async function applyRoles(c,config) {
   await c.query('BEGIN');
   try {
     await c.query("SELECT pg_advisory_xact_lock(827364520)");
-    for (const [i,name] of [config.agent,config.backend].entries()) {
+    for (const [i,name] of config.roles.entries()) {
       await c.query("SELECT set_config('bizops.runtime_name',$1,true),set_config('bizops.runtime_password',$2,true)",
         [name,config.passwords[i]]);
       await c.query(`DO $provision$
@@ -97,6 +109,18 @@ async function applyRoles(c,config) {
         END $provision$`);
     }
     await c.query(renderRolesSql(config));
+    if (config.backup) {
+      const role = '"' + config.backup + '"'; // validated unqualified identifier
+      const database = '"' + config.database.replaceAll('"','""') + '"';
+      await c.query(`GRANT CONNECT ON DATABASE ${database} TO ${role};
+        REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${role};
+        REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM ${role};
+        REVOKE CREATE ON SCHEMA public FROM ${role};
+        GRANT USAGE ON SCHEMA public TO ${role};
+        GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${role};
+        GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
+        ALTER ROLE ${role} SET default_transaction_read_only = on`);
+    }
     await verifyCatalog(c,config);
     await c.query('COMMIT');
   } catch (err) {
@@ -107,13 +131,17 @@ async function applyRoles(c,config) {
 
 async function verify(c,config) {
   await verifyCatalog(c,config);
-  for (const [index,name] of [config.agent,config.backend].entries()) {
+  for (const [index,name] of config.roles.entries()) {
     const client = new Client(config.connection(index));
     try {
       await client.connect();
       const {rows:[identity]} = await client.query('SELECT current_user AS role,current_database() AS db');
       if (identity.role !== name || identity.db !== config.database) throw Error('Runtime identity mismatch');
       await client.query('SELECT id FROM orders LIMIT 0');
+      if (name === config.backup) {
+        await client.query('SELECT id FROM public.audit_log LIMIT 0');
+        continue;
+      }
       if (index === 1) {
         await client.query('SELECT id FROM users LIMIT 0');
         continue;
@@ -136,7 +164,7 @@ async function main(args) {
   const config = configuration(process.env);
   if (!args.length || args.includes('--dry-run')) {
     renderRolesSql(config);
-    console.log('[bootstrap] dry-run: validated target and two role definitions');
+    console.log('[bootstrap] dry-run: validated target and role definitions');
     return;
   }
   const admin = new Client(config.connection());
@@ -146,7 +174,7 @@ async function main(args) {
     if (target.role !== config.admin || target.db !== config.database) throw Error('Target mismatch');
     if (args.includes('--apply')) await applyRoles(admin,config);
     await verify(admin,config);
-    console.log('[bootstrap] OK: verified both runtime roles');
+    console.log('[bootstrap] OK: verified configured roles');
   } finally { await admin.end(); }
 }
 if (require.main === module) main(process.argv.slice(2)).catch(err => {

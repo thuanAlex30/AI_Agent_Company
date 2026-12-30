@@ -268,7 +268,7 @@ async function publicChatReply(conn, { message, order = null, actor = null }) {
 
   // 0e. Hoi no / khai ma (SEC-01 FIX v7): khong xin SDT qua chat, huong sang Tra cuu 2 yeu to
   if (/(xem no|cho xem no|khai ma|ma kh|cong no|con no|du no|tra no|thieu bao nhieu|con thieu|han thanh toan)/.test(n) && !ocode) {
-    const reply = 'Vui lòng đăng nhập hoặc dùng liên kết tra cứu riêng của đơn DHW để xem công nợ.';
+    const reply = 'Mình không cung cấp số tiền công nợ qua chat. Vui lòng đăng nhập hoặc dùng liên kết tra cứu riêng của đơn DHW để xem công nợ.';
     await logPub(c, { contentIn: message, contentOut: reply, ms: Date.now() - t0 });
     return { reply, intent: 'debt_secure_redirect', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
   }

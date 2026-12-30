@@ -952,19 +952,19 @@ async function reconcilePlanStatus(conn, planId) {
   );
   const open = Number(t?.open || 0), done = Number(t?.done || 0), bad = Number(t?.bad || 0);
   const total = Number(t?.total || 0), cancelled = Number(t?.cancelled || 0);
-  if (open > 0) {
+  if (open > 0 || total === 0) {
     // Con viec mo nhung da co nguoi tiep quan => plan can nguoi, khong phai "dang chay".
     const fb = await c.get(
       `SELECT f.id FROM ai_fallback f JOIN ai_tasks t ON t.id=f.task_id
         WHERE t.plan_id=? AND f.status IN ('open','taken_over') LIMIT 1`, [planId]
     );
-    if (fb && p.status !== 'needs_human') {
-      await c.run("UPDATE ai_plans SET status='needs_human', updated_at=? WHERE id=? AND status IN ('proposed','running')", [new Date().toISOString(), planId]);
-      return 'needs_human';
+    if ((fb || total === 0) && p.status !== 'needs_human') {
+      const changed = await c.run("UPDATE ai_plans SET status='needs_human', updated_at=? WHERE id=? AND status IN ('proposed','running')", [new Date().toISOString(), planId]);
+      return changed.changes ? 'needs_human' : null;
     }
     return null;
   }
-  const next = total === 0 ? 'needs_human' : (bad > 0 && done === 0 ? 'failed' : (done > 0 ? 'completed' : 'cancelled'));
+  const next = bad > 0 ? 'failed' : (done > 0 ? 'completed' : 'cancelled');
   const plan = await c.get('SELECT * FROM ai_plans WHERE id=?', [planId]);
   const r = await c.run(
     "UPDATE ai_plans SET status=?, updated_at=?, completed_at=? WHERE id=? AND status IN ('proposed','running','needs_human')",

@@ -2,6 +2,7 @@ const { AppError } = require('../../common/errors');
 const { writeAudit } = require('../../common/audit');
 const { setBusinessScope, resolveResourceDept } = require('../../common/scope');
 const { insertedId, normalizeIdParam } = require('../../common/db');
+const { reqIntPos } = require('../../common/validate');
 
 // INV-8 (P1-21): ORDER_FLOW la bang transition (khong phai mang ke).
 // Nguon: docs/contract/state-machines.md. Chuyen sai => VALIDATION 400,
@@ -233,6 +234,15 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
     if (!customer_id || !Array.isArray(items) || items.length === 0) {
       throw new AppError('VALIDATION', 'Đơn cần khách hàng + danh sách hàng', 400);
     }
+    // Validate before replay as well as insert. order_items.qty is PostgreSQL INTEGER.
+    items = items.map(line => {
+      if (typeof line?.sku !== 'string' || !line.sku.trim()) {
+        throw new AppError('VALIDATION', 'Mã hàng không hợp lệ.', 400, { fields: ['sku'] });
+      }
+      const qty = reqIntPos(line, 'qty');
+      if (qty > 2147483647) throw new AppError('VALIDATION', 'Số lượng mỗi dòng hàng quá lớn.', 400, { fields: ['qty'] });
+      return { sku: line.sku, qty };
+    });
     // [U3] Mã đơn do server tự sinh (crypto, không dựa vào đồng hồ) khi client không gửi.
     const intent = { code, customer_id, contract_id, employee_id, created_by, items };
     if (!code) {
@@ -265,7 +275,6 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       const p = products.get(it.sku) || await c.get('SELECT * FROM products WHERE sku=?', [it.sku]);
       if (!p) throw new AppError('NOT_FOUND', `Khong tim thay SKU ${it.sku}`, 404);
       products.set(it.sku, p);
-      if (!['number','string'].includes(typeof it.qty) || !Number.isSafeInteger(Number(it.qty)) || Number(it.qty) <= 0) throw new AppError('VALIDATION', 'qty phai > 0', 400);
       // TX-02: ton kho phai duoc kiem tra + ghi trong cung transaction,
       // kem khoa dong hang theo SKU de tranh oversell khi 2 don cung chay
       // song song (ca 2 deu thay ton du truoc khi ghi).
@@ -273,8 +282,8 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
       // (truoc day kiem SKU cha => "Kho khong du COMBO-SANG (ton 0)").
       const needs = p.is_combo
         ? (await c.query('SELECT * FROM product_combos WHERE parent_sku=?', [it.sku]))
-          .map((pt) => ({ sku: pt.child_sku, qty: Number(pt.qty) * Number(it.qty) }))
-        : [{ sku: it.sku, qty: Number(it.qty) }];
+          .map((pt) => ({ sku: pt.child_sku, qty: Number(pt.qty) * it.qty }))
+        : [{ sku: it.sku, qty: it.qty }];
       if (p.is_combo && !needs.length) {
         throw new AppError('VALIDATION', `Combo ${it.sku} chua cau hinh thanh phan`, 400);
       }
@@ -284,7 +293,7 @@ async function createOrder(conn, { code, customer_id, items, employee_id = null,
         if (!Number.isSafeInteger(total)) throw new AppError('VALIDATION', 'Tổng số lượng quá lớn.', 400);
         reserved.set(nd.sku, total);
       }
-      amount += Number(p.price) * Number(it.qty);
+      amount += Number(p.price) * it.qty;
     }
     // Sort the actual components, since different combos can share SKUs.
     let shortage = null;
@@ -486,6 +495,13 @@ async function cancelOrder(conn, orderId, actor, actor_id = null) {
     assertFulfillmentTransition(oldFul, 'cancelled');
     const supplyService = require('../supply/service');
     const financeService = require('../finance/service');
+    // Historical receipts can reference the debt but omit payment.order_id.
+    // Reconcile both links before returning stock or closing receivables.
+    const { paid } = await financeService.orderBalance(c, o);
+    if (paid || (o.payment_status != null && o.payment_status !== 'unpaid') ||
+        ['partial', 'paid', 'refunded'].includes(o.status)) {
+      throw new AppError('CONFLICT', 'Cần đối chiếu thanh toán trước khi hủy đơn.', 409);
+    }
     // PHASE 4/5 (A3/A4): hoan kho theo LEDGER (chi phan chua bi dao) +
     // huy van don pending. Don pending_approval chua tru kho => khong co gi hoan.
     await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });

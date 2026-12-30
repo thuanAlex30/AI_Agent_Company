@@ -194,6 +194,12 @@ async function flushOutbox({ limit = 100 } = {}) {
   return out.delivered;
 }
 
+// A transient delivery failure cannot invalidate an already committed mutation.
+async function flushAfterCommit() {
+  try { await flushOutbox(); }
+  catch { require('./logger').warn('notification delivery deferred to outbox sweep'); }
+}
+
 /** DTO gui client: chi truong can thiet, khong lo du lieu noi bo. */
 function serialize(n) {
   let metadata = null;
@@ -272,16 +278,16 @@ async function onApprovalDecided(conn, { approval, decision, deciderUsername, no
 
 /** Ticket CSKH moi => bao cho CSKH trong phong ban. */
 async function onTicketCreated(conn, { ticket, actorUsername }) {
+  const rd = await conn.get("SELECT dept_code FROM resource_dept WHERE table_name='tickets' AND record_id=?", [ticket.id]);
+  if (!rd?.dept_code) throw new AppError('CONFLICT', 'Chưa xác định được phòng ban của phiếu.', 409);
   // AI OS: su kien dieu hanh khac voi thong bao nguoi dung.
   await require('../modules/ai/orchestrator').emitEvent({
     conn,
-    event_type: 'ticket_created', entity_type: 'tickets', entity_id: ticket.id, dept_code: 'cskh',
+    event_type: 'ticket_created', entity_type: 'tickets', entity_id: ticket.id, dept_code: rd.dept_code,
     payload: { code: ticket.code || null, priority: ticket.priority || null },
     dedupe_key: `ticket_created:${ticket.id}`,
   });
-  const db = conn && typeof conn.get === 'function' ? conn : require('./db');
-  const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['tickets', ticket.id]);
-  const recipients = await resolveRecipients(conn, { permission: 'cskh.tickets.read', deptCode: rd ? rd.dept_code : 'cskh' });
+  const recipients = await resolveRecipients(conn, { permission: 'cskh.tickets.read', deptCode: rd.dept_code });
   return notify(conn, recipients, {
     eventType: 'ticket.created', category: 'cskh', priority: ticket.priority === 'urgent' ? 'urgent' : 'normal',
     title: `Ticket mới: ${ticket.code || '#' + ticket.id}`,
@@ -380,6 +386,6 @@ async function onStockLow(conn, { product, stock, threshold }) {
 
 module.exports = {
   CATEGORIES, PRIORITY_RANK, roleHas, cleanText, safeLink,
-  resolveRecipients, filterByPreferences, notify, flushOutbox, serialize,
+  resolveRecipients, filterByPreferences, notify, flushOutbox, flushAfterCommit, serialize,
   onApprovalCreated, onApprovalDecided, onTicketCreated, onShipmentUpdated, onOrderEvent, onDebtDue, onStockLow,
 };

@@ -97,12 +97,12 @@ function ChatSession({cafe, quiet, path}) {
     // Keep fixed controls clear of links and purchase actions, including after image/data loads.
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const controls = document.querySelectorAll('main :is(button,a:not(.pcard-media),input,select,textarea),footer :is(a,button)');
+      const controls = document.querySelectorAll('main :is(button,a:not(.pcard-media),input,select,textarea,.b2b-workflow,.pcard-price),footer :is(a,button)');
       const overlap = Array.from(controls).some(node => {
         const r = node.getBoundingClientRect();
         return r.width && r.right > rect.left && r.left < rect.right && r.top < rect.bottom && r.bottom > rect.top;
       });
-      const visibility = overlap ? 'hidden' : '';
+      const visibility = overlap && !el.contains(document.activeElement) ? 'hidden' : '';
       if (el.style.visibility !== visibility) el.style.visibility = visibility;
     };
     let frame;
@@ -111,11 +111,13 @@ function ChatSession({cafe, quiet, path}) {
     const main = document.getElementById('main');
     if (main) observer?.observe(main);
     observer?.observe(el);
+    el.addEventListener('focusout',queue);
     window.addEventListener('scroll',queue,{passive:true});
     window.addEventListener('resize',queue);
     queue();
     return () => {
       observer?.disconnect(); cancelAnimationFrame(frame);
+      el.removeEventListener('focusout',queue);
       window.removeEventListener('scroll',queue);
       window.removeEventListener('resize',queue);
     };

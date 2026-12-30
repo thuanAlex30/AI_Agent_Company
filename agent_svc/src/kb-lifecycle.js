@@ -31,7 +31,7 @@ function normalizeSource(s) { return String(s || '').trim(); }
 async function revoke(sources, { reason = 'thu hoi tai lieu', scope = null } = {}) {
   const list = (sources || []).map(normalizeSource).filter(Boolean);
   if (!list.length) return { revoked: 0, requested: 0 };
-  const at = db.nowISO();
+  const at = new Date().toISOString();
   const r = scope
     ? await db.run(
       "UPDATE kb_chunks SET status='revoked', revoked_at=?, revoked_reason=? WHERE scope=? AND source = ANY(?) AND status <> 'revoked'",

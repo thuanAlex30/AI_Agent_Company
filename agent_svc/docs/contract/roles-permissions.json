@@ -10,9 +10,7 @@
       "deny_message": "FORBIDDEN salary"
     },
     "users.password_hash": {
-      "allow": [
-        "owner"
-      ],
+      "allow": [],
       "deny_message": "FORBIDDEN"
     }
   },

@@ -11,25 +11,39 @@
 .b2b-hero.lz-hero { padding-block: clamp(48px, 7vw, 104px); }
 .b2b-hero .lz-hero-inner { max-width:none; gap:clamp(24px,5vw,92px); grid-template-columns:minmax(0,1fr) minmax(0,.91fr); }
 .b2b-product-type { display: inline-block; color: #a7c6ff; font-size: var(--fs-sm); font-weight: 600; }
-.b2b-hero .lz-hero-h { max-width: 17ch; font-size: clamp(2.1rem, 4.45vw, 4.3rem); line-height: 1.12; text-wrap: balance; }
+.b2b-hero .lz-hero-h { max-width: 19ch; font-size: clamp(2rem, 4vw, 4.3rem); line-height: 1.12; text-wrap: balance; }
 .b2b-hero .lz-hero-proof { color: #c1d2ed; margin-top: 28px; }
 .b2b-hero .lz-hero-proof svg { color: #92b8ff; }
 .b2b-workflow {
-  margin:0;
-  padding:clamp(16px,3.2vw,44px);
-  background:#101d32;
-  border:1px solid #3c506d;
-  border-radius:var(--r-lg);
-  box-shadow:0 20px 56px rgb(3 8 18 / .24);
+  margin:0; min-width:0; padding:clamp(16px,2.1vw,36px);
+  background:linear-gradient(145deg,#192e50,#0f1b31 75%);
+  border:1px solid #415678; border-radius:22px;
+  box-shadow:0 24px 68px #020a1d66, inset 0 1px #ffffff12;
   color:#eef4ff;
 }
-.b2b-workflow figcaption { padding-bottom:14px; border-bottom:1px solid #3c506d; font-weight:700; font-size:clamp(1rem,1.5vw,1.3rem); }
-.b2b-workflow ol { display:grid; gap:clamp(12px,1.4vw,21px); list-style:none; padding:clamp(14px,1.6vw,24px) 0 0; margin:0; }
-.b2b-workflow li { display:grid; grid-template-columns:auto minmax(0,1fr); gap:clamp(10px,1.4vw,18px); align-items:start; position:relative; }
-.b2b-workflow-icon { position:relative; display:grid; place-items:center; width:38px; height:38px; background:#253956; color:#c6dbff; border:1px solid #506b91; border-radius:var(--r-sm); }
-.b2b-workflow li:not(:last-child)::before { content:""; position:absolute; inset:38px auto calc(-1 * clamp(12px,1.4vw,21px)) 18px; border-inline-start:1px solid #506b91; }
-.b2b-workflow li strong, .b2b-workflow li div > span { display:block; }
-.b2b-workflow li div > span { color:#bdcde2; font-size:var(--fs-sm); }
+.b2b-workflow figcaption { display:flex; align-items:center; justify-content:space-between; gap:8px; font-weight:700; font-size:clamp(1rem,1.45vw,1.4rem); line-height:1.35; }
+.b2b-workflow figcaption span { font:600 .75rem/1.4 var(--font-body,sans-serif); color:#bdd6ff; border:1px solid #516889; border-radius:20px; padding:4px 10px; white-space:nowrap; }
+.b2b-workflow ol { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); list-style:none; padding:0; margin:24px 0 18px; }
+.b2b-workflow li { position:relative; }
+.b2b-workflow li:not(:last-child)::after { content:""; position:absolute; inset:23px 0 auto calc(50% + 24px); width:calc(100% - 48px); height:1px; background:#57739d; pointer-events:none; }
+.b2b-workflow button { display:flex; align-items:center; justify-content:center; gap:9px; min-height:44px; border:none; background:none; color:#cad8f1; cursor:pointer; font:inherit; font-weight:600; }
+.b2b-workflow button:focus-visible { outline:3px solid #91ceff; outline-offset:2px; }
+.b2b-workflow li button { flex-direction:column; justify-content:flex-start; width:100%; height:100%; padding:0; font-size:clamp(.75rem,1.02vw,1rem); border-radius:10px; }
+.b2b-workflow-icon { display:grid; place-items:center; width:46px; height:46px; background:#203859; border:1px solid #526d96; border-radius:14px; }
+.b2b-workflow button:hover .b2b-workflow-icon { border-color:#9dd7ff; }
+.b2b-workflow [aria-pressed=true] { color:#fff; }
+.b2b-workflow [aria-pressed=true] .b2b-workflow-icon { background:#3368ec; color:white; border-color:#88b7ff; box-shadow:0 0 24px #3876ff85; }
+#order-step { padding:clamp(14px,1.6vw,22px); border:1px solid #344a6a; border-radius:14px; background:#091629b8; }
+#order-step small { color:#85cfff; font-weight:700; font-size:.75rem; text-transform:uppercase; letter-spacing:.1em; }
+#order-step strong { display:block; margin:5px 0; font-size:clamp(1.125rem,1.5vw,1.5rem); }
+#order-step p { margin:0; min-height:4.65em; font-size:var(--fs-sm); color:#c8d6ea; line-height:1.55; }
+.b2b-workflow .step-next { margin:8px 0 -8px auto; color:#adcfff; font-size:var(--fs-sm); }
+.b2b-workflow .step-next:hover { color:white; text-decoration:underline; }
+@media (max-width:480px) {
+  .b2b-workflow figcaption { flex-wrap:wrap; }
+  .b2b-workflow ol { margin-block:18px 14px; }
+  .b2b-workflow button { line-height:1.35; }
+}
 .b2b-capabilities.lz-sec { padding-block:clamp(24px,4vw,58px); }
 .b2b-sections .container, .b2b-capabilities .container { max-width:none; }
 .b2b-sections { border-bottom: 1px solid var(--line); background: var(--surface); }

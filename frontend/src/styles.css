@@ -84,9 +84,10 @@ code, kbd, pre { font-family: var(--font-mono); }
 .auth-aside-brand b { display: block; font-family: var(--font-display); font-size: 1.4rem; letter-spacing: var(--tracking-tight); }
 .auth-aside-brand em { display: block; font-style: normal; font-size: var(--fs-xs); letter-spacing: .14em; text-transform: uppercase; color: rgba(255, 255, 255, .58); margin-top: 2px; }
 .auth-aside-note { position: relative; color: rgba(255, 255, 255, .74); font-size: 1.02rem; line-height: 1.7; max-width: 44ch; margin: 0; }
-.auth-aside-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); position: relative; }
-.auth-aside-list li { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); color: rgba(255, 255, 255, .8); }
-.auth-aside-list .icon { color: #76E6D3; flex: none; }
+.workplace-map { width: min(100%, 620px); max-height: 31vh; align-self: center; }
+.workplace-intro strong { display: block; font: 700 clamp(2rem, 3.3vw, 4rem)/1.16 var(--font-display); letter-spacing: -.04em; margin-bottom: 14px; text-wrap: balance; }
+.workplace-intro .auth-aside-note { text-wrap: pretty; }
+@media (max-height: 540px) { .workplace-map { display: none; } }
 .auth-main { display: flex; align-items: center; justify-content: center; padding: clamp(20px, 4vw, 48px); }
 .password-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .password-control button { color: var(--accent-ink); background: var(--accent-soft); padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-sm); min-height: 44px; min-width: 66px; cursor: pointer; font-weight: 600; }
@@ -707,6 +708,7 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 /* Split layouts */
 .split-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
 .split-main-side { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+:is(.split-2, .split-main-side) > :only-child { grid-column: 1 / -1; }
 .stat-box { overflow-wrap: anywhere; padding: 17px 18px; gap: 7px; }
 .stat-box > span { display: flex; align-items: center; gap: 8px; }
 .stat-box.stat-amount { border-block-start: 3px solid var(--accent); padding-block-start: 15px; }

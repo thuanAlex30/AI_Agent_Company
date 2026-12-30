@@ -683,15 +683,32 @@ export default function App() {
             <BrandMark />
             <div>
               <b>BizOps AI</b>
-              <em>Enterprise Operating System</em>
+                <em>Không gian làm việc</em>
             </div>
           </div>
-          <p className="auth-aside-note">Nền tảng điều hành doanh nghiệp thống nhất — tài chính, kinh doanh, vận hành, nhân sự và quản trị trong một không gian làm việc.</p>
-          <ul className="auth-aside-list">
-            <li><Icon name="shield" size={16} />Phân quyền theo vai và phòng ban</li>
-            <li><Icon name="database" size={16} />Dữ liệu nghiệp vụ hợp nhất PostgreSQL</li>
-            <li><Icon name="spark" size={16} />Trợ lý AI có guardrail</li>
-          </ul>
+            <svg className="workplace-map" viewBox="0 0 500 220" focusable="false">
+              <defs>
+                <linearGradient id="plane" x2="1" y2="1">
+                  <stop stopColor="#98ffe1"/><stop offset="1" stopColor="#0fa89c"/>
+                </linearGradient>
+                <path id="tile" d="M0 -46 92 0 0 46 -92 0Z" strokeLinejoin="round"/>
+              </defs>
+              <g fill="none" stroke="#5dcfc8" strokeWidth="1.5">
+                <path opacity=".55" d="M12 138 93 97 164 132 250 89 336 132 407 97 488 138 M12 83 93 123 164 88 M336 88 407 123 488 83 M63 42 194 108 M437 42 306 108"/>
+                {[93,407].map(x => <g key={x} transform={`translate(${x} 110)`}>
+                  <use href="#tile" transform="scale(.54)" fill="#133c4b"/>
+                  <circle r="7" fill="#99ffe0" strokeWidth="9" strokeOpacity=".24"/>
+                </g>)}
+                {[163,131,99].map(y => <use key={y} href="#tile" transform={`translate(250 ${y})`} fill="#0e414d" stroke="#57cbbb" strokeWidth="3"/>)}
+                <use href="#tile" transform="translate(250 67)" fill="url(#plane)" stroke="#b4ffec" strokeWidth="3"/>
+                <path d="m219 67 31-15 31 15-31 15z" fill="#083039" stroke="none"/>
+                <path d="M250 52V23m-12 35V36m24 22V36" stroke="#effffc" strokeWidth="5" strokeLinecap="round"/>
+              </g>
+            </svg>
+            <div className="workplace-intro">
+              <strong>Một nơi cho cả đội.</strong>
+              <p className="auth-aside-note">Theo dõi đơn hàng, phê duyệt và công việc của phòng ban trong cùng một không gian.</p>
+            </div>
         </div>
         <main id="main" className="auth-main">
           {/* Link kich hoat (?token=...) tu HR/IT: dat mat khau truoc khi dang nhap. */}

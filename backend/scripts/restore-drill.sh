@@ -106,8 +106,9 @@ fi
 
 [[ $DRILL_DB =~ ^[a-z][a-z0-9_]{0,62}$ && -n ${PG_USER:-} ]] || die_unsafe "invalid role or database name"
 export PGPASSWORD="${PG_PASSWORD:-}"
-PSQL_OPTS=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
-sql() { timeout -k 10 "$deadline" psql "${PSQL_OPTS[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
+connection=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
+source "$(dirname "$0")/backup-verify.sh"
+export PGPASSWORD="$verify_password"
 owned_oid=''
 cleanup() {
   local rc=$?
@@ -115,7 +116,7 @@ cleanup() {
   if [[ $owned_oid =~ ^[1-9][0-9]*$ ]]; then
     current="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND pg_get_userbyid(datdba)=current_user")" || exit 1
     [[ $current == "$owned_oid" ]] || exit 1
-    psql "${PSQL_OPTS[@]}" -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE $DRILL_DB" || exit 1
+    psql "${verify_connection[@]}" -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE $DRILL_DB" || exit 1
   fi
   if (( rc == 0 )); then echo "[drill] DRILL PASS"; fi
   exit "$rc"
@@ -124,11 +125,12 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 timeout -k 10 "$deadline" pg_restore --list "$BACKUP_FILE" >/dev/null
+prepare_verify_roles
 sql -d postgres -c "CREATE DATABASE $DRILL_DB TEMPLATE template0 ALLOW_CONNECTIONS false"
 owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user")"
 [[ $owned_oid =~ ^[1-9][0-9]*$ ]] || exit 1
 sql -d postgres -c "REVOKE ALL ON DATABASE $DRILL_DB FROM PUBLIC" -c "ALTER DATABASE $DRILL_DB ALLOW_CONNECTIONS true"
-timeout -k 10 "$deadline" pg_restore "${PSQL_OPTS[@]}" -d "$DRILL_DB" --exit-on-error --single-transaction --no-owner "$BACKUP_FILE"
+timeout -k 10 "$deadline" pg_restore "${verify_connection[@]}" -d "$DRILL_DB" --exit-on-error --single-transaction --no-owner "$BACKUP_FILE"
 tables="$(sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'")"
 [[ $tables -ge 10 ]]
 sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM users"

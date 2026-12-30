@@ -12,12 +12,13 @@ function loadSlaHours() {
 
 function slaDue(priority, base = new Date()) {
   const h = loadSlaHours()[priority] ?? loadSlaHours().normal;
-  return new Date(base.getTime() + h * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  return new Date(base.getTime() + h * 3600000).toISOString();
 }
 
 async function createTicket(conn, { customer_id = null, category = 'easy', subject = null, content, priority = 'normal', actor = null }) {
   const db = require('../../common/db');
-  const c = (conn && conn.run) ? conn : db;
+  if (!conn || conn === db) return db.tx(c => createTicket(c, {customer_id,category,subject,content,priority,actor}));
+  const c = conn;
   if (!content) throw new AppError('VALIDATION', 'Ticket can content', 400);
   if (!['easy', 'technical', 'legal', 'complaint', 'policy_inquiry'].includes(category)) throw new AppError('VALIDATION', 'category khong hop le', 400);
   if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw new AppError('VALIDATION', 'priority khong hop le', 400);
@@ -40,13 +41,14 @@ const TICKET_FLOW = { open: ['processing', 'closed'], processing: ['resolved', '
 
 async function setTicket(conn, id, { status, assignee = null }, actor) {
   const db = require('../../common/db');
-  const c = (conn && conn.run) ? conn : db;
-  const t = await c.get('SELECT * FROM tickets WHERE id=?', [id]);
+  if (!conn || conn === db) return db.tx(c => setTicket(c,id,{status,assignee},actor));
+  const c = conn;
+  const t = await c.lock('SELECT status,first_response_at,reopen_count FROM tickets WHERE id=?', [id]);
   if (!t) throw new AppError('NOT_FOUND', 'Khong tim thay ticket', 404);
   if (!(TICKET_FLOW[t.status] || []).includes(status)) throw new AppError('VALIDATION', `Chuyen ${t.status}->${status} khong hop le`, 400);
   const patch = { status };
-  if (status === 'processing' && !t.first_response_at) patch.first_response_at = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  if (status === 'resolved') patch.resolved_at = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  if (status === 'processing' && !t.first_response_at) patch.first_response_at = new Date().toISOString();
+  if (status === 'resolved') patch.resolved_at = new Date().toISOString();
   if (status === 'open' && t.status === 'resolved') patch.reopen_count = Number(t.reopen_count || 0) + 1;
   if (status === 'open' && t.status === 'resolved') patch.resolved_at = null;
   const sets = ['status=?'];
@@ -55,8 +57,9 @@ async function setTicket(conn, id, { status, assignee = null }, actor) {
   if (patch.resolved_at !== undefined) { sets.push('resolved_at=?'); params.push(patch.resolved_at); }
   if (patch.reopen_count !== undefined) { sets.push('reopen_count=?'); params.push(patch.reopen_count); }
   if (assignee != null) { sets.push('assignee=?'); params.push(assignee); }
-  params.push(id);
-  await c.run(`UPDATE tickets SET ${sets.join(',')} WHERE id=?`, params);
+  params.push(id, t.status);
+  const result = await c.run(`UPDATE tickets SET ${sets.join(',')} WHERE id=? AND status=?`, params);
+  if (result.changes !== 1) throw new AppError('CONFLICT','Phiếu đã thay đổi. Vui lòng tải lại.',409);
   await writeAudit(c, actor || 'system', 'update', 'tickets', id, { status: t.status }, { status });
   return { id, status, reopen_count: patch.reopen_count ?? t.reopen_count };
 }

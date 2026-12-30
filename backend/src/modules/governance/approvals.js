@@ -338,12 +338,17 @@ async function auditSodDenied(ap, decider, deciderUsername, detail) {
   } catch { /* khong che giau loi SoD chinh vi audit phu */ }
 }
 
-async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null, contract_revision }) {
+async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null, contract_revision, scopeUser }) {
   const db = require('../../common/db');
   // PHASE 4 (A12): ton trong `conn` cua caller (khong mo tx moi khi da o trong tx).
   // Truoc day luon `db.tx(...)` => neu caller da co tx thi tao transaction long nhau
   // (SQLite khong ho tro) hoac ghi ngoai tx cua caller.
+  let denial;
   const runIn = async (tc) => {
+    if (scopeUser) {
+      if (String(scopeUser.id) !== String(decider)) throw new AppError('FORBIDDEN','Sai người duyệt',403);
+      await require('../../common/scope').assertBusinessScope(tc,scopeUser,'approvals',approvalId);
+    }
     const ap0 = await tc.get('SELECT * FROM approvals WHERE id=?', [approvalId]);
     if (!ap0) throw new AppError('NOT_FOUND', 'Khong tim thay approval', 404);
     // Signing a contract may lock its pending orders. Take that same order of
@@ -374,7 +379,7 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     if (document) assertApprovable(ap.ref_type, document);
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && Number(ap.requester) === Number(decider)) {
-      await auditSodDenied(ap, decider, decider_username, { rule: 'self_approval', decider });
+      denial = { ap, detail: { rule: 'self_approval', decider } };
       throw new AppError('FORBIDDEN', 'Requester khong duoc tu duyet (ke ca CEO)', 403);
     }
 
@@ -389,11 +394,11 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
         .map((x) => Number(x.requester)))];
       const conflicted = docApprovals.find((x) => x.requester != null && Number(x.requester) === Number(decider));
       if (conflicted) {
-        await auditSodDenied(ap, decider, decider_username, {
+        denial = { ap, detail: {
           rule: 'document_level_sod', decider, requested_step: conflicted.level,
           requested_approval: Number(conflicted.id), deciding_approval: Number(ap.id),
           other_requesters: priorRequesters,
-        });
+        } };
         throw new AppError('FORBIDDEN',
           `SoD: ban da de xuat buoc '${conflicted.level}' cua chung tu ${ap.ref_type}#${ap.ref_id} nen khong duoc duyet buoc '${ap.level}'`, 403);
       }
@@ -423,10 +428,18 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
 
     // day trang thai chung tu khi dieu kien (CUNG transaction).
     await propagateApproval(tc, ap, decision, String(decider_username || decider));
+    await require('../../common/notify').onApprovalDecided(tc, {
+      approval: ap, decision, deciderUsername: decUser.username, note,
+    });
     return { id: approvalId, status: decision };
   };
-  if (conn && typeof conn.run === 'function') return runIn(conn);
-  return db.tx(runIn);
+  try {
+    return await (conn && typeof conn.run === 'function' ? runIn(conn) : db.tx(runIn));
+  } catch (err) {
+    // A nested tx would be a savepoint and lose the denial on rollback.
+    if (denial && err.status === 403) await auditSodDenied(denial.ap, decider, decider_username, denial.detail);
+    throw err;
+  }
 }
 
 async function propagateApproval(c, ap, decision, actor) {

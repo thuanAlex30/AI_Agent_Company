@@ -64,7 +64,7 @@ export default function MarketingTab({ toast, permissions }) {
               { key: 'cpo', head: 'CPO', align: 'right', render: (r) => r.cpo != null ? <span style={{ color: r.cpo_alert ? 'var(--err)' : undefined, fontWeight: r.cpo_alert ? 700 : 500 }}>{fmtVND(r.cpo)}{r.cpo_alert ? ' ⚠' : ''}</span> : '—' },
             ]}
             rows={campaign ? rows.filter(r => key(r) === campaign) : rows} keyOf={key}
-            empty={{ title: 'Chưa có chiến dịch', hint: 'Tạo chiến dịch đầu tiên bằng form bên cạnh.', icon: 'marketing' }} />
+            empty={{ title: 'Chưa có chiến dịch', hint: canWrite ? 'Chọn “Lập chiến dịch” để bắt đầu.' : 'Chiến dịch sẽ xuất hiện khi nhóm tiếp thị tạo mới.', icon: 'marketing' }} />
         </SectionCard>
 
         <div className="stack">

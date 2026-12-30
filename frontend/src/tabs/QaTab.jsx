@@ -35,7 +35,7 @@ export default function QaTab({ toast, permissions }) {
         updatedAt={lastUpdated} stale={stale}
         title="Chất lượng"
         eyebrow="Kiểm soát chất lượng"
-        desc="Ghi nhận kết quả kiểm tra đơn hàng, vận đơn và sản phẩm."
+        desc={canWrite ? 'Ghi nhận kết quả kiểm tra đơn hàng, vận đơn và sản phẩm.' : 'Theo dõi kết quả kiểm tra đơn hàng, vận đơn và sản phẩm.'}
         actions={<RefreshButton onRefresh={reload} busy={refreshing} />}
       />
       {error && <ErrorState error={error} onRetry={reload} />}
@@ -58,7 +58,7 @@ export default function QaTab({ toast, permissions }) {
             ]}
             breakdown={{ key: 'result', title: 'Kết quả kiểm tra', type: 'distribution', unit: 'lượt', updatedAt: lastUpdated, stale }}
             entity="qa_checks" rows={rows} pageSize={20} keyOf={r => r.id ?? r.code ?? r.title}
-            empty={{ title: 'Chưa có kiểm tra QA', hint: 'Ghi lượt kiểm tra đầu tiên bằng form bên cạnh.', icon: 'qa' }} />
+            empty={{ title: 'Chưa có kiểm tra QA', hint: canWrite ? 'Chọn “Ghi kết quả” để thêm lần kiểm tra đầu tiên.' : 'Kết quả sẽ xuất hiện khi nhóm chất lượng ghi nhận kiểm tra.', icon: 'qa' }} />
         </SectionCard>
 
         {canWrite && <SectionCard id="qa-create" command="Mở Ghi kiểm tra" title="Ghi kiểm tra" desc="Nếu không đạt, ghi rõ lỗi phát hiện được.">

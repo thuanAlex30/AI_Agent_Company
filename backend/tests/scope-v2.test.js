@@ -285,3 +285,18 @@ test('sec01m: GET /api/auth/me tra dept_code + scope', async () => {
   assert.ok(Array.isArray(d.scope.depts), 'scope.depts phai la mang');
   assert.ok(d.scope.depts.includes('sales'));
 });
+
+test('production: audit API projects safe changes even for owner and rejects invalid filters', async () => {
+  const owner = await mkUser({username:'audit_owner_'+UNIQ, role:'owner', empCode:'AUD'+UNIQ, empName:'Audit',dept:'ceo',title:'CEO'});
+  const auth = 'Bearer ' + owner.token;
+  const raw = JSON.stringify({status:'open',phone:'private-marker',amount:999,secret:'private-marker',code:{nested:'private-marker'}});
+  await db.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
+    ['system','update','leads',UNIQ,'private-marker',raw]);
+  const r = await request(app).get('/api/audit?table=leads&record='+UNIQ).set('Authorization',auth).expect(200);
+  assert.equal(r.body.data.length,1);
+  assert.equal(r.body.data[0].old_json,null);
+  assert.deepEqual(JSON.parse(r.body.data[0].new_json),{status:'open'});
+  assert.doesNotMatch(r.text,/private-marker/);
+  assert.match(r.headers['cache-control'],/no-store/);
+  await request(app).get('/api/audit?table=leads&record=wrong').set('Authorization',auth).expect(400);
+});

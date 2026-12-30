@@ -99,6 +99,31 @@ test('cart changes are isolated across accounts including delayed writes and che
   assert.deepEqual(getCart(), []);
 });
 
+test('queued quantity steps use the latest cart and enforce the product limit', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const queued = [];
+  const navigator = {};
+  Object.defineProperty(globalThis, 'navigator', { configurable:true, value:navigator });
+  globalThis.window = new EventTarget();
+  globalThis.localStorage = storage();
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete globalThis.navigator;
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  });
+  const {addToCart, getCart, stepQty} = await import('../src/store/cart.js');
+  await addToCart('coffee');
+  navigator.locks = {request: (_, __, run) => new Promise(resolve => queued.push(() => resolve(run({}))))};
+
+  const steps = [stepQty('coffee', 1, 4), stepQty('coffee', 1, 4), stepQty('coffee', 1, 4)];
+  localStorage.setItem('bizops-cart-v1', JSON.stringify([{sku:'coffee',qty:2}]));
+  queued.forEach(run => run());
+
+  assert.deepEqual(await Promise.all(steps), [true, true, false]);
+  assert.deepEqual(getCart(), [{sku:'coffee',qty:4}]);
+});
+
 test('storefront renders and multiplies whole đồng without rounding unsafe values', async () => {
   const { fmtVND, lineAmount } = await import('../src/utils/format.js');
   assert.equal(fmtVND(lineAmount('9007199254740993', 2)), '18.014.398.509.481.986đ');

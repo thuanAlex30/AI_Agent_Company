@@ -122,11 +122,11 @@ router.post('/approvals', requirePerm('approvals.request'), async (req, res) => 
       order: 'orders',
     };
     const tbl = REF_TABLE[refType];
-    if (tbl) await assertBusinessScope(null, req.user, tbl, refId);
     // P1-6: KHONG truyen `level` tu client — cap duyet LUON tinh tu
     // approval-matrix.json trong gov.requestApproval.
     // P1-14: approval + resource_dept + audit trong CUNG transaction (INV-2).
     const out = await tx(async (c) => {
+      if (tbl) await assertBusinessScope(c, req.user, tbl, refId);
       const ap = await gov.requestApproval(c, {
         ref_type: refType, ref_id: refId,
         requester: req.user.id, requester_username: req.user.username,
@@ -147,42 +147,54 @@ router.post('/approvals', requirePerm('approvals.request'), async (req, res) => 
       return ap;
     });
     // Chi phat realtime SAU khi transaction da commit.
-    await notify.flushOutbox();
+    await notify.flushAfterCommit();
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 router.post('/approvals/:id/decide', requirePerm('approvals.decide'), async (req, res) => {
   try {
     // Phase 3 (P0-4): chi quyet approval trong pham vi scope.
-    await assertBusinessScope(null, req.user, 'approvals', req.params.id);
-    const apBefore = await get('SELECT * FROM approvals WHERE id=?', [req.params.id]);
     const out = await gov.decideApproval(null, req.params.id, {
+      scopeUser: req.user,
       decider: req.user.id, decider_username: req.user.username,
       contract_revision: req.body.contract_revision,
       decision: req.body.decision, note: req.body.decision_note ?? req.body.note ?? null, // [U2] ly do quyet dinh
     });
-    // REALTIME: bao cho NGUOI DE XUAT biet ket qua. Ghi thong bao trong 1
-    // transaction rieng (decision da commit) => khong hong du lieu nghiep vu
-    // neu thong bao loi, va outbox chi duoc phat sau khi ghi xong.
-    if (apBefore) {
-      try {
-        await tx(async (c) => notify.onApprovalDecided(c, {
-          approval: apBefore, decision: req.body.decision,
-          deciderUsername: req.user.username, note: req.body.decision_note ?? req.body.note ?? null,
-        }));
-        await notify.flushOutbox();
-      } catch (notifyErr) {
-        require('../common/logger').warn('thong bao quyet dinh duyet that bai', { msg: String(notifyErr.message || notifyErr).slice(0, 200) });
-      }
-    }
+    await notify.flushAfterCommit();
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });
 
+// Audit snapshots can include historical PII and internal financial fields.
+const auditFields = ['code','status','level','priority','payment_status','fulfillment_status','stage','dept_code'];
+function auditSnapshot(raw) {
+  if (!raw) return null;
+  let value;
+  try { value = JSON.parse(raw); } catch { return null; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const fields = {};
+  for (const key of auditFields) {
+    const field = value[key];
+    if (typeof field === 'string' && /^[\p{L}\d_-]{1,80}$/u.test(field)) fields[key] = field;
+    if (Number.isSafeInteger(field)) fields[key] = field;
+  }
+  return Object.keys(fields).length ? JSON.stringify(fields) : null;
+}
+
+function auditResponse({id, actor, action, table_name, record_id, record_key, created_at, old_json, new_json}) {
+  return {id, actor, action, table_name, record_id, record_key, created_at,
+    old_json:auditSnapshot(old_json), new_json:auditSnapshot(new_json)};
+}
+
 // Phase 3: GET /audit — chi tra audit cua ban ghi TRONG phong ban minh.
 router.get('/audit', requirePerm('audit.read'), async (req, res) => {
   try {
+    res.set('Cache-Control','private, no-store');
     const { table, record } = req.query;
+    if ((table != null && (typeof table !== 'string' || !/^[a-z_]{1,63}$/.test(table))) ||
+        (record != null && (!table || typeof record !== 'string' || !record.trim() || record.length > 128 ||
+          (table !== 'products' && (!/^[1-9]\d*$/.test(record) || BigInt(record) > 9223372036854775807n)))))
+      throw new AppError('VALIDATION','Bộ lọc nhật ký không hợp lệ.',400);
     const pg = parsePagination(req, 200); setPaginationHeaders(res, pg);
     const { resolveScope } = require('../common/scope');
     const s = resolveScope(req.user);
@@ -192,8 +204,9 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
       if (table === 'products' && record) {
         sql = 'SELECT * FROM audit_log WHERE table_name=? AND (record_key=? OR (record_key IS NULL AND record_id::text=?)) ORDER BY id DESC';
         params = [table, record, record];
-      } else if (table && record) { sql = 'SELECT * FROM audit_log WHERE table_name=? AND record_id=? ORDER BY id DESC'; params = [table, record]; }
-      return ok(res, await all(paginateSql(sql, pg), params));
+      } else if (table && !record) { sql = 'SELECT * FROM audit_log WHERE table_name=? ORDER BY id DESC'; params = [table]; }
+      else if (table && record) { sql = 'SELECT * FROM audit_log WHERE table_name=? AND record_id=? ORDER BY id DESC'; params = [table, record]; }
+      return ok(res, (await all(paginateSql(sql, pg), params)).map(auditResponse));
     }
     if (s.denied || !s.depts.length || (table === 'products' && record)) return ok(res, []);
     // Loc theo resource_dept: audit cua ban ghi thuoc phong ban trong scope.
@@ -204,6 +217,10 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
                                AND d.dept_code IN (${ph}))
                ORDER BY a.id DESC`;
     let params = [...s.depts];
+    if (table && !record) {
+      sql = sql.replace('WHERE EXISTS','WHERE a.table_name=? AND EXISTS');
+      params.unshift(table);
+    }
     if (table && record) {
       sql = `SELECT a.* FROM audit_log a
              WHERE a.table_name=? AND a.record_id=?
@@ -213,7 +230,7 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
              ORDER BY a.id DESC`;
       params = [table, record, ...s.depts];
     }
-    return ok(res, await all(paginateSql(sql, pg), params));
+    return ok(res, (await all(paginateSql(sql, pg), params)).map(auditResponse));
   } catch (e) { return fail(res, e); }
 });
 

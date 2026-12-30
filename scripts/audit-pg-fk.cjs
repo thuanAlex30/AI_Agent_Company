@@ -5,38 +5,31 @@ const path = require('path');
 
 const file = process.argv[2] || path.join(__dirname, '..', 'backend', 'src', 'db', 'migrations', '001_init.postgres.sql');
 if (!fs.existsSync(file)) {
-  console.log('MISSING: ' + file);
-  process.exit(0);
+  console.error('MISSING: ' + file);
+  process.exit(1);
 }
 const src = fs.readFileSync(file, 'utf8');
 
-// strip line comments (keep string literals intact enough for our purpose)
-const lines = src.split('\n').map((l) => l.replace(/--.*$/, ''));
-
-const order = [];
-for (const ln of lines) {
-  const m = ln.match(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z_][a-zA-Z0-9_]*)"?/i);
-  if (m) order.push(m[1]);
-}
-console.log('Tables (' + order.length + '): ' + order.join(', '));
-
-// walk statements, track current table
-let cur = null;
-const violations = [];
-const seenTables = new Set();
+// Scope: CREATE TABLE statements in the initial PostgreSQL migration.
+const sql = src.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'/g, ' ');
+const tables = [...sql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?"?(\w+)"?\s*\(([^;]*)\)\s*;/gi)];
+const order = tables.map(m => m[1]);
 const stmts = [];
-for (const ln of lines) {
-  const cm = ln.match(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-zA-Z_][a-zA-Z0-9_]*)"?/i);
-  if (cm) { cur = cm[1]; seenTables.add(cur); continue; }
-  const rm = ln.match(/REFERENCES\s+"?(?:[a-zA-Z_]+\.)?([a-zA-Z_][a-zA-Z0-9_]*)"?/i);
-  if (rm && cur) {
-    const t = rm[1];
-    const ti = order.indexOf(t);
-    const ci = order.indexOf(cur);
-    stmts.push({ from: cur, to: t, ti, ci });
-    if (ti > ci) violations.push(cur + ' -> ' + t + ' (created #' + ci + ' refs #' + ti + ')');
+const violations = [];
+for (const [ci, [, from, body]] of tables.entries()) {
+  for (const [, to] of body.matchAll(/\bREFERENCES\s+(?:public\.)?"?(\w+)"?/gi)) {
+    const ti = order.indexOf(to);
+    stmts.push({ from, to, ti, ci });
+    if (ti < 0) violations.push(from + ' -> unknown table ' + to);
+    else if (ti > ci) violations.push(from + ' -> ' + to + ' (created #' + ci + ' refs #' + ti + ')');
   }
 }
+if (!order.length || !stmts.length || order.length !== (sql.match(/\bCREATE\s+TABLE\b/gi) || []).length ||
+    stmts.length !== (sql.match(/\bREFERENCES\b/gi) || []).length) {
+  console.error('Incomplete initial schema or unsupported FK syntax');
+  process.exit(1);
+}
+console.log('Tables (' + order.length + '): ' + order.join(', '));
 console.log('\nFK references (' + stmts.length + '):');
 for (const s of stmts) console.log('  ' + s.from + ' -> ' + s.to + (s.ti > s.ci ? '   <-- FORWARD' : ''));
 console.log('\nFORWARD FK violations: ' + violations.length);

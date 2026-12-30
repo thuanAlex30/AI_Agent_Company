@@ -144,6 +144,20 @@ html[data-keyboard] .commerce-shell .cafe-mobile-nav { display:none; }
 .cafe-cats button[aria-pressed=true] { background:var(--cafe-900); border-color:var(--cafe-900); color:white; }
 .cafe-cats button:focus-visible { outline-offset:-3px; }
 .cafe-cats button[aria-pressed=true]:focus-visible { outline-color:var(--cafe-50); }
+@media (max-width:620px) {
+  .cf-page.catalog-page { padding-top:12px; }
+  .catalog-page .catalog-head { background:none; border:0; margin-bottom:8px; padding:0; }
+  .catalog-page .catalog-head h1 { margin:0; font-size:2rem; }
+  .catalog-page .catalog-head p { margin-block:5px 0; font-size:.875rem; line-height:1.45; }
+  .catalog-page .crumb { margin-bottom:8px; }
+  .catalog-page .catalog-categories { gap:4px; padding-block:6px 12px; }
+  .catalog-categories button { flex:1 0 auto; padding-inline:4px; font-size:.8125rem; }
+  .catalog-tools { gap:8px; margin-bottom:12px; }
+  .catalog-tools .catalog-search-button { background:transparent; color:var(--cafe-900); }
+  .catalog-tools .catalog-search-button:hover { background:var(--cafe-100); }
+  .catalog-tools form input[type="search"] { padding-inline-end:46px; }
+  .catalog-page .catalog-result-count { margin-bottom:8px; }
+}
 .cafe-menu-preview .sechd h2, .cafe-feature h2, .cafe-teabreak h2 { font-family:var(--font-serif); font-size:clamp(1.8rem,3vw,3rem); font-weight:500; }
 .cafe-menu-preview .sechd a { display:inline-flex; align-items:center; gap:6px; min-height:44px; }
 .cafe-menu-preview .sechd a:hover { text-decoration:underline; text-underline-offset:4px; }

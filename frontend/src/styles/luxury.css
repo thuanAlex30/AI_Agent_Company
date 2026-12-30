@@ -19,9 +19,18 @@
 }
 .kpi-value {
   font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -.025em;
   color: var(--ink-950);
 }
+.workspace .kpi {
+  background:linear-gradient(125deg, var(--surface) 55%, color-mix(in srgb, var(--kpi-tone, var(--accent-ink)) 5%, var(--surface)));
+}
+.workspace .kpi-ok { --kpi-tone:var(--ok); }
+.workspace .kpi-warn { --kpi-tone:var(--warn); }
+.workspace .kpi-err { --kpi-tone:var(--err); }
+.workspace .kpi .kpi-label { color:var(--text-secondary); font-weight:600; }
+.workspace .kpi .kpi-icon { border:1px solid color-mix(in srgb, currentColor 13%, transparent); }
 
 /* Emphasize the primary business figure while keeping the rest of the grid quiet. */
 .kpi-hero {
