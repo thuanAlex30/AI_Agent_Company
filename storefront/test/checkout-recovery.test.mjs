@@ -66,6 +66,38 @@ test('automatic cart cleanup preserves newer revisions and requires a cross-tab 
   assert.deepEqual(getCart(), []);
 });
 
+test('cart changes are isolated across accounts including delayed writes and checkout handoff', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.window = new EventTarget();
+  globalThis.localStorage = storage();
+  let queued;
+  const navigator = {};
+  Object.defineProperty(globalThis, 'navigator', { configurable:true, value:navigator });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis,'navigator',descriptor);
+    else delete globalThis.navigator;
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  });
+  const {addToCart, getCart, getCoupon, setCoupon, selectCartAccount} = await import('../src/store/cart.js');
+  await addToCart('guest');
+  await setCoupon('tea');
+  selectCartAccount(7, {resumeCheckout:true});
+  assert.deepEqual(getCart(), [{sku:'guest',qty:1}]);
+  assert.equal(getCoupon(), 'TEA');
+  navigator.locks = { request: (_, __, run) => new Promise(resolve => { queued = () => resolve(run({})); }) };
+  const late = addToCart('stale');
+  selectCartAccount(8);
+  queued();
+  assert.equal(await late, false);
+  assert.deepEqual(getCart(), []);
+  assert.equal(getCoupon(), '');
+  selectCartAccount(7);
+  assert.deepEqual(getCart(), [{sku:'guest',qty:1}]);
+  selectCartAccount(null);
+  assert.deepEqual(getCart(), []);
+});
+
 test('storefront renders and multiplies whole đồng without rounding unsafe values', async () => {
   const { fmtVND, lineAmount } = await import('../src/utils/format.js');
   assert.equal(fmtVND(lineAmount('9007199254740993', 2)), '18.014.398.509.481.986đ');
@@ -254,6 +286,17 @@ test('checkout blocks without durable storage or a readable pending proof', asyn
   await assert.rejects(checkout(5, payload, () => 'cart'), { code: 'CHECKOUT_PROOF' });
   assert.equal(localStorage.getItem(storageKey(5)), '{broken');
   assert.equal(requests, 0);
+});
+
+test('pending refunds and payment failures remain distinct from fulfillment', async () => {
+  const {paymentStatusVN} = await import('../src/utils/format.js');
+  const {ongoing} = await import('../src/hooks/useOrderWatch.js');
+  assert.equal(ongoing({status:'cancelled', refund_queued:1000}), true);
+  assert.equal(ongoing({timeline:{complete:true}, held_amount:'1'}), true);
+  assert.match(paymentStatusVN('failed'), /Thanh toán/);
+  assert.match(paymentStatusVN('pending'), /thanh toán/);
+  assert.match(paymentStatusVN('expired'), /hết hạn/);
+  assert.match(paymentStatusVN(null), /Chưa xác định/);
 });
 
 test('watch distinguishes payment and fulfillment and respects retry-after', async () => {

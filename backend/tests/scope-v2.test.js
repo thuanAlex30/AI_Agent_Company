@@ -254,6 +254,21 @@ test('sec01l: assertBusinessScope fail-closed khi khong xac dinh duoc phong ban'
   );
 });
 
+test('scope checks preserve adjacent BIGINT resource identities', async () => {
+  const db = require('../src/common/db');
+  const user = { role: 'manager', dept_code: 'sales' };
+  const a = '9007199254740992', b = '9007199254740993';
+  const rollback = new Error('rollback scope fixtures');
+  await assert.rejects(db.tx(async c => {
+    await setBusinessScope(c, 'orders', a, 'sales');
+    await setBusinessScope(c, 'orders', b, 'finance');
+    assert.equal(await assertBusinessScope(c, user, 'orders', a), true);
+    await assert.rejects(assertBusinessScope(c, user, 'orders', b), { status: 403 });
+    await assert.rejects(assertBusinessScope(c, user, 'orders', Number(b)), { status: 400 });
+    throw rollback;
+  }), e => e === rollback);
+});
+
 // ---------------------------------------------------------------------------
 // sec01m: /api/auth/me tra dept_code + scope.depts
 // ---------------------------------------------------------------------------

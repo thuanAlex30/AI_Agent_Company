@@ -78,7 +78,8 @@ async function probeAgent() {
   const response = await fetch(endpoint, { signal: AbortSignal.timeout(1500), redirect: 'error' });
   if (!response.ok) { await response.body?.cancel(); return false; }
   const body = await response.json();
-  return body?.ok === true && body?.checks?.db === true && body.checks.ai === true;
+  const agent = body?.ok === true && body?.checks?.db === true;
+  return { agent, ai: agent && body.checks.ai === true };
 }
 
 const { createDatabaseReady } = require('./common/readiness');
@@ -92,18 +93,18 @@ let shuttingDown = false;
 app.get('/api/ready', async (req, res) => {
   res.set('Cache-Control','no-store');
   if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
-  const [database, agent] = await Promise.all([
+  const [database, dependency] = await Promise.all([
     databaseReady().catch(() => ({ db:false, schema:false })),
     agentReady().catch(() => false),
   ]);
   if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
-  const checks = { ...database, agent, scheduler: !schedulerFailed };
+  const checks = { ...database, agent: !!dependency.agent, ai: !!dependency.ai, scheduler: !schedulerFailed };
   // DB la dependency BAT BUOC — backend khong the chay khong co DB.
   // Agent la dependency "soft" (degraded) — van ready de khong restart loop.
   if (require.main === module && process.env.DISABLE_CRON !== '1' && !schedulerFailed) {
     const state = require('./common/scheduler').schedulerStatus();
     checks.scheduler = state.enabled && !state.stopping &&
-      !['overdue','reminders','alerts','tick','plan','sop'].some(job => state.last[job]?.status === 'failed');
+      !Object.values(state.last).some(job => ['failed','unknown'].includes(job?.status));
   }
   // Preserve the ERP during a background job outage. Surface a degraded state.
   const ready = checks.db && checks.schema;
@@ -112,7 +113,7 @@ app.get('/api/ready', async (req, res) => {
   // nhung thong tin nay chi co tai /api/ai/control-tower (requirePerm ai.agents.read).
   return res.status(ready ? 200 : 503).json({
     ok: ready,
-    status: ready ? (checks.agent && checks.scheduler ? 'ready' : 'degraded') : 'not_ready',
+    status: ready ? (checks.agent && checks.ai && checks.scheduler ? 'ready' : 'degraded') : 'not_ready',
     service: 'backend',
     version: APP_VERSION,
     checks,
@@ -143,13 +144,20 @@ app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUN
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 3000;
-if (require.main === module) {
+async function start() {
+  const initial = await databaseReady();
+  if (!initial.db || !initial.schema) throw new Error('Database schema not ready');
   // One dedicated LISTEN session per backend. Small pools also need a
   // separate scheduler lock session. Workers share the normal backend pool.
   const poolMax = require('./db/database').buildPoolConfig().max;
-  const copies = key => Number(process.env[key] || 1);
+  const copies = (key, fallback = 1) => {
+    const n = Number(process.env[key] ?? fallback);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error('Invalid connection budget');
+    return n;
+  };
   const needed = copies('BACKEND_REPLICAS') * (poolMax + 1 + Number(poolMax <= 2 && process.env.DISABLE_CRON !== '1'))
-    + copies('AGENT_REPLICAS') * Number(process.env.AGENT_PG_POOL_MAX || 10);
+    + copies('AGENT_REPLICAS') * copies('AGENT_PG_POOL_MAX', 10)
+    + 1; // Migration runner. PostgreSQL reserves administrative slots separately.
   require('./common/db').get(`SELECT current_setting('max_connections')::int -
     current_setting('superuser_reserved_connections')::int AS available`).then(({ available }) => {
     if (!Number.isSafeInteger(needed) || needed <= 0 || needed >= available)
@@ -227,4 +235,9 @@ if (require.main === module) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
+if (require.main === module) start().catch(async () => {
+  console.error('[startup] Database or runtime configuration unavailable');
+  process.exitCode = 1;
+  await require('./db/database').closePool().catch(() => {});
+});
 module.exports = app;

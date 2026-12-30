@@ -1,6 +1,7 @@
 import { AnalyticsChart } from '../components/AnalyticsChart.jsx';
 import { useState } from 'react';
 import { api } from '../api.js';
+import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
 import { useQuery, friendlyErr } from '../hooks/useApi.js';
 import { ConfirmDialog, DataTable, Drawer, Timeline, ErrorState, KpiCard, LoadingState, PageHeader, RefreshButton, SectionCard, StatusBadge, statusLabel, Tabs, useMutation, EmptyState } from '../components/ui.jsx';
 import { useSearch, normText } from '../hooks/useSearch.js';
@@ -9,6 +10,7 @@ import IntelligenceCenter from './IntelligenceCenter.jsx';
 import DecisionCenter from './DecisionCenter.jsx';
 
 async function loadTower({ signal, previous } = {}) {
+  const historyRequestedAt = Date.now();
   const [tower, model] = await Promise.all([
     api('/api/ai/control-tower', { signal }),
     previous?.errors?.[1]?.status === 403 ? { error: previous.errors[1] } : api('/api/ai/model-status', { signal }).then(value => ({ value }), error => {
@@ -16,7 +18,7 @@ async function loadTower({ signal, previous } = {}) {
       return { error };
     }),
   ]);
-  return { ...tower, model_status: model.value ?? null, errors: [null, model.error ?? null] };
+  return { ...tower, historyRequestedAt, model_status: model.value ?? null, errors: [null, model.error ?? null] };
 }
 
 const taskTime = new Intl.DateTimeFormat('vi-VN', {
@@ -119,13 +121,24 @@ function AgentGrid({ agents = [], tasks = null, executions = [] }) {
   </>;
 }
 
-export default function AiControlTower({ toast, permissions = [] }) {
+export default function AiControlTower({ toast, permissions = [], unconfirmedRequests }) {
+  const review = useUnconfirmedRequest(unconfirmedRequests, 'ai-review');
   const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadTower, [], { pollMs: 45000 });
   const [tab, setTab] = useState('overview');
   const [confirmation, setConfirmation] = useState(null);
   const permits = (action) => permissions.includes(ACTIONS[action].permission);
   const openAction = (kind, payload) => { m.setError(null); setConfirmation({ kind, payload }); };
-  const m = useMutation(async (kind, payload) => {
+  const m = useMutation((kind, payload) => {
+    if (review.pending) return;
+    return review.submit({ kind, started:Date.now() }, async () => runAction(kind, payload),
+      err => err.status >= 400 && err.status < 500 && err.code !== 'COMMIT_UNKNOWN');
+  });
+  function checkResult(result) {
+    if (result?.results?.some(row => row.status === 'unknown')) {
+      throw Object.assign(new Error(), { code:'COMMIT_UNKNOWN' });
+    }
+  }
+  async function runAction(kind, payload) {
     if (kind === 'takeover') {
       await api(`/api/ai/fallback/${payload.id}/takeover`, { method: 'POST', body: JSON.stringify({ note: 'Tiep quan tu Control Tower' }) });
       toast('Đã tiếp quản', 'ok'); reload();
@@ -134,14 +147,17 @@ export default function AiControlTower({ toast, permissions = [] }) {
       toast(`Đối soát: ${r.requeued || 0} task đưa lại hàng đợi, ${r.keptHuman || 0} giữ cho người`, 'ok'); reload();
     } else if (kind === 'orchestrate') {
       const r = await api('/api/ai/orchestrate/run', { method: 'POST', body: JSON.stringify({ limit: 10 }) });
-      toast(`Đã xử lý ${r.claimed || 0} sự kiện`, 'ok'); reload();
+      checkResult(r);
+      const failed = r.results?.filter(row => ['failed','dead','dead_letter','stale'].includes(row.status)).length;
+      toast(`Đã nhận ${r.claimed ?? 0} sự kiện${failed ? ', ' + failed + ' chưa xử lý thành công' : ''}`, failed ? 'warn' : 'ok'); reload();
     } else if (kind === 'work') {
       const r = await api('/api/ai/tasks/run', { method: 'POST', body: JSON.stringify({ limit: 10 }) });
+      checkResult(r);
       const done = (r.results || []).filter((x) => x.status === 'completed').length;
       const human = (r.results || []).filter((x) => x.status === 'needs_human' || x.status === 'requires_human').length;
       toast(`Chạy ${r.claimed || 0} nhiệm vụ: ${done} hoàn thành có xác minh, ${human} chuyển người`, 'ok'); reload();
     }
-  });
+  }
 
   if (loading) return (<><PageHeader title="AI Control Tower" desc="Đang đọc trạng thái điều hành…" /><LoadingState /></>);
   if (!data) return (<><PageHeader title="AI Control Tower" /><ErrorState error={error} onRetry={reload} /></>);
@@ -153,7 +169,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
   const fallback = data.fallback || [];
   const agents = list => measuredAgents(list, data.generated_at, stale);
   const measured = agents(data.agents);
-  const healthy = h.status === 'healthy' && measured.some(a => a.status === 'online') &&
+  const healthy = !error && !data.errors?.[1] && model?.available === true && h.status === 'healthy' && measured.some(a => a.status === 'online') &&
     !measured.some(a => ['offline','degraded','error','stale','unknown'].includes(a.status) || a.circuit_state === 'open');
   const openCount = Array.isArray(data.fallback) ? fallback.filter(f => f.status === 'open').length : null;
   // V15.2: pham vi du lieu do BACKEND quyet dinh. Frontend chi HIEN THI dung
@@ -177,7 +193,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
           <span className="btn-row">
             <RefreshButton onRefresh={reload} busy={refreshing} />
             {['orchestrate', 'work', 'reconcile'].filter(permits).map((kind) => (
-              <button key={kind} type="button" className="btn small ghost" disabled={m.busy} onClick={() => openAction(kind)}>
+              <button key={kind} type="button" className="btn small ghost" disabled={m.busy || !!review.pending || stale || !!error} onClick={() => openAction(kind)}>
                 <Icon name={ACTIONS[kind].icon} size={14} />{ACTIONS[kind].title}
               </button>
             ))}
@@ -186,6 +202,11 @@ export default function AiControlTower({ toast, permissions = [] }) {
       />
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {review.pending && !review.sending && <div role="status" className="alert warn">
+        <div className="alert-body">Chưa xác nhận kết quả thao tác “{ACTIONS[review.pending.kind]?.title}”. Tải lại và kiểm tra lịch sử trước khi chạy tiếp.</div>
+        <button type="button" className="btn small ghost" disabled={refreshing || stale || !!error || !(data.historyRequestedAt > review.pending.started)}
+          onClick={review.clear}>Đã kiểm tra lịch sử</button>
+      </div>}
       <div className="kpis" role="group" aria-label="Chỉ số AI vận hành">
         <KpiCard label="Trạng thái AI" value={stale ? 'Dữ liệu cũ' : { healthy: healthy ? 'Ổn định' : 'Chưa đủ tín hiệu', degraded: 'Suy giảm' }[h.status] || h.status || 'Chưa xác định'} icon="spark" tone={stale ? 'warn' : healthy ? 'ok' : h.status ? 'warn' : 'neutral'} />
         <KpiCard label="Mô hình" value={model?.model ? String(model.model).split('/').pop() : '—'} hint={model?.available != null ? (model.available ? 'Sẵn sàng' : 'Không sẵn sàng') : 'Chưa tải được trạng thái'} icon="spark" tone={model?.available != null ? model.available ? 'ok' : 'warn' : 'neutral'} />
@@ -424,7 +445,7 @@ export default function AiControlTower({ toast, permissions = [] }) {
               { key: 'status', head: 'Trạng thái', render: (r) => <StatusBadge value={r.status} tone={r.status === 'taken_over' ? 'warn' : 'err'} /> },
               {
                 key: 'act', head: '', render: (r) => (r.status === 'open' ? (
-                  permits('takeover') ? <button type="button" className="btn small" disabled={m.busy} onClick={() => openAction('takeover', r)}>Tiếp quản</button> : '—'
+                  permits('takeover') ? <button type="button" className="btn small" disabled={m.busy || !!review.pending || stale || !!error} onClick={() => openAction('takeover', r)}>Tiếp quản</button> : '—'
                 ) : '—'),
               },
             ]}
@@ -432,13 +453,13 @@ export default function AiControlTower({ toast, permissions = [] }) {
         </SectionCard>
       )}
       </div>
-      <ConfirmDialog disabled={stale || !permits(confirmation?.kind || 'takeover') || (confirmation?.kind === 'takeover' && !fallback.some(f => f.id === confirmation.payload.id && f.status === 'open'))} open={!!confirmation} title={confirmation ? ACTIONS[confirmation.kind].title : ''} busy={m.busy}
+      <ConfirmDialog disabled={!!error || !!review.pending || stale || !permits(confirmation?.kind || 'takeover') || (confirmation?.kind === 'takeover' && !fallback.some(f => f.id === confirmation.payload.id && f.status === 'open' && f.task_id === confirmation.payload.task_id && f.assigned_user === confirmation.payload.assigned_user))} open={!!confirmation} title={confirmation ? ACTIONS[confirmation.kind].title : ''} busy={m.busy}
         body={confirmation && <>
           <p>{confirmation.kind === 'takeover' ? `Nhận phụ trách mục #${confirmation.payload.id}. Mục này sẽ được gán cho bạn.` : ACTIONS[confirmation.kind].description}</p>
           {m.error && <div className="alert err" role="alert">{friendlyErr(m.error)}</div>}
         </>}
         onCancel={() => setConfirmation(null)}
-        onConfirm={() => m.run(confirmation.kind, confirmation.payload).then(() => setConfirmation(null)).catch(() => {})} />
+        onConfirm={() => m.run(confirmation.kind, confirmation.payload).then(() => setConfirmation(null)).catch(err => { if (!(err.status >= 400 && err.status < 500)) { setConfirmation(null); reload(); } })} />
     </>
   );
 }

@@ -1632,23 +1632,27 @@ function mutationRoutes(src) {
 
 async function verifyReadiness() {
   const { createDatabaseReady } = require('../src/common/readiness');
+  const { migrationFiles, fileVersion } = require('../src/db/migration-files');
   const queries = [];
-  let online = false, jobs = false;
-  const pool = { async query(options) {
+  let online = false, jobs = false, migrated = false;
+  const pool = { async connect() { return this; }, on() {}, removeListener() {}, release() {}, async query(options) {
     queries.push(options);
     if (!online) throw new Error('offline');
-    return { rows: [{ events: true, ledger: true, jobs }] };
+    return { rows: [{ events: true, ledger: true, jobs, migrated }] };
   } };
   const probe = createDatabaseReady(() => pool, () => {});
   const down = await probe();
   online = true;
   const missing = await probe();
   jobs = true;
+  const behind = await probe();
+  migrated = true;
   queries.length = 0;
   const recovered = await Promise.all([probe(), probe()]);
-  return readinessWired && !down.db && !down.schema && missing.db && !missing.schema
+  return readinessWired && behind.db && !behind.schema && !down.db && !down.schema && missing.db && !missing.schema
     && recovered.every(result => result.db && result.schema)
     && queries.length === 2 && queries.every(q => q.query_timeout > 0 && q.query_timeout < 2500)
+    && migrationFiles().every(file => queries[0].values[0].includes(fileVersion(file))) && /schema_migrations/i.test(queries[0].text)
     && /to_regprocedure/i.test(queries[0].text) && /checkout_closed_attempts/i.test(queries[1].text);
 }
 verifyReadiness().catch(error => { console.error(error); return false; }).then(passed => {

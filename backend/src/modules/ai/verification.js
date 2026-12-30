@@ -11,6 +11,14 @@
 
 const { AppError } = require('../../common/errors');
 
+const { asNumericId } = require('../../common/db');
+const sameId = (a, b) => asNumericId(a) != null && asNumericId(a) === asNumericId(b);
+function exactAmount(value) {
+  if (typeof value === 'number' ? Number.isSafeInteger(value) : typeof value === 'string' && /^-?\d+$/.test(value))
+    return BigInt(value);
+  throw new Error('Invalid ledger amount');
+}
+
 const VERIFIERS = new Set([
   'po.create', 'qa.record', 'it.incident_update', 'reminder.send',
   'sop.create', 'sop.update', 'order.check_fulfillment', 'approval.verify_decision',
@@ -54,7 +62,7 @@ function dbFailure(err) {
 
 const exists = async (c, table, id, cols = '*') => {
   if (!/^[a-z_][a-z0-9_]*$/.test(String(table))) throw new Error('invalid table');
-  if (id == null) return null;
+  if (asNumericId(id) == null) return null;
   return c.get(`SELECT ${cols} FROM ${table} WHERE id=?`, [id]);
 };
 
@@ -67,16 +75,18 @@ async function verifyByTool(c, { tool, action, task }) {
   const out = parseJson(action && action.output) || {};
   const input = parseJson(action && action.input) || {};
   const outOrder = out.result && out.result.order ? out.result.order : out.result;
-  const orderId = Number(input.order_id || out.order_id || outOrder?.order_id || out.result?.order_id || task?.order_id);
+  const orderRef = input.order_id ?? out.order_id ?? outOrder?.order_id ?? out.result?.order_id ?? task?.order_id;
+  const orderId = asNumericId(orderRef);
+  if (orderRef != null && orderId == null) return { verified:false, reason:'invalid_order_id', checks };
 
   try {
     switch (tool) {
       case 'po.create': {
         const poId = out.result?.id || input.po_id;
         const po = await exists(c, 'purchase_orders', poId, 'id, code, amount, status, supplier_id');
-        const amountOk = po && Number(po.amount) > 0;
+        const amountOk = po && exactAmount(po.amount) > 0n;
         checks.push({ check: 'purchase_orders.ton_tai', ok: !!po, id: poId });
-        checks.push({ check: 'purchase_orders.amount>0', ok: !!amountOk, amount: po ? Number(po.amount) : null });
+        checks.push({ check: 'purchase_orders.amount>0', ok: !!amountOk, amount: po ? po.amount : null });
         return { verified: !!po && amountOk, method: 'db:purchase_orders', checks };
       }
       case 'qa.record': {
@@ -86,7 +96,7 @@ async function verifyByTool(c, { tool, action, task }) {
         return { verified: !!row, method: 'db:qa_checks', checks };
       }
       case 'it.incident_update': {
-        const id = Number(input.id || out.result?.id);
+        const id = asNumericId(input.id || out.result?.id);
         const row = await exists(c, 'it_incidents', id, 'id, status, severity');
         const want = input.status ? String(input.status) : null;
         const statusOk = row && (!want || String(row.status) === want);
@@ -97,24 +107,24 @@ async function verifyByTool(c, { tool, action, task }) {
       case 'reminder.send': {
         const result = out.result || {};
         const single = input.debt_id != null;
-        const ids = (single ? [result.log_id] : Array.isArray(result.log_ids) ? result.log_ids : []).map(Number);
+        const ids = (single ? [result.log_id] : Array.isArray(result.log_ids) ? result.log_ids : []).map(asNumericId);
         const date = result.sent_date;
-        const valid = ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0)
+        const valid = ids.length > 0 && ids.every((id) => id != null)
           && new Set(ids).size === ids.length && /^\d{4}-\d{2}-\d{2}$/.test(date)
-          && (single ? Number(result.debt_id) === Number(input.debt_id) : Number(result.sent) === ids.length);
+          && (single ? sameId(result.debt_id, input.debt_id) : Number(result.sent) === ids.length);
         const rows = valid ? await c.query(
           `SELECT l.id, l.debt_id, l.sent_date FROM reminder_log l JOIN debts d ON d.id=l.debt_id
             WHERE l.id = ANY(?::bigint[]) AND l.sent_date=? AND d.type='receivable'
               ${input.scope === 'overdue' ? 'AND d.due_date < l.sent_date' : ''}`, [ids, date]) : [];
         const matched = new Set(rows.filter((row) => String(row.sent_date) === date
-          && (!single || Number(row.debt_id) === Number(input.debt_id))).map((row) => Number(row.id)));
+          && (!single || sameId(row.debt_id, input.debt_id))).map((row) => asNumericId(row.id)));
         const ok = valid && ids.every((id) => matched.has(id));
         checks.push({ check: 'reminder_log.cua_action_nay', ok, count: matched.size, sent_date: date, log_ids: ids });
         return { verified: ok, method: 'db:reminder_log.action', checks };
       }
       case 'sop.create':
       case 'sop.update': {
-        const id = Number(input.id || out.result?.id);
+        const id = asNumericId(input.id || out.result?.id);
         const row = await exists(c, 'sop_tasks', id, 'id, status, dept_code, title');
         const want = input.status ? String(input.status) : null;
         const statusOk = row && (!want || String(row.status) === want);
@@ -141,7 +151,8 @@ async function verifyByTool(c, { tool, action, task }) {
       case 'approval.verify_decision': {
         // Khong tin checkFulfillment: don pending van co the 'ok'.
         // Chi xac minh DUNG approval record cua task (neu task chi dinh id).
-        const approvalId = Number(input.approval_id || 0) || null;
+        const approvalId = asNumericId(input.approval_id);
+        if (input.approval_id != null && approvalId == null) return { verified:false, reason:'invalid_approval_id', checks };
         const r = await require('./order-playbook').verifyOrderApproval(c, orderId, { approvalId });
         // Bao ve them: nguoi duyet khong duoc la nguoi yeu cau (separation of duties).
         if (r.approverIsRequester) {
@@ -173,13 +184,13 @@ async function verifyByTool(c, { tool, action, task }) {
             JOIN order_stock_moves m ON m.id = r.reversal_of
            WHERE m.order_id = ? AND m.qty < 0 AND r.product_sku=m.product_sku AND r.qty > 0`, [orderId]);
         const originalOut = await c.get('SELECT COALESCE(SUM(-qty),0) s FROM order_stock_moves WHERE order_id=? AND qty < 0', [orderId]);
-        const needBack = Number(originalOut?.s || 0);
-        const gotBack = Number(reversal?.s || 0);
+        const needBack = originalOut?.s;
+        const gotBack = reversal?.s;
         checks.push({ check: 'orders.trang_thai_dao', ok: cancelled, status: o.fulfillment_status });
         checks.push({ check: 'khong_con_van_don_active', ok: Number(activeShipments?.c || 0) === 0 });
-        checks.push({ check: 'hoan_kho_du_so_luong', ok: needBack > 0 ? gotBack >= needBack : Number(reversal?.n || 0) > 0, expected: needBack, actual: gotBack });
+        checks.push({ check: 'hoan_kho_du_so_luong', ok: needBack > 0 ? exactAmount(gotBack) === exactAmount(needBack) : Number(reversal?.n || 0) > 0, expected: needBack, actual: gotBack });
         const ok = cancelled && Number(activeShipments?.c || 0) === 0
-          && (needBack > 0 ? gotBack >= needBack : Number(reversal?.n || 0) > 0);
+          && (needBack > 0 ? exactAmount(gotBack) === exactAmount(needBack) : Number(reversal?.n || 0) > 0);
         return { verified: ok, method: 'db:orders.reversal', checks };
       }
       case 'order.refund_state': {
@@ -190,46 +201,48 @@ async function verifyByTool(c, { tool, action, task }) {
         const ledger = await c.get(
           "SELECT COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END),0) refunded, COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END),0) collected, COUNT(*) n FROM payments WHERE order_id=?",
           [orderId]);
-        const refunded = Number(ledger?.refunded || 0);
-        const collected = Number(ledger?.collected || 0);
+        const refunded = ledger?.refunded;
+        const collected = ledger?.collected;
+        const balanced = exactAmount(collected) > 0n && exactAmount(refunded) === exactAmount(collected);
         const refundRows = await c.get('SELECT COUNT(*) n FROM payments WHERE order_id=? AND amount < 0', [orderId]);
         const debtOpen = await c.get("SELECT COUNT(*) n FROM debts WHERE order_id=? AND type='receivable' AND status NOT IN ('cancelled','done')", [orderId]);
         checks.push({ check: 'orders.trang_thai_hoan_tien', ok: String(o.payment_status) === 'refunded', status: o.payment_status });
         checks.push({ check: 'payments.co_giao_dich_hoan', ok: refunded > 0, refunded, rows: Number(refundRows?.n || 0) });
-        checks.push({ check: 'hoan_du_tien_da_thu', ok: collected === 0 || refunded >= collected, collected, refunded });
+        checks.push({ check: 'hoan_du_tien_da_thu', ok: balanced, collected, refunded });
         checks.push({ check: 'khong_con_cong_no_mo', ok: Number(debtOpen?.n || 0) === 0 });
-        const ok = String(o.payment_status) === 'refunded' && refunded > 0
-          && (collected === 0 || refunded >= collected) && Number(debtOpen?.n || 0) === 0;
+        const ok = String(o.payment_status) === 'refunded' && Number(refundRows?.n) > 0
+          && balanced && Number(debtOpen?.n) === 0;
         return { verified: ok, method: 'db:orders.refund', checks };
       }
       case 'payment.reconcile_state': {
         const o = await exists(c, 'orders', orderId, 'id, amount, payment_status');
         if (!o) return { verified: false, method: 'db:payments.reconcile', checks: [{ check: 'orders.ton_tai', ok: false }], reason: 'don_khong_ton_tai' };
         const p = await c.get('SELECT COALESCE(SUM(amount),0) s, COUNT(*) c FROM payments WHERE order_id=?', [orderId]);
-        const paid = Number(p?.s || 0);
+        const paid = p?.s;
         const count = Number(p?.c || 0);
         const status = String(o.payment_status);
-        const ok = (status === 'paid' && paid >= Number(o.amount) && count > 0)
-          || (['unpaid', 'pending', 'partial'].includes(status) && paid < Number(o.amount));
-        checks.push({ check: 'payments.khop_trang_thai', ok, status, paid, amount: Number(o.amount), count });
+        const ok = (status === 'paid' && exactAmount(paid) === exactAmount(o.amount) && count > 0)
+          || (['unpaid', 'pending'].includes(status) && exactAmount(paid) === 0n && exactAmount(o.amount) > 0n)
+          || (status === 'partial' && exactAmount(paid) > 0n && exactAmount(paid) < exactAmount(o.amount));
+        checks.push({ check: 'payments.khop_trang_thai', ok, status, paid, amount: o.amount, count });
         return { verified: ok, method: 'db:payments.reconcile', checks };
       }
       case 'shipment.state': {
-        const id = Number(input.shipment_id || out.result?.id);
+        const id = asNumericId(input.shipment_id || out.result?.id);
         const want = String(input.status || input.shipment_status || out.result?.status || '');
         const row = id ? await exists(c, 'shipments', id, 'id, status, order_id') : null;
         checks.push({ check: 'shipments.ton_tai', ok: !!row, id });
         checks.push({ check: 'shipments.trang_thai', ok: !!row && (!want || String(row.status) === want), expected: want, actual: row?.status || null });
-        checks.push({ check: 'shipments.dung_don', ok: !!row && Number(row.order_id) === Number(orderId) });
-        return { verified: !!row && (!want || String(row.status) === want) && Number(row?.order_id) === Number(orderId), method: 'db:shipments.state', checks };
+        checks.push({ check: 'shipments.dung_don', ok: !!row && sameId(row.order_id, orderId) });
+        return { verified: !!row && (!want || String(row.status) === want) && sameId(row?.order_id, orderId), method: 'db:shipments.state', checks };
       }
       case 'ticket.state': {
-        const id = Number(input.ticket_id || out.result?.id);
+        const id = asNumericId(input.ticket_id || out.result?.id);
         const want = String(input.status || out.result?.status || '');
         const row = id ? await exists(c, 'tickets', id, 'id, status, code, order_id') : null;
         const changed = !!row && (want ? String(row.status) === want : String(row.status) !== 'new');
         // Ticket phai LIEN KET dung don khi task thuoc 1 don.
-        const linkedOk = !!row && (orderId == null || Number(row.order_id) === Number(orderId));
+        const linkedOk = !!row && (orderId == null || sameId(row.order_id, orderId));
         checks.push({ check: 'tickets.ton_tai', ok: !!row, id });
         checks.push({ check: 'tickets.trang_thai', ok: changed, expected: want || 'khong_con_new', actual: row?.status || null });
         checks.push({ check: 'tickets.dung_don', ok: linkedOk, order_id: row?.order_id ?? null, expected_order: orderId ?? null });
@@ -239,9 +252,9 @@ async function verifyByTool(c, { tool, action, task }) {
         const ids = out.result?.ids;
         const rows = Array.isArray(ids) && ids.length ? await c.query(
           'SELECT id, user_id FROM notifications WHERE id = ANY(?::bigint[])', [ids]) : [];
-        const recipients = new Set(rows.map((row) => Number(row.user_id)));
+        const recipients = new Set(rows.map((row) => asNumericId(row.user_id)));
         const ok = rows.length > 0 && rows.length === ids.length && Array.isArray(input.user_ids)
-          && input.user_ids.length > 0 && input.user_ids.every((id) => recipients.has(Number(id)));
+          && input.user_ids.length > 0 && input.user_ids.every((id) => asNumericId(id) != null && recipients.has(asNumericId(id)));
         checks.push({ check: 'notifications.da_ghi', ok, ids });
         return { verified: ok, method: 'db:notifications', checks };
       }
@@ -256,7 +269,7 @@ async function verifyByTool(c, { tool, action, task }) {
       }
       case 'task.create': {
         const child = await exists(c, 'ai_tasks', out.result?.id, 'id, parent_task_id, status');
-        const linked = !!child && Number(child.parent_task_id) === Number(task.id);
+        const linked = !!child && sameId(child.parent_task_id, task.id);
         const ok = linked && child.status === 'completed';
         checks.push({ check: 'ai_tasks.child_completed', ok, child_id: child?.id, linked, status: child?.status });
         return { verified: ok, method: 'db:ai_tasks.children', checks,
@@ -265,11 +278,11 @@ async function verifyByTool(c, { tool, action, task }) {
       case 'task.assign':
       case 'task.progress': {
         const row = await exists(c, 'ai_tasks', input.task_id, 'id, assignee_agent, assignee_user, status, evidence');
-        let ok = !!row && Number(row.id) === Number(out.result?.id) && Number(row.id) !== Number(task.id);
+        let ok = !!row && sameId(row.id, out.result?.id) && !sameId(row.id, task.id);
         if (tool === 'task.assign') {
           ok = ok && Boolean(input.agent_key || input.user_id)
             && (!input.agent_key || row.assignee_agent === input.agent_key)
-            && (!input.user_id || Number(row.assignee_user) === Number(input.user_id));
+            && (!input.user_id || sameId(row.assignee_user, input.user_id));
         } else {
           ok = ok && Boolean(input.status || hasRealEvidence(input.evidence))
             && (!input.status || row.status === input.status)

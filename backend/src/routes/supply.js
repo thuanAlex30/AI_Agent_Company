@@ -129,8 +129,19 @@ router.post('/suppliers', requireScoped('po.write'), async (req, res) => {
 
 router.get('/purchase-orders', requireScoped('purchase_orders.read'), async (req, res) => {
   try {
-    const rows = await scopedList(null, req.user, 'purchase_orders',
-      'SELECT p.* FROM purchase_orders p ORDER BY p.id DESC LIMIT 200');
+    // Read approval and outstanding lines at the same snapshot. Only resolve
+    // quantities for the bounded set of orders visible to the current actor.
+    const rows = await db.tx(async c => {
+      await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      const orders = await scopedList(c, req.user, 'purchase_orders',
+        'SELECT p.id,p.code,p.supplier_id,p.amount,p.status,p.need_date,p.created_by,p.created_at,p.updated_at FROM purchase_orders p ORDER BY p.id DESC LIMIT 200');
+      if (!orders.length) return [];
+      const byId = new Map(orders.map(po => [String(po.id), []]));
+      const items = await c.query(`SELECT purchase_order_id,sku,qty,received_qty FROM purchase_order_quantities
+        WHERE purchase_order_id=ANY(?::bigint[]) ORDER BY purchase_order_id,sku`, [orders.map(po => po.id)]);
+      for (const { purchase_order_id, ...item } of items) byId.get(String(purchase_order_id)).push(item);
+      return orders.map(po => ({ ...po, items:byId.get(String(po.id)) }));
+    });
     return ok(res, rows);
   } catch (e) { return fail(res, e); }
 });
@@ -139,7 +150,7 @@ router.post('/purchase-orders', requireScoped('po.write'), async (req, res) => {
     enforceDept(req.user, 'supply', 'purchase order');
     const supplier_id = reqIntPos(req.body, 'supplier_id', { optional: true }) ?? null;
     const input = {
-      code: reqCode(req.body, 'code'), supplier_id,
+      code: reqCode(req.body, 'code'), supplier_id, items:req.body?.items,
       amount: reqIntPos(req.body, 'amount'), need_date: optionalDate(req.body, 'need_date'),
       created_by: actorId(req.user), actor: req.user.username,
       idempotency_key: req.headers['idempotency-key'] || null,

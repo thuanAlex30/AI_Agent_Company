@@ -41,12 +41,15 @@ function emptyLine() {
   return { key: uuid(), sku: '', qty: '' };
 }
 
-function ReceiptDialog({ order, stock, available, busy, onCancel, onReceive }) {
-  const [lines, setLines] = useState(() => [emptyLine()]);
+function ReceiptDialog({ purchase = false, order, stock, available, busy, onCancel, onReceive }) {
+  const [lines, setLines] = useState(() => purchase ? [] : [emptyLine()]);
+  const remaining = order.items?.length ? new Map(order.items.map(row =>
+    [row.sku, Number(row.qty) - Number(row.received_qty)])) : null;
+  const choices = remaining ? stock.filter(p => remaining.get(p.sku) > 0) : stock;
   const [idem, setIdem] = useState(uuid);
   const selected = new Set(lines.map(line => line.sku));
   const valid = selected.size === lines.length && lines.every(({ sku, qty }) =>
-    stock.some(product => product.sku === sku) && /^[0-9]+$/.test(qty) &&
+    choices.some(product => product.sku === sku) && (!remaining || Number(qty) <= remaining.get(sku)) && /^[0-9]+$/.test(qty) &&
     Number.isSafeInteger(Number(qty)) && Number(qty) > 0);
   function change(next) {
     setLines(next);
@@ -56,27 +59,29 @@ function ReceiptDialog({ order, stock, available, busy, onCancel, onReceive }) {
     change(lines.map(line => line.key === key ? { ...line, [field]: value } : line));
   }
   return (
-    <ConfirmDialog open title={'Nhập hàng · ' + order.code} confirmLabel="Xác nhận nhập hàng"
+    <ConfirmDialog open title={(purchase ? 'Tạo đơn mua · ' : 'Nhập hàng · ') + order.code} confirmLabel={purchase ? 'Xác nhận tạo đơn mua' : 'Xác nhận nhập hàng'}
       busy={busy} disabled={!available || !valid} onCancel={onCancel}
-      onConfirm={() => onReceive({ ...order, idem, items: lines.map(({ sku, qty }) => ({ sku, qty: Number(qty) })) })}
+      onConfirm={() => onReceive({ ...order, idem, items: !lines.length ? undefined : lines.map(({ sku, qty }) => ({ sku, qty: Number(qty) })) })}
       body={<div className="stack" data-unsaved={lines.some(l => l.sku || l.qty) || undefined}>
-        <p>Kiểm tra toàn bộ hàng thực nhận. Xác nhận sẽ tăng tồn kho, đóng đơn mua và ghi công nợ {fmtVND(order.amount)}.</p>
+        {purchase ? <p>Giá trị {fmtVND(order.amt)}. {lines.length ? 'Có thể nhận hàng nhiều lần theo số lượng đã đặt.' : 'Đơn không có mặt hàng chỉ nhận được một lần.'}</p>
+          : remaining ? <p>Nhập số lượng thực nhận. Khi nhận đủ hàng, hệ thống sẽ đóng đơn và ghi công nợ {fmtVND(order.amount)}.</p>
+          : <p>Kiểm tra toàn bộ hàng thực nhận. Xác nhận sẽ tăng tồn kho, đóng đơn mua và ghi công nợ {fmtVND(order.amount)}.</p>}
         {!available && <p role="alert">Dữ liệu đơn mua hoặc tồn kho đã thay đổi. Hãy đóng và tải lại.</p>}
         {lines.map(({ key, sku, qty }, i) => (
           <div className="row" key={key}>
             <FormField label={'Sản phẩm ' + (i + 1)}>
               <select className="input" value={sku} disabled={busy} onChange={e => update(key, 'sku', e.target.value)}>
                 <option value="">Chọn SKU</option>
-                {stock.map(p => <option key={p.sku} value={p.sku} disabled={p.sku !== sku && selected.has(p.sku)}>{p.sku} · {p.name}</option>)}
+                {choices.map(p => <option key={p.sku} value={p.sku} disabled={p.sku !== sku && selected.has(p.sku)}>{p.sku} · {p.name}{remaining && ` · còn ${remaining.get(p.sku)}`}</option>)}
               </select>
             </FormField>
-            <FormField label={'Số lượng nhận ' + (i + 1)}>
-              <input className="input" type="number" min="1" step="1" value={qty} disabled={busy} onChange={e => update(key, 'qty', e.target.value)} />
+            <FormField label={(purchase ? 'Số lượng đặt ' : 'Số lượng nhận ') + (i + 1)}>
+              <input className="input" type="number" min="1" step="1" max={remaining?.get(sku)} value={qty} disabled={busy} onChange={e => update(key, 'qty', e.target.value)} />
             </FormField>
-            {lines.length > 1 && <button type="button" className="btn small ghost" disabled={busy} onClick={() => change(lines.filter(line => line.key !== key))}>Bỏ dòng {i + 1}</button>}
+            {(purchase || lines.length > 1) && <button type="button" className="btn small ghost" disabled={busy} onClick={() => change(lines.filter(line => line.key !== key))}>Bỏ dòng {i + 1}</button>}
           </div>
         ))}
-        {lines.length < stock.length && <button type="button" className="btn small ghost" disabled={busy || !valid} onClick={() => change([...lines, emptyLine()])}>Thêm sản phẩm</button>}
+        {lines.length < choices.length && <button type="button" className="btn small ghost" disabled={busy || !valid} onClick={() => change([...lines, emptyLine()])}>Thêm sản phẩm</button>}
       </div>} />
   );
 }
@@ -111,7 +116,7 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
         const purchase = original.kind === 'po';
         return api(purchase ? '/api/purchase-orders' : `/api/stock/${original.kind}`, {
           method: 'POST', headers: { 'Idempotency-Key': item.idem },
-          body: JSON.stringify(purchase ? { code: item.code, amount: Number(item.amt) }
+          body: JSON.stringify(purchase ? { code: item.code, amount: Number(item.amt), items: item.items }
             : { sku: item.sku, qty: Number(item.qty), ref_code: item.ref_code }),
         });
       });
@@ -124,10 +129,10 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
       await api('/api/shipments/' + payload.id, { method: 'PATCH', body: JSON.stringify({ status: payload.next }) });
       toast('Vận đơn → ' + payload.next, 'ok');
     } else if (kind === 'receive') {
-      await receipt.submit(payload, original => api('/api/purchase-orders/' + original.id + '/receive', {
+      const result = await receipt.submit(payload, original => api('/api/purchase-orders/' + original.id + '/receive', {
         method: 'POST', headers: { 'Idempotency-Key': original.idem }, body: JSON.stringify({ items: original.items }),
       }), e => ['CONFLICT', 'VALIDATION', 'APPROVAL_REQUIRED', 'FORBIDDEN', 'NOT_FOUND', 'RATE_LIMITED'].includes(e?.code));
-      toast('Đã ghi nhận nhập hàng cho ' + payload.code, 'ok');
+      toast((result?.partial ? 'Đã nhận một phần đơn ' : 'Đã ghi nhận nhập hàng cho ') + payload.code, 'ok');
     }
     setConfirm(null);
     reload();
@@ -253,10 +258,10 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
           </SectionCard>}
 
           {canWritePo && <SectionCard id="ops-create" command="Mở Tạo đơn mua" title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
-            <form data-unsaved={!!(poCode || poAmt) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
+            <form data-unsaved={!!(poCode || poAmt) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && Number.isSafeInteger(Number(poAmt)) && Number(poAmt) > 0 && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
               <FormField label="Mã đơn mua"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} required /></FormField>
               <FormField label="Giá trị (VND)"><input className="input" value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>
-              <button className="btn" type="submit" disabled={m.busy || !!operation.pending}>Tạo đơn mua</button>
+              <button className="btn" type="submit" disabled={m.busy || !!operation.pending || !Number.isSafeInteger(Number(poAmt)) || Number(poAmt) <= 0}>Tạo đơn mua</button>
             </form>
           </SectionCard>}
         </div>
@@ -309,22 +314,25 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
         </SectionCard>}
       </div>}
 
-      {confirm?.kind === 'receive' && receipt.pending && (!receipt.sending || confirm.payload === receipt.pending) ? (
+      {confirm?.kind === 'po' && (!operation.pending || (operation.sending && confirm !== operation.pending)) ? (
+        <ReceiptDialog purchase order={confirm.payload} stock={stock} available={canWritePo && !error}
+          busy={m.busy} onCancel={() => setConfirm(null)} onReceive={payload => submit('po', payload)} />
+      ) : confirm?.kind === 'receive' && receipt.pending && (!receipt.sending || confirm.payload === receipt.pending) ? (
         <ConfirmDialog open title={'Phiếu nhập · ' + receipt.pending.code} confirmLabel="Gửi lại phiếu cũ"
           busy={m.busy || receipt.sending} disabled={!canWritePo} onCancel={() => setConfirm(null)}
           onConfirm={() => submit('receive', receipt.pending)}
           body={<div className="stack">
             <p role="status">{receipt.sending ? 'Đang gửi phiếu nhập…' : 'Chưa xác nhận kết quả. Gửi lại cùng mã để kiểm tra hoặc hoàn tất nhập hàng.'}</p>
-            <p>{receipt.pending.items.map(item => item.sku + ' × ' + item.qty).join(', ')} · {fmtVND(receipt.pending.amount)}</p>
+            <p>{receipt.pending.items.map(item => item.sku + ' × ' + item.qty).join(', ')}</p>
           </div>} />
       ) : confirm?.kind === 'receive' ? (
         <ReceiptDialog order={confirm.payload} stock={stock} busy={m.busy}
-          available={pos.some(p => p.id === confirm.payload.id && p.amount === confirm.payload.amount && canReceive(p))}
+          available={pos.some(p => p.id === confirm.payload.id && p.amount === confirm.payload.amount && p.status === confirm.payload.status && JSON.stringify(p.items) === JSON.stringify(confirm.payload.items) && canReceive(p))}
           onCancel={() => setConfirm(null)} onReceive={payload => submit('receive', payload)} />
       ) : <ConfirmDialog open={!!confirm}
         title={movementTitles[confirm?.kind] ? 'Xác nhận ' + movementTitles[confirm.kind].toLowerCase() + '?' : confirm?.kind === 'ship' ? 'Chuyển trạng thái vận đơn?' : 'Xác nhận tạo đơn mua?'}
-        body={movementTitles[confirm?.kind] ? `${movementTitles[confirm.kind]} ${confirm.payload.qty} × ${confirm.payload.sku}${confirm.payload.ref_code ? ' · ' + confirm.payload.ref_code : ''}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm.payload.id} → ${confirm.payload.next}?` : `Tạo đơn mua ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt)}?`}
-        confirmLabel="Xác nhận" busy={m.busy} disabled={shippingChanged || (!!movementTitles[confirm?.kind] && !canWriteStock)} onCancel={() => setConfirm(null)}
+        body={movementTitles[confirm?.kind] ? `${movementTitles[confirm.kind]} ${confirm.payload.qty} × ${confirm.payload.sku}${confirm.payload.ref_code ? ' · ' + confirm.payload.ref_code : ''}?` : confirm?.kind === 'ship' ? `Vận đơn #${confirm.payload.id} → ${confirm.payload.next}?` : `Tạo đơn mua ${confirm?.payload.code} — ${fmtVND(confirm?.payload.amt)}${confirm?.payload.items?.map(item => ` · ${item.sku} × ${item.qty}`).join('') ?? ''}?`}
+        confirmLabel="Xác nhận" busy={m.busy} disabled={shippingChanged || (confirm?.kind === 'po' && !canWritePo) || (!!movementTitles[confirm?.kind] && !canWriteStock)} onCancel={() => setConfirm(null)}
         onConfirm={() => submit(confirm.kind, confirm.payload)} />}
     </>
   );

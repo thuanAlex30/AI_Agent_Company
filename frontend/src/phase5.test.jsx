@@ -10,9 +10,74 @@ import SalesTab from './tabs/SalesTab.jsx';
 import FinanceTab from './tabs/FinanceTab.jsx';
 import { SearchContext } from './hooks/useSearch.js';
 import { createUnconfirmedRequests } from './hooks/useUnconfirmedRequest.js';
+import { RefreshContext } from './hooks/useApi.js';
 import { mockFetch, okBody, errBody } from './test/mockFetch.js';
 
 const noop = () => {};
+
+it('blocks a stale expense confirmation after another operator posts a payment', async () => {
+  let paid = 0;
+  const calls = mockFetch({
+    '/api/debts': () => ({body:okBody([])}),
+    '/api/transactions': () => ({body:okBody([])}),
+    '/api/unallocated-payments': () => ({body:okBody([])}),
+    '/api/finance/kpis': () => ({body:okBody({})}),
+    '/api/expenses': () => ({body:okBody([{id:21,code:'EXP21',amount:300,paid,status:'open'}])}),
+  });
+  const page = revision => <RefreshContext.Provider value={revision}>
+    <FinanceTab toast={noop} permissions={['payments.write','finance.read']} />
+  </RefreshContext.Provider>;
+  const view = render(page(0));
+  await userEvent.selectOptions(await screen.findByLabelText('Loại thanh toán'),'expense');
+  await userEvent.selectOptions(screen.getByLabelText(/Khoản chi/),'21');
+  await userEvent.type(screen.getByRole('spinbutton',{name:'Số tiền (VND)'}),'200');
+  await userEvent.click(screen.getByRole('button',{name:'Ghi khoản thanh toán'}));
+  const confirm = screen.getByRole('button',{name:'Ghi thanh toán'});
+  expect(confirm).toBeEnabled();
+  paid = 250;
+  view.rerender(page({background:true,events:new Set(['payment.created'])}));
+  await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(/dữ liệu đã thay đổi/));
+  expect(confirm).toBeDisabled();
+  await userEvent.click(confirm);
+  expect(calls.mock.calls.filter(([,init])=>init.method==='POST')).toHaveLength(0);
+});
+
+it('recovers expense payment after reload without converting it into a debt', async () => {
+  const calls = [], id = '9007199254740993';
+  mockFetch({
+    '/api/debts': () => ({body:okBody([])}),
+    '/api/transactions': () => ({body:okBody([])}),
+    '/api/unallocated-payments': () => ({body:okBody([])}),
+    '/api/finance/kpis': () => ({body:okBody({})}),
+    '/api/expenses': () => ({body:okBody(calls.length ? [] : [{id,code:'EXP1',amount:300,paid:100,status:'open'}])}),
+    '/api/payments': ({init}) => {
+      calls.push({key:init.headers['Idempotency-Key'],body:JSON.parse(init.body)});
+      return calls.length === 1 ? {status:503,body:errBody('COMMIT_UNKNOWN','unknown')} : {body:okBody({id:7,deduped:true})};
+    },
+  });
+  const mount = () => {
+    const store = createUnconfirmedRequests();
+    store.bind({id:7,role:'finance'},'expense-fixture');
+    return render(<FinanceTab toast={noop} permissions={['payments.write','finance.read']} unconfirmedRequests={store} />);
+  };
+  const first = mount();
+  await userEvent.selectOptions(await screen.findByLabelText('Loại thanh toán'), 'expense');
+  await userEvent.selectOptions(screen.getByLabelText(/Khoản chi/), id);
+  await userEvent.type(screen.getByRole('spinbutton',{name:'Số tiền (VND)'}),'200');
+  await userEvent.click(screen.getByRole('button',{name:'Ghi khoản thanh toán'}));
+  await userEvent.click(screen.getByRole('button',{name:'Ghi thanh toán'}));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(calls[0].body).toEqual({expense_id:id,amount:'200',method:'cash'});
+  expect(calls[0].key).toBeTruthy();
+  first.unmount();
+  mount();
+  await userEvent.click(await screen.findByRole('button',{name:'Xem lại khoản thanh toán đang chờ'}));
+  expect(screen.getByRole('dialog')).toHaveTextContent('Chi phí #' + id);
+  expect(calls).toHaveLength(1);
+  await userEvent.click(screen.getByRole('button',{name:'Gửi lại cùng mã giao dịch'}));
+  await waitFor(() => expect(calls).toEqual([calls[0],calls[0]]));
+  expect(sessionStorage.getItem('bizops.pending.v1')).toBeNull();
+});
 
 describe('[U1] tab visibility theo quyen DOC (.some)', () => {
   it('warehouse co orders.read thay Ops, khong can stock.write', () => {
@@ -183,6 +248,33 @@ describe('[U3] Sales: combobox KH/SP, nhieu dong, khong nhap ma don, nut Huy/Hoa
     expect(body.customer_id).toBe(5);
   });
 
+  it('replays an uncertain refund with the same key and exact order ID after remount', async () => {
+    const id = '9007199254740993';
+    const path = '/api/orders/' + id + '/refund';
+    let posts = 0;
+    const calls = mockFetch({
+      '/api/leads': () => ({ body: okBody([]) }),
+      '/api/customers': () => ({ body: okBody([]) }),
+      '/api/products': () => ({ body: okBody([]) }),
+      '/api/orders': () => ({ body: okBody([{ id, code: 'DH-R', amount: 100000, fulfillment_status: 'in_progress', payment_status: posts ? 'refunded' : 'paid' }]) }),
+      [path]: () => ++posts === 1 ? { status: 503, body: errBody('COMMIT_UNKNOWN', 'unconfirmed') } : { body: okBody({ id, deduped: true }) },
+    });
+    const store = createUnconfirmedRequests();
+    const first = render(<SalesTab toast={noop} unconfirmedRequests={store} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Hoàn' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Hoàn đơn' }));
+    await waitFor(() => expect(store.get('refund')?.sending).toBe(false));
+    first.unmount();
+    render(<SalesTab toast={noop} unconfirmedRequests={store} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Xem lại yêu cầu hoàn' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Gửi lại cùng mã hoàn' }));
+    await waitFor(() => expect(store.get('refund')).toBeNull());
+    const keys = calls.mock.calls.filter(([url]) => String(url).endsWith(path)).map(([, init]) => init.headers['Idempotency-Key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
   it('nut Huy tat khi da co thanh toan / Hoan tat khi chua tra', async () => {
     mockFetch({
       '/api/leads': () => ({ body: okBody([]) }),
@@ -218,7 +310,7 @@ describe('[U4] Finance: idempotency theo dialog, cong no phai tra, tien cho phan
     first.unmount();
     render(<FinanceTab toast={noop} unconfirmedRequests={unconfirmedRequests} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Xem lại khoản thanh toán đang chờ' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Ghi thanh toán' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Gửi lại cùng mã giao dịch' }));
     await waitFor(() => expect(posts).toBe(2));
     const keys = fetchFn.mock.calls.filter(([u]) => String(u).includes('/api/payments')).map(([, i]) => i.headers['Idempotency-Key']);
     expect(keys[0]).toBeTruthy();

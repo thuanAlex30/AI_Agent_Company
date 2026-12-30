@@ -94,6 +94,20 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe('useNotifications — ket noi realtime', () => {
+  it('distinguishes adjacent BIGINT events across a replay boundary', async () => {
+    const onNotify = vi.fn();
+    render(<Harness onNotify={onNotify} />);
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    const es = FakeEventSource.instances[0];
+    act(() => {
+      es.emit('ready', { through:'9007199254740992', unread:0 });
+      es.emit('notification', N('9007199254740992'));
+      es.emit('notification', N('9007199254740993'));
+      es.emit('notification', N('9007199254740993'));
+    });
+    expect(onNotify).toHaveBeenCalledTimes(1);
+    expect(txt('ids')).toContain('9007199254740993');
+  });
   it('mo 1 ket noi SSE toi dung endpoint va bao live', async () => {
     render(<Harness />);
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));

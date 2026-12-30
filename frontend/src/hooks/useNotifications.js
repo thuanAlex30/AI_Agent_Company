@@ -12,6 +12,15 @@ import { api, resetSession } from '../api.js';
 import { friendlyErr } from './useApi.js';
 
 const MAX_KEEP = 100;
+// Preserve the database cursor exactly, including when EventSource returns it as text.
+function cursor(value) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  if (typeof value !== 'string' || !/^[1-9]\d{0,18}$/.test(value)) return 0;
+  const n = BigInt(value);
+  if (n > 9223372036854775807n) return 0;
+  return n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : value;
+}
+const newer = (a, b) => BigInt(cursor(a)) > BigInt(cursor(b));
 // Gioi han bo nho danh dau id da thay: tab mo hang gio van khong phinh vo han.
 // 500 id du xa hon MAX_KEEP (100 dong hien thi) nen van chong trung hieu qua.
 const MAX_SEEN = 500;
@@ -172,10 +181,10 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       setItems((cur) => {
         if (epochRef.current !== epoch) return cur;
         const fromApi = new Set(list.map((n) => n.id));
-        const through = Number(count?.through ?? Math.max(0, ...fromApi));
+        const through = cursor(count?.through ?? list.reduce((max, n) => newer(n.id, max) ? n.id : max, 0));
         const keep = cur.filter((n) => !fromApi.has(n.id));
         // A lagging snapshot must not discard a live event already on screen.
-        const incoming = keep.filter(n => !known.has(n.id) || (n.id > through && n.id <= liveAtStart));
+        const incoming = keep.filter(n => !known.has(n.id) || (newer(n.id, through) && !newer(n.id, liveAtStart)));
         return [...incoming, ...list].slice(0, MAX_KEEP);
       });
       if (epochRef.current !== epoch) return;
@@ -256,9 +265,9 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       setState('live');
       try {
         const d = JSON.parse(ev.data || '{}');
-        if (Number.isSafeInteger(d.through)) {
-          through = d.through;
-          cursorRef.current = Math.max(cursorRef.current, through);
+        if (d.through === 0 || cursor(d.through)) {
+          through = cursor(d.through);
+          cursorRef.current = through;
           if (!refreshHistory) reconcile();
         }
         if (Number.isFinite(d.unread)) { revision.current++; setUnread(d.unread); }
@@ -277,9 +286,10 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       let n = null;
       try { n = JSON.parse(ev.data || 'null'); } catch { n = null; }
       if (!n) return;
-      const lastId = Number(ev.lastEventId || n.id);
-      if (Number.isSafeInteger(lastId) && lastId > cursorRef.current) cursorRef.current = lastId;
-      if (n.historical || (through && lastId <= through)) return;
+      const lastId = cursor(ev.lastEventId || n.id);
+      if (!lastId) { reconcile(); return; }
+      if (newer(lastId, cursorRef.current)) cursorRef.current = lastId;
+      if (n.historical || (through && !newer(lastId, through))) return;
       const fresh = remember(n);
       if (!fresh) return;              // da co => khong tang badge 2 lan
       revision.current++;

@@ -88,7 +88,17 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
       throw new AppError('AUTH', 'Webhook khong thuoc tai khoan nhan da cau hinh', 401);
     }
     const payloadHash = crypto.createHash('sha256').update(rawBuf).digest('hex');
-    const out = await tx(async (c) => {
+    const finance = require('../modules/finance/service');
+    const source = provider || 'vietqr';
+    if (!['vietqr', 'payos', 'bank', 'cod'].includes(source))
+      throw new AppError('VALIDATION', 'Nhà cung cấp không hợp lệ.', 400);
+    // Keep the raw hash for the signed audit record. A retry may serialize
+    // equivalent JSON in a different order. Never persist the account payload.
+    const canonical = JSON.stringify({ ...payload, amount: amountNum, provider: source },
+      (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    const request = { digest: crypto.createHash('sha256').update(canonical).digest('hex') };
+    const out = await tx(c => finance.runOperation(c, 'webhook', bank_ref, source, request, async () => {
       // CHONG TRUNG + CHONG RACE: chen/lay khoa dong pay_webhook_logs theo bank_ref
       // NGAY trong transaction. ON CONFLICT DO UPDATE giu row lock toi khi commit,
       // nen 2 webhook cung bank_ref den dong thoi se XEP HANG (truoc day ca hai deu
@@ -110,7 +120,6 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
       if (!orders.length) throw new AppError('NOT_FOUND', 'Khong tim thay don cho webhook', 404);
       if (orders.length !== 1) throw new AppError('CONFLICT', 'Mã giao dịch khớp nhiều đơn hàng.', 409);
       const [order] = orders;
-      const finance = require('../modules/finance/service');
       const { writeAudit } = require('../common/audit');
       const method = ['cash', 'bank', 'ewallet'].includes(payload.method) ? payload.method : 'bank';
       const allocation = await finance.allocateBankCredit(c, order, {
@@ -136,7 +145,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         order_code: order.code, order_status: ful, payment_id, payment_ids, allocated, unallocated: excess,
         status: !allocated ? 'unallocated' : excess ? 'partially-allocated' : 'paid-recorded', deduped: false,
       };
-    });
+    }));
     // Chi tra 2xx SAU khi commit (tx resolve = da commit)
     return ok(res, out);
   } catch (e) { return fail(res, e); }

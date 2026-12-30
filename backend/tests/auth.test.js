@@ -5,6 +5,26 @@ const { login, refresh } = require('../src/common/auth');
 const { requirePerm } = require('../src/common/auth');
 const { get, run } = require('../src/common/db');
 
+test('revocation fences every pending lookup without invalidating its replacement', async () => {
+  const { verifyAccess, loadAuthContext, authCacheInvalidate, logout } = require('../src/common/auth');
+  const session = await login('sale', 'User@123');
+  const { sub, employee_code, role, sid, av } = verifyAccess(session.token);
+  const lookup = () => loadAuthContext(sub, employee_code, role, sid);
+  try {
+    const old = Promise.allSettled([lookup(), lookup()]);
+    authCacheInvalidate(sub, sid);
+    const fresh = lookup();
+    for (const result of await old) {
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.reason.status, 401);
+    }
+    assert.equal(String((await fresh).av), String(av));
+  } finally {
+    await logout(session.refresh, session.token);
+  }
+  await assert.rejects(lookup(), { status: 401 });
+});
+
 test('auth1: login dung admin/Admin@123 tra access+refresh', async () => {
   const out = await login('admin', 'Admin@123');
   assert.ok(out.token && out.refresh);

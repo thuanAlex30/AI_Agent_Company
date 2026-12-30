@@ -20,6 +20,11 @@
 // userId; viec doc notifications da loc theo user_id trong cau truy van.
 'use strict';
 
+const { asNumericId } = require('./db');
+// IDs above MAX_SAFE_INTEGER are decimal strings. Never compare two such
+// cursors lexically or use Number/Math.max to advance the stream.
+function later(a, b) { return BigInt(a) > BigInt(b) ? a : b; }
+
 const CHANNEL = 'bizops_notify';
 const WORKSPACE = 'bizops_workspace';
 const changes = {
@@ -39,7 +44,7 @@ function invalidateWorkspace(payload) {
   try { change = JSON.parse(payload); } catch { return; }
   if (!change) return;
   const { table, dept, recipient } = change;
-  if (table === 'notifications' && recipient) return hub.publish(Number(recipient), 'inbox-sync', {});
+  if (table === 'notifications' && recipient) return hub.publish(asNumericId(recipient), 'inbox-sync', {});
   if (!Object.hasOwn(changes, table)) return;
   const [topic, permission] = changes[table];
   hub.invalidate(topic, permission, dept, table === 'approvals' ? recipient : null);
@@ -58,7 +63,7 @@ let reconnectAttempts = 0;
 let lifecycle = 0;
 let stopped = false;
 /** Chong chay chong lan giua NOTIFY, nhip dinh ky va route. */
-let sweeping = false;
+let sweeping = null;
 let requested = 0;
 const targeted = new Set();
 let targetDrain = null;
@@ -84,7 +89,7 @@ const metrics = {
 
 /** Payload NOTIFY: chi dinh danh, KHONG chua noi dung thong bao. */
 function payloadFor(userId, outboxId) {
-  return JSON.stringify({ u: Number(userId) || 0, o: Number(outboxId) || 0 });
+  return JSON.stringify({ u: asNumericId(userId) || 0, o: asNumericId(outboxId) || 0 });
 }
 
 /**
@@ -131,21 +136,22 @@ async function signal(conn, userId, outboxId = 0) {
  */
 async function deliverIds(userId, ids) {
   if (!Array.isArray(ids) || !ids.length) return 0;
-  const rows = await require('./db').all('SELECT * FROM notifications WHERE user_id=? AND id=ANY(?::bigint[]) ORDER BY id', [Number(userId), ids]);
-  if (!await require('./notify-hub').validateRoom(Number(userId))) return 0;
-  return deliverBatch(Number(userId), rows);
+  if (require('../db/database').txStore.getStore()) throw new Error('Cannot dispatch uncommitted notifications');
+  const rows = await require('./db').all('SELECT * FROM notifications WHERE user_id=? AND id=ANY(?::bigint[]) ORDER BY id', [asNumericId(userId), ids]);
+  if (!await require('./notify-hub').validateRoom(asNumericId(userId))) return 0;
+  return deliverBatch(asNumericId(userId), rows);
 }
 
 function deliverBatch(userId, rows) {
   const hub = require('./notify-hub');
-  const uid = Number(userId);
+  const uid = asNumericId(userId);
   if (!hub.connectionCount(uid)) return 0; // khong co ket noi => khong duoc mark sent
   if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
   const seen = deliveredOn.get(uid);
   let sent = 0;
   for (const n of rows) {
-    const nid = Number(n.id);
-    if (Number(n.user_id) !== uid) continue;
+    const nid = asNumericId(n.id);
+    if (asNumericId(n.user_id) !== uid) continue;
     if (seen.has(nid)) { metrics.duplicatesSuppressed++; continue; }
     if (!hub.publish(uid, 'notification', require('./notify').serialize(n))) break;
     metrics.dispatched += 1;
@@ -155,14 +161,14 @@ function deliverBatch(userId, rows) {
     // I.2: transport accepted the payload, NOT client receipt. Keep the outbox
     // row pending; the client's read ack promotes it to acknowledged/sent.
     const cur = lastDelivered.get(uid);
-    if (cur == null || nid > cur) lastDelivered.set(uid, nid);
+    if (cur == null || BigInt(nid) > BigInt(cur)) lastDelivered.set(uid, nid);
     sent += 1;
   }
   // Giu bo nho co gioi han: id cu da qua con tro khong con duoc hoi lai.
   if (seen.size > 2000) {
-    const oldest = [...seen].sort((a,b) => a-b).slice(0, seen.size - 1000);
+    const oldest = [...seen].sort((a,b) => BigInt(a) < BigInt(b) ? -1 : 1).slice(0, seen.size - 1000);
     for (const id of oldest) seen.delete(id);
-    compacted.set(uid, { through: Math.max(compacted.get(uid)?.through ?? 0, oldest.at(-1)) });
+    compacted.set(uid, { through: later(compacted.get(uid)?.through ?? 0, oldest.at(-1)) });
   }
   return sent;
 }
@@ -189,15 +195,16 @@ function deliverBatch(userId, rows) {
  */
 async function sweep({ limit = 200 } = {}) {
   // Chong chay chong lan: NOTIFY + nhip dinh ky + goi tu route co the trung nhau.
+  if (require('../db/database').txStore.getStore()) throw new Error('Cannot dispatch uncommitted notifications');
   if (sweeping) {
     requested = Math.max(requested, Number(limit) || 200);
     return { delivered: 0, skipped: true };
   }
-  sweeping = true;
+  sweeping = doSweep({ limit });
   try {
-    return await doSweep({ limit });
+    return await sweeping;
   } finally {
-    sweeping = false;
+    sweeping = null;
     if (requested && !stopped) {
       const next = requested; requested = 0;
       const generation = lifecycle;
@@ -211,6 +218,7 @@ async function sweep({ limit = 200 } = {}) {
 // A single bounded drain coalesces bursts. A new notice during a read
 // schedules one follow-up for that user, never a sweep of every connection.
 function scheduleUser(uid) {
+  if (require('../db/database').txStore.getStore()) throw new Error('Cannot dispatch uncommitted notifications');
   if (!watching.has(uid) || stopped) return;
   targeted.add(uid);
   if (targetDrain) return targetDrain;
@@ -244,6 +252,7 @@ async function doSweep({ limit, target }) {
   const hub = require('./notify-hub');
   const t0 = Date.now();
   let delivered = 0;
+  const generation = lifecycle;
   try {
     let users = target ? [target] : hub.connectedUserIds();
     if (!target && users.length > 64) {
@@ -252,6 +261,7 @@ async function doSweep({ limit, target }) {
       users = users.slice(start, start + 64).concat(users.slice(0, Math.max(0,start + 64 - users.length)));
     }
     for (const userId of users) {
+      if (generation !== lifecycle) break;
       if (!watching.has(userId)) continue; // chua mo stream => khong doan mo
       // New commits have their own lane. Rotate through pending rows as well:
       // sequence order is not commit order, and delivery is not a read receipt.
@@ -259,20 +269,20 @@ async function doSweep({ limit, target }) {
       const size = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 200)));
       const high = lastDelivered.get(userId) || 0;
       const archive = compacted.get(userId);
-      const after = Math.max(pendingAfter.get(userId) || 0, archive?.through ?? 0);
+      const after = later(pendingAfter.get(userId) || 0, archive?.through ?? 0);
       const fresh = await db.all(
         'SELECT n.* FROM notifications n JOIN notification_outbox o ON o.notification_id=n.id AND o.user_id=n.user_id WHERE n.user_id=? AND n.id>? ORDER BY n.id LIMIT ?',
         [userId, high, size]);
       if (fresh.length && !await hub.validateRoom(userId)) continue;
-      if (deliveredOn.get(userId) !== seen) continue;
+      if (generation !== lifecycle || deliveredOn.get(userId) !== seen) continue;
       delivered += deliverBatch(userId, fresh);
-      if (deliveredOn.get(userId) !== seen) continue;
+      if (generation !== lifecycle || deliveredOn.get(userId) !== seen) continue;
       // Evicted IDs must not cycle through toast delivery. Detect late commits
       // below the compacted boundary via a bounded-size inbox fingerprint.
       if (archive && !target) {
         const row = await db.get(`SELECT COUNT(*)::text AS n, COALESCE(SUM(notification_id),0)::text AS sum
           FROM notification_outbox WHERE user_id=? AND status='pending' AND notification_id<=?`, [userId,archive.through]);
-        if (deliveredOn.get(userId) !== seen) continue;
+        if (generation !== lifecycle || deliveredOn.get(userId) !== seen) continue;
         const signature = row.n + ':' + row.sum;
         if (archive.signature !== signature) hub.publish(userId, 'inbox-sync', {});
         archive.signature = signature;
@@ -280,12 +290,12 @@ async function doSweep({ limit, target }) {
       const pending = await db.all(
         "SELECT n.* FROM notification_outbox o JOIN notifications n ON n.id=o.notification_id AND n.user_id=o.user_id WHERE o.user_id=? AND o.status='pending' AND o.notification_id>? AND o.notification_id<=? ORDER BY o.notification_id LIMIT ?",
         [userId, after, high, size]);
-      if (pending.some(n => !seen.has(Number(n.id))) && !await hub.validateRoom(userId)) continue;
-      if (deliveredOn.get(userId) !== seen) continue;
+      if (pending.some(n => !seen.has(asNumericId(n.id))) && !await hub.validateRoom(userId)) continue;
+      if (generation !== lifecycle || deliveredOn.get(userId) !== seen) continue;
       delivered += deliverBatch(userId, pending);
-      if (deliveredOn.get(userId) !== seen) continue;
-      pendingAfter.set(userId, pending.length === size ? Number(pending.at(-1).id) : 0);
-      if (fresh.length === size && lastDelivered.get(userId) > high) scheduleUser(userId);
+      if (generation !== lifecycle || deliveredOn.get(userId) !== seen) continue;
+      pendingAfter.set(userId, pending.length === size ? asNumericId(pending.at(-1).id) : 0);
+      if (fresh.length === size && BigInt(lastDelivered.get(userId) || 0) > BigInt(high)) scheduleUser(userId);
     }
     metrics.sweeps += 1;
     metrics.sweepLastMs = Date.now() - t0;
@@ -322,31 +332,31 @@ async function doSweep({ limit, target }) {
  */
 async function watch(userId, { replayedThrough = null, replayedIds = [] } = {}) {
   const db = require('./db');
-  const uid = Number(userId);
+  const uid = asNumericId(userId);
   metrics.replayed += replayedIds.length;
   if (watching.has(uid)) return lastDelivered.get(uid);
   watching.add(uid);
   if (!deliveredOn.has(uid)) deliveredOn.set(uid, new Set());
   const seen = deliveredOn.get(uid);
-  for (const id of replayedIds.slice(-2000)) seen.add(Number(id));
-  if (replayedIds.length > 2000) compacted.set(uid, { through:Number(replayedIds.at(-2001)) });
+  for (const id of replayedIds.slice(-2000)) seen.add(asNumericId(id));
+  if (replayedIds.length > 2000) compacted.set(uid, { through:asNumericId(replayedIds.at(-2001)) });
   // Con tro cho dieu kien (b) - delivery truc tiep:
   //   - co replay => id lon nhat da replay (client da co lich su den do).
   //   - client moi  => MAX(id) hien tai (da co lich su day du qua REST).
   // An toan vi dong con 'pending' (dieu kien (a)) khong bi con tro chan, nen
   // event commit lech thu tu van duoc giao.
-  if (Number.isFinite(Number(replayedThrough)) && replayedThrough != null) {
-    lastDelivered.set(uid, Number(replayedThrough));
+  if (replayedThrough === 0 || asNumericId(replayedThrough) != null) {
+    lastDelivered.set(uid, asNumericId(replayedThrough) || 0);
   } else {
     const row = await db.get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [uid]);
-    if (deliveredOn.get(uid) === seen) lastDelivered.set(uid, Math.max(lastDelivered.get(uid) || 0, Number(row ? row.m : 0)));
+    if (deliveredOn.get(uid) === seen) lastDelivered.set(uid, later(lastDelivered.get(uid) || 0, asNumericId(row?.m) || 0));
   }
   return lastDelivered.get(uid);
 }
 
 /** Bo theo doi khi ket noi cuoi cung cua user dong lai. */
 function unwatch(userId) {
-  const uid = Number(userId);
+  const uid = asNumericId(userId);
   if (require('./notify-hub').connectionCount(uid)) return;
   watching.delete(uid);
   targeted.delete(uid);
@@ -366,8 +376,8 @@ async function onNotice(payload) {
   metrics.notices += 1;
   let msg = null;
   try { msg = JSON.parse(String(payload || '{}')); } catch { return; }
-  const userId = Number(msg && msg.u);
-  if (!Number.isInteger(userId) || userId <= 0) return;
+  const userId = asNumericId(msg?.u);
+  if (userId == null) return;
   const hub = require('./notify-hub');
   // Khong co ai tren instance nay => bo qua. Nhung neu user DUOC WATCH (dang mo
   // stream) thi van phai quet: id co the da tang trong khi ket noi dang mo.
@@ -378,7 +388,8 @@ async function onNotice(payload) {
 
 function scheduleReconnect() {
   if (stopped || reconnectTimer) return;
-  const delay = Math.min(30000, 1000 * (2 ** Math.min(5, reconnectAttempts++)));
+  const backoff = Math.min(30000, 1000 * (2 ** Math.min(5, reconnectAttempts++)));
+  const delay = Math.round(backoff * (0.75 + Math.random() / 4));
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     metrics.listenReconnects++;
@@ -442,7 +453,12 @@ async function start() {
       metrics.listenLastOkAt = Date.now();
       state.mode = 'listen';
       const hub = require('./notify-hub');
-      for (const uid of hub.connectedUserIds()) hub.publish(uid, 'invalidate', {});
+      for (const uid of hub.connectedUserIds()) {
+        // Notifications acknowledged or deleted during a LISTEN gap will not
+        // reappear in a pending sweep. Refresh the authoritative inbox, too.
+        hub.publish(uid, 'invalidate', {});
+        hub.publish(uid, 'inbox-sync', {});
+      }
       if (watching.size) sweep().catch(() => { state.errors++; });
     } catch { entry.failed(); }
     return state;
@@ -491,7 +507,7 @@ async function stop() {
   // Closing this dedicated session unregisters both channels, including when
   // shutdown races connect() or either LISTEN statement.
   if (listener) await disconnect(listener);
-  if (targetDrain) await targetDrain;
+  await Promise.allSettled([targetDrain, sweeping]);
 }
 
 function status() {

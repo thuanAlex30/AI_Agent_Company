@@ -3,7 +3,7 @@ const path = require('path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { get, run, all, nowISO, toSqlDateTime, insertedId } = require('./db');
+const { get, run, all, nowISO, toSqlDateTime, insertedId, asNumericId } = require('./db');
 const Time = require('./time');
 const { AppError } = require('./errors');
 const logger = require('./logger');
@@ -31,8 +31,16 @@ const DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8aQ8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8
 // Coalesce concurrent reads only. Completed authorization decisions cannot be
 // reused after another replica has changed the role or disabled the account.
 const _authCache = new Map();
-function authCacheInvalidate(uid) {
-  for (const key of _authCache.keys()) if (key.startsWith(String(uid) + ':')) _authCache.delete(key);
+function authCacheInvalidate(uid, family = null) {
+  for (const [key, flight] of _authCache) {
+    if (!key.startsWith(String(uid) + ':') || (family && key !== uid + ':' + family)) continue;
+    flight.invalidated = true;
+    _authCache.delete(key);
+  }
+}
+function revokeLocalSessions(uid, reason, family = null) {
+  authCacheInvalidate(uid, family);
+  require('./notify-hub').closeUser(uid, reason, family);
 }
 // UTC ISO cho khoa/thoi han (khong dung gio VN).
 // B1: PHAI co 'Z' — chuoi khong tz bi PG hieu theo timezone phien (VN, +7)
@@ -78,8 +86,7 @@ const MAX_SESSIONS = Number(
  *   - `audit_log.actor` (TEXT) <- `req.user.username` (tên đọc dễ)
  */
 function actorId(user) {
-  const id = Number(user && user.id);
-  return Number.isInteger(id) && id > 0 ? id : null;
+  return asNumericId(user?.id);
 }
 
 /**
@@ -197,19 +204,19 @@ function requestIp(req) {
  */
 async function enforceSessionLimit(userId) {
   const rows = await all(
-    `SELECT id FROM refresh_tokens WHERE user_id=? AND revoked IS NOT TRUE
+    `SELECT id,session_family FROM refresh_tokens WHERE user_id=? AND revoked IS NOT TRUE
       ORDER BY created_at ASC, id ASC`,
     [userId]
   );
-  if (rows.length <= MAX_SESSIONS) return 0;
-  const excess = rows.slice(0, rows.length - MAX_SESSIONS).map((r) => r.id);
-  if (!excess.length) return 0;
+  if (rows.length <= MAX_SESSIONS) return [];
+  const excess = rows.slice(0, rows.length - MAX_SESSIONS);
+  if (!excess.length) return [];
   const placeholders = excess.map(() => '?').join(',');
   await run(
     `UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='session_limit' WHERE id IN (${placeholders})`,
-    excess
+    excess.map(r => r.id)
   );
-  return excess.length;
+  return excess.map(r => r.session_family);
 }
 
 // Always acquire the account before changing a session family.
@@ -293,7 +300,7 @@ async function login(username, password, req = null) {
   // `pending` (chua kich hoat, chua dat mat khau) van dang nhap duoc bang mat
   // khau cu. Chan ngay tai login, fail-closed voi moi gia tri la khac 'active'.
   assertAccountUsable(user);
-  return withUserLock(user.id, async (current,c) => {
+  const { evicted, ...result } = await withUserLock(user.id, async (current,c) => {
     if (current.password_hash !== user.password_hash || current.auth_version !== user.auth_version ||
         (current.locked_until && parseUtc(current.locked_until) > new Date()))
       throw new AppError('AUTH','Tài khoản đã thay đổi.',401);
@@ -306,10 +313,12 @@ async function login(username, password, req = null) {
     await c.run(`INSERT INTO refresh_tokens(user_id,token_hash,expires_at,user_agent,ip,device_label,last_used_at,session_family)
       VALUES(?,?,?,?,?,?,?,?)`, [current.id,hashToken(refresh),toSqlDateTime(new Date(Date.now()+REFRESH_DAYS*86400000)),
       ua,req ? requestIp(req) : null,ua ? deviceLabel(ua) : null,nowISO(),family]);
-    await enforceSessionLimit(current.id);
-    return { token:signAccess(current,family), refresh,
+    const evicted = await enforceSessionLimit(current.id);
+    return { evicted, token:signAccess(current,family), refresh,
       user:{id:current.id,username:current.username,role:current.role,employee_code:current.employee_code} };
   });
+  for (const family of evicted) revokeLocalSessions(user.id, 'session_limit', family);
+  return result;
 }
 
 // Return a sentinel on reuse so revocation commits before the HTTP 401.
@@ -327,12 +336,13 @@ async function refresh(refreshToken, req = null) {
         await c.run("UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='reuse' WHERE user_id=? AND revoked IS NOT TRUE",[user.id]);
         await c.run('INSERT INTO audit_log(actor,action,table_name,record_id,old_json,new_json) VALUES(?,?,?,?,?,?)',
           [user.username,'security.refresh_reuse','refresh_tokens',row.id,null,JSON.stringify({revoked_all:true})]);
+        return { revoked: 'reuse' };
       }
       return null;
     }
     if (Time.isExpired(row.expires_at,new Date())) {
       await c.run("UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='expired' WHERE id=?", [row.id]);
-      return null;
+      return { revoked: 'expired', family: row.session_family };
     }
     const ua = req ? String(req.headers['user-agent'] || '').slice(0,200) : null;
     const ip = req ? requestIp(req) : null;
@@ -381,6 +391,10 @@ async function refresh(refreshToken, req = null) {
   });
 
   if (!out) throw invalid();
+  if (out.revoked) {
+    revokeLocalSessions(pre.user_id, out.revoked, out.family);
+    throw invalid();
+  }
   return { token: out.token, refresh: out.refresh };
 }
 
@@ -401,16 +415,18 @@ async function logout(refreshToken, accessToken) {
     await c.run(`UPDATE refresh_tokens SET revoked=TRUE,revoked_reason='logout' WHERE user_id=?
       AND (token_hash=? OR session_family=?) AND revoked IS NOT TRUE`, [user.id,hash,family]);
   });
-  if (family) require('./notify-hub').closeUser(userId, 'logout', family);
+  revokeLocalSessions(userId, 'logout', family);
   return { revoked:true, user_id:userId };
 }
 
 /** Thu hoi TOAN BO phien cua user. */
 async function logoutAll(userId) {
-  return withUserLock(userId, async (user,c) => {
+  const result = await withUserLock(userId, async (user,c) => {
     const r = await c.run("UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='logout_all' WHERE user_id=? AND revoked IS NOT TRUE",[user.id]);
     return { revoked:true, changes:r.changes };
   });
+  revokeLocalSessions(userId, 'logout_all');
+  return result;
 }
 
 /** Danh sach phien dang active — CHI phien cua chinh user goi (P0-2 / INV-9). */
@@ -427,8 +443,8 @@ async function listSessions(userId) {
 
 /** Thu hoi 1 phien theo id — phai thuoc user goi (khong IDOR). */
 async function revokeSession(userId, sessionId) {
-  const id = require('./db').asNumericId(sessionId);
-  if (!Number.isInteger(id) || id <= 0) throw new AppError('VALIDATION', 'Session id khong hop le', 400);
+  const id = asNumericId(sessionId);
+  if (id == null) throw new AppError('VALIDATION', 'Session id khong hop le', 400);
   const family = await withUserLock(userId, async (user,c) => {
     const row = await c.get('SELECT session_family FROM refresh_tokens WHERE id=? AND user_id=?',[id,user.id]);
     if (!row) throw new AppError('NOT_FOUND','Khong tim thay phien',404);
@@ -436,14 +452,14 @@ async function revokeSession(userId, sessionId) {
       [user.id,id,row.session_family]);
     return row.session_family;
   });
-  if (family) require('./notify-hub').closeUser(userId, 'revoked', family);
+  revokeLocalSessions(userId, 'revoked', family);
   return { revoked:true,id };
 }
 
 /** Tang auth_version -> vohieu hoa toan bo access token dang hieu luc. */
 async function bumpAuthVersion(userId) {
   await run('UPDATE users SET auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [userId]);
-  authCacheInvalidate(userId);
+  revokeLocalSessions(userId, 'auth_version_changed');
   return true;
 }
 
@@ -453,15 +469,21 @@ async function loadAuthContext(userId, employeeCode, role, family) {
   const key = String(userId) + ':' + family;
   let pending = _authCache.get(key);
   if (!pending) {
-    pending = db.get(`SELECT u.auth_version,u.account_status,u.locked_until,u.must_change_password,
+    const lookup = db.get(`SELECT u.auth_version,u.account_status,u.locked_until,u.must_change_password,
       u.role,u.employee_code,e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code
       WHERE u.id=? AND EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.user_id=u.id
         AND s.session_family=? AND s.revoked IS NOT TRUE AND s.expires_at>to_char(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI:SS'))`, [userId,family]);
+    pending = { lookup, invalidated: false, waiters: 0 };
     _authCache.set(key, pending);
   }
   let u;
-  try { u = await pending; }
-  finally { if (_authCache.get(key) === pending) _authCache.delete(key); }
+  pending.waiters++;
+  try {
+    u = await pending.lookup;
+    if (pending.invalidated) throw new AppError('AUTH', 'Phiên làm việc đã thay đổi.', 401);
+  } finally {
+    if (--pending.waiters === 0 && _authCache.get(key) === pending) _authCache.delete(key);
+  }
   if (!u || (role && (u.role !== role || (u.employee_code ?? null) !== (employeeCode ?? null))))
     throw new AppError('AUTH', 'Phiên làm việc không hợp lệ.', 401);
   return { av:u.auth_version ?? 1, lockedUntil:u.locked_until, deptCode:u.dept_code,
@@ -523,8 +545,8 @@ function checkPasswordPolicy(pw) {
 }
 
 async function changePassword(userId, oldPassword, newPassword) {
-  const uid = Number(userId);
-  if (!Number.isInteger(uid) || uid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  const uid = asNumericId(userId);
+  if (uid == null) throw new AppError('VALIDATION', 'User id khong hop le', 400);
   if (!oldPassword) throw new AppError('VALIDATION', 'Thieu mat khau cu', 400, { fields: ['old_password'] });
   if (!newPassword) throw new AppError('VALIDATION', 'Thieu mat khau moi', 400, { fields: ['new_password'] });
   const pw = checkPasswordPolicy(newPassword);
@@ -538,6 +560,9 @@ async function changePassword(userId, oldPassword, newPassword) {
   if (sameAsOld) throw new AppError('VALIDATION', 'Mat khau moi khong duoc trung mat khau cu', 400, { fields: ['new_password'] });
   const hash = await bcrypt.hash(pw, 10);
   await db.tx(async (c) => {
+    const current = await c.lock('SELECT password_hash,auth_version FROM users WHERE id=?', [uid]);
+    if (!current || current.password_hash !== user.password_hash || current.auth_version !== user.auth_version)
+      throw new AppError('AUTH', 'Tài khoản đã thay đổi.', 401);
     await c.run('UPDATE users SET password_hash=?, failed_attempts=0, failed_window_start=NULL, locked_until=NULL, must_change_password=FALSE, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [hash, uid]);
     await c.run(
       "UPDATE refresh_tokens SET revoked=TRUE, revoked_reason='password_change' WHERE user_id=? AND revoked IS NOT TRUE",
@@ -545,7 +570,7 @@ async function changePassword(userId, oldPassword, newPassword) {
     );
     await writeAudit(c, String(user.username), 'security.password_change', 'users', uid, null, { changed: true });
   });
-  authCacheInvalidate(uid);
+  revokeLocalSessions(uid, 'password_changed');
   logger.info('password changed — thu hoi toan bo session', { user_id: uid });
   return { changed: true };
 }
@@ -554,8 +579,8 @@ async function changePassword(userId, oldPassword, newPassword) {
 // Dung trong API quan tri (thieu truoc day nen bumpAuthVersion "khong ai goi").
 const VALID_ROLES = require('./roles').VALID_ROLES;
 async function setUserRole(targetId, newRole, actorUsername) {
-  const rid = Number(targetId);
-  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  const rid = asNumericId(targetId);
+  if (rid == null) throw new AppError('VALIDATION', 'User id khong hop le', 400);
   if (!VALID_ROLES.includes(String(newRole))) throw new AppError('VALIDATION', 'Role khong hop le', 400, { fields: ['role'] });
   const db = require('./db');
   const { writeAudit } = require('./audit');
@@ -575,8 +600,8 @@ async function setUserRole(targetId, newRole, actorUsername) {
 }
 
 async function lockUser(targetId, actorUsername, minutes = LOCK_MINUTES) {
-  const rid = Number(targetId);
-  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  const rid = asNumericId(targetId);
+  if (rid == null) throw new AppError('VALIDATION', 'User id khong hop le', 400);
   const mins = Math.max(1, Math.min(Number(minutes) || LOCK_MINUTES, 24 * 60));
   const until = utcSql(new Date(Date.now() + mins * 60000));
   const db = require('./db');
@@ -595,8 +620,8 @@ async function lockUser(targetId, actorUsername, minutes = LOCK_MINUTES) {
 }
 
 async function adminResetPassword(targetId, newPassword, actorUsername) {
-  const rid = Number(targetId);
-  if (!Number.isInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'User id khong hop le', 400);
+  const rid = asNumericId(targetId);
+  if (rid == null) throw new AppError('VALIDATION', 'User id khong hop le', 400);
   const pw = checkPasswordPolicy(newPassword);
   const db = require('./db');
   const { writeAudit } = require('./audit');
@@ -677,13 +702,14 @@ async function authenticate(req, res, next) {  // dev-only: x-user-code (mac din
     assertPasswordRotated({ must_change_password: ctx.mustChangePassword === true }, req.originalUrl || req.url);
   } catch (e) {
     if (e instanceof AppError) return next(e);
-    logger.warn('auth_version check fail (fail-closed 503)', { msg: e.message });
+    logger.warn('auth_version check fail (fail-closed 503)', { code: e.code || 'AUTH_LOOKUP', request_id: req.requestId });
     return next(new AppError('INTERNAL', 'Khong xac thuc duoc phien (loi dich vu)', 503));
   }
   if (read) verifiedReads.set(req, {
     token, user: Object.freeze(req.user), url: req.originalUrl, expiresAt: req.tokenExpiresAt,
   });
-  if (!['GET','HEAD','OPTIONS'].includes(req.method) && !req.originalUrl?.startsWith('/api/auth/')) {
+  const selfService = /^\/api\/auth\/(?:logout-all|change-password|sessions\/\d+)\/?(?:\?|$)/i.test(req.originalUrl || '');
+  if (!['GET','HEAD','OPTIONS'].includes(req.method) && !selfService) {
     const identity = { ...req.user, sid:p.sid };
     return require('./db').mutationGuard.run(c => verifyMutationIdentity(c, identity, req.tokenExpiresAt), next);
   }

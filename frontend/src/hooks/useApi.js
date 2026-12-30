@@ -30,8 +30,10 @@ export function errText(e) {
   if (e.code === 'COMMIT_UNKNOWN' || e.code === 'UNKNOWN_COMMIT') {
     return 'Chưa xác định kết quả giao dịch. Kiểm tra giao dịch cũ trước khi tiếp tục.';
   }
-  if (e.status >= 500) return ERR_VI.INTERNAL;
   if (e.code === 'INVALID_RESPONSE') return 'Máy chủ trả về dữ liệu không hợp lệ.';
+  if (e.code === 'APPROVAL_REQUIRED') return 'Cần phê duyệt trước khi thực hiện thao tác này.';
+  if (e.status === 503) return 'Dịch vụ tạm thời không khả dụng. Kiểm tra trạng thái giao dịch trước khi thử lại.';
+  if (e.status >= 500) return ERR_VI.INTERNAL;
   const mapped = e.code && ERR_VI[e.code];
   if (mapped && !hasDiacritics(e.message)) return mapped;
   if (k === 'forbidden') return ERR_VI.FORBIDDEN;

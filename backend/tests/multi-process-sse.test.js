@@ -106,7 +106,7 @@ function openSSE(port, cookie, lastEventId) {
       headers: {
         Cookie: cookie,
         Accept: 'text/event-stream',
-        ...(lastEventId ? { 'Last-Event-ID': String(lastEventId) } : {}),
+        ...(lastEventId != null ? { 'Last-Event-ID': String(lastEventId) } : {}),
       },
     }, (res) => {
       if (res.statusCode !== 200) { reject(new Error('SSE status ' + res.statusCode)); return; }
@@ -122,7 +122,7 @@ function openSSE(port, cookie, lastEventId) {
           const dt = /data: (.+)/.exec(frame);
           if (ev && dt) {
             let parsed = null; try { parsed = JSON.parse(dt[1]); } catch { parsed = dt[1]; }
-            events.push({ event: ev[1].trim(), id: id ? Number(id[1]) : null, data: parsed });
+            events.push({ event: ev[1].trim(), id: id ? id[1].trim() : null, data: parsed });
             if (ev[1].trim() === 'ready') resolve();
           }
         }
@@ -206,9 +206,10 @@ test('MP: hai backend process doc lap, cross-instance SSE delivery', async (t) =
     assert.equal(new Set(ids).size, ids.length, 'khong duoc trung id tren cung ket noi');
 
     // MP-4: reconnect voi Last-Event-ID => replay dung event.
-    const lastId = Math.max(...ids);
+    const lastId = ids.reduce((a, b) => BigInt(a) > BigInt(b) ? a : b);
     c1.close();
-    const c3 = openSSE(A.port, ckA.cookie, lastId - 1); sse.push(c3); await c3.ready;
+    // This newly created recipient has no prior events, even on a nonempty DB.
+    const c3 = openSSE(A.port, ckA.cookie, 0); sse.push(c3); await c3.ready;
     const replayed = await waitFor(() => c3.events.some((e) => e.event === 'notification' && e.id === lastId));
     assert.ok(replayed, 'reconnect phai replay event > Last-Event-ID: ' + JSON.stringify(c3.events));
 

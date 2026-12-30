@@ -205,7 +205,7 @@ async function execute({ agentKey, tool, actor: caller, args = {}, taskId = null
   const toolImpl = getTool(name);                      // nem 403 neu tool khong ton tai
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new AppError('VALIDATION', 'args khong hop le', 400);
   validateArguments(args);
-  if (taskId != null && !Number.isSafeInteger(db.asNumericId(taskId))) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
+  if (taskId != null && db.asNumericId(taskId) == null) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
   const input = JSON.stringify(args);
   if (input.length > 20000 || !isDeepStrictEqual(JSON.parse(input), args)) {
     throw new AppError('VALIDATION', 'args qua dai hoac khong phai JSON hop le', 400);
@@ -407,7 +407,7 @@ async function checkReplayScope(c, actor, name, args, output) {
     enforceDept(actor, target.dept_code);
   } else if (name === 'notification.send') {
     const rows = await c.query('SELECT u.id, e.dept_code FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=ANY(?::bigint[])', [args.user_ids]);
-    if (rows.length !== new Set(args.user_ids.map(Number)).size) throw new AppError('FORBIDDEN', 'Nguoi nhan khong hop le', 403);
+    if (rows.length !== new Set(args.user_ids.map(db.asNumericId)).size) throw new AppError('FORBIDDEN', 'Nguoi nhan khong hop le', 403);
     for (const row of rows) if (String(row.id) !== String(actor.id)) enforceDept(actor, row.dept_code);
   }
 }

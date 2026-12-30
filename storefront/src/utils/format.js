@@ -55,6 +55,14 @@ export const ORDER_STATUS_VN = {
   shipping: 'Đang giao', failed: 'Giao chưa thành công', closed: 'Đã đóng', done: 'Hoàn tất', cancelled: 'Đã hủy', rejected: 'Đã bị từ chối', refunded: 'Đã ghi nhận yêu cầu hoàn tiền',
 };
 export function statusVN(s) { return ORDER_STATUS_VN[String(s || '')] || 'Đang xử lý'; }
+const PAYMENT_STATUS_VN = {
+  pending:'Đang chờ xác nhận thanh toán', confirmed:'Đã xác nhận thanh toán',
+  paid:ORDER_STATUS_VN.paid, partial:ORDER_STATUS_VN.partial, unpaid:ORDER_STATUS_VN.unpaid,
+  failed:'Thanh toán chưa thành công', expired:'Phiên thanh toán đã hết hạn', refunded:ORDER_STATUS_VN.refunded,
+};
+export function paymentStatusVN(status) {
+  return Object.hasOwn(PAYMENT_STATUS_VN, status) ? PAYMENT_STATUS_VN[status] : 'Chưa xác định trạng thái thanh toán';
+}
 
 export function norm(s = '') {
   return String(s).toLowerCase().normalize('NFD')

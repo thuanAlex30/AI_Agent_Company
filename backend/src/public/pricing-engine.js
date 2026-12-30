@@ -232,6 +232,9 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
   if (!Array.isArray(lines) || !lines.length) throw new AppError('VALIDATION', 'Gio hang trong', 400);
   if (lines.length > 20) throw new AppError('VALIDATION', 'Gio hang qua nhieu san pham (toi da 20)', 400);
   const skus = lines.map(i=>i?.sku);
+  if (lines.some(line => line?.modifiers != null && (!Array.isArray(line.modifiers) || line.modifiers.length))) {
+    throw new AppError('VALIDATION','Sản phẩm chưa hỗ trợ tùy chọn bổ sung.',400);
+  }
   if (new Set(skus).size !== skus.length || skus.some(s=>typeof s !== 'string' || !s.trim() || s.length>32 || s!==s.trim()))
     throw new AppError('VALIDATION','Mã sản phẩm trùng hoặc không hợp lệ.',400);
   const products = await db.all('SELECT * FROM products WHERE sku=ANY(?::text[]) AND COALESCE(is_published, TRUE) IS TRUE', [skus]);
@@ -277,7 +280,7 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
   ])).digest('hex');
   return {
     complete, quote_id,
-    ...(conn ? { orderLines:promoLines.map(l=>({...l,cost:Number(products.find(p=>p.sku===l.sku).cost)})), redemption:promo } : {}),
+    ...(conn ? { orderLines:promoLines.map(l=>({...l,cost:products.find(p=>p.sku===l.sku).cost})), redemption:promo } : {}),
     items: out,
     subtotal,
     discount,

@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 
 export function ongoing(order) {
+  if (order?.held_amount > 0 || order?.refund_queued > 0) return true;
   if (!order || order.timeline?.cancelled || order.timeline?.complete) return false;
   if (['cancelled','rejected','closed','refunded'].includes(order.status) ||
       ['cancelled','rejected'].includes(order.fulfillment_status) || order.payment_status === 'refunded') return false;

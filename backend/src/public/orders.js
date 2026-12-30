@@ -36,7 +36,7 @@ function vietQrConfig() {
 }
 function vietQrFor(code, amount) {
   const c = vietQrConfig();
-  const amt = Math.round(Number(amount) || 0);
+  const amt = amount;
   const qrUrl = c.configured
     ? `https://img.vietqr.io/image/${encodeURIComponent(c.bank)}-${encodeURIComponent(c.accountNo)}-compact2.png?amount=${amt}&addInfo=${encodeURIComponent(code)}${c.accountName ? '&accountName=' + encodeURIComponent(c.accountName) : ''}`
     : null;
@@ -78,8 +78,8 @@ async function dedupeOrderResponse(c, dup, idemHash, owner = {}) {
   }
   // Hash khong phai bang chung SO HUU: idempotency key la do client tu dat nen
   // co the trung giua 2 khach. Chi tra loi khi dung chu so huu cua don.
-  const acc = owner.customerAccountId == null ? null : Number(owner.customerAccountId);
-  const dupAcc = dup.customer_account_id == null ? null : Number(dup.customer_account_id);
+  const acc = owner.customerAccountId == null ? null : String(owner.customerAccountId);
+  const dupAcc = dup.customer_account_id == null ? null : String(dup.customer_account_id);
   if (acc !== dupAcc || !owner.proven) {
     throw new AppError('CONFLICT', 'Idempotency-Key da dung cho mot don khac (payload khac)', 409);
   }
@@ -100,7 +100,7 @@ async function dedupeOrderResponse(c, dup, idemHash, owner = {}) {
   }
   const awaiting = String(dup.fulfillment_status || '') === 'pending_approval';
   return {
-    id: Number(dup.id), code: dup.code, amount: Number(dup.amount), status: dup.status,
+    id: dup.id, code: dup.code, amount: dup.amount, status: dup.status,
     fulfillment_status: dup.fulfillment_status || null, payment_status: dup.payment_status || null,
     awaiting_approval: awaiting, pay_method: dup.pay_method || null, delivery_type: dup.delivery_type || null,
     vietqr: null,
@@ -277,7 +277,7 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
         const dup = insO.row || await c.get('SELECT * FROM orders WHERE idempotency_key=?', [idemKey]);
         return dedupeOrderResponse(c, dup, idemHash, owner);
       }
-      const orderId = Number(insO.id);
+      const orderId = insO.id;
       // Luot dung khuyen mai: ghi trong CUNG transaction voi don. UNIQUE(promotion_id, order_id)
       // chan ghi trung khi khach bam dat lai; used_count chi tang khi ghi duoc dong moi.
       if (promo.ok && promo.promo) {

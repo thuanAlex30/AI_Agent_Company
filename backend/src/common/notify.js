@@ -13,6 +13,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const { asNumericId, insertedId } = require('./db');
+const { AppError } = require('./errors');
 
 let rolesCache = null;
 function loadRoles() {
@@ -86,23 +88,23 @@ async function resolveRecipients(conn, { permission, deptCode = null, excludeUse
   // users are never silently included via extraUserIds.
   const activeIds = new Set(
     rows.filter((u) => String(u.account_status || 'active') === 'active' && u.id != null)
-      .map((u) => Number(u.id))
+      .map((u) => asNumericId(u.id))
   );
   for (const u of rows) {
-    if (!activeIds.has(Number(u.id))) continue;
-    if (excludeUserId != null && Number(u.id) === Number(excludeUserId)) continue;
+    if (!activeIds.has(asNumericId(u.id))) continue;
+    if (excludeUserId != null && asNumericId(u.id) === asNumericId(excludeUserId)) continue;
     if (permission && !roleHas(u.role, permission)) continue;
     // Scope: chi nguoi thuc su xem duoc du lieu cua phong ban nguon.
     if (deptCode != null) {
       const pseudo = { role: u.role, dept_code: u.dept_code || null };
       if (!canAccessDept(pseudo, deptCode)) continue;
     }
-    out.add(Number(u.id));
+    out.add(asNumericId(u.id));
   }
   for (const id of extraUserIds || []) {
-    if (Number(id) === Number(excludeUserId)) continue;
-    if (activeIds.has(Number(id))) out.add(Number(id));
-    else require('./logger').warn('notify: bo qua recipient khong hop le', { user: Number(id) });
+    if (asNumericId(id) === asNumericId(excludeUserId)) continue;
+    if (activeIds.has(asNumericId(id))) out.add(asNumericId(id));
+    else require('./logger').warn('notify: bo qua recipient khong hop le', { user: asNumericId(id) });
   }
   return [...out];
 }
@@ -118,10 +120,10 @@ async function filterByPreferences(conn, userIds, category, priority) {
       WHERE u.account_status='active' AND u.id IN (${ph})`,
     [category, ...userIds]
   );
-  const byUser = new Map(prefs.map((p) => [Number(p.user_id), p]));
+  const byUser = new Map(prefs.map((p) => [asNumericId(p.user_id), p]));
   const rank = PRIORITY_RANK[priority] ?? 1;
   return userIds.filter((id) => {
-    const p = byUser.get(Number(id));
+    const p = byUser.get(asNumericId(id));
     if (!p) return false;
     if (p.enabled === false) return false;
     return rank >= (PRIORITY_RANK[p.min_priority] ?? 0);
@@ -149,7 +151,7 @@ async function notify(conn, recipients, payload) {
   if (!idempotencyKey) throw new Error('notify: thieu idempotencyKey (chong trung bat buoc)');
   if (!CATEGORIES[category]) throw new Error('notify: category khong hop le: ' + category);
 
-  const userIds = await filterByPreferences(db, [...new Set(recipients.map(Number))], category, priority);
+  const userIds = await filterByPreferences(db, [...new Set(recipients.map(asNumericId).filter(id => id != null))], category, priority);
   const ids = [];
   for (const userId of userIds) {
     // ON CONFLICT DO NOTHING: retry/replay khong tao thong bao trung.
@@ -158,20 +160,19 @@ async function notify(conn, recipients, payload) {
        VALUES(?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(user_id, idempotency_key) DO NOTHING`,
       [userId, eventType, category, priority, cleanText(title, 160), cleanText(body, 400),
-        entityType, entityId == null ? null : Number(entityId), safeLink(link), String(idempotencyKey).slice(0, 120),
+        entityType, entityId == null ? null : asNumericId(entityId), safeLink(link), String(idempotencyKey),
         metadata ? JSON.stringify(metadata).slice(0, 2000) : null]
     );
     if (!Number(r?.changes || 0)) continue; // da co (trung) => khong day outbox
-    const nid = r.lastInsertRowid;
-    if (!nid) throw new Error('notify: thieu notification id de ghi outbox');
-    ids.push(Number(nid));
+    const nid = insertedId(r, 'notifications');
+    ids.push(nid);
     await db.run(
       "INSERT INTO notification_outbox(notification_id,user_id) VALUES(?,?) ON CONFLICT(notification_id) DO NOTHING",
-      [Number(nid), userId]
+      [nid, userId]
     );
     // Danh thuc MOI instance (ke ca instance dang giu ket noi SSE cua user nay).
     // Chi la tin hieu: instance nhan se doc lai outbox tu DB (nguon su that).
-    await require('./notify-bridge').signal(db, userId, Number(nid));
+    await require('./notify-bridge').signal(db, userId, nid);
   }
   return { ids, userIds };
 }
@@ -200,14 +201,14 @@ function serialize(n) {
     try { metadata = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : n.metadata; } catch { metadata = null; }
   }
   return {
-    id: Number(n.id),
+    id: asNumericId(n.id),
     event_type: n.event_type,
     category: n.category,
     priority: n.priority,
     title: n.title,
     body: n.body,
     entity_type: n.entity_type,
-    entity_id: n.entity_id == null ? null : Number(n.entity_id),
+    entity_id: n.entity_id == null ? null : asNumericId(n.entity_id),
     link: n.link,
     metadata,
     read_at: n.read_at || null,
@@ -247,9 +248,9 @@ async function onApprovalCreated(conn, { approval, refCode, amount, actorUsernam
     category: 'approval',
     priority: approval.level === 'board' || approval.level === 'ceo' ? 'high' : 'normal',
     title: `Cần duyệt: ${refCode || '#' + approval.ref_id}`,
-    body: `${actorUsername || 'Hệ thống'} đề xuất ${approval.ref_type}${amount != null ? ' · ' + Number(amount).toLocaleString('vi-VN') + 'đ' : ''} (cấp ${approval.level})`,
+    body: `${actorUsername || 'Hệ thống'} đề xuất ${approval.ref_type}${amount != null ? ' · ' + BigInt(amount).toLocaleString('vi-VN') + 'đ' : ''} (cấp ${approval.level})`,
     entityType: 'approvals', entityId: approval.id, link: '/approvals',
-    metadata: { ref_type: approval.ref_type, ref_id: Number(approval.ref_id), level: approval.level },
+    metadata: { ref_type: approval.ref_type, ref_id: asNumericId(approval.ref_id), level: approval.level },
     idempotencyKey: `approval.created:${approval.id}`,
   });
 }
@@ -264,7 +265,7 @@ async function onApprovalDecided(conn, { approval, decision, deciderUsername, no
     title: decision === 'approved' ? 'Đề xuất đã được duyệt' : 'Đề xuất bị từ chối',
     body: `${deciderUsername || 'Người duyệt'} ${decision === 'approved' ? 'duyệt' : 'từ chối'} ${approval.ref_type} #${approval.ref_id}${note ? ' · ' + note : ''}`,
     entityType: 'approvals', entityId: approval.id, link: '/approvals',
-    metadata: { ref_type: approval.ref_type, ref_id: Number(approval.ref_id), decision },
+    metadata: { ref_type: approval.ref_type, ref_id: asNumericId(approval.ref_id), decision },
     idempotencyKey: `approval.${decision}:${approval.id}`,
   });
 }
@@ -272,13 +273,12 @@ async function onApprovalDecided(conn, { approval, decision, deciderUsername, no
 /** Ticket CSKH moi => bao cho CSKH trong phong ban. */
 async function onTicketCreated(conn, { ticket, actorUsername }) {
   // AI OS: su kien dieu hanh khac voi thong bao nguoi dung.
-  try {
-    require('../modules/ai/orchestrator').emitEvent({
-      event_type: 'ticket_created', entity_type: 'tickets', entity_id: ticket.id, dept_code: 'cskh',
-      payload: { code: ticket.code || null, priority: ticket.priority || null },
-      dedupe_key: `ticket_created:${ticket.id}`,
-    }).catch(() => {});
-  } catch { /* best-effort */ }
+  await require('../modules/ai/orchestrator').emitEvent({
+    conn,
+    event_type: 'ticket_created', entity_type: 'tickets', entity_id: ticket.id, dept_code: 'cskh',
+    payload: { code: ticket.code || null, priority: ticket.priority || null },
+    dedupe_key: `ticket_created:${ticket.id}`,
+  });
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
   const rd = await db.get('SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['tickets', ticket.id]);
   const recipients = await resolveRecipients(conn, { permission: 'cskh.tickets.read', deptCode: rd ? rd.dept_code : 'cskh' });
@@ -319,7 +319,7 @@ async function onOrderEvent(conn, { order, event, actorUsername }) {
     eventType: 'order.' + event, category: 'order',
     priority: event === 'rejected' ? 'high' : 'normal',
     title: `Đơn ${order.code || '#' + order.id} ${event === 'created' ? 'mới' : event === 'paid' ? 'đã thanh toán' : event === 'approved' ? 'đã duyệt' : 'bị từ chối'}`,
-    body: `${actorUsername || 'Hệ thống'} · ${order.amount != null ? Number(order.amount).toLocaleString('vi-VN') + 'đ' : ''}`,
+    body: `${actorUsername || 'Hệ thống'} · ${order.amount != null ? BigInt(order.amount).toLocaleString('vi-VN') + 'đ' : ''}`,
     entityType: 'orders', entityId: order.id, link: '/sales',
     idempotencyKey: `order.${event}:${order.id}`,
   });
@@ -328,15 +328,15 @@ async function onOrderEvent(conn, { order, event, actorUsername }) {
 /** Cong no den han / qua han => bao cho tai chinh trong scope. */
 async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
   // AI OS: qua han la tin hieu dieu hanh (Central AI se chan doan dong tien).
-  const outstanding = Math.max(0, Number(debt.amount || 0) - Number(debt.paid || 0));
+  const outstanding = BigInt(debt.amount) - BigInt(debt.paid ?? 0);
+  if (outstanding < 0n) throw new AppError('DEBT_INVARIANT', 'Số dư công nợ âm.', 409);
   if (kind === 'overdue' && debt.type === 'receivable' && outstanding > 0) {
-    try {
-      require('../modules/ai/orchestrator').emitEvent({
-        event_type: 'debt_overdue', entity_type: 'debts', entity_id: debt.id, dept_code: 'finance',
-        payload: { code: debt.code || null, amount: outstanding },
-        dedupe_key: `debt_overdue:${debt.id}`,
-      }).catch(() => {});
-    } catch { /* best-effort */ }
+    await require('../modules/ai/orchestrator').emitEvent({
+      conn,
+      event_type: 'debt_overdue', entity_type: 'debts', entity_id: debt.id, dept_code: 'finance',
+      payload: { code: debt.code || null, amount: outstanding > Number.MAX_SAFE_INTEGER ? String(outstanding) : Number(outstanding) },
+      dedupe_key: `debt_overdue:${debt.id}`,
+    });
   }
   const recipients = await resolveRecipients(conn, { permission: 'finance.read', deptCode: 'finance' });
   return notify(conn, recipients, {
@@ -345,7 +345,7 @@ async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
     title: `Công nợ ${kind === 'overdue' ? 'quá hạn' : 'sắp đến hạn'}: #${debt.id}`,
     body: `${outstanding.toLocaleString('vi-VN')}đ · hạn ${String(debt.due_date || '').slice(0, 10) || 'không rõ'}`,
     entityType: 'debts', entityId: debt.id, link: '/finance',
-    metadata: { debt_id: Number(debt.id), type: debt.type || null, due_date: debt.due_date || null },
+    metadata: { debt_id: asNumericId(debt.id), type: debt.type || null, due_date: debt.due_date || null },
     // Theo khoan no + moc han + loai: vong quet lap lai khong tao tin trung,
     // nhung khi no chuyen sang qua han thi co tin moi (khac `due_soon`).
     idempotencyKey: `debt.${kind}:${debt.id}:${String(debt.due_date || '').slice(0, 10)}`,
@@ -355,14 +355,13 @@ async function onDebtDue(conn, { debt, kind = 'due_soon' }) {
 /** Ton kho thap => bao cho kho trong scope. */
 async function onStockLow(conn, { product, stock, threshold }) {
   // AI OS: ton kho thap la su kien dieu hanh (Supply AI chan doan + de xuat mua).
-  try {
-    require('../modules/ai/orchestrator').emitEvent({
-      event_type: 'stock_low', entity_type: 'products', entity_id: product.id || null, dept_code: 'supply',
-      payload: { sku: product.sku, stock, threshold },
-      // dedupe theo SKU + nguong: cung 1 SKU het hang nhieu lan khong spam.
-      dedupe_key: `stock_low:${product.sku}:${require('./db').todayVN()}`,
-    }).catch(() => {});
-  } catch { /* best-effort */ }
+  await require('../modules/ai/orchestrator').emitEvent({
+    conn,
+    event_type: 'stock_low', entity_type: 'products', entity_id: product.id || null, dept_code: 'supply',
+    payload: { sku: product.sku, stock, threshold },
+    // dedupe theo SKU + nguong: cung 1 SKU het hang nhieu lan khong spam.
+    dedupe_key: `stock_low:${product.sku}:${require('./db').todayVN()}`,
+  });
   const recipients = await resolveRecipients(conn, { permission: 'products.read', deptCode: 'supply' });
   return notify(conn, recipients, {
     eventType: 'stock.low', category: 'inventory', priority: 'normal',

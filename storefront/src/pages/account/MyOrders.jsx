@@ -5,7 +5,7 @@ import useOrderWatch, {ongoing, retryWindow} from '../../hooks/useOrderWatch.js'
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { customerApi } from '../../services/customer.js';
-import { DELIVERY_TYPE_VN, fmtVND, lineAmount, ORDER_STATUS_VN, PAY_METHOD_VN } from '../../utils/format.js';
+import { DELIVERY_TYPE_VN, fmtVND, lineAmount, ORDER_STATUS_VN, PAY_METHOD_VN, paymentStatusVN } from '../../utils/format.js';
 import { useAuth } from '../../store/auth.js';
 import usePageMeta from '../../hooks/usePageMeta.js';
 import Badge from '../../components/ui/Badge.jsx';
@@ -248,7 +248,8 @@ function OrderDetail({code}) {
         <dl className="purchase-details order-status-details" aria-label="Trạng thái xử lý">
           {o.status && <div><dt>Đơn hàng</dt><dd><Badge tone={TONE(o.status)}>{statusLabel(o.status, pickup)}</Badge></dd></div>}
           {o.fulfillment_status && <div><dt>{pickup ? 'Nhận tại quán' : 'Giao nhận'}</dt><dd>{statusLabel(o.fulfillment_status, pickup)}</dd></div>}
-          {o.payment_status && <div><dt>Thanh toán</dt><dd>{statusLabel(o.payment_status)}</dd></div>}
+          <div><dt>Thanh toán</dt><dd>{paymentStatusVN(o.payment_status)}</dd></div>
+          {o.refund_queued > 0 && <div><dt>Đang chờ hoàn</dt><dd>{fmtVND(o.refund_queued)}</dd></div>}
         </dl>
 
         <dl className="order-sheet-figures">

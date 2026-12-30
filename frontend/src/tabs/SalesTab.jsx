@@ -1,6 +1,6 @@
 import { useLinkedRows } from '../hooks/useLinkedRows.js';
 import SalesTrend from '../components/SalesTrend.jsx';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api, fmtVND, sumVND, wholeVND, uuid } from '../api.js';
 import { readSections, useQuery, friendlyErr } from '../hooks/useApi.js';
 import { useUnconfirmedRequest } from '../hooks/useUnconfirmedRequest.js';
@@ -130,6 +130,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
   const [lines, setLines] = useState(() => [orderLine()]);
   const [confirm, setConfirm] = useState(null);
   const order = useUnconfirmedRequest(unconfirmedRequests, 'order');
+  const refund = useUnconfirmedRequest(unconfirmedRequests, 'refund');
   // Don dang mo panel "Agent da lam gi" (null = dong).
   const [aiOrder, setAiOrder] = useState(null);
 
@@ -150,7 +151,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
     } else if (kind === 'order') {
       const created = await order.submit(payload, (original) => api('/api/orders', {
         method: 'POST', headers: { 'Idempotency-Key': original.idem },
-        body: JSON.stringify({ customer_id: Number(original.custId), items: original.items }),
+        body: JSON.stringify({ customer_id: original.custId, items: original.items }),
       }));
       toast('Đã tạo đơn' + (created && created.code ? ' ' + created.code : ''), 'ok');
       setCust(null); setLines([orderLine()]);
@@ -158,8 +159,10 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
       await api('/api/orders/' + payload.id + '/cancel', { method: 'POST' });
       toast('Đã hủy ' + payload.code, 'ok');
     } else if (kind === 'refund') {
-      await api('/api/orders/' + payload.id + '/refund', { method: 'POST' });
-      toast('Đã ghi bút toán hoàn cho ' + payload.code + '. Chờ chứng từ chi trả.', 'ok');
+      await refund.submit({ id: payload.id, idem: payload.idem }, original =>
+        api('/api/orders/' + original.id + '/refund', { method: 'POST', headers: { 'Idempotency-Key': original.idem } }),
+      error => error.status >= 400 && error.status < 500 && error.code !== 'COMMIT_UNKNOWN');
+      toast('Đã ghi bút toán hoàn cho ' + (payload.code || '#' + payload.id) + '. Chờ chứng từ chi trả.', 'ok');
     }
     setConfirm(null);
     reload();
@@ -196,10 +199,15 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
     return (pay === 'paid' || pay === 'partial') && !['cancelled', 'rejected'].includes(o.fulfillment_status || '');
   };
 
-  const orderChanged = ['cancel', 'refund'].includes(confirm?.kind) && (!ordersWritable ||
-    !orders.some(o => o.id === confirm.payload.id && o.amount === confirm.payload.amount &&
+  const orderChanged = (confirm?.kind === 'order' && !order.pending && !confirm.replay &&
+    (!ordersWritable || refreshing || !!customerError || !!productError ||
+     !customers.some(c => String(c.id) === String(confirm.payload.custId)) ||
+     confirm.prices.some(([sku, price]) => !prices.has(sku) || prices.get(sku) !== price))) ||
+    (['cancel', 'refund'].includes(confirm?.kind) && !confirm.replay && (!ordersWritable || refreshing ||
+    !orders.some(o => String(o.id) === String(confirm.payload.id) && wholeVND(o.amount) === wholeVND(confirm.payload.amount) &&
+      o.updated_at === confirm.payload.updated_at && String(o.customer_id) === String(confirm.payload.customer_id) &&
       o.payment_status === confirm.payload.payment_status && o.fulfillment_status === confirm.payload.fulfillment_status &&
-      (confirm.kind === 'cancel' ? canCancel(o) : canRefund(o))));
+      (confirm.kind === 'cancel' ? canCancel(o) : canRefund(o)))));
 
   const openLeads = leads.filter((l) => l.stage !== 'won' && l.stage !== 'lost').length;
   const orderValue = sumVND(orders, o => o.amount);
@@ -227,6 +235,11 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
       </div>
 
       {error && <ErrorState error={error} onRetry={reload} />}
+      {canWriteOrders && refund.pending && <div className="alert warn" role="status">
+        <div className="alert-body">{refund.sending ? 'Đang ghi bút toán hoàn' : 'Chưa xác nhận bút toán hoàn'} cho đơn #{refund.pending.id}.</div>
+        <button type="button" className="btn small ghost" disabled={m.busy || refund.sending}
+          onClick={() => setConfirm({ kind: 'refund', payload: { ...refund.pending, code: '#' + refund.pending.id }, replay: true })}>Xem lại yêu cầu hoàn</button>
+      </div>}
       {permissions?.includes('sales.kpi.read') && <SalesTrend canReadOrders={permissions.includes('orders.read')} />}
       {(customerError || productError) && (
         <div className="alert err" role="alert">
@@ -240,7 +253,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
         <div className="stack">
           {canWriteOrders && <SectionCard id="sales-create" command="Mở biểu mẫu tạo đơn hàng" title="Tạo đơn hàng" desc="Mã đơn do hệ thống tự sinh. Chọn khách hàng và sản phẩm bằng tìm kiếm.">
             {order.pending && <div className="alert warn" role="status"><div className="alert-body">{order.sending ? 'Đang gửi đơn hàng…' : 'Chưa xác nhận kết quả tạo đơn. Có thể gửi lại đúng đơn trước đó.'}</div>
-              <button type="button" className="btn small ghost" disabled={m.busy || order.sending} onClick={() => setConfirm({ kind: 'order', payload: order.pending })}>Xem lại đơn đang chờ</button></div>}
+              <button type="button" className="btn small ghost" disabled={m.busy || order.sending} onClick={() => setConfirm({ kind: 'order', payload: order.pending, replay: true })}>Xem lại đơn đang chờ</button></div>}
             <form data-unsaved={!!(cust || lines.length > 1 || lines.some(line => line.sku || String(line.qty) !== "1")) || undefined} onSubmit={(e) => {
               e.preventDefault();
               if (order.pending) return;
@@ -258,7 +271,8 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
               }
               const items = shownLines.map((l) => ({ sku: l.sku, qty: Number(l.qty) }));
               m.setError(null);
-              setConfirm({ kind: 'order', payload: { custId: cust.id, custLabel: cust.label, items, idem: uuid() } });
+              setConfirm({ kind: 'order', prices: items.map(({sku}) => [sku, prices.get(sku)]),
+                payload: { custId: customers.find(c => String(c.id) === cust.id)?.id ?? cust.id, custLabel: cust.label, items, idem: uuid() } });
             }}>
               <fieldset className="workspace-fieldset order-draft" disabled={!!order.pending || m.busy || !ordersWritable || !!customerError || !!productError}>
               <div className="order-items">
@@ -313,7 +327,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                   <span className="btn-row">
                     <button type="button" className="btn small ghost" onClick={() => setAiOrder(aiOrder && aiOrder.id === o.id ? null : o)} title="Agent đã làm gì cho đơn này">AI</button>
                     {canWriteOrders && <><button type="button" className="btn small ghost" disabled={m.busy || !ordersWritable || !canCancel(o)} title={canCancel(o) ? '' : 'Chỉ hủy được đơn chưa thanh toán'} onClick={() => setConfirm({ kind: 'cancel', payload: o })}>Hủy</button>
-                    <button type="button" className="btn small ghost" disabled={m.busy || !ordersWritable || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: o })}>Hoàn</button></>}
+                    <button type="button" className="btn small ghost" disabled={m.busy || !!refund.pending || !ordersWritable || !canRefund(o)} title={canRefund(o) ? '' : 'Chỉ hoàn được đơn đã thanh toán'} onClick={() => setConfirm({ kind: 'refund', payload: { ...o, idem: uuid() } })}>Hoàn</button></>}
                   </span>
                 ) },
               ]}
@@ -350,14 +364,14 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
       <ConfirmDialog open={!!confirm} danger={confirm?.kind === 'cancel' || confirm?.kind === 'refund'}
         title={confirm?.kind === 'convert' ? 'Chuyển đổi khách tiềm năng?' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn hàng?' : confirm?.kind === 'cancel' ? 'Xác nhận hủy đơn?' : 'Xác nhận hoàn tiền?'}
         body={orderChanged ? 'Dữ liệu đơn đã thay đổi hoặc chưa cập nhật được. Hãy tải lại trước khi tiếp tục.' : confirm?.kind === 'convert' ? `Chuyển khách tiềm năng "${confirm.payload.name}" thành khách hàng?` : confirm?.kind === 'order' ? `Tạo đơn cho ${confirm.payload.custLabel} — ${confirm.payload.items.map((it) => it.sku + ' × ' + it.qty).join(', ')}?${order.pending ? '' : ' Tạm tính theo đơn giá hiện tại: ' + fmtVND(estimateFor(confirm.payload.items)) + '.'}` : `Đơn ${confirm?.payload.code}: ${confirm?.kind === 'cancel' ? 'hủy đơn chưa thanh toán này?' : 'ghi bút toán hoàn và chờ đối soát chi trả?'}`}
-        confirmLabel={confirm?.kind === 'convert' ? 'Chuyển đổi' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn' : confirm?.kind === 'cancel' ? 'Hủy đơn' : 'Hoàn đơn'}
+        confirmLabel={confirm?.replay && confirm.kind === 'refund' ? 'Gửi lại cùng mã hoàn' : confirm?.kind === 'convert' ? 'Chuyển đổi' : confirm?.kind === 'order' ? 'Xác nhận tạo đơn' : confirm?.kind === 'cancel' ? 'Hủy đơn' : 'Hoàn đơn'}
         busy={m.busy} disabled={orderChanged} onCancel={() => setConfirm(null)}
         onConfirm={() => {
-          if (confirm.kind === 'order') {
-            m.run('order', confirm.payload).catch((e2) => toast(friendlyErr(e2), 'err'));
-          } else {
-            m.run(confirm.kind, confirm.payload).catch((e2) => toast(friendlyErr(e2), 'err'));
-          }
+          if (orderChanged) return;
+          m.run(confirm.kind, confirm.payload).catch(e2 => {
+            if (confirm.kind === 'refund') setConfirm(null);
+            toast(friendlyErr(e2), 'err');
+          });
         }} />
     </>
   );

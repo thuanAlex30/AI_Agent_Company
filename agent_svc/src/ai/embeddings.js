@@ -45,7 +45,11 @@ const batchSize = () => Math.min(128, Math.max(1, Math.trunc(Number(process.env.
 
 /** Co dung duoc khong: local luon duoc; http can base_url. */
 function isAvailable() {
-  return providerKind() !== 'http' || Boolean(baseUrl());
+  return providerKind() === 'local' || (providerKind() === 'http' && Boolean(baseUrl()));
+}
+
+function embeddingSpace() {
+  return JSON.stringify([providerKind(), modelName(), dim(), process.env.EMBEDDING_VERSION || '1']);
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +134,7 @@ async function httpEmbedBatch(texts) {
     try { j = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
     catch { throw Object.assign(new Error('Malformed embedding response'), { code: 'BAD_JSON' }); }
     const rows = Array.isArray(j?.data) ? j.data : [];
+    if (j?.model != null && j.model !== modelName()) throw new Error('Embedding model mismatch');
     if (rows.length !== texts.length) throw new Error('embedding tra ve sai so luong');
     return rows.sort((a, b) => a.index - b.index).map((row, index) => {
       if (row.index !== index || !Array.isArray(row.embedding) || row.embedding.length !== dim() ||
@@ -147,6 +152,7 @@ async function httpEmbedBatch(texts) {
  * Loi cau hinh (dim sai, service chet) => nem de caller fallback keyword.
  */
 async function embedBatch(texts = []) {
+  if (!isAvailable()) throw Object.assign(new Error('Embedding unavailable'), { code: 'NOT_CONFIGURED' });
   const list = (Array.isArray(texts) ? texts : [texts]).map((t) => String(t ?? ''));
   if (!list.length) return { vectors: [], model: modelName(), dim: dim() };
   if (providerKind() === 'http') {
@@ -175,4 +181,4 @@ function info() {
   };
 }
 
-module.exports = { embedBatch, embedOne, isAvailable, info, normalize, localEmbedOne, dim, modelName, DEFAULT_DIM };
+module.exports = { embedBatch, embedOne, embeddingSpace, isAvailable, info, normalize, localEmbedOne, dim, modelName, DEFAULT_DIM };

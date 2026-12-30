@@ -16,8 +16,8 @@
 
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
-const { ok, fail } = require('../common/errors');
-const { tx } = require('../common/db');
+const { ok, fail, AppError } = require('../common/errors');
+const { tx, asNumericId } = require('../common/db');
 const ov = require('../modules/governance/overview');
 const orchestrator = require('../modules/ai/orchestrator');
 const gateway = require('../modules/ai/gateway');
@@ -191,13 +191,21 @@ router.get('/ai/agents/:key', requirePerm('ai.agents.read'), async (req, res) =>
 });
 
 // --- Tasks ----------------------------------------------------------------
+function assignedTo(task, user) {
+  const uid = asNumericId(user?.id);
+  return uid != null && asNumericId(task.assignee_user) === uid;
+}
+
 router.get('/ai/tasks', requirePerm('ai.tasks.read'), async (req, res) => {
   try {
     const sp = scopeParams(req.user);
     // Loc phong ban do client gui van phai nam trong pham vi cua nguoi xem.
     if (req.query.dept_code) require('../common/scope').enforceDept(req.user, req.query.dept_code, 'dept_code');
     // Khong phai nguoi dieu phoi toan cuc thi khong xem duoc task cua nguoi khac.
-    const wantsOtherUser = req.query.assignee_user && Number(req.query.assignee_user) !== Number(req.user.id);
+    const assignee = asNumericId(req.query.assignee_user);
+    if (req.query.assignee_user != null && assignee == null)
+      throw new AppError('VALIDATION', 'Mã người nhận không hợp lệ.', 400);
+    const wantsOtherUser = assignee != null && assignee !== asNumericId(req.user.id);
     if (wantsOtherUser && sp.all !== true) {
       return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Chi duoc xem task cua chinh minh' });
     }
@@ -209,7 +217,7 @@ router.get('/ai/tasks', requirePerm('ai.tasks.read'), async (req, res) => {
     if (req.query.status) { where.push('status=?'); params.push(req.query.status); }
     if (req.query.dept_code) { where.push('dept_code=?'); params.push(req.query.dept_code); }
     if (req.query.assignee_agent) { where.push('assignee_agent=?'); params.push(req.query.assignee_agent); }
-    if (req.query.assignee_user) { where.push('assignee_user=?'); params.push(Number(req.query.assignee_user)); }
+    if (assignee != null) { where.push('assignee_user=?'); params.push(assignee); }
     const lim = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
     const rows = await db.query(`SELECT t.* FROM ai_tasks t WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ${lim}`, params);
     return ok(res, rows);
@@ -229,7 +237,8 @@ router.get('/ai/tasks/mine', async (req, res) => {
 router.get('/ai/me', async (req, res) => {
   try {
     const db = require('../common/db');
-    const uid = Number(req.user.id);
+    const uid = db.asNumericId(req.user.id);
+    if (uid == null) throw new AppError('AUTH', 'Phiên không hợp lệ.', 401);
     const dept = req.user.dept_code || null;
     const myTasks = await db.query(
       `SELECT id, code, objective, instructions, priority, status, dept_code, sla_due_at, due_at,
@@ -248,11 +257,11 @@ router.get('/ai/me', async (req, res) => {
     ) : [];
     // Cho minh tiep quan: fallback mo trong phong minh hoac da chi dinh cho minh.
     const takeover = await db.query(
-      `SELECT f.id, f.task_id, f.agent_key, f.reason, f.severity, f.status, f.created_at, t.code AS task_code, t.dept_code
-         FROM ai_fallback f LEFT JOIN ai_tasks t ON t.id=f.task_id
+      `SELECT f.id, t.id AS task_id, f.agent_key, f.reason, f.severity, f.status, f.created_at, t.code AS task_code, t.dept_code
+         FROM ai_fallback f LEFT JOIN ai_tasks t ON t.id=f.task_id AND (t.assignee_user=? OR t.dept_code=?)
         WHERE f.status='open' AND (f.assigned_user=? OR t.dept_code=?)
         ORDER BY CASE f.severity WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, f.id DESC
-        LIMIT 50`, [uid, dept]
+        LIMIT 50`, [uid, dept, uid, dept]
     );
     const overdue = myTasks.filter((t) => t.sla_due_at && new Date(t.sla_due_at).getTime() < Date.now()
       && !['completed', 'cancelled'].includes(String(t.status))).length;
@@ -272,7 +281,7 @@ router.get('/ai/tasks/:id', requirePerm('ai.tasks.read'), async (req, res) => {
     const t = await db.get('SELECT * FROM ai_tasks WHERE id=?', [req.params.id]);
     if (!t) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay task' });
     // Chong doi ID: task phai thuoc pham vi phong ban (hoac cua chinh minh).
-    if (Number(t.assignee_user) !== Number(req.user.id)) {
+    if (!assignedTo(t, req.user)) {
       assertAiScope(req.user, t.dept_code, `ai_tasks#${t.id}`);
     }
     const events = await db.query('SELECT * FROM ai_task_events WHERE task_id=? ORDER BY id', [t.id]);
@@ -290,7 +299,7 @@ router.patch('/ai/tasks/:id', async (req, res) => {
     const policy = require('../modules/ai/policy');
     const t = await db.get('SELECT * FROM ai_tasks WHERE id=?', [req.params.id]);
     if (!t) return fail(res, { status: 404, code: 'NOT_FOUND', message: 'Khong tim thay task' });
-    const mine = Number(t.assignee_user) === Number(req.user.id);
+    const mine = assignedTo(t, req.user);
     const canManage = policy.roleHas(req.user.role, 'ai.tasks.verify');
     const canWrite = policy.roleHas(req.user.role, 'ai.tasks.write');
     if (!mine && !canManage && !canWrite) return fail(res, { status: 403, code: 'FORBIDDEN', message: 'Khong phai task cua ban' });
@@ -452,7 +461,9 @@ router.get('/ai/model-status', requirePerm('ai.agents.read'), async (req, res) =
 
 router.post('/ai/fallback/:id/takeover', requirePerm('ai.takeover'), async (req, res) => {
   try {
-    const out = await tx((c) => failover.takeOver(c, Number(req.params.id), req.user, req.body?.note || null));
+    const id = asNumericId(req.params.id);
+    if (id == null) throw new AppError('VALIDATION', 'Mã tiếp quản không hợp lệ.', 400);
+    const out = await tx((c) => failover.takeOver(c, id, req.user, req.body?.note || null));
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });

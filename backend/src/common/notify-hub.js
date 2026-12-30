@@ -16,12 +16,15 @@
 //   - Ket noi bi dong khi token het han (server tu kiem tra dinh ky).
 
 /** Map<UserId, Set<Subscriber>> */
+const { asNumericId } = require('./db');
 const rooms = new Map();
 let seq = 0;
 
 /** Tao 1 subscriber (1 ket noi SSE). */
 function createSubscriber({ userId, res, user = null, replaying = false }) {
-  const sub = { id: ++seq, userId: Number(userId), res, user, alive: true, pending: replaying ? new Map() : null, replaying };
+  const uid = asNumericId(userId);
+  if (uid == null) throw new TypeError('Invalid subscriber id');
+  const sub = { id: ++seq, userId: uid, res, user, alive: true, pending: replaying ? new Map() : null, replaying };
   if (!rooms.has(sub.userId)) rooms.set(sub.userId, new Set());
   rooms.get(sub.userId).add(sub);
   return sub;
@@ -48,7 +51,7 @@ function removeSubscriber(sub) {
 
 /** So ket noi dang mo cua 1 user (nhieu tab / nhieu thiet bi). */
 function connectionCount(userId) {
-  const set = rooms.get(Number(userId));
+  const set = rooms.get(asNumericId(userId));
   return set ? set.size : 0;
 }
 
@@ -61,7 +64,7 @@ function totalConnections() {
 /** Danh sach user_id dang co it nhat 1 ket noi (de quet outbox dung pham vi). */
 function connectedUserIds() {
   const out = [];
-  for (const [userId, set] of rooms.entries()) if (set.size) out.push(Number(userId));
+  for (const [userId, set] of rooms.entries()) if (set.size) out.push(userId);
   return out;
 }
 
@@ -111,7 +114,7 @@ function writeFrame(sub, { id, event, data }) {
  * @returns {number} so ket noi da ghi thanh cong
  */
 function publish(userId, event, data) {
-  const set = rooms.get(Number(userId));
+  const set = rooms.get(asNumericId(userId));
   if (!set || !set.size) return 0;
   let sent = 0;
   for (const sub of [...set]) {
@@ -123,7 +126,7 @@ function publish(userId, event, data) {
       sent++;
       continue;
     }
-    if (event === 'notification' && data.id <= sub.historyThrough) {
+    if (event === 'notification' && sub.historyThrough != null && BigInt(data.id) <= BigInt(sub.historyThrough)) {
       // Already represented by this connection's REST snapshot. A late commit
       // still warrants a fresh snapshot, but must not trigger sound or a badge increment.
       if (!sub.syncQueued) {
@@ -150,7 +153,7 @@ function publish(userId, event, data) {
  * khi xoa va tra ve so thuc.
  */
 function closeUser(userId, reason = 'revoked', family = null) {
-  const set = rooms.get(Number(userId));
+  const set = rooms.get(asNumericId(userId));
   if (!set) return 0;
   const subs = [...set].filter(sub => !family || sub.user?.sid === family);
   const closed = subs.length;
@@ -206,7 +209,7 @@ function invalidate(topic, permission, dept, ownerId) {
   const { canAccessDept } = require('./scope');
   for (const set of rooms.values()) for (const sub of set) {
     if (!sub.alive || !sub.user) continue;
-    const own = ownerId && Number(ownerId) === sub.userId;
+    const own = ownerId && asNumericId(ownerId) === sub.userId;
     if (!own && (!roleHas(sub.user.role, permission) || !canAccessDept(sub.user, dept))) continue;
     if (!writeFrame(sub, { event: 'invalidate', data: { topic } })) removeSubscriber(sub);
   }
@@ -215,12 +218,12 @@ function invalidate(topic, permission, dept, ownerId) {
 async function validateRoom(userId) {
   const room = rooms.get(userId);
   if (!room) return false;
-  const identities = new Set();
+  const identities = new Map();
   for (const sub of [...room]) {
     if (!sub.user?.role) continue;
     const key = JSON.stringify([sub.user.sid, sub.user.av, sub.user.role, sub.user.employee_code, sub.user.dept_code]);
-    if (identities.has(key)) continue;
-    const valid = await require('./auth').isSessionStillValid(userId, sub.user.av, sub.user);
+    if (!identities.has(key)) identities.set(key, await require('./auth').isSessionStillValid(userId, sub.user.av, sub.user));
+    const valid = identities.get(key);
     if (rooms.get(userId) !== room) return false;
     if (!valid) {
       if (room.has(sub)) {
@@ -230,7 +233,6 @@ async function validateRoom(userId) {
       }
       continue;
     }
-    identities.add(key);
   }
   return rooms.get(userId) === room && room.size > 0;
 }

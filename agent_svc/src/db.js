@@ -76,7 +76,7 @@ function getPool() {
     if (!hasConfig()) {
       throw new Error(
         'Thieu cau hinh PostgreSQL: dat DATABASE_URL, hoac PG_HOST/PG_USER/PG_DB ' +
-        '(va PG_PASSWORD neu can). Hien tai: ' + describeConfig()
+        '(va PG_PASSWORD neu can).'
       );
     }
     const positive = (raw, fallback) => {
@@ -125,7 +125,7 @@ function getPool() {
         password: process.env.PG_PASSWORD,
         database: process.env.PG_DB,
       });
-    pgPool.on('error', () => { /* loi idle client khong lam crash process */ });
+    pgPool.on('error', err => console.error('pg pool error', /^[A-Z0-9_]{2,24}$/.test(err.code) ? err.code : 'DB_UNAVAILABLE'));
   }
   return pgPool;
 }
@@ -147,15 +147,75 @@ function norm(s = '') {
 }
 
 /** Chuyen `?` thanh `$n` (quy uoc viet SQL cua cac module). */
-function qmarksToPg(sql) {
-  let i = 0;
-  return String(sql).replace(/\?/g, () => '$' + (++i));
+const BEFORE_VALUE = new Set([
+  'LIKE', 'ILIKE', 'IN', 'AND', 'OR', 'NOT', 'IS', 'BETWEEN', 'VALUES', 'VALUE',
+  'SET', 'WHERE', 'HAVING', 'LIMIT', 'OFFSET', 'THEN', 'ELSE', 'WHEN', 'CASE',
+  'ON', 'USING', 'TO', 'SELECT', 'BY', 'INTERVAL', 'SIMILAR', 'ESCAPE', 'FROM',
+  'RETURNING', 'AGAINST', 'OVER', 'FILTER', 'PARTITION', 'DISTINCT', 'ALL', 'AT',
+]);
+
+function qmarksToPg(sql, params) {
+  const s = String(sql);
+  if (!s.includes('?') && !/\$\d/.test(s) && !params?.length) return s;
+  // Track the last significant token, not the final character of a comment.
+  // Reserve native parameters even when they occur after a question mark.
+  const token = /--[^\r\n]*|\/\*|[eE]?'|"|\$(?:[A-Za-z_]\w*)?\$|\$\d+|[A-Za-z_][\w$]*|\d+|@\?|\?[?|&]|\S/g;
+  const parts = [];
+  let start = 0;
+  let maxParam = 0;
+  let operand = false;
+  let match;
+  while ((match = token.exec(s))) {
+    const t = match[0];
+    if (t.startsWith('--')) continue;
+    if (t === '/*') {
+      let depth = 1;
+      let i = token.lastIndex;
+      while (depth && i < s.length) {
+        if (s.startsWith('/*', i)) { depth++; i += 2; }
+        else if (s.startsWith('*/', i)) { depth--; i += 2; }
+        else i++;
+      }
+      token.lastIndex = i;
+      continue;
+    }
+    if (t.endsWith("'") || t === '"') {
+      const quote = t.at(-1);
+      let i = token.lastIndex;
+      while (i < s.length) {
+        const ch = s[i++];
+        if (ch === '\\' && t.length === 2) i++;
+        else if (ch === quote) {
+          if (s[i] !== quote) break;
+          i++;
+        }
+      }
+      token.lastIndex = i;
+      operand = true;
+    } else if (t.startsWith('$') && t.endsWith('$') && t.length > 1) {
+      const end = s.indexOf(t, token.lastIndex);
+      token.lastIndex = end < 0 ? s.length : end + t.length;
+      operand = true;
+    } else if (/^\$\d/.test(t)) {
+      maxParam = Math.max(maxParam, Number(t.slice(1)));
+      operand = true;
+    } else if (t === '?' && !operand) {
+      parts.push(s.slice(start, match.index));
+      start = token.lastIndex;
+      operand = true;
+    } else {
+      operand = t === ')' || t === ']' || (/^\w/.test(t) && !BEFORE_VALUE.has(t.toUpperCase()));
+    }
+  }
+  if (params !== undefined && (!Array.isArray(params) || params.length !== maxParam + parts.length))
+    throw new AppError('DB_BIND_MISMATCH', 'Số tham số truy vấn không khớp.', 500);
+  return parts.map((part, i) => part + '$' + (maxParam + i + 1)).join('') + s.slice(start);
 }
 
 async function query(sql, params = []) {
   const txConn = txStore.getStore();
   if (txConn) return txConn.query(sql, params);
-  const r = await getPool().query(qmarksToPg(sql), params);
+  const r = await getPool().query(qmarksToPg(sql, params), params);
   return r.rows;
 }
 async function get(sql, params = []) {
@@ -212,22 +272,26 @@ function insertedId(r, table, label = '') {
 async function run(sql, params = []) {
   const txConn = txStore.getStore();
   if (txConn) return txConn.run(sql, params);
-  const r = await getPool().query(qmarksToPg(withReturning(sql)), params);
+  const r = await getPool().query(qmarksToPg(withReturning(sql), params), params);
   return { changes: r.rowCount, lastInsertRowid: r.rows[0]?.id };
 }
 
 async function tx(fn) {
   if (txStore.getStore()) throw new AppError('TX_NESTED', 'Nested transaction', 409);
   const client = await getPool().connect();
-  let discard = false, active = false, committing = false;
+  let discard = false, active = false, committing = false, pending = 0;
+  const onError = () => { discard = true; };
+  client.on?.('error', onError);
   async function execute(sql, params) {
     if (!active) throw new AppError('TX_CLOSED', 'Transaction closed', 409);
+    if (discard) throw new AppError('DB_UNAVAILABLE', 'Database unavailable', 503);
+    pending++;
     try {
-      return await client.query(qmarksToPg(sql), params);
+      return await client.query(qmarksToPg(sql, params), params);
     } catch (error) {
       if (error.message === 'Query read timeout') discard = true;
       throw error;
-    }
+    } finally { pending--; }
   }
   try {
     await client.query('BEGIN');
@@ -246,6 +310,7 @@ async function tx(fn) {
     };
     const out = await txStore.run(conn, () => fn(conn));
     active = false;
+    if (pending) throw new AppError('TX_PENDING', 'Transaction has unfinished queries', 500);
     if (discard) throw new AppError('DB_UNAVAILABLE', 'Database timeout', 503);
     committing = true;
     const result = await client.query('COMMIT');
@@ -259,12 +324,15 @@ async function tx(fn) {
       discard = true;
       throw new AppError('COMMIT_UNKNOWN', 'Chưa xác định kết quả giao dịch. Kiểm tra trước khi thử lại.', 503);
     }
-    if (discard || e.message === 'Query read timeout') discard = true;
+    if (pending || discard || e.message === 'Query read timeout') discard = true;
     else {
       try { await client.query('ROLLBACK'); } catch { discard = true; }
     }
     throw e;
-  } finally { client.release(discard); }
+  } finally {
+    client.removeListener?.('error', onError);
+    client.release(discard);
+  }
 }
 
 module.exports = {

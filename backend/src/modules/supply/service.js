@@ -1,7 +1,7 @@
 const { AppError } = require('../../common/errors');
 const { reqIntPos, reqStr, optionalDate } = require('../../common/validate');
 const { writeAudit } = require('../../common/audit');
-const { insertedId } = require('../../common/db');
+const { asNumericId, insertedId } = require('../../common/db');
 const { setBusinessScope, resolveResourceDept } = require('../../common/scope');
 
 async function withTx(fn, conn) {
@@ -43,8 +43,10 @@ async function moveStock(conn, { sku, type, qty, ref_code = null, created_by = n
     if (!['in', 'out', 'adjust'].includes(type)) throw new AppError('VALIDATION', 'type kho khong hop le', 400);
     if (type === 'in' && qty <= 0) throw new AppError('VALIDATION', 'in phai qty>0', 400);
     if (type === 'out' && qty >= 0) throw new AppError('VALIDATION', 'out phai qty<0', 400);
-    if (order_id != null) order_id = reqIntPos({ order_id }, 'order_id');
-    if (reversal_of != null) reversal_of = reqIntPos({ reversal_of }, 'reversal_of');
+    if (order_id != null && (order_id = asNumericId(order_id)) == null)
+      throw new AppError('VALIDATION', 'Mã đơn hàng không hợp lệ.', 400);
+    if (reversal_of != null && (reversal_of = asNumericId(reversal_of)) == null)
+      throw new AppError('VALIDATION', 'Mã biến động kho không hợp lệ.', 400);
     const sameMove = row => row.product_sku === sku && Number(row.qty) === qty && row.type === type &&
       row.ref_code === ref_code && String(row.reversal_of) === String(reversal_of) &&
       String(row.order_id) === String(order_id) && (order_id != null || String(row.created_by) === String(created_by));
@@ -224,7 +226,7 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
       }
     }
     const s = await c.lock('SELECT * FROM shipments WHERE id=?', [id]);
-    if (s && Number(s.order_id) !== Number(peek.order_id)) throw new AppError('CONFLICT', 'Van don da doi don hang', 409);
+    if (s && String(s.order_id) !== String(peek.order_id)) throw new AppError('CONFLICT', 'Van don da doi don hang', 409);
     if (!s) throw new AppError('NOT_FOUND', 'Khong tim thay van don', 404);
     if (!(SHIP_FLOW[s.status] || []).includes(status)) throw new AppError('VALIDATION', `Chuyen ${s.status}->${status} khong hop le`, 400);
     const attempt = status === 'shipping' && s.status === 'failed' ? Number(s.attempt) + 1 : s.attempt;
@@ -250,17 +252,53 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
   }, conn);
 }
 
-async function createPO(conn, { code, supplier_id = null, amount, need_date = null, created_by = null, actor = null, idempotency_key = null }) {
+function purchaseQuantities(items) {
+  if (!Array.isArray(items) || !items.length) {
+    throw new AppError('VALIDATION', 'Cần danh sách hàng (items)', 400, { fields: ['items'] });
+  }
+  const totals = new Map();
+  for (const item of items) {
+    const sku = reqStr(item, 'sku');
+    const qty = (totals.get(sku) ?? 0) + reqIntPos(item, 'qty');
+    if (!Number.isSafeInteger(qty)) throw new AppError('VALIDATION', 'Tổng số lượng không hợp lệ.', 400);
+    totals.set(sku, qty);
+  }
+  return totals;
+}
+
+function receiptComplete(ordered, totals) {
+  const remaining = new Map();
+  for (const row of ordered) {
+    const qty = reqIntPos(row, 'qty');
+    const received = reqIntPos(row, 'received_qty', { allowZero: true });
+    if (received > qty) throw new AppError('CONFLICT', 'Lịch sử nhập hàng không hợp lệ.', 409);
+    remaining.set(row.sku, qty - received);
+  }
+  for (const [sku, qty] of totals) {
+    if (!remaining.has(sku) || qty > remaining.get(sku)) {
+      throw new AppError('CONFLICT', `Số lượng nhận vượt phần còn lại của ${sku}.`, 409);
+    }
+    remaining.set(sku, remaining.get(sku) - qty);
+  }
+  return [...remaining.values()].every(qty => qty === 0);
+}
+
+async function createPO(conn, { code, supplier_id = null, amount, items, need_date = null, created_by = null, actor = null, idempotency_key = null }) {
   return withTx(async (c) => {
     code = reqStr({ code }, 'code');
     amount = reqIntPos({ amount }, 'amount');
     supplier_id = reqIntPos({ supplier_id }, 'supplier_id', { optional: true }) ?? null;
     need_date = optionalDate({ need_date }, 'need_date');
+    const totals = items === undefined ? new Map() : purchaseQuantities(items);
     if (idempotency_key) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['po-create:' + idempotency_key]);
-      const dup = await c.get('SELECT id, code, supplier_id, amount, need_date::text AS need_date, created_by FROM purchase_orders WHERE idempotency_key=?', [idempotency_key]);
+      const dup = await c.get(`SELECT id, code, supplier_id, amount, need_date::text AS need_date, created_by,
+        EXISTS(SELECT 1 FROM purchase_order_items i WHERE i.purchase_order_id=p.id) AS itemized
+        FROM purchase_orders p WHERE idempotency_key=?`, [idempotency_key]);
       if (dup) {
-        if (dup.code !== code || Number(dup.amount) !== amount || Number(dup.supplier_id) !== Number(supplier_id)
+        const saved = dup.itemized ? await c.query('SELECT product_sku,qty FROM purchase_order_items WHERE purchase_order_id=?', [dup.id]) : [];
+        if (saved.length !== totals.size || saved.some(row => totals.get(row.product_sku) !== Number(row.qty)) ||
+            dup.code !== code || String(dup.amount) !== String(amount) || String(dup.supplier_id) !== String(supplier_id)
             || dup.need_date !== need_date || String(dup.created_by) !== String(created_by)) {
           throw new AppError('CONFLICT', 'Khóa yêu cầu đã được dùng cho đơn mua khác', 409);
         }
@@ -272,6 +310,12 @@ async function createPO(conn, { code, supplier_id = null, amount, need_date = nu
       [code, supplier_id, amount, need_date, created_by, idempotency_key]
     );
     const id = insertedId(r, 'purchase_orders');
+    if (totals.size) {
+      const products = await c.query('SELECT sku FROM products WHERE sku=ANY(?::text[]) ORDER BY sku FOR KEY SHARE', [[...totals.keys()]]);
+      if (products.length !== totals.size) throw new AppError('VALIDATION', 'Đơn mua có SKU không tồn tại.', 400);
+      await c.query('INSERT INTO purchase_order_items(purchase_order_id,product_sku,qty) SELECT ?,* FROM unnest(?::text[],?::bigint[])',
+        [id, [...totals.keys()], [...totals.values()]]);
+    }
     // Phase 3: PO thuoc phong ban supply.
     await setBusinessScope(c, 'purchase_orders', id, 'supply');
     await writeAudit(c, actor || 'system', 'create', 'purchase_orders', id, null, { code, amount });
@@ -286,42 +330,36 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
       ? await c.lock('SELECT * FROM purchase_orders WHERE id=?', [id])
       : await c.get('SELECT * FROM purchase_orders WHERE id=?', [id]);
     if (!po) throw new AppError('NOT_FOUND', 'Khong tim thay PO', 404);
-    // A7: PO da nhan roi thi KHONG duoc nhan lai (truoc day chi kiem approval row
-    // nen goi lan 2 van qua => ton kho + cong no nhan doi).
-    //
-    if (!Array.isArray(items) || !items.length) {
-      throw new AppError('VALIDATION', 'Cần danh sách hàng nhận (items)', 400, { fields: ['items'] });
-    }
-    // Validate every line before looking up a retry or writing inventory.
-    const totals = new Map();
-    for (const item of items) {
-      const sku = reqStr(item, 'sku');
-      const qty = (totals.get(sku) ?? 0) + reqIntPos(item, 'qty');
-      if (!Number.isSafeInteger(qty)) throw new AppError('VALIDATION', 'Tổng số lượng không hợp lệ.', 400);
-      totals.set(sku, qty);
-    }
+    const totals = purchaseQuantities(items);
+    const ordered = await c.query('SELECT sku,qty,received_qty FROM purchase_order_quantities WHERE purchase_order_id=?', [id]);
+    if (ordered.length && !idempotency_key?.trim()) throw new AppError('VALIDATION', 'Cần khóa yêu cầu cho mỗi lần nhận hàng.', 400);
     const lines = Array.from(totals, ([sku, qty]) => ({ sku, qty }));
     const receipt = { actor_id, items: [...totals].sort(([a], [b]) => a.localeCompare(b)) };
     // Kiem tra dedupe TRUOC khi ket luan 409: retry dung key cua lan dau (mang
     // dut giua chung) la hop le va phai tra lai ket qua cu.
     if (idempotency_key) {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended(?,0))', ['po-receive:' + idempotency_key]);
-      const recorded = await c.get('SELECT id,status,receipt_request=?::jsonb AS same FROM purchase_orders WHERE receipt_key=?',
-        [JSON.stringify(receipt), idempotency_key]);
+      const recorded = await c.get(`SELECT purchase_order_id AS id,id AS receipt_id,status,receipt_request=?::jsonb AS same
+        FROM purchase_receipts WHERE receipt_key=?
+        UNION ALL SELECT id,NULL,'received',receipt_request=?::jsonb FROM purchase_orders WHERE receipt_key=?`,
+        [JSON.stringify(receipt), idempotency_key, JSON.stringify(receipt), idempotency_key]);
       if (recorded) {
-        if (String(recorded.id) !== String(id) || recorded.status !== 'received' || !recorded.same)
+        if (String(recorded.id) !== String(id) || !recorded.same)
           throw new AppError('CONFLICT', 'Khóa nhận hàng đã dùng cho yêu cầu khác.', 409);
-        return { id, status: 'received', deduped:true };
+        return { id, status: recorded.status, deduped:true, ...(recorded.receipt_id ? { receipt_id: recorded.receipt_id } : {}),
+          ...(recorded.status !== 'received' ? { partial:true } : {}) };
       }
       if (po.receipt_key) throw new AppError('CONFLICT', 'Đơn mua đã được nhận.', 409);
+    }
+    if (idempotency_key && !ordered.length) {
       // Match the exact line keys and receipt, even when a key contains SQL wildcards.
       const keys = lines.map((it, i) => `po-${idempotency_key}-${it.sku}-${i + 1}`);
-      const prior = await c.query("SELECT idempotency_key, ref_code, product_sku, qty FROM stock_moves WHERE idempotency_key=ANY(?::text[]) OR (ref_code=? AND type='in')", [keys, po.code]);
+      const prior = await c.query("SELECT idempotency_key, ref_code, product_sku, qty, created_by FROM stock_moves WHERE idempotency_key=ANY(?::text[]) OR (ref_code=? AND type='in')", [keys, po.code]);
       if (prior.length) {
         const moves = new Map(prior.map(row => [row.idempotency_key, row]));
         if (po.status !== 'received' || prior.length !== lines.length || !keys.every((key, i) => {
           const row = moves.get(key);
-          return row && row.ref_code === po.code && row.product_sku === lines[i].sku && Number(row.qty) === lines[i].qty;
+          return row && String(row.created_by ?? null) === String(actor_id) && row.ref_code === po.code && row.product_sku === lines[i].sku && Number(row.qty) === lines[i].qty;
         })) throw new AppError('CONFLICT', 'Du lieu nhan PO khong trung khop', 409);
         return { id, status: po.status, deduped: true };
       }
@@ -333,20 +371,32 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     }
     if (['rejected', 'cancelled'].includes(po.status)) throw new AppError('CONFLICT', 'PO da dong', 409);
     if (po.status !== 'approved' && po.status !== 'sent') {
+      if (ordered.length) throw new AppError('APPROVAL_REQUIRED', 'Đơn mua chưa được duyệt.', 403);
       const appr = await c.get("SELECT * FROM approvals WHERE ref_type='purchase_order' AND ref_id=? AND status='approved' ORDER BY id DESC LIMIT 1 FOR SHARE", [id]);
       if (!appr) throw new AppError('APPROVAL_REQUIRED', 'PO chua duyet (can approval approved)', 403);
     }
+    const complete = !ordered.length || receiptComplete(ordered, totals);
+    const receiptId = ordered.length ? insertedId(await c.run(
+      'INSERT INTO purchase_receipts(purchase_order_id,receipt_key,receipt_request,status) VALUES(?,?,?::jsonb,?)',
+      [id, idempotency_key, JSON.stringify(receipt), complete ? 'received' : po.status]), 'purchase_receipts') : null;
     for (const [i, it] of [...lines.entries()].sort((a, b) => a[1].sku.localeCompare(b[1].sku))) {
-      await moveStock(c, {
+      const movement = await moveStock(c, {
         sku: it.sku, type: 'in', qty: it.qty, ref_code: po.code,
         created_by: actor_id, actor,
         // A7: khoa idempotency theo PO => khong the ghi 2 lan cung 1 dong.
-        idempotency_key: `po-${idempotency_key || po.code}-${it.sku}-${i + 1}`,
+        idempotency_key: receiptId ? `receipt-${receiptId}-${i + 1}` : `po-${idempotency_key || po.code}-${it.sku}-${i + 1}`,
       });
+      if (movement.deduped) throw new AppError('CONFLICT', 'Biến động kho đã được ghi nhận.', 409);
+      if (receiptId) await c.query('INSERT INTO purchase_receipt_items(receipt_id,stock_move_id) VALUES(?,?)', [receiptId, movement.id]);
+    }
+    if (!complete) {
+      await writeAudit(c, actor || 'system', 'update', 'purchase_orders', id, { status:po.status },
+        { status:po.status, partial:true, receipt_id:receiptId });
+      return { id, status:po.status, partial:true, receipt_id:receiptId };
     }
     // A7: chi chuyen received khi con dung trang thai da doc (CAS, khong ghi de).
     const up = await c.run("UPDATE purchase_orders SET status='received',receipt_key=?,receipt_request=?::jsonb WHERE id=? AND status<>'received'",
-      [idempotency_key, JSON.stringify(receipt), id]);
+      [receiptId ? null : idempotency_key, JSON.stringify(receipt), id]);
     if (Number(up?.changes || 0) !== 1) {
       throw new AppError('CONFLICT', 'PO vua duoc nhan boi giao dich khac', 409);
     }
@@ -354,13 +404,13 @@ async function receivePO(conn, id, { items = [], actor = null, actor_id = null, 
     // payable qua module finance (giu bien ownership)
     const financeService = require('../finance/service');
     await financeService.createPayable(c, {
-      order_id: null, amount: Number(po.amount), created_by: actor_id, actor,
+      order_id: null, amount: po.amount, created_by: actor_id, actor,
       // [L12] Truyen idempotency_key => createPayable dedupe theo PO, khong tao
       // cong no thu 2 khi PO duoc nhan lai (retry sau loi mang / rollback mot phan).
       idempotency_key: `payable-po-${id}`,
       note: `Payable ${po.code} [payable-po-${id}]`,
     });
-    return { id, status: 'received' };
+    return { id, status: 'received', ...(receiptId ? { receipt_id:receiptId } : {}) };
   }, conn);
 }
 

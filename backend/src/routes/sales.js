@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate, actorId } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { get, tx, insertedId } = require('../common/db');
+const { get, tx, insertedId, asNumericId } = require('../common/db');
 const { reqStr, reqIntPos, reqCode } = require('../common/validate');
 const {
   assertBusinessScope,
@@ -225,7 +225,8 @@ router.post('/orders', requireScoped('orders.write'), async (req, res) => {
         const me = await c.get('SELECT id FROM employees WHERE code=? FOR SHARE', [req.user.employee_code || '']);
         if (!me || me.id !== employeeId) throw new AppError('FORBIDDEN', 'Chi duoc gan don cho chinh minh', 403);
       }
-      const cid = reqIntPos(req.body, 'customer_id');
+      const cid = asNumericId(req.body.customer_id);
+      if (cid == null) throw new AppError('VALIDATION', 'Mã khách hàng không hợp lệ.', 400);
       await assertBusinessScope(c, req.user, 'customers', cid);
       const ctId = reqIntPos(req.body, 'contract_id', { optional: true }) ?? null;
       if (ctId != null) await assertBusinessScope(c, req.user, 'contracts', ctId);
@@ -264,8 +265,13 @@ router.post('/orders/:id/cancel', requireScoped('orders.write'), async (req, res
 });
 router.post('/orders/:id/refund', requireScoped('orders.write'), async (req, res) => {
   try {
-    await assertBusinessScope(null, req.user, 'orders', req.params.id);
-    return ok(res, await salesService.refundOrder(null, req.params.id, req.user.username, actorId(req.user)));
+    const key = req.headers['idempotency-key'] ?? req.body?.idempotency_key;
+    if (key != null && (typeof key !== 'string' || !key.trim() || key.length > 128))
+      throw new AppError('VALIDATION', 'Mã hoàn tiền không hợp lệ.', 400);
+    return ok(res, await tx(async c => {
+      await assertBusinessScope(c, req.user, 'orders', req.params.id);
+      return salesService.refundOrder(c, req.params.id, req.user.username, actorId(req.user), key);
+    }));
   } catch (e) { return fail(res, e); }
 });
 

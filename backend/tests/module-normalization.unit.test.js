@@ -145,7 +145,10 @@ test('receipt validates all lines, forwards the request key and posts inventory 
   const moves = [];
   const po = { id: 2, code: 'P1', status: 'approved', amount: 100 };
   const conn = {
-    async get(sql) { return sql.includes('FROM resource_dept') ? { dept_code:'supply' } : null; },
+    async get(sql, params) {
+      if (sql.includes('FROM products') && ['A','B'].includes(params[0])) return { sku:params[0] };
+      return sql.includes('FROM resource_dept') ? { dept_code:'supply' } : null;
+    },
     async lock(sql) { return sql.includes('purchase_orders') ? { ...po } : { sku: 'A' }; },
     async query(sql) { return sql.includes('FROM stock_moves') ? moves : []; },
     async run(sql, values) {
@@ -168,6 +171,8 @@ test('receipt validates all lines, forwards the request key and posts inventory 
     ...[true, [1], 0, -1, '1e3', 1.5, '9007199254740992'].map(qty => [first, { sku: 'A', qty }])]) {
     assert.equal((await receive(invalid)).statusCode, 400);
   }
+  assert.equal(writes.length, 0);
+  assert.equal((await receive([{ sku:'missing', qty:1 }])).statusCode, 404);
   assert.equal(writes.length, 0);
   const items = [first, { sku: 'A', qty: 3 }];
   const posted = await receive(items);

@@ -40,6 +40,7 @@ test('one SKU cannot bypass limits through multiple rows or combo ingredients',a
   const db=catalog();
   await assert.rejects(quoteCart(db,{lines:[{sku:'A',qty:1},{sku:'A',qty:1}]}),{code:'VALIDATION'});
   await assert.rejects(quoteCart(db,{lines:[{sku:'A',qty:1.5}]}),{code:'VALIDATION'});
+  await assert.rejects(quoteCart(db,{lines:[{sku:'A',qty:1,modifiers:['extra']}] }),{code:'VALIDATION'});
   await assert.rejects(availability(db,[{sku:'combo',is_combo:true,qty:2},{sku:'A',qty:1}],true),{code:'OUT_OF_STOCK'});
 });
 

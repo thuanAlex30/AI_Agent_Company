@@ -136,7 +136,8 @@ async function takeOver(conn, id, user, note = null) {
   const { AppError } = require('../../common/errors');
   const { canAccessDept, resolveScope } = require('../../common/scope');
   const policy = require('./policy');
-  if (!user || !user.id) throw new AppError('AUTH', 'Chua dang nhap', 401);
+  const uid = db.asNumericId(user?.id);
+  if (uid == null) throw new AppError('AUTH', 'Chua dang nhap', 401);
   if (!policy.roleHas(user.role, 'ai.takeover')) {
     throw new AppError('FORBIDDEN', `Vai ${user.role} khong co quyen tiep quan`, 403);
   }
@@ -144,30 +145,30 @@ async function takeOver(conn, id, user, note = null) {
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay muc fallback', 404);
   if (row.status !== 'open') {
     // Idempotent CHI khi chinh nguoi do da tiep quan; nguoi khac => 409.
-    if (row.status === 'taken_over' && Number(row.assigned_user) === Number(user.id)) return row;
+    if (row.status === 'taken_over' && db.asNumericId(row.assigned_user) === uid) return row;
     throw new AppError('CONFLICT', `Muc fallback da duoc xu ly (${row.status})`, 409);
   }
-  const task = row.task_id ? await c.get('SELECT * FROM ai_tasks WHERE id=?', [row.task_id]) : null;
+  const task = row.task_id ? await c.get('SELECT * FROM ai_tasks WHERE id=? FOR UPDATE', [row.task_id]) : null;
+  if (row.task_id != null && !task) throw new AppError('CONFLICT', 'Nhiệm vụ không còn tồn tại.', 409);
   const dept = task ? task.dept_code : null;
   const s = resolveScope(user);
   if (!s.allDepts && dept && !canAccessDept(user, dept)) {
     throw new AppError('FORBIDDEN', `Muc fallback thuoc phong ban ${dept} ngoai pham vi cua ban`, 403);
   }
-  if (!s.allDepts && !dept && row.assigned_user != null && Number(row.assigned_user) !== Number(user.id)) {
+  if (!s.allDepts && !dept && row.assigned_user != null && db.asNumericId(row.assigned_user) !== uid) {
     throw new AppError('FORBIDDEN', 'Muc fallback da chi dinh cho nguoi khac', 403);
   }
   // Cap nhat NGUYEN TU: 2 nguoi tiep quan dong thoi => chi 1 thang.
   const claim = await c.run(
-    "UPDATE ai_fallback SET status='taken_over', assigned_user=?, resolution_note=? WHERE id=? AND status='open'",
-    [user.id, note ? String(note).slice(0, 500) : null, id]
+    "UPDATE ai_fallback SET status='taken_over', assigned_user=?, resolution_note=? WHERE id=? AND status='open' AND task_id IS NOT DISTINCT FROM ?::bigint AND assigned_user IS NOT DISTINCT FROM ?::bigint",
+    [uid, note ? String(note).slice(0, 500) : null, id, row.task_id, row.assigned_user]
   );
   if (!Number(claim?.changes || 0)) throw new AppError('CONFLICT', 'Muc fallback vua duoc nguoi khac tiep quan', 409);
   if (row.task_id) {
-    const t = await c.get('SELECT * FROM ai_tasks WHERE id=?', [row.task_id]);
     await c.run('UPDATE ai_tasks SET assignee_user=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?',
-      [user.id, new Date().toISOString(), row.task_id]);
+      [uid, new Date().toISOString(), row.task_id]);
     await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,'human',?)",
-      [row.task_id, t ? t.status : null, t ? t.status : 'assigned', user.username || 'human', String(note || 'Nguoi tiep quan tu fallback').slice(0, 300)]);
+      [row.task_id, task.status, task.status, user.username || 'human', String(note || 'Nguoi tiep quan tu fallback').slice(0, 300)]);
   }
   return c.get('SELECT * FROM ai_fallback WHERE id=?', [id]);
 }

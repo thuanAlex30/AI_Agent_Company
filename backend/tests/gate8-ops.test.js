@@ -24,11 +24,17 @@ test('V29 abandoned scheduler window stops at five attempts', async t => {
   const db = require('../src/common/db');
   const day = new Date(Date.UTC(2100, 0, 1 + Math.floor(Math.random() * 100000))).toISOString().slice(0,10);
   await db.query("INSERT INTO scheduler_runs(job_name,window_key,attempts) VALUES('cleanup',?,5)", [day]);
+  const orphan = day + ':interrupted';
+  await db.query("INSERT INTO scheduler_runs(job_name,window_key) VALUES('cleanup',?)", [orphan]);
   const run = t.mock.method(db, 'run', async () => { throw new Error('Unexpected cleanup'); });
   await scheduler.dailyJobs(new Date(day + 'T04:00:00+07:00'));
   assert.equal(run.mock.callCount(),0);
   const row = await db.get("SELECT status,attempts FROM scheduler_runs WHERE job_name='cleanup' AND window_key=?", [day]);
   assert.deepEqual(row, {status:'failed',attempts:5});
+  assert.equal(scheduler.schedulerStatus().last.cleanup.terminal, true);
+  const prior = await db.get("SELECT status,finished_at FROM scheduler_runs WHERE job_name='cleanup' AND window_key=?", [orphan]);
+  assert.equal(prior.status, 'failed');
+  assert.ok(prior.finished_at);
 });
 
 test('g8-1: withLeader chi cho 1 nguoi chay, lock duoc giai phong (C6)', async () => {

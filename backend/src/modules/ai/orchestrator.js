@@ -693,6 +693,7 @@ async function processEvent(ev, signal) {
     const outcome = result.deferred ? 'deferred' : 'dead_letter';
     return { ...result, status: outcome, outcome };
   }
+  if (failure?.code === 'COMMIT_UNKNOWN') throw failure;
   if (lost || result?.stale || failure?.code === 'STALE_CLAIM') return stale;
   const cancelled = !!signal?.aborted && !result;
   const error = failure && !cancelled ? String(failure.message || failure).slice(0, 200) : null;
@@ -720,7 +721,8 @@ async function runOnce({ limit = MAX_EVENTS_PER_RUN, signal } = {}) {
     } catch (err) {
       // Unknown commit outcome: let the lease expire. Never ACK a second time.
       logger.error('ai event settle fail', { event_id: ev.id, code: err.code });
-      results.push({ ...meta, status: 'failed', outcome: 'failed' });
+      const outcome = err.code === 'COMMIT_UNKNOWN' ? 'unknown' : 'failed';
+      results.push({ ...meta, status: outcome, outcome });
       break;
     }
   }
@@ -856,7 +858,7 @@ async function seedDailyEvents() {
   const od = await db.get("SELECT COUNT(*) c, SUM(amount-paid) s FROM debts WHERE type='receivable' AND status IN ('open','overdue') AND amount > paid AND due_date < ?", [day]);
   if (Number(od?.c || 0) > 0) {
     seeds.push({ event_type: 'debt_overdue', entity_type: 'debts', entity_id: null, dept_code: 'finance',
-      payload: { count: Number(od.c), amount: Number(od.s || 0) }, dedupe_key: `debt_overdue:${day}` });
+      payload: { count: Number(od.c), amount: od.s ?? 0 }, dedupe_key: `debt_overdue:${day}` });
   }
   // 2) Ton kho duoi nguong (ton la tong stock_moves, nguong la stock_alert).
   const low = await db.get(

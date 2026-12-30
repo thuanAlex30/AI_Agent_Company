@@ -25,7 +25,8 @@ const db = require('../src/db');
 const provider = require('../src/ai/provider');
 
 const ROOT = path.join(__dirname, '..');
-const BATCH = Number(process.env.INGEST_BATCH || 16);
+const { embeddingSpace, dim } = require('../src/ai/embeddings');
+const BATCH = Math.min(128, Math.max(1, Math.trunc(Number(process.env.INGEST_BATCH)) || 16));
 
 /** Doc 1 thu muc .md => [{source, title, body, contentHash}] */
 function chunksOfDir(dir, scope) {
@@ -56,9 +57,9 @@ function chunksOfDir(dir, scope) {
  */
 async function hasVectorColumn() {
   const row = await db.get(
-    "SELECT udt_name FROM information_schema.columns WHERE table_name='kb_chunks' AND column_name='embedding'"
+    "SELECT atttypmod FROM pg_attribute WHERE attrelid='kb_chunks'::regclass AND attname='embedding' AND atttypid=to_regtype('vector')"
   );
-  return Boolean(row && row.udt_name === 'vector');
+  return Number(row?.atttypmod) === dim();
 }
 
 async function embedBatch(texts) {
@@ -66,7 +67,7 @@ async function embedBatch(texts) {
   const out = await provider.embed({ input: texts });
   // Loi embedding => null: chunk van duoc ghi text + hash, KHONG mat du lieu.
   if (!out.ok) {
-    console.warn('[ingest] embedding that bai:', JSON.stringify(out.error), '- ghi text khong kem vector');
+    console.warn('[ingest] embedding unavailable, skipping vector update');
     return texts.map(() => null);
   }
   return out.vectors;
@@ -78,16 +79,18 @@ function vecLiteral(v) {
 
 async function ingestScope(scope, dir, { prune = false, reembed = false } = {}) {
   const canEmbed = await hasVectorColumn();
+  const space = embeddingSpace();
   if (!canEmbed) console.log('[ingest] kb_chunks.embedding khong phai kieu vector (chua cai pgvector) — chi ghi text + hash');
   const chunks = chunksOfDir(dir, scope);
-  const existing = await db.query('SELECT source, content_hash, (embedding IS NOT NULL) AS has_vec FROM kb_chunks WHERE scope=?', [scope]);
+  const existing = await db.query('SELECT source, content_hash, embedding_space, (embedding IS NOT NULL) AS has_vec FROM kb_chunks WHERE scope=?', [scope]);
   const existingMap = new Map(existing.map((r) => [r.source, r]));
   const keep = new Set(chunks.map((c) => c.source));
 
   // Embed lai khi: noi dung doi, hoac chunk chua co vector, hoac --reembed.
   const toEmbed = chunks.filter((c) => {
-    if (reembed) return true;
     const prev = existingMap.get(c.source);
+    // Switch spaces for unchanged documents only on explicit re-embedding.
+    if (reembed && canEmbed && prev?.embedding_space !== space) return true;
     return !prev || prev.content_hash !== c.contentHash || !prev.has_vec;
   });
   console.log(`[ingest] ${scope}: ${chunks.length} chunk, ${toEmbed.length} can embed (${chunks.length - toEmbed.length} khong doi)`);
@@ -99,20 +102,22 @@ async function ingestScope(scope, dir, { prune = false, reembed = false } = {}) 
     for (let j = 0; j < batch.length; j++) {
       const c = batch[j];
       const v = vectors[j];
-      if (v) {
+      if (v && space === embeddingSpace() && v.length === dim() && v.every(Number.isFinite)) {
         await db.run(
-          `INSERT INTO kb_chunks(scope, source, title, body, content_hash, embedding, updated_at)
-           VALUES(?,?,?,?,?,?::vector,CURRENT_TIMESTAMP)
+          `INSERT INTO kb_chunks(scope, source, title, body, content_hash, embedding, embedding_space, updated_at)
+           VALUES(?,?,?,?,?,?::vector,?,CURRENT_TIMESTAMP)
            ON CONFLICT(scope, source) DO UPDATE SET title=EXCLUDED.title, body=EXCLUDED.body,
-             content_hash=EXCLUDED.content_hash, embedding=EXCLUDED.embedding, updated_at=CURRENT_TIMESTAMP`,
-          [scope, c.source, c.title, c.body, c.contentHash, vecLiteral(v)]
+             content_hash=EXCLUDED.content_hash, embedding=EXCLUDED.embedding,
+             embedding_space=EXCLUDED.embedding_space, updated_at=CURRENT_TIMESTAMP`,
+          [scope, c.source, c.title, c.body, c.contentHash, vecLiteral(v), space]
         );
       } else {
         await db.run(
           `INSERT INTO kb_chunks(scope, source, title, body, content_hash, updated_at)
            VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)
            ON CONFLICT(scope, source) DO UPDATE SET title=EXCLUDED.title, body=EXCLUDED.body,
-             content_hash=EXCLUDED.content_hash, updated_at=CURRENT_TIMESTAMP`,
+             content_hash=EXCLUDED.content_hash, embedding=NULL, embedding_space=NULL, updated_at=CURRENT_TIMESTAMP
+             WHERE kb_chunks.content_hash IS DISTINCT FROM EXCLUDED.content_hash`,
           [scope, c.source, c.title, c.body, c.contentHash]
         );
       }

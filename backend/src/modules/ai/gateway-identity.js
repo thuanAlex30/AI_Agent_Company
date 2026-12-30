@@ -53,11 +53,11 @@ async function lockExecutor(conn, actor, agent) {
 async function resolveExecutorAgent(conn, user, opts = {}) {
   const requested = opts.requestedAgent ? String(opts.requestedAgent).trim().slice(0, 40) : null;
   const registry = require('./registry');
-  const taskId = opts.taskId == null ? null : Number(opts.taskId);
+  const taskId = require('../../common/db').asNumericId(opts.taskId);
 
   // 1. Co task: agent phai dung la agent duoc giao task do.
-  if (taskId !== null) {
-    if (!Number.isSafeInteger(taskId) || !/^[1-9]\d*$/.test(String(opts.taskId))) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
+  if (opts.taskId != null) {
+    if (taskId == null || !/^[1-9]\d*$/.test(String(opts.taskId))) throw new AppError('VALIDATION', 'task_id khong hop le', 400);
     const task = await conn.get(
       'SELECT id, code, status, dept_code, assignee_agent, assignee_user, autonomy_level FROM ai_tasks WHERE id=?', [taskId]
     );

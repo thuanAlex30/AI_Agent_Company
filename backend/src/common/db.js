@@ -138,6 +138,7 @@ function qmarksToPg(sql, params, tokens) {
 }
 
 const NO_ID_TABLES = new Set([
+  'finance_operations', 'purchase_order_items', 'purchase_receipt_items', 'scheduler_runs',
   'products',          // khoa: sku
   'departments',       // khoa: code
   'resource_dept',     // khoa: (table_name, record_id)
@@ -326,6 +327,9 @@ async function findByIdOrCode(dbOrConn, table, value, opts = {}) {
   const cols = opts.cols || '*';
   const idCol = opts.idCol || 'id';
   const codeCol = opts.codeCol || 'code';
+  if (table !== 'services' || idCol !== 'id' || codeCol !== 'code' ||
+      (cols !== '*' && !cols.split(',').every(col => ['id','code','name','type','price','unit','description','is_published'].includes(col.trim()))))
+    throw new AppError('VALIDATION', 'Trường tra cứu không hợp lệ.', 400);
   const numId = asNumericId(value);
   const raw = value == null ? null : String(value).trim();
   if (numId != null) {
@@ -341,9 +345,11 @@ async function findByIdOrCode(dbOrConn, table, value, opts = {}) {
 // ---------------------------------------------------------------------------
 function activeTransaction() {
   const context = txStore.getStore();
-  return context?.active ? context : null;
+  if (context && !context.active) throw new AppError('TX_CLOSED', 'Giao dịch đã đóng.', 409);
+  return context || null;
 }
 let transactionRetries = 0;
+let transactionFailures = 0;
 let unknownCommits = 0;
 function unknownCommit() {
   unknownCommits++;
@@ -368,16 +374,26 @@ async function tx(fn, opts = {}) {
     const client = await getPool().connect();
     // mot client = mot lan BEGIN/COMMIT/ROLLBACK va CHI 1 lan release. Khong
     // goi release o nhanh catch/retry (finally ben duoi da lo phan bo).
-    let released = false, committing = false;
-    const execute = (sql, params) => {
-      if (released || committing) throw new AppError('TX_CLOSED', 'Giao dịch đã đóng.', 409);
+    let released = false, committing = false, active = false, pending = 0, broken = false;
+    const onError = () => { broken = true; };
+    client.on?.('error', onError);
+    const execute = async (sql, params) => {
+      if (!active || released || committing) throw new AppError('TX_CLOSED', 'Giao dịch đã đóng.', 409);
+      if (broken) throw new AppError('DB_UNAVAILABLE', 'Kết nối đã đóng.', 503);
       checkDeadline();
-      return client.query(sql, params);
+      pending++;
+      try {
+        return await client.query(sql, params);
+      } catch (err) {
+        if (err.message === 'Query read timeout') broken = true;
+        throw err;
+      } finally { pending--; }
     };
     const releaseOnce = (err) => {
       if (released) return;
       released = true;
-      client.release(err);
+      client.removeListener?.('error', onError);
+      client.release(err || broken || undefined);
     };
     try {
       await client.query('BEGIN');
@@ -401,17 +417,22 @@ async function tx(fn, opts = {}) {
           await execute(`SAVEPOINT ${sp}`);
           try {
             const out = await inner(conn);
-            await client.query(`RELEASE SAVEPOINT ${sp}`);
+            await execute(`RELEASE SAVEPOINT ${sp}`);
             return out;
           } catch (e) {
-            await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
-            await client.query(`RELEASE SAVEPOINT ${sp}`);
+            await execute(`ROLLBACK TO SAVEPOINT ${sp}`);
+            await execute(`RELEASE SAVEPOINT ${sp}`);
             throw e;
           }
         },
         /** Insert idempotent: 1 cau lenh, khong "INSERT roi bat UNIQUE roi SELECT". */
         insertIdempotent: async (table, row, keyCol = 'idempotency_key') => {
           const cols = Object.keys(row || {});
+          if (!['orders', 'payments', 'transactions'].includes(table) ||
+              keyCol !== (table === 'transactions' ? 'bank_ref' : 'idempotency_key') ||
+              !cols.every(name => /^[a-z_][a-z0-9_]*$/.test(name))) {
+            throw new AppError('VALIDATION', 'Đích ghi giao dịch không hợp lệ.', 400);
+          }
           if (!cols.length) throw new AppError('VALIDATION', 'insertIdempotent can row khong rong', 400);
           if (!cols.includes(keyCol)) throw new AppError('VALIDATION', `insertIdempotent thieu khoa ${keyCol}`, 400);
           const vals = cols.map((k) => row[k]);
@@ -430,14 +451,16 @@ async function tx(fn, opts = {}) {
         },
       };
       // Ham module-level trong tx phai dung cung client (khong lay connection khac).
-      conn.active = true;
+      active = conn.active = true;
       let out;
       try {
         const guard = mutationGuard.getStore();
         if (guard) await guard(conn);
         out = await txStore.run(conn, () => fn(conn));
       }
-      finally { conn.active = false; }
+      finally { active = conn.active = false; }
+      if (pending) throw new AppError('TX_PENDING', 'Giao dịch còn truy vấn chưa hoàn tất.', 500);
+      if (broken) throw new AppError('DB_UNAVAILABLE', 'Kết nối đã đóng.', 503);
       checkDeadline();
       committing = true;
       const result = await client.query('COMMIT');
@@ -445,6 +468,7 @@ async function tx(fn, opts = {}) {
       if (result.command === 'ROLLBACK') throw new AppError('TX_ABORTED', 'Giao dịch đã bị hủy.', 500);
       return out;
     } catch (e) {
+      transactionFailures++;
       // A transport failure after COMMIT was sent is not evidence of rollback.
       const serverRejected = (e.severity === 'ERROR' && /^[0-9A-Z]{5}$/.test(e.code || '') &&
         !/^(08|57P|40003)/.test(e.code)) || ['40001', '40P01'].includes(e.code);
@@ -454,7 +478,7 @@ async function tx(fn, opts = {}) {
       }
       // The socket may still be busy after pg's client-side read deadline.
       // Discard it instead of queueing a rollback behind an unresponsive query.
-      if (e.message === 'Query read timeout') {
+      if (pending || broken || e.message === 'Query read timeout') {
         releaseOnce(e);
         throw new AppError('DB_UNAVAILABLE', 'Dịch vụ dữ liệu tạm thời không khả dụng.', 503);
       }
@@ -491,7 +515,7 @@ module.exports = {
     const pool = getPool();
     const max = pool.options.max;
     return { total:pool.totalCount, idle:pool.idleCount, waiting:pool.waitingCount, max,
-      utilization:(pool.totalCount-pool.idleCount)/max, transactionRetries, unknownCommits };
+      utilization:(pool.totalCount-pool.idleCount)/max, transactionRetries, transactionFailures, unknownCommits };
   },
   getPool, closePool,
 };

@@ -36,13 +36,14 @@ const PLAN_MODEL = () => process.env.OPENROUTER_MODEL_PLAN || REASONING_MODEL();
 const SUMMARY_MODEL = () => process.env.OPENROUTER_MODEL_SUMMARY || REASONING_MODEL();
 const INTELLIGENCE_MODEL = () => process.env.OPENROUTER_MODEL_INTELLIGENCE || REASONING_MODEL();
 
-const TIMEOUT_MS = () => Math.max(1000, Number(process.env.OPENROUTER_TIMEOUT_MS || 30000));
+const TIMEOUT_MS = () => Math.max(1000, bounded(process.env.OPENROUTER_TIMEOUT_MS, 30000, 3600000));
 const MAX_ATTEMPTS = () => 1 + Math.min(8, Math.max(0, Math.trunc(Number(process.env.OPENROUTER_MAX_RETRIES ?? 2)) || 0));
 const BASE_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_BASE_MS || 500));
 const MAX_DELAY_MS = () => Math.max(0, Number(process.env.OPENROUTER_RETRY_MAX_MS || 8000));
 const bounded = (value, fallback, max) => Math.min(max, Math.max(1, Math.trunc(Number(value)) || fallback));
 const MAX_INPUT_CHARS = () => bounded(process.env.OPENROUTER_MAX_INPUT_CHARS, 24000, 1000000);
 const MAX_RESPONSE_BYTES = () => bounded(process.env.OPENROUTER_MAX_RESPONSE_BYTES, 1048576, 16777216);
+const validTokenLimit = n => Number.isSafeInteger(n) && n > 0 && n <= 1048576;
 const MAX_QUEUE = () => Math.min(4096, Math.max(0, Math.trunc(Number(process.env.OPENROUTER_MAX_QUEUE ?? 64)) || 0));
 const QUEUE_TIMEOUT_MS = () => bounded(process.env.OPENROUTER_QUEUE_TIMEOUT_MS, 10000, 3600000);
 const STREAM_IDLE_MS = () => bounded(process.env.OPENROUTER_STREAM_IDLE_MS, 15000, 3600000);
@@ -438,6 +439,7 @@ async function postJson(path, body, { timeoutMs, signal, ledger } = {}) {
  */
 async function chat(opts = {}) {
   const { task = 'reasoning', messages, maxTokens = budgetFor(task), temperature = 0, json = false, responseSchema = null, timeoutMs = TIMEOUT_MS(), signal = null, cacheTtlMs = CACHE_TTL_MS() } = opts;
+  if (!validTokenLimit(maxTokens)) return { ok:false, latencyMs:0, retries:0, error:{ kind:'invalid_request' } };
 
   if (!API_KEY()) return { ok: false, latencyMs: 0, retries: 0, error: { kind: 'not_configured' } };
 
@@ -585,6 +587,7 @@ async function* streamChat(opts = {}) {
   const task = opts.task || 'cskh';
   const messages = clampInput(opts.messages || []);
   const maxTokens = opts.maxTokens ?? budgetFor(task);
+  if (!validTokenLimit(maxTokens)) throw Object.assign(new Error('Invalid token budget'), { code:'INVALID_REQUEST' });
   const ledger = { requestKey: crypto.randomUUID(), model: modelFor(task), task, messages, maxTokens };
   const deadline = requestDeadline(opts.timeoutMs ?? TIMEOUT_MS(), opts.signal);
   const started = Date.now();

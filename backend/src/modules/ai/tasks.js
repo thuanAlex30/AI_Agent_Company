@@ -105,7 +105,7 @@ async function createTask(conn, {
 
   if (idempotency_key) {
     const dup = await c.get('SELECT * FROM ai_tasks WHERE idempotency_key=?', [idempotency_key]);
-    if (dup && parent_task_id && Number(dup.parent_task_id) !== Number(parent_task_id)) {
+    if (dup && parent_task_id && String(dup.parent_task_id) !== String(parent_task_id)) {
       throw new AppError('CONFLICT', 'Task da thuoc ve yeu cau khac', 409);
     }
     if (dup) return { ...dup, deduped: true };
@@ -296,7 +296,7 @@ async function scanSlaBreaches(conn, { now = new Date().toISOString(), maxBatche
       [now, cursor, BATCH]
     );
     if (!rows.length) break;
-    cursor = Number(rows[rows.length - 1].id);
+    cursor = rows[rows.length - 1].id;
     checked += rows.length;
     for (const t of rows) {
       // Khong nem loi ca lan quet vi 1 task o trang thai khong chuyen duoc:
@@ -335,10 +335,10 @@ async function openFallbackOnce(c, { taskId = null, agentKey = null, reason, sev
      ON CONFLICT (task_id) WHERE task_id IS NOT NULL AND status IN ('open','taken_over') DO NOTHING`,
     [taskId, agentKey, String(reason).slice(0, 500), severity, p]
   );
-  if (Number(r?.changes || 0) === 1) return Number(r.lastInsertRowid);
+  if (Number(r?.changes || 0) === 1) return r.lastInsertRowid;
   if (taskId == null) return null;
   const row = await conn.get("SELECT id FROM ai_fallback WHERE task_id=? AND status IN ('open','taken_over') ORDER BY id LIMIT 1", [taskId]);
-  return row ? Number(row.id) : null;
+  return row?.id ?? null;
 }
 
 /**

@@ -36,70 +36,73 @@ async function strictAll(c, sql, params) {
  * Khong dung COUNT(*) > 0 lam bang chung: nghiep vu phai khop SO LUONG va GIA TRI.
  */
 async function checkFulfillment(c, orderId, sc = null) {
-  const o = await strictGet(c, 'SELECT * FROM orders WHERE id=?', [Number(orderId)]);
-  if (!o) return { found: false, order_id: Number(orderId) };
+  const o = await strictGet(c, 'SELECT * FROM orders WHERE id=?', [db.asNumericId(orderId)]);
+  if (!o) return { found: false, order_id: db.asNumericId(orderId) };
   // Only movements whose ownership is proven by the ledger.
   const stockOutRows = await strictAll(c,
-    'SELECT product_sku, SUM(qty) q FROM order_stock_moves WHERE order_id=? AND qty < 0 GROUP BY product_sku', [Number(orderId)]);
+    'SELECT product_sku, SUM(qty) q FROM order_stock_moves WHERE order_id=? AND qty < 0 GROUP BY product_sku', [db.asNumericId(orderId)]);
   const shipments = await strictAll(c,
-    'SELECT id, order_id, status, tracking_code FROM shipments WHERE order_id=?', [Number(orderId)]);
+    'SELECT id, order_id, status, tracking_code FROM shipments WHERE order_id=?', [db.asNumericId(orderId)]);
   const debts = await strictAll(c,
-    "SELECT id, order_id, amount, paid, status FROM debts WHERE order_id=? AND type='receivable'", [Number(orderId)]);
+    "SELECT id, order_id, amount, paid, status FROM debts WHERE order_id=? AND type='receivable'", [db.asNumericId(orderId)]);
   const tickets = await strictAll(c,
-    'SELECT id, code, status, order_id FROM tickets WHERE order_id=?', [Number(orderId)]);
+    'SELECT id, code, status, order_id FROM tickets WHERE order_id=?', [db.asNumericId(orderId)]);
   const payments = await strictGet(c,
-    'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM payments WHERE order_id=?', [Number(orderId)]);
+    'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM payments WHERE order_id=?', [db.asNumericId(orderId)]);
 
   // So luong XUAT KHO KY VONG: explode combo giong issueStockForOrder (dong nguon).
-  const lines = await strictAll(c, 'SELECT product_sku, qty FROM order_items WHERE order_id=? ORDER BY id', [Number(orderId)]);
-  const expectedOut = new Map();
-  for (const ln of lines) {
-    const p = await strictGet(c, 'SELECT sku, is_combo FROM products WHERE sku=?', [ln.product_sku]);
-    if (p && p.is_combo) {
-      const parts = await strictAll(c, 'SELECT child_sku, qty FROM product_combos WHERE parent_sku=?', [ln.product_sku]);
-      for (const pt of parts) expectedOut.set(pt.child_sku, Number(expectedOut.get(pt.child_sku) || 0) + Number(pt.qty) * Number(ln.qty));
-    } else {
-      expectedOut.set(ln.product_sku, Number(expectedOut.get(ln.product_sku) || 0) + Number(ln.qty));
-    }
+  const expected = await strictAll(c,
+    `SELECT CASE WHEN p.is_combo THEN part.child_sku ELSE i.product_sku END AS sku,
+            SUM(i.qty::numeric * CASE WHEN p.is_combo THEN part.qty ELSE 1 END) AS qty
+       FROM order_items i JOIN products p ON p.sku=i.product_sku
+       LEFT JOIN product_combos part ON p.is_combo AND part.parent_sku=p.sku
+      WHERE i.order_id=? GROUP BY 1 ORDER BY 1`, [db.asNumericId(orderId)]);
+  const actualOut = new Map(stockOutRows.map(r => [r.product_sku, -BigInt(r.q)]));
+  const stockShort = [];
+  let excess = false;
+  for (const { sku, qty } of expected) {
+    if (sku == null || qty == null) continue;
+    const actual = actualOut.get(sku) ?? 0n;
+    if (actual < BigInt(qty)) stockShort.push({ sku, expected:qty,
+      actual:actual <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(actual) : String(actual) });
+    if (actual > BigInt(qty)) excess = true;
+    actualOut.delete(sku);
   }
-  const actualOut = new Map(stockOutRows.map((r) => [r.product_sku, Math.abs(Number(r.q || 0))]));
-  const stockShort = [...expectedOut.entries()]
-    .filter(([sku, qty]) => Number(actualOut.get(sku) || 0) < Number(qty))
-    .map(([sku, qty]) => ({ sku, expected: Number(qty), actual: Number(actualOut.get(sku) || 0) }));
 
   const needsRelease = !['pending_approval', 'draft', 'cancelled', 'rejected'].includes(String(o.fulfillment_status || ''));
   const out = {
     found: true,
-    order_id: Number(o.id),
+    order_id: db.asNumericId(o.id),
     code: o.code,
-    amount: Number(o.amount || 0),
+    amount: o.amount ?? 0,
     source: o.source || null,
     fulfillment_status: o.fulfillment_status || null,
     payment_status: o.payment_status || null,
     released_at: o.released_at || null,
     stock_out_moves: stockOutRows.length,
-    stock_expected: [...expectedOut.entries()].map(([sku, qty]) => ({ sku, qty: Number(qty) })),
+    stock_expected: expected,
     stock_short: stockShort,
-    shipments: shipments.map((s) => ({ id: Number(s.id), order_id: Number(s.order_id), status: s.status, tracking_code: s.tracking_code || null })),
-    debts: debts.map((d) => ({ id: Number(d.id), order_id: d.order_id == null ? null : Number(d.order_id), amount: Number(d.amount || 0), paid: Number(d.paid || 0), status: d.status })),
-    tickets: tickets.map((t) => ({ id: Number(t.id), code: t.code, status: t.status, order_id: t.order_id == null ? null : Number(t.order_id) })),
-    paid_sum: Number(payments?.s || 0),
+    shipments: shipments.map((s) => ({ id: db.asNumericId(s.id), order_id: db.asNumericId(s.order_id), status: s.status, tracking_code: s.tracking_code || null })),
+    debts: debts.map((d) => ({ id: db.asNumericId(d.id), order_id: d.order_id == null ? null : db.asNumericId(d.order_id), amount: d.amount ?? 0, paid: d.paid ?? 0, status: d.status })),
+    tickets: tickets.map((t) => ({ id: db.asNumericId(t.id), code: t.code, status: t.status, order_id: t.order_id == null ? null : db.asNumericId(t.order_id) })),
+    paid_sum: payments?.s ?? 0,
     payment_count: Number(payments?.n || 0),
   };
   // Thieu gi (chi tinh khi don DA duoc release/khong cho duyet).
   const gaps = [];
   if (needsRelease) {
-    if (stockShort.length) gaps.push('stock_not_issued');
+    if (stockShort.length || !expected.length || expected.some(row => !row.sku || row.qty == null)) gaps.push('stock_not_issued');
+    if (excess || actualOut.size) gaps.push('stock_mismatch');
     // Van don phai thuoc DUNG don va con hieu luc (khong phai ban da huy).
-    if (!out.shipments.some((s) => s.status !== 'cancelled' && s.order_id === Number(orderId))) gaps.push('no_shipment');
+    if (!out.shipments.some((s) => s.status !== 'cancelled' && s.order_id === db.asNumericId(orderId))) gaps.push('no_shipment');
     // Cong no phai thu phai khop gia tri don (khong chi "co 1 dong").
     const receivable = out.debts.filter((d) => String(d.status) !== 'cancelled');
     if (!receivable.length) gaps.push('no_receivable');
-    else if (!receivable.some((d) => d.amount === out.amount)) gaps.push('receivable_mismatch');
+    else if (receivable.reduce((sum, d) => sum + BigInt(d.amount), 0n) !== BigInt(out.amount)) gaps.push('receivable_mismatch');
   }
   // Payment phai doi chieu LEDGER, khong chi tin payment_status.
-  if (out.payment_status === 'paid' && out.paid_sum < out.amount) gaps.push('payment_status_mismatch');
-  if (['unpaid', 'partial'].includes(String(out.payment_status)) && out.paid_sum >= out.amount && out.amount > 0) {
+  if (out.payment_status === 'paid' && BigInt(out.paid_sum) !== BigInt(out.amount)) gaps.push('payment_status_mismatch');
+  if (['unpaid', 'partial'].includes(String(out.payment_status)) && BigInt(out.paid_sum) >= BigInt(out.amount) && out.amount > 0) {
     gaps.push('ledger_exceeds_status');
   }
   out.gaps = gaps;
@@ -126,7 +129,7 @@ async function checkFulfillment(c, orderId, sc = null) {
  * Khong nem loi cho du lieu chua dat (worker tiep tuc cho), NHUNG loi DB nem len.
  */
 async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
-  const oid = Number(orderId);
+  const oid = db.asNumericId(orderId);
   const order = await strictGet(c,
     'SELECT id, code, amount, fulfillment_status, status, released_at, updated_at FROM orders WHERE id=?', [oid]);
   if (!order) {
@@ -141,11 +144,11 @@ async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
   const ap = approvalId
     ? await strictGet(c,
       "SELECT id, ref_type, ref_id, status, decided_by, decided_at, level, requester, note, decision_note FROM approvals WHERE id=?",
-      [Number(approvalId)])
+      [db.asNumericId(approvalId)])
     : await strictGet(c,
       "SELECT id, ref_type, ref_id, status, decided_by, decided_at, level, requester, note, decision_note FROM approvals WHERE ref_type='order' AND ref_id=? ORDER BY id DESC LIMIT 1",
       [oid]);
-  const belongsToOrder = !!(ap && String(ap.ref_type) === 'order' && Number(ap.ref_id) === oid);
+  const belongsToOrder = !!(ap && String(ap.ref_type) === 'order' && db.asNumericId(ap.ref_id) === oid);
   const decided = !!(ap && ['approved', 'rejected'].includes(String(ap.status)));
   const decisionOk = !!(ap && belongsToOrder && decided && ap.decided_by != null && ap.decided_at != null);
   const decision = String(ap?.status || '');
@@ -164,7 +167,7 @@ async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
 
   // 3. SEPARATION OF DUTIES.
   const approverIsRequester = !!(ap && ap.decided_by != null && ap.requester != null
-    && Number(ap.decided_by) === Number(ap.requester));
+    && db.asNumericId(ap.decided_by) === db.asNumericId(ap.requester));
   const separationOk = !!ap && ap.decided_by != null && !approverIsRequester;
 
   // 4. AUDIT — audit_log cua CHINH approval nay, dung action va dung quyet dinh.
@@ -188,10 +191,10 @@ async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
     && new Date(order.released_at).getTime() >= new Date(ap.decided_at).getTime() - 1000);
 
   const sections = {
-    decision: { ok: decisionOk, approval_id: ap ? Number(ap.id) : null, belongs_to_order: belongsToOrder, status: ap?.status ?? null },
+    decision: { ok: decisionOk, approval_id: ap ? db.asNumericId(ap.id) : null, belongs_to_order: belongsToOrder, status: ap?.status ?? null },
     authority: { ok: authorityOk, decided_by: ap?.decided_by ?? null, level: ap?.level ?? null, decider: actorInfo },
     separation: { ok: separationOk, approver_is_requester: approverIsRequester, requester: ap?.requester ?? null },
-    audit: { ok: auditOk, audit_id: audit ? Number(audit.id) : null, expected_status: decided ? decision : null },
+    audit: { ok: auditOk, audit_id: audit ? db.asNumericId(audit.id) : null, expected_status: decided ? decision : null },
     release: { ok: releaseOk && releaseAfterDecision, released_at: order.released_at || null, fulfillment_status: order.fulfillment_status || null, after_decision: releaseAfterDecision },
   };
   const checks = Object.entries(sections).map(([k, v]) => ({ check: `approval.${k}`, ok: !!v.ok, detail: v }));
@@ -217,12 +220,12 @@ async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
     sections,
     checks,
     approval: ap ? {
-      id: Number(ap.id), status: ap.status, decided_by: ap.decided_by, decided_at: ap.decided_at,
-      level: ap.level, requester: ap.requester ?? null, ref_type: ap.ref_type, ref_id: Number(ap.ref_id),
+      id: db.asNumericId(ap.id), status: ap.status, decided_by: ap.decided_by, decided_at: ap.decided_at,
+      level: ap.level, requester: ap.requester ?? null, ref_type: ap.ref_type, ref_id: db.asNumericId(ap.ref_id),
     } : null,
     decider: actorInfo,
     order: {
-      id: Number(order.id), code: order.code, amount: Number(order.amount || 0),
+      id: db.asNumericId(order.id), code: order.code, amount: order.amount ?? 0,
       fulfillment_status: order.fulfillment_status, released_at: order.released_at || null,
       version: order.updated_at || null,
     },
@@ -233,7 +236,7 @@ async function verifyOrderApproval(c, orderId, { approvalId = null } = {}) {
 
 /** Phong ban cua 1 don: doc tu resource_dept (orders KHONG co cot dept_code). */
 async function orderDept(c, orderId) {
-  const row = await strictGet(c, 'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['orders', Number(orderId)]);
+  const row = await strictGet(c, 'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?', ['orders', db.asNumericId(orderId)]);
   return row ? row.dept_code : null;
 }
 
@@ -243,7 +246,7 @@ async function step(c, { planId, order, suffix, objective, dept, priority = 'nor
   const key = `order:${order.id}:${suffix}`;
   // Hanh dong va verification LA HAI PHAN RIENG: action thuc hien cong viec,
   // verification doc lai DB de xac nhan ket qua. Khong dung chung mot tool.
-  const bind = { order_id: orderId || Number(order.id), ...(extra && typeof extra === 'object' ? extra : {}) };
+  const bind = { order_id: orderId || db.asNumericId(order.id), ...(extra && typeof extra === 'object' ? extra : {}) };
   const instructions = tool
     ? JSON.stringify({ tool, args: args || {}, ...bind }).slice(0, 8000)
     : verification
@@ -309,8 +312,8 @@ async function assignToHuman(c, task, { dept, preferRole = null, excludeUserId =
  */
 async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
   const payload = (() => { try { return typeof ev.payload === 'object' && ev.payload ? ev.payload : JSON.parse(ev.payload || '{}'); } catch { return {}; } })();
-  const orderId = Number(payload.order_id || ev.entity_id || 0);
-  if (!Number.isInteger(orderId) || orderId <= 0) {
+  const orderId = db.asNumericId(payload.order_id || ev.entity_id || 0);
+  if (orderId == null) {
     return transaction(async (c) => {
       const plan = await createPlan(c, {
         objective: `Su kien ${ev.event_type} thieu order_id — khong the xu ly`,
@@ -328,7 +331,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
     const existing = await c.get('SELECT id, status FROM ai_plans WHERE trigger_event_id=? ORDER BY id LIMIT 1', [ev.id]);
     if (existing) {
       const t = await c.get('SELECT COUNT(*) n FROM ai_tasks WHERE plan_id=?', [existing.id]);
-      return { plan_id: Number(existing.id), status: existing.status, steps: [], deduped: true, tasks: Number(t?.n || 0) };
+      return { plan_id: db.asNumericId(existing.id), status: existing.status, steps: [], deduped: true, tasks: Number(t?.n || 0) };
     }
     const order = await strictGet(c, 'SELECT * FROM orders WHERE id=?', [orderId]);
     if (!order) {
@@ -383,7 +386,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
           extra: { approval_id: ap?.id ?? null },
         });
         const assigned = await assignToHuman(c, t, {
-          dept, preferRole: 'manager', excludeUserId: ap ? Number(ap.requester) : null,
+          dept, preferRole: 'manager', excludeUserId: ap ? db.asNumericId(ap.requester) : null,
         });
         await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
         await done(t);
@@ -411,7 +414,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
       // nguoi yeu cau. Chi gan khi pending/decided_by con trong — khong ghi de
       // quyet dinh that da co.
       const assigned = await assignToHuman(c, t, {
-        dept, preferRole: 'manager', excludeUserId: ap ? Number(ap.requester) : null,
+        dept, preferRole: 'manager', excludeUserId: ap ? db.asNumericId(ap.requester) : null,
       });
       await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
       await done(t);
@@ -504,7 +507,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
     if (!steps.length) {
       await c.run("UPDATE ai_plans SET status='completed', completed_at=? WHERE id=?", [new Date().toISOString(), plan.id]);
     }
-    return { plan_id: Number(plan.id), status: 'running', steps };
+    return { plan_id: db.asNumericId(plan.id), status: 'running', steps };
   });
 }
 

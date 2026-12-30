@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 require('dotenv').config();
 
-const MIG_DIR = path.join(__dirname, 'migrations');
+const { MIG_DIR, migrationFiles, fileVersion } = require('./migration-files');
 const SEED_LOCK_KEY = 827364519;
 
 /**
@@ -87,7 +87,7 @@ function splitStatements(sql) {
     }
     if (ch === ';') {
       if (inTrigger) {
-        if (/\bEND\s*;\s*$/i.test(buf)) {
+        if (/\bEND\s*;\s*$/i.test(buf) || /\bEXECUTE\s+(?:FUNCTION|PROCEDURE)\s+[^;]+\)\s*;\s*$/i.test(buf)) {
           const stmt = buf.trim();
           if (stmt) out.push(stmt);
           buf = '';
@@ -114,17 +114,6 @@ function stmtLabel(stmt) {
 // Loi "da ton tai" (chay lai migration tren DB da co schema) duoc bo qua;
 // moi loi khac phai nem ra.
 const IGNORABLE_PG = /(already exists|duplicate key value violates unique constraint)/i;
-
-/** Danh sach migration theo thu tu (chi *.postgres.sql). */
-function migrationFiles() {
-  return fs.readdirSync(MIG_DIR)
-    .filter((f) => f.endsWith('.postgres.sql'))
-    .sort();
-}
-
-function fileVersion(file) {
-  return file.replace('.postgres.sql', '');
-}
 
 function fileChecksum(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(path.join(MIG_DIR, file))).digest('hex');

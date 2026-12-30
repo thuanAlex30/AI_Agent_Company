@@ -195,6 +195,9 @@ function check(name, value, okResult) {
           `SELECT status,count(*)::text AS n, SUM(id)::text AS ids FROM ${table} GROUP BY status ORDER BY status`]),
         ['payment totals','SELECT method,SUM(amount)::text AS total FROM payments GROUP BY method ORDER BY method'],
         ['debt totals','SELECT type,SUM(amount)::text AS billed,SUM(paid)::text AS paid FROM debts GROUP BY type ORDER BY type'],
+        ['purchase quantities','SELECT purchase_order_id,sku,qty::text,received_qty::text FROM purchase_order_quantities ORDER BY purchase_order_id,sku'],
+        ['finance replay records','SELECT operation,COUNT(*)::text AS n FROM finance_operations GROUP BY operation ORDER BY operation'],
+        ['embedding spaces','SELECT embedding_space,COUNT(*)::text AS n FROM kb_chunks GROUP BY embedding_space ORDER BY embedding_space'],
         ['stock balances','SELECT product_sku,SUM(qty)::text AS qty FROM stock_moves GROUP BY product_sku ORDER BY product_sku'],
       ]) {
         const before = await src.query(sql);
@@ -204,6 +207,7 @@ function check(name, value, okResult) {
 
       // So dong tung bang quan trong: phai bang nguon (cung thoi diem doc).
       for (const t of ['users', 'employees', 'orders', 'approvals', 'stock_moves', 'payments',
+        'purchase_orders', 'purchase_order_items', 'purchase_receipts', 'purchase_receipt_items',
         'debts', 'notifications', 'ai_tasks', 'ai_events', 'audit_log', 'resource_dept', 'products', 'customers']) {
         const a = await one(src, `SELECT COUNT(*)::int n FROM ${t}`);
         const b = await one(dst, `SELECT COUNT(*)::int n FROM ${t}`);

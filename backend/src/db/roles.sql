@@ -21,7 +21,7 @@
 -- Ten DB lay tu ket noi hien tai neu khong truyen -v db.
 \if :{?db}
 \else
-  \set db `SELECT current_database()`
+  \set db :DBNAME
 \endif
 
 -- ---------------------------------------------------------------------------
@@ -37,14 +37,10 @@
 --   audit_log, order_lookup_tokens, unallocated_payments
 --     -> dieu tra bao mat / bi mat tra cuu.
 -- ---------------------------------------------------------------------------
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agent_ro') THEN
-    EXECUTE format('CREATE ROLE agent_ro LOGIN PASSWORD %L', :'agent_pw');
-  ELSE
-    EXECUTE format('ALTER ROLE agent_ro WITH LOGIN PASSWORD %L', :'agent_pw');
-  END IF;
-END $$;
+-- psql does not substitute variables inside a dollar-quoted function body.
+SELECT 'CREATE ROLE agent_ro' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='agent_ro')
+\gexec
+ALTER ROLE agent_ro LOGIN PASSWORD :'agent_pw';
 
 -- Khong superuser/createdb/createrole/bypassrls (chong leo thang quyen).
 ALTER ROLE agent_ro NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
@@ -135,14 +131,9 @@ GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq, ratings_id_seq,
 -- 3. ROLE backend_rw — toan quyen schema public cua DB nay, NHUNG khong tao
 --    duoc database/role khac (chong leo thang qua CREATE ROLE).
 -- ---------------------------------------------------------------------------
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'backend_rw') THEN
-    EXECUTE format('CREATE ROLE backend_rw LOGIN PASSWORD %L', :'backend_pw');
-  ELSE
-    EXECUTE format('ALTER ROLE backend_rw WITH LOGIN PASSWORD %L', :'backend_pw');
-  END IF;
-END $$;
+SELECT 'CREATE ROLE backend_rw' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='backend_rw')
+\gexec
+ALTER ROLE backend_rw LOGIN PASSWORD :'backend_pw';
 
 ALTER ROLE backend_rw NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 

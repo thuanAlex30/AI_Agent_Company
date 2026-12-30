@@ -3,7 +3,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useFormIdentity} from '../hooks/useFormIdentity.js';
 import {Link, useLocation, useSearchParams} from 'react-router-dom';
 import {lookupByToken, lookupOrder} from '../services/api.js';
-import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhoneVN, isPhoneVN, wholeVND} from '../utils/format.js';
+import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhoneVN, isPhoneVN, wholeVND, paymentStatusVN} from '../utils/format.js';
 import Field, {Input} from '../components/ui/Field.jsx';
 import Button from '../components/ui/Button.jsx';
 import VietQrBox from '../components/VietQrBox.jsx';
@@ -56,15 +56,16 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
     <dl className="purchase-details">
       {status && <div><dt>Đơn hàng</dt><dd>{ORDER_STATUS_VN[status] || status}</dd></div>}
       {fulfillment_status && <div><dt>{pickup ? 'Nhận tại quán' : 'Giao nhận'}</dt><dd>{ORDER_STATUS_VN[fulfillment_status] || fulfillment_status}</dd></div>}
-      {payment && <div><dt>Thanh toán</dt><dd>{ORDER_STATUS_VN[payment] || payment}</dd></div>}
+      <div><dt>Thanh toán</dt><dd>{paymentStatusVN(payment)}</dd></div>
       <div><dt>Tổng đơn</dt><dd>{fmtVND(data.amount)}</dd></div>
       {data.paid > 0 && <div><dt>Đã ghi nhận</dt><dd>{fmtVND(data.paid)}</dd></div>}
       {payable && <div><dt>{held ? 'Còn lại sau đối soát' : 'Còn phải trả'}</dt><dd>{fmtVND(remain)}</dd></div>}
     </dl>
     {held && <p className="alert" role="status">Đang xử lý {fmtVND(held_amount)}. Vui lòng không chuyển lại khoản này.</p>}
+    {data.refund_queued > 0 && <p className="alert" role="status">Đang chờ hoàn {fmtVND(data.refund_queued)}.</p>}
     {waiting && !closed && <p className="alert">Vui lòng chờ cửa hàng xác nhận trước khi thanh toán.</p>}
     {!closed && !waiting && !held && paid && <p className="alert ok">Đã thanh toán đủ.</p>}
-    {payable && !busy && !stale && <>
+    {payable && !busy && !stale && !(data.refund_queued > 0) && <>
       {data.pay_method === 'bank' && !held && (data.vietqr?.configured && wholeVND(data.vietqr.amount) === balance
         ? <VietQrBox vietqr={data.vietqr} code={data.code} amount={remain} onCopy={copy}/>
         : <p>Chưa có thông tin chuyển khoản cho đơn này. Hãy cập nhật trạng thái hoặc liên hệ hỗ trợ.</p>)}

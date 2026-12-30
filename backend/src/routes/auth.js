@@ -142,8 +142,6 @@ router.post('/logout', async (req, res) => {
 router.post('/logout-all', authenticate, async (req, res) => {
   try {
     const out = await logoutAll(req.user.id);
-    // REALTIME: dong MOI ket noi cua user (moi tab/thiet bi).
-    try { require('../common/notify-hub').closeUser(req.user.id, 'logout_all'); } catch { /* bo qua */ }
     const opts = cookieOptions(0);
     res.clearCookie('access_token', opts);
     res.clearCookie('refresh_token', opts);
@@ -185,9 +183,6 @@ router.post('/change-password', authenticate, changePasswordLimiter, async (req,
       (req.body && req.body.old_password) || null,
       (req.body && req.body.new_password) || null
     );
-    // REALTIME: mat khau doi => moi phien cu bi thu hoi => phai dong SSE,
-    // neu khong ke tan cong dang giu stream se tiep tuc doc thong bao.
-    try { require('../common/notify-hub').closeUser(req.user.id, 'password_changed'); } catch { /* bo qua */ }
     const opts = cookieOptions(0);
     res.clearCookie('access_token', opts);
     res.clearCookie('refresh_token', opts);

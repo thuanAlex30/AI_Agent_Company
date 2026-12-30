@@ -268,7 +268,7 @@ async function assertResourceScope(conn, user, table, id, { deptField } = {}) {
 async function assertBusinessScope(conn, user, table, id) {
   const db = conn && typeof conn.get === 'function' ? conn : require('./db');
   const rid = require('./db').asNumericId(id);
-  if (!Number.isSafeInteger(rid) || rid <= 0) throw new AppError('VALIDATION', 'ID khong hop le', 400);
+  if (rid == null) throw new AppError('VALIDATION', 'ID khong hop le', 400);
   const row = await db.get(
     'SELECT dept_code FROM resource_dept WHERE table_name=? AND record_id=?' + (conn ? ' FOR SHARE' : ''),
     [table, rid]
@@ -413,9 +413,10 @@ function requireScoped(perm, opts = {}) {
             if (code) enforceDept(req.user, code, opts.deptParam);
           }
           if (opts.selfOnly) {
-            const target = Number(req.params?.id);
-            const me = Number(req.user?.id);
-            if (Number.isInteger(target) && Number.isInteger(me) && target !== me) {
+            const { asNumericId } = require('./db');
+            const target = asNumericId(req.params?.id);
+            const me = asNumericId(req.user?.id);
+            if (target == null || me == null || target !== me) {
               throw new AppError('FORBIDDEN', 'Chi duoc thao tac tren du lieu cua chinh minh', 403);
             }
           }

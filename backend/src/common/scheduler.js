@@ -26,7 +26,7 @@ async function runWithCapacity(name, fn) {
   if (leaders >= maxLeaders) await new Promise((resolve) => waiting.push(resolve));
   else leaders += 1;
   try {
-    if (!stopping) return await withLeader(fn, name);
+    if (!stopping) return await withLeader(client => stopping ? undefined : fn(client), name);
   } finally {
     const next = waiting.shift();
     if (next) next();
@@ -47,7 +47,9 @@ async function withLeader(fn, name = 'tick') {
   client.on('error', onError);
   try {
     if (standalone) await client.connect();
-    const lock = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [key]);
+    // A lost reply can leave a session lock on the server. Never pool that session.
+    const lock = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [key])
+      .catch(err => { destroy = true; throw err; });
     held = !!lock.rows[0]?.ok;
     if (!held) return null;
     const result = await fn(client);
@@ -55,7 +57,10 @@ async function withLeader(fn, name = 'tick') {
     return result;
   } finally {
     try {
-      if (held) await client.query('SELECT pg_advisory_unlock($1)', [key]);
+      if (held && !destroy) {
+        const unlocked = await client.query('SELECT pg_advisory_unlock($1) AS ok', [key]);
+        if (unlocked.rows[0]?.ok !== true) destroy = true;
+      }
     } catch { destroy = true; }
     client.off('error', onError);
     if (standalone) await client.end();
@@ -66,6 +71,11 @@ async function withLeader(fn, name = 'tick') {
 // A running record may be reclaimed only after obtaining that job's session
 // lock. A crash releases the lock. A completed window is never replayed.
 async function runWindow(client, name, window, fn) {
+  // We own the job's session lock. A prior process may have died in a
+  // different window, which will never be claimed again by the current cron.
+  await client.query(`UPDATE scheduler_runs SET status='failed', finished_at=NOW()
+    WHERE job_name=$1 AND window_key<>$2 AND status='running'`, [name, window]);
+  if (stopping) return;
   const claim = await client.query(
     `INSERT INTO scheduler_runs(job_name,window_key) VALUES($1,$2)
      ON CONFLICT(job_name,window_key) DO UPDATE
@@ -76,8 +86,9 @@ async function runWindow(client, name, window, fn) {
     // The session lock proves no other runner owns this abandoned window.
     await client.query(`UPDATE scheduler_runs SET status='failed', finished_at=NOW()
       WHERE job_name=$1 AND window_key=$2 AND status='running' AND attempts>=5`, [name, window]);
-    const row = await client.query('SELECT status FROM scheduler_runs WHERE job_name=$1 AND window_key=$2', [name, window]);
-    last.set(name, { window, status: row.rows[0]?.status || 'unknown' });
+    const row = await client.query('SELECT status,attempts FROM scheduler_runs WHERE job_name=$1 AND window_key=$2', [name, window]);
+    const { status = 'unknown', attempts } = row.rows[0] || {};
+    last.set(name, { window, status, attempt: attempts, terminal: status === 'failed' && attempts >= 5 });
     return;
   }
   const attempt = claim.rows[0].attempts;
@@ -87,25 +98,33 @@ async function runWindow(client, name, window, fn) {
       'UPDATE scheduler_runs SET status=$1,finished_at=NOW() WHERE job_name=$2 AND window_key=$3 AND attempts=$4 AND status=\'running\'',
       [status, name, window, attempt]);
     if (result.rowCount !== 1) throw new Error('Scheduler window ownership changed');
-    last.set(name, { window, status, attempt, duration_ms:Math.round(performance.now()-started), finished_at: new Date().toISOString() });
+    last.set(name, { window, status, attempt, terminal: status === 'failed' && attempt >= 5,
+      duration_ms:Math.round(performance.now()-started), finished_at: new Date().toISOString() });
   };
   try {
+    if (stopping) throw new Error('Scheduler stopping');
     await fn();
   } catch (err) {
     await finish('failed');
     throw err;
   }
   // A lost completion acknowledgement must never overwrite a committed result.
-  await finish('completed');
+  try { await finish('completed'); }
+  catch (err) {
+    last.set(name, { window, status: 'unknown', attempt });
+    throw err;
+  }
 }
 
 function runJob(name, window, fn) {
   if (stopping || active.has(name)) return;
   const previous = last.get(name);
-  if (window && previous?.window === window && previous.status === 'completed') return;
+  if (window && previous?.window === window && (previous.status === 'completed' || previous.terminal)) return;
   const work = runWithCapacity(name, (client) => window ? runWindow(client, name, window, fn) : fn())
     .catch((err) => {
-      last.set(name, { window, status: 'failed', finished_at: new Date().toISOString() });
+      const current = last.get(name);
+      if (!current || current === previous || current.window !== window)
+        last.set(name, { window, status: 'failed', finished_at: new Date().toISOString() });
       logger.error('scheduler job failed', { name, window, code: err.code || 'JOB_FAILED' });
       return false;
     })
@@ -141,9 +160,10 @@ async function drainScheduler(timeoutMs = 10000) {
  * Tach ham de test goi truc tiep (khong phai cho cron).
  */
 async function cleanupRefreshTokens() {
-  const { run, toUtcDateTime } = require('./db');
-  const cutoff = toUtcDateTime(new Date(Date.now() - 30 * 86400000));
-  const now = new Date().toISOString();
+  const { run, nowISO } = require('./db');
+  const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+  // Migration 003 stores expires_at as local VN text, created_at is timestamptz.
+  const now = nowISO();
   const r = await run(
     'DELETE FROM refresh_tokens WHERE expires_at < ? OR (revoked IS TRUE AND created_at < ?)',
     [now, cutoff]
@@ -174,6 +194,7 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
   // Each page commits independently. The cursor advances only after commit.
   let afterId = 0;
   for (;;) {
+    if (stopping) throw new Error('Debt alert batch interrupted by shutdown');
     const page = await db.tx(async (c) => {
       const rows = await c.query(
         `SELECT id, type, amount, paid, due_date, status, customer_id FROM debts
@@ -196,6 +217,7 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
 
   let afterSku = null;
   for (;;) {
+    if (stopping) throw new Error('Stock alert batch interrupted by shutdown');
     const page = await db.tx(async (c) => {
       const rows = await c.query(
         `SELECT p.sku, p.name, p.stock_alert,
@@ -207,7 +229,7 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
       let count = 0;
       for (const p of rows) {
         const r = await notify.onStockLow(c, { product: { id: null, sku: p.sku, name: p.name },
-          stock: Number(p.stock), threshold: Number(p.stock_alert) });
+          stock: p.stock, threshold: p.stock_alert });
         count += r.ids.length;
       }
       return { count, next: rows.length === 200 ? rows.at(-1).sku : null };
@@ -226,11 +248,13 @@ async function pumpBusinessAlerts({ dueWindowDays = 3 } = {}) {
  * viec xu ly su kien, thuc thi task, SLA, realtime, thong bao, graph.
  */
 async function step(name, fn, out = null) {
+  if (stopping) throw new Error('AI tick interrupted by shutdown');
   try {
     return await fn();
   } catch (e) {
-    logger.error(`cron AI buoc "${name}" fail`, { msg: String(e.message || e).slice(0, 300) });
-    if (out && typeof out === 'object') out[name] = { error: String(e.message || e).slice(0, 200) };
+    const code = e.code || 'JOB_STEP_FAILED';
+    logger.error(`cron AI buoc "${name}" fail`, { code });
+    if (out && typeof out === 'object') out[name] = { error: code };
     return null;
   }
 }
@@ -323,7 +347,7 @@ async function dailyJobs(now = new Date()) {
   }
   if (minutes >= 210) jobs.push(runJob('cleanup', day, async () => {
     await cleanupRefreshTokens();
-    await db.query("DELETE FROM scheduler_runs WHERE started_at < NOW() - INTERVAL '30 days'");
+    await db.query("DELETE FROM scheduler_runs WHERE status<>'running' AND started_at < NOW() - INTERVAL '30 days'");
   }));
   if (minutes >= 480) {
     const finance = require('../modules/finance/service');

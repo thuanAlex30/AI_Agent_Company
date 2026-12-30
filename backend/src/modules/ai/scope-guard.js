@@ -13,6 +13,7 @@
 // Mot ban ghi khong co phong ban chi duoc thay khi co BANG CHUNG ve quyen truy
 // cap (nguoi xem la owner/assignee cua ban ghi do), khong phai cho moi nhan vien.
 
+const { asNumericId } = require('../../common/db');
 const { resolveScope, enforceDept } = require('../../common/scope');
 
 /**
@@ -67,7 +68,7 @@ function deptScopeWhere(user, { column = 'dept_code', includeNull = false } = {}
 function taskScopeWhere(user, { alias = 't', includeNull = false } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) return { sql: `${alias}.assignee_user = ?`, params: [uid] };
   return {
     sql: `(${alias}.assignee_user = ?${includeNull ? ` OR ${alias}.dept_code IS NULL` : ''} OR ${alias}.dept_code IN (${p.inList}))`,
@@ -86,7 +87,7 @@ function taskScopeWhere(user, { alias = 't', includeNull = false } = {}) {
 function fallbackScopeWhere(user, { alias = 'f' } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) return { sql: `${alias}.assigned_user = ?`, params: [uid] };
   return {
     sql: `(${alias}.assigned_user = ?
@@ -103,7 +104,7 @@ function fallbackScopeWhere(user, { alias = 'f' } = {}) {
 function actionScopeWhere(user, { alias = 'a' } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) return { sql: `${alias}.delegated_user = ?`, params: [uid] };
   return {
     sql: `(${alias}.delegated_user = ?
@@ -120,7 +121,7 @@ function actionScopeWhere(user, { alias = 'a' } = {}) {
 function planScopeWhere(user, { alias = 'p' } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) {
     return { sql: `(${alias}.dept_code IS NULL AND EXISTS (SELECT 1 FROM ai_tasks _pt WHERE _pt.plan_id=${alias}.id AND _pt.assignee_user=?))`, params: [uid] };
   }
@@ -137,7 +138,7 @@ function planScopeWhere(user, { alias = 'p' } = {}) {
 function decisionScopeWhere(user, { alias = 'd' } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) return { sql: `(${alias}.dept_code IS NULL AND ${alias}.owner_user = ?)`, params: [uid] };
   return {
     sql: `(${alias}.dept_code IN (${p.inList}) OR (${alias}.dept_code IS NULL AND ${alias}.owner_user = ?))`,
@@ -168,7 +169,7 @@ function findingScopeWhere(user, { alias = 'f' } = {}) {
 function objectiveScopeWhere(user, { alias = 'o' } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) return { sql: `(${alias}.dept_code IS NULL AND ${alias}.owner_user = ?)`, params: [uid] };
   return {
     sql: `(${alias}.dept_code IN (${p.inList}) OR (${alias}.dept_code IS NULL AND ${alias}.owner_user = ?))`,
@@ -183,7 +184,7 @@ function objectiveScopeWhere(user, { alias = 'o' } = {}) {
 function learningScopeWhere(user, { alias = 'l' } = {}) {
   const p = scopeParams(user);
   if (p.all) return { sql: 'TRUE', params: [] };
-  const uid = Number(user && user.id) || -1;
+  const uid = asNumericId(user?.id) ?? -1;
   if (!p.depts.length) {
     return { sql: `EXISTS (SELECT 1 FROM ai_tasks _lt WHERE _lt.id=${alias}.task_id AND _lt.assignee_user=?)`, params: [uid] };
   }

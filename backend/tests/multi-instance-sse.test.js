@@ -172,3 +172,19 @@ test('MIS-4: payload NOTIFY chi la dinh danh, khong chua noi dung thong bao', ()
   assert.equal(msg.u, 42);
   assert.ok(!/title|body|token|password/i.test(p));
 });
+
+test('adjacent BIGINT recipients and SSE cursors remain distinct', async () => {
+  const a = '9999999999999999', b = '10000000000000000';
+  assert.deepEqual(JSON.parse(bridge.payloadFor(a, b)), { u: a, o: b });
+  assert.equal(notify.serialize({ id: a, entity_id: b }).entity_id, b);
+  const frames = [];
+  const sub = hub.createSubscriber({ userId: a, res: { write(frame) { frames.push(frame); return true; } } });
+  try {
+    sub.historyThrough = a;
+    assert.equal(hub.publish(b, 'notification', { id: b }), 0);
+    assert.equal(await bridge.watch(a, { replayedThrough: a }), a);
+    assert.equal(hub.publish(a, 'notification', { id: b }), 1);
+    assert.ok(frames[0].includes('id: ' + b + '\n'));
+  } finally { hub.removeSubscriber(sub); }
+  assert.equal(hub.connectionCount(a), 0);
+});

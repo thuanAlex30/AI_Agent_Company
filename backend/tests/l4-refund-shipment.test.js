@@ -62,7 +62,13 @@ test('l4b: van don done => cung bi tu choi (hang da den khach)', async () => {
 
 test('l4c: van don pending => huy van don va hoan kho binh thuong', async () => {
   const order = await paidOrder('C', 'TRA-DAO-01');
-  await salesService.refundOrder(null, order.id, 'test', null);
+  const results = await Promise.all([1, 2].map(() => salesService.refundOrder(null, order.id, 'test', null)));
+  assert.equal(results.filter(r => r.deduped).length, 1);
+  assert.equal(results[0].payment_status, 'refunded');
+  assert.equal(results[1].payment_status, 'refunded');
+  await assert.rejects(salesService.refundOrder(null, order.id, 'other', null), { code: 'CONFLICT' });
+  assert.equal((await get('SELECT COUNT(*) AS n FROM refund_settlement_evidence WHERE order_id=?', [order.id])).n, 1);
+  assert.equal((await get('SELECT COUNT(*) AS n FROM payments WHERE order_id=? AND amount<0', [order.id])).n, 1);
   const after = await get('SELECT * FROM orders WHERE id=?', [order.id]);
   assert.equal(after.payment_status, 'refunded');
   const ships = await query('SELECT * FROM shipments WHERE order_id=?', [order.id]);

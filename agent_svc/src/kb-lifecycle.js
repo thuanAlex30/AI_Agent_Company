@@ -80,16 +80,15 @@ async function isRevoked(source) {
  * Loc 1 danh sach chunk/file source: bo tat ca source khong con `active`.
  * 1 truy van duy nhat (khong N+1) va fail-closed khi loi DB.
  */
-async function filterActive(sources) {
+async function filterActive(sources, scope = null) {
   const list = (sources || []).map(normalizeSource).filter(Boolean);
   if (!list.length) return [];
   try {
-    const rows = await db.query("SELECT DISTINCT source FROM kb_chunks WHERE source = ANY(?) AND status='active'", [list]);
-    const active = new Set(rows.map((r) => r.source));
-    // Source chua tung ingest (khong co dong nao) van duoc giu: no den tu file.
-    const known = await db.query('SELECT DISTINCT source FROM kb_chunks WHERE source = ANY(?)', [list]);
-    const knownSet = new Set(known.map((r) => r.source));
-    return list.filter((s) => active.has(s) || !knownSet.has(s));
+    const rows = await db.query(
+      "SELECT DISTINCT source FROM kb_chunks WHERE source = ANY(?) AND (?::text IS NULL OR scope=?) AND status<>'active'",
+      [list, scope, scope]);
+    const revoked = new Set(rows.map(r => r.source));
+    return list.filter(s => !revoked.has(s));
   } catch (e) {
     logger.warn('kb filterActive: loi DB - tra rong (fail-closed)', { msg: String(e.message).slice(0, 150) });
     return [];

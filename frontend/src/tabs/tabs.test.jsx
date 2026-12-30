@@ -12,6 +12,100 @@ import { mockFetch, okBody } from '../test/mockFetch.js';
 
 const noop = () => {};
 
+it('keeps purchase lines after validation and submits ordered quantities', async () => {
+  const posted = [];
+  mockFetch({
+    '/api/products': () => ({body:okBody([{sku:'C1',name:'Coffee'}])}),
+    '/api/purchase-orders': ({method,init}) => {
+      if (method !== 'POST') return {body:okBody([])};
+      posted.push(JSON.parse(init.body));
+      if (posted.length === 1) return {status:400,body:{ok:false,error:{code:'VALIDATION',message:'Invalid'}}};
+      return {body:okBody({id:1})};
+    },
+  });
+  render(<OpsTab toast={noop} permissions={['products.read','purchase_orders.read','po.write']} />);
+  await userEvent.type(await screen.findByLabelText(/Mã đơn mua/), 'PO1');
+  await userEvent.type(screen.getByLabelText(/Giá trị \(VND\)/), '300');
+  await userEvent.click(screen.getByRole('button',{name:'Tạo đơn mua'}));
+  await userEvent.click(await screen.findByRole('button',{name:'Thêm sản phẩm'}));
+  await userEvent.selectOptions(screen.getByLabelText('Sản phẩm 1'), 'C1');
+  const quantity = () => screen.getByLabelText('Số lượng đặt 1');
+  const send = () => userEvent.click(screen.getByRole('button',{name:'Xác nhận tạo đơn mua'}));
+  fireEvent.change(quantity(), {target:{value:'3'}});
+  await send();
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(quantity().value).toBe('3');
+  fireEvent.change(quantity(), {target:{value:'2'}});
+  await send();
+  await waitFor(() => expect(posted[1]).toEqual({code:'PO1',amount:300,items:[{sku:'C1',qty:2}]}));
+});
+
+it('blocks another AI run after unknown outcome until history is reviewed', async () => {
+  let posts = 0;
+  mockFetch({
+    '/api/ai/control-tower': () => ({body:okBody({agents:[],tasks:{},actions:{},fallback:[],health:{}})}),
+    '/api/ai/orchestrate/run': () => {
+      posts++;
+      return {body:okBody({claimed:1,results:[{status:'unknown'}]})};
+    },
+  });
+  render(<AiControlTower toast={noop} permissions={['ai.orchestrate']} />);
+  const run = await screen.findByRole('button',{name:'Chạy 1 vòng'});
+  await userEvent.click(run);
+  await userEvent.click(screen.getByRole('button',{name:'Xác nhận'}));
+  const reviewed = await screen.findByRole('button',{name:'Đã kiểm tra lịch sử'});
+  expect(run).toBeDisabled();
+  await userEvent.click(await screen.findByRole('button',{name:'Tải lại'}));
+  await waitFor(() => expect(reviewed).toBeEnabled());
+  await userEvent.click(reviewed);
+  expect(run).toBeEnabled();
+  expect(posts).toBe(1);
+});
+
+it('restores only the original actor and never replays without confirmation', () => {
+  const actor = { id: 7, role: 'sales' };
+  const first = createUnconfirmedRequests();
+  first.bind(actor, 'session1');
+  const items = [{sku:'A',qty:2}];
+  first.set('order', { sending:true, payload:{ idem:'order-4321', custId:3, custLabel:'private name', items } });
+  first.set('payment', { sending:true, payload:{idem:'payment-123', debtId:'12', amt:'100', method:'cash'} });
+  first.set('refund', { sending:true, payload:{idem:'refund-123',id:'9007199254740993'} });
+  first.set('po-receipt', { sending:true, payload:{idem:'receipt-123',id:9,items} });
+  expect(sessionStorage.getItem('bizops.pending.v1')).not.toContain('private name');
+  const second = createUnconfirmedRequests();
+  second.bind(actor, 'session1');
+  expect(second.get('order')).toMatchObject({ sending:false, payload:{ idem:'order-4321', items } });
+  expect(second.get('payment').payload.amt).toBe('100');
+  expect(second.get('refund').payload.id).toBe('9007199254740993');
+  expect(second.get('po-receipt').payload.items).toEqual(items);
+  second.bind({ ...actor, id:8 }, 'session1');
+  expect(second.get('order')).toBeNull();
+  expect(sessionStorage.getItem('bizops.pending.v1')).toBeNull();
+});
+
+it('bounds a partial receipt by remaining quantity and sends the selected SKU', async () => {
+  const requests = [];
+  mockFetch({
+    '/api/products': () => ({ body:okBody([{sku:'CF1',name:'Coffee'},{sku:'CF2',name:'Milk'}]) }),
+    '/api/purchase-orders': () => ({ body:okBody([{id:9,code:'PO9',amount:300,status:'approved',items:[{sku:'CF1',qty:5,received_qty:3}]}]) }),
+    '/api/purchase-orders/9/receive': ({ init }) => {
+      requests.push(init);
+      return { body:okBody({partial:true,status:'approved'}) };
+    },
+  });
+  render(<OpsTab toast={noop} permissions={['products.read','purchase_orders.read','po.write']} />);
+  await userEvent.click(await screen.findByRole('button',{name:'Nhập hàng'}));
+  await userEvent.selectOptions(screen.getByLabelText('Sản phẩm 1'), 'CF1');
+  const input = screen.getByLabelText('Số lượng nhận 1');
+  const button = screen.getByRole('button',{name:'Xác nhận nhập hàng'});
+  fireEvent.change(input,{target:{value:'3'}});
+  expect(button).toBeDisabled();
+  fireEvent.change(input,{target:{value:'1'}});
+  await userEvent.click(button);
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(JSON.parse(requests[0].body)).toEqual({items:[{sku:'CF1',qty:1}]});
+});
+
 describe('Tab: loading / error / empty / CRUD', () => {
   it('hiển thị lương dự kiến theo trường được cấp quyền và xóa kết quả khi đổi tháng', async () => {
     mockFetch({

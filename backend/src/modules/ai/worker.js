@@ -127,7 +127,7 @@ async function executorFor(task) {
       const emp = u.employee_code ? await db.get('SELECT dept_code, status FROM employees WHERE code=?', [u.employee_code]) : null;
       // Nhan su da nghi van co the con tai khoan: khong uy quyen side effect.
       if (emp && String(emp.status || '') === 'off') {
-        return { invalid: true, reason: `nguoi duoc giao ${u.username} da nghi viec`, assignee_user: Number(u.id) };
+        return { invalid: true, reason: `nguoi duoc giao ${u.username} da nghi viec`, assignee_user: u.id };
       }
       return { id: u.id, username: u.username, role: u.role, dept_code: emp ? emp.dept_code : null };
     }
@@ -268,6 +268,11 @@ async function runTask(task, { signal } = {}) {
   const timeout = AbortSignal.timeout(budget);
   try { return await runClaimedTask(claimed, signal ? AbortSignal.any([signal, timeout]) : timeout); }
   catch (e) {
+    // Keep the claim intact. Reconciliation after expiry uses the same action key.
+    if (e.code === 'COMMIT_UNKNOWN') {
+      logger.warn('ai task commit unknown', { task: task.id, generation: claimed.claim_generation });
+      return { task_id: task.id, code: task.code, status: 'unknown', reason: e.code };
+    }
     if (signal?.aborted) {
       const cancelled = await fencedRun(claimed,
         `UPDATE ai_tasks SET claimed_by=NULL, claim_expires_at=NULL, lease_heartbeat_at=NULL,
@@ -416,6 +421,7 @@ async function runClaimedTask(task, signal) {
       return completed;
     }, { signal });
   } catch (e) {
+    if (e.code === 'COMMIT_UNKNOWN') throw e;
     signal.throwIfAborted();
     // FENCING: worker cu khong duoc ghi ket qua len task da bi nguoi/worker khac tiep quan.
     if (isStaleError(e)) {
@@ -515,13 +521,17 @@ async function runOnce({ limit = 10, signal } = {}) {
     // Claim truoc khi chay: 2 worker dong thoi khong the cung thuc thi 1 task.
     const t = await claimTask(cand.id, { executable: true });
     if (!t) continue;
-    if (t.plan_id) planIds.add(Number(t.plan_id));
+    if (t.plan_id) planIds.add(t.plan_id);
     try {
       const r = await runTask(t, { signal });
       // Gan plan_id de vong replanning biet plan nao vua that bai (khong doan).
       results.push({ ...r, plan_id: t.plan_id || null });
     } catch (e) {
-      logger.error('ai task worker fail', { task: t.id, msg: String(e.message).slice(0, 300) });
+      logger.error('ai task worker fail', { task: t.id, code: e.code });
+      if (e.code === 'COMMIT_UNKNOWN') {
+        results.push({ task_id:t.id, status:'unknown', reason:e.code, plan_id:t.plan_id });
+        continue;
+      }
       // Fencing: neu noteFailure that bai (worker khac da tiep quan) thi KHONG
       // duoc goi releaseClaim(id) khong task — se xoa claim cua worker moi.
       try { await noteFailure(t, e.message, { retryable: true }); }
@@ -544,7 +554,7 @@ async function runOnce({ limit = 10, signal } = {}) {
   const replanned = [];
   const failedPlanIds = new Set(results
     .filter((r) => ['error', 'unverified', 'failed', 'needs_human'].includes(String(r.status)))
-    .map((r) => Number(r.plan_id)).filter(Boolean));
+    .map((r) => r.plan_id).filter(Boolean));
   if (failedPlanIds.size) {
     const replan = require('./replan');
     for (const planId of failedPlanIds) {

@@ -421,6 +421,9 @@ export default function App() {
     try {
       const data = await api('/api/auth/me', { signal });
       if (signal?.aborted) return;
+      let marker = null;
+      try { marker = localStorage.getItem(sessionChangeKey); } catch { /* Memory only. */ }
+      unconfirmedRequests.bind(data.user, marker);
       setUser(data.user);
       setPerms(data.permissions || []);
       setScope(data.scope || null);
@@ -444,7 +447,7 @@ export default function App() {
     } finally {
       if (!stale && !signal?.aborted) setBooting(false);
     }
-  }, []);
+  }, [unconfirmedRequests]);
 
   useEffect(() => {
     const controller = new AbortController();

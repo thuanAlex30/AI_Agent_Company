@@ -7,13 +7,14 @@ import { ConfirmDialog, DataTable, ErrorState, FormField, LoadingState, KpiCard,
 import { Icon } from '../components/icons.jsx';
 
 // Finance: công nợ, thanh toán, đối soát, sao kê. Toàn bộ logic nghiệp vụ giữ nguyên.
-async function loadFinance({ signal, previous, events } = {}) {
+async function loadFinance(canPayExpense, { signal, previous, events } = {}) {
   const sections = await readSections({
     debts: () => api('/api/debts', { signal }),
     txs: () => api('/api/transactions', { signal }),
     held: () => api('/api/unallocated-payments', { signal }),
     kpi: () => api('/api/finance/kpis', { signal }),
-  }, previous, events, {kpi:['order','approval','debt','payment','transaction'], debts:['debt','order','approval','payment'], txs:['order','approval','payment','transaction'], held:['order','payment','transaction']});
+    expenses: canPayExpense ? () => api('/api/expenses', { signal }) : null,
+  }, previous, events, {expenses:['expense','payment','approval'], kpi:['order','approval','debt','payment','transaction'], debts:['debt','order','approval','payment'], txs:['order','approval','payment','transaction'], held:['order','payment','transaction']});
   return {
     ...sections,
     debts: sections.debts ?? [],
@@ -32,11 +33,17 @@ const aging = { key: 'bucket', head: 'Tuổi nợ', render: d => d.bucket === 'o
   : d.bucket ? <StatusBadge value={d.bucket} /> : '—' };
 const unknownCommit = error => ['COMMIT_UNKNOWN', 'UNKNOWN_COMMIT'].includes(error?.code);
 const requiresReview = new Set(['reconcile', 'match', 'allocate-held', 'refund-held']);
+const sameId = (a, b) => String(a) === String(b);
+const paymentTarget = p => p.expenseId != null ? 'Chi phí #' + p.expenseId : 'Khoản nợ #' + p.debtId;
+const debtVersion = row => row && JSON.stringify([row.code, row.type, row.status, String(row.customer_id), String(row.order_id),
+  String(row.amount), String(row.paid), String(row.remain)]);
 
 export default function FinanceTab({ toast, unconfirmedRequests, permissions }) {
   const canPay = !permissions || permissions.includes('payments.write');
+  const canPayExpense = canPay && !!permissions?.includes('finance.read');
+  const [expenseMode, setExpenseMode] = useState(false);
   const canRemind = !permissions || permissions.includes('debts.write');
-  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(loadFinance, []);
+  const { data, loading, refreshing, error, reload, lastUpdated, stale } = useQuery(ctx => loadFinance(canPayExpense, ctx), [canPayExpense]);
   const kpi = data?.kpi;
   const [debtId, setDebtId] = useState('');
   const [amt, setAmt] = useState('');
@@ -51,15 +58,15 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   const [manualOrder, setManualOrder] = useState({}); // txId -> orderId text
 
   const m = useMutation(async (kind, payload) => {
-    const sendForReview = (path, body) => review.submit({ bankRef: payload.bankRef, started: Date.now() }, () =>
-      api(path, { method: 'POST', body: JSON.stringify(body) }),
+    const sendForReview = (path, body) => review.submit({ kind, payload, bankRef: payload.bankRef, started: Date.now(), path, body }, original =>
+      api(original.path, { method: 'POST', body: JSON.stringify(original.body) }),
       error => error.status >= 400 && error.status < 500 && !unknownCommit(error));
     if (kind === 'payment') {
       const result = await payment.submit(payload, (original) => api('/api/payments', {
         method: 'POST', headers: { 'Idempotency-Key': original.idem },
-        body: JSON.stringify({ debt_id: original.debtId, amount: original.amt, method: original.method }),
+        body: JSON.stringify({ debt_id: original.debtId, expense_id: original.expenseId, amount: original.amt, method: original.method }),
       }));
-      toast(`Đã ghi khoản thanh toán${result?.id != null ? ` #${result.id}` : ''} cho khoản nợ #${payload.debtId}`, 'ok');
+      toast(`Đã ghi khoản thanh toán${result?.id != null ? ` #${result.id}` : ''} cho ${paymentTarget(payload)}`, 'ok');
       setDebtId(''); setAmt('');
     } else if (kind === 'remind') {
       const r = await api('/api/debts/' + payload.id + '/remind', { method: 'POST' });
@@ -105,6 +112,10 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   if (error && !data) return (<><PageHeader title="Tài chính" actions={<button type="button" className="btn small ghost" onClick={reload}><Icon name="refresh" size={14} />Thử lại</button>} /><ErrorState error={error} onRetry={reload} /></>);
 
   const { txs, held } = data;
+  const expenses = canPayExpense && Array.isArray(data.expenses) ? data.expenses : [];
+  const payableExpenses = expenses.filter(row => !['done','cancelled','rejected'].includes(row.status) && remainOf(row) > 0n);
+  const paymentRow = p => p.expenseId != null ? payableExpenses.find(e => sameId(e.id, p.expenseId))
+    : debts.find(d => sameId(d.id, p.debtId));
   const recv = debts.filter((x) => x.type === 'receivable');
   const paya = debts.filter((x) => x.type === 'payable');
   const refunds = held.filter(row => row.status === 'refunded');
@@ -128,18 +139,29 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
   const heldList = (held || []).filter((h) => ['held', 'refund_queued'].includes(String(h.status)));
   const blocked = confirm && (refreshing || !!error ||
     (confirm.kind.startsWith('remind') ? !canRemind : !canPay) ||
-    (requiresReview.has(confirm.kind) && review.pending) ||
-    (confirm.kind === 'remind' && !recv.some(d => d.id === confirm.payload.id && remainOf(d) === remainOf(confirm.payload) && remainOf(d) > 0n)) ||
-    (confirm.kind === 'match' && (data.errors[1] || !unmatched.some(x => x.id === confirm.payload.txId && x.bank_ref === confirm.payload.bankRef && x.amount === confirm.payload.amount))) ||
-    (['allocate-held', 'refund-held'].includes(confirm.kind) && (data.errors[2] || !heldList.some(x => x.id === confirm.payload.id &&
-        x.status === confirm.payload.status && x.bank_ref === confirm.payload.bankRef && x.amount === confirm.payload.amount))) ||
-    (['payment', 'remind', 'remind-all'].includes(confirm.kind) && data.errors[0] && !payment.pending));
+    (requiresReview.has(confirm.kind) && review.pending && !confirm.replay) ||
+    (confirm.kind === 'payment' && confirm.payload.expenseId != null && (!canPayExpense || (!confirm.replay && data.errors[4]))) ||
+    (confirm.kind === 'payment' && !payment.pending && !confirm.replay &&
+      debtVersion(paymentRow(confirm.payload)) !== confirm.version) ||
+    (confirm.kind === 'remind' && !recv.some(d => sameId(d.id, confirm.payload.id) && remainOf(d) === remainOf(confirm.payload) && remainOf(d) > 0n)) ||
+    (confirm.kind === 'match' && !confirm.replay && (data.errors[1] || !unmatched.some(x => sameId(x.id, confirm.payload.txId) && x.bank_ref === confirm.payload.bankRef && wholeVND(x.amount) === wholeVND(confirm.payload.amount)))) ||
+    (['allocate-held', 'refund-held'].includes(confirm.kind) && !confirm.replay && (data.errors[2] || !heldList.some(x => sameId(x.id, confirm.payload.id) &&
+        x.status === confirm.payload.status && x.bank_ref === confirm.payload.bankRef && wholeVND(x.amount) === wholeVND(confirm.payload.amount)))) ||
+    (['payment', 'remind', 'remind-all'].includes(confirm.kind) && confirm.payload?.expenseId == null && data.errors[0] && !payment.pending));
   const arTotal = sumVND(recv, remainOf);
   const apTotal = sumVND(paya, remainOf);
 
   const openPayment = () => {
     m.setError(null);
-    setConfirm({ kind: 'payment', payload: { debtId, amt, method, idem: uuid() } });
+    const target = expenseMode ? { expenseId:debtId } : { debtId };
+    const debt = paymentRow(target);
+    if (!/^[1-9]\d*$/.test(debtId) || !/^[1-9]\d*$/.test(amt) ||
+        !Number.isSafeInteger(Number(amt)) || (expenseMode && (!debt || data.errors[4])) ||
+        (debt && (remainOf(debt) == null || wholeVND(amt) > remainOf(debt)))) {
+      toast(expenseMode ? 'Kiểm tra chi phí và số tiền còn lại.' : 'Kiểm tra mã khoản nợ và số tiền còn lại.', 'err');
+      return;
+    }
+    setConfirm({ kind: 'payment', version: debtVersion(debt), payload: { ...target, amt, method, idem: uuid() } });
   };
 
   return (
@@ -173,7 +195,10 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       {canPay && review.pending && !review.sending && <div className="alert warn" role="status">
         <div className="alert-body">Chưa xác nhận kết quả đối soát{review.pending.bankRef ? ` cho giao dịch ${review.pending.bankRef}` : ''}. Tải lại và kiểm tra sao kê trước khi đối soát tiếp.</div>
         <button type="button" className="btn small ghost" disabled={refreshing} onClick={reload}>Tải lại sao kê</button>
-        <button type="button" className="btn small ghost" disabled={refreshing || !!error || !!data.errors[1] || !!data.errors[2] || !(lastUpdated > review.pending.started)}
+        {review.pending.payload && review.pending.kind !== 'reconcile' &&
+          <button type="button" className="btn small ghost" disabled={m.busy || refreshing}
+            onClick={() => setConfirm({ kind: review.pending.kind, payload: review.pending.payload, replay: true })}>Xem lại giao dịch đang chờ</button>}
+        <button type="button" className="btn small ghost" disabled={refreshing || !!error || !!data.errors[1] || !!data.errors[2] || !(data.synced?.txs > review.pending.started && data.synced?.held > review.pending.started)}
           onClick={review.clear}>Đã kiểm tra sao kê</button>
       </div>}
       {canPay && reconciliation && <p className="alert" role="status">
@@ -250,11 +275,22 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
       </div>
 
       {canPay && <SectionCard id="finance-record" command="Mở phiếu thanh toán" title="Ghi khoản thanh toán" desc="Kiểm tra khoản nợ, số tiền và phương thức trước khi ghi sổ.">
-        {payment.pending && <div className="alert warn" role="status"><div className="alert-body">{payment.sending ? 'Đang gửi thanh toán' : 'Chưa xác nhận kết quả thanh toán'} cho khoản nợ #{payment.pending.debtId}.</div>
-          <button type="button" className="btn small ghost" disabled={m.busy || payment.sending} onClick={() => setConfirm({ kind: 'payment', payload: payment.pending })}>Xem lại khoản thanh toán đang chờ</button></div>}
+        {payment.pending && <div className="alert warn" role="status"><div className="alert-body">{payment.sending ? 'Đang gửi thanh toán' : 'Chưa xác nhận kết quả thanh toán'} cho {paymentTarget(payment.pending)}.</div>
+          <button type="button" className="btn small ghost" disabled={m.busy || payment.sending} onClick={() => setConfirm({ kind: 'payment', payload: payment.pending, replay: true })}>Xem lại khoản thanh toán đang chờ</button></div>}
         <form data-unsaved={!!(debtId || amt) || undefined} onSubmit={(e) => { e.preventDefault(); if (!payment.pending && debtId && amt) openPayment(); }}>
           <fieldset className="row workspace-fieldset" disabled={!!payment.pending || m.busy}>
-          <FormField label="Mã khoản nợ" htmlFor="pay-debt"><input id="pay-debt" className="input" value={debtId} onChange={(e) => setDebtId(e.target.value)} placeholder="Mã khoản nợ" type="number" min="1" required /></FormField>
+          {canPayExpense && <FormField label="Loại thanh toán">
+            <select className="input" value={expenseMode ? 'expense' : 'debt'}
+              onChange={e => { setExpenseMode(e.target.value === 'expense'); setDebtId(''); setAmt(''); }}>
+              <option value="debt">Công nợ</option><option value="expense">Chi phí</option>
+            </select>
+          </FormField>}
+          {expenseMode ? <FormField label="Khoản chi" error={data.errors[4] ? friendlyErr(data.errors[4]) : undefined}>
+            <select className="input" value={debtId} onChange={e => setDebtId(e.target.value)} required disabled={!!data.errors[4]}>
+              <option value="">Chọn chi phí cần thanh toán</option>
+              {payableExpenses.map(e => <option key={e.id} value={e.id}>#{e.id} · {e.code} · Còn {fmtVND(remainOf(e))}</option>)}
+            </select>
+          </FormField> : <FormField label="Mã khoản nợ" htmlFor="pay-debt"><input id="pay-debt" className="input" value={debtId} onChange={(e) => setDebtId(e.target.value)} placeholder="Mã khoản nợ" inputMode="numeric" pattern="[1-9][0-9]*" required /></FormField>}
           <FormField label="Số tiền (VND)" htmlFor="pay-amt"><input id="pay-amt" className="input" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="Số tiền" type="number" min="1" required /></FormField>
           <FormField label="Phương thức" htmlFor="pay-method"><select id="pay-method" className="input" value={method} onChange={(e) => setMethod(e.target.value)}><option value="cash">Tiền mặt</option><option value="bank">Ngân hàng</option><option value="ewallet">Ví điện tử</option></select></FormField>
           <button className="btn" type="submit" disabled={m.busy}>Ghi khoản thanh toán</button>
@@ -342,7 +378,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
           blocked ? 'Đang cập nhật hoặc dữ liệu đã thay đổi. Hãy kiểm tra lại trước khi xác nhận.'
           : confirm?.kind === 'reconcile' ? 'Đối chiếu lô giao dịch chưa khớp với đơn hàng theo quy tắc hiện tại?'
           : confirm?.kind === 'remind-all' ? 'Gửi nhắc nợ cho tất cả khoản đủ điều kiện trong phạm vi của bạn?'
-          : confirm?.kind === 'payment' ? `${payment.pending && !payment.sending ? 'Chưa xác nhận lần gửi trước. ' : ''}Khoản nợ #${confirm.payload.debtId} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method === 'cash' ? 'tiền mặt' : confirm.payload.method === 'bank' ? 'ngân hàng' : 'ví điện tử'}?`
+          : confirm?.kind === 'payment' ? `${payment.pending && !payment.sending ? 'Chưa xác nhận lần gửi trước. ' : ''}${paymentTarget(confirm.payload)} — ${fmtVND(confirm.payload.amt)} qua ${confirm.payload.method === 'cash' ? 'tiền mặt' : confirm.payload.method === 'bank' ? 'ngân hàng' : 'ví điện tử'}?`
           : confirm?.kind === 'remind' ? `Nhắc khoản nợ #${confirm.payload.id} (còn lại ${fmtVND(remainOf(confirm.payload))})?`
           : confirm?.kind === 'match' ? `Ghép giao dịch ${confirm.payload.bankRef} (${fmtVND(confirm.payload.amount)}) vào đơn #${confirm.payload.orderId}?`
           : confirm?.kind === 'allocate-held' ? `Phân bổ khoản chờ ${confirm.payload.bankRef} (${fmtVND(confirm.payload.amount)}) vào đơn #${confirm.payload.orderId}?`
@@ -350,7 +386,7 @@ export default function FinanceTab({ toast, unconfirmedRequests, permissions }) 
           : ''}
         confirmLabel={confirm?.kind === 'payment' ? (payment.pending ? 'Gửi lại cùng mã giao dịch' : 'Ghi thanh toán') : confirm?.kind === 'remind' ? 'Gửi nhắc nợ' : 'Xác nhận'}
         busy={m.busy} onCancel={() => setConfirm(null)}
-        onConfirm={() => m.run(confirm.kind, confirm.payload).catch((e) => {
+        onConfirm={() => !blocked && m.run(confirm.kind, confirm.payload).catch((e) => {
           if (e.name === 'AbortError') return;
           if (confirm.kind === 'payment' && unknownCommit(e)) {
             setConfirm(null);

@@ -7,7 +7,7 @@
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { get, all, run } = require('../common/db');
+const { get, all, asNumericId, tx } = require('../common/db');
 const { parsePagination, setPaginationHeaders } = require('../common/scope');
 const notify = require('../common/notify');
 const hub = require('../common/notify-hub');
@@ -19,8 +19,8 @@ const VALID_CATEGORIES = Object.keys(notify.CATEGORIES);
 
 /** Doc 1 thong bao CUA CHINH user, khong thi 404 (khong tiet lo co ton tai hay khong). */
 async function ownedNotification(user, id) {
-  const nid = Number(id);
-  if (!Number.isInteger(nid) || nid <= 0) throw new AppError('VALIDATION', 'ID thong bao khong hop le', 400);
+  const nid = asNumericId(id);
+  if (nid == null) throw new AppError('VALIDATION', 'ID thong bao khong hop le', 400);
   const row = await get('SELECT * FROM notifications WHERE id=? AND user_id=?', [nid, user.id]);
   if (!row) throw new AppError('NOT_FOUND', 'Khong tim thay thong bao', 404);
   return row;
@@ -42,8 +42,8 @@ router.get('/notifications', async (req, res) => {
     }
     // Seek by immutable id. Deleting the last item on a page does not invalidate the cursor.
     if (req.query.before) {
-      const before = Number(req.query.before);
-      if (!Number.isSafeInteger(before) || before < 1) throw new AppError('VALIDATION', 'Mốc không hợp lệ', 400);
+      const before = asNumericId(req.query.before);
+      if (before == null) throw new AppError('VALIDATION', 'Mốc không hợp lệ', 400);
       where.push('id < ?');
       params.push(before);
     }
@@ -74,7 +74,7 @@ router.get('/notifications', async (req, res) => {
 router.get('/notifications/unread-count', async (req, res) => {
   try {
     const row = await get('SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS c, COALESCE(MAX(id),0) AS through FROM notifications WHERE user_id=?', [req.user.id]);
-    return ok(res, { unread: Number(row?.c || 0), through: Number(row?.through || 0), connections: hub.connectionCount(req.user.id) });
+    return ok(res, { unread: Number(row?.c || 0), through: asNumericId(row?.through) || 0, connections: hub.connectionCount(req.user.id) });
   } catch (e) { return fail(res, e); }
 });
 
@@ -99,20 +99,20 @@ router.get('/notifications/status', async (req, res) => {
 router.post('/notifications/:id/read', async (req, res) => {
   try {
     const row = await ownedNotification(req.user, req.params.id);
-    const acknowledged = await require('../common/db').tx(async (c) => {
+    const acknowledged = await tx(async (c) => {
       await c.run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND read_at IS NULL', [row.id, req.user.id]);
       const up = await c.run("UPDATE notification_outbox SET status='sent', sent_at=CURRENT_TIMESTAMP WHERE notification_id=? AND user_id=? AND status='pending'", [row.id, req.user.id]);
       return Number(up.changes || 0);
     });
     require('../common/notify-bridge').acknowledge(acknowledged);
-    return ok(res, { id: Number(row.id), read: true, acknowledged: acknowledged > 0 });
+    return ok(res, { id: asNumericId(row.id), read: true, acknowledged: acknowledged > 0 });
   } catch (e) { return fail(res, e); }
 });
 
 // POST /notifications/read-all
 router.post('/notifications/read-all', async (req, res) => {
   try {
-    const result = await require('../common/db').tx(async (c) => {
+    const result = await tx(async (c) => {
       const r = await c.run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL', [req.user.id]);
       const ack = await c.run("UPDATE notification_outbox o SET status='sent', sent_at=CURRENT_TIMESTAMP FROM notifications n WHERE o.notification_id=n.id AND n.user_id=o.user_id AND o.user_id=? AND n.read_at IS NOT NULL AND o.status='pending'", [req.user.id]);
       return { marked: Number(r.changes || 0), acknowledged: Number(ack.changes || 0) };
@@ -126,8 +126,8 @@ router.post('/notifications/read-all', async (req, res) => {
 router.delete('/notifications/:id', async (req, res) => {
   try {
     const row = await ownedNotification(req.user, req.params.id);
-    await run('DELETE FROM notifications WHERE id=? AND user_id=?', [row.id, req.user.id]);
-    return ok(res, { id: Number(row.id), deleted: true });
+    await tx(c => c.run('DELETE FROM notifications WHERE id=? AND user_id=?', [row.id, req.user.id]));
+    return ok(res, { id: asNumericId(row.id), deleted: true });
   } catch (e) { return fail(res, e); }
 });
 
@@ -159,7 +159,7 @@ router.put('/notifications/preferences', async (req, res) => {
     const prio = b.min_priority == null ? 'low' : String(b.min_priority);
     if (!Object.prototype.hasOwnProperty.call(notify.PRIORITY_RANK, prio)) throw new AppError('VALIDATION', 'min_priority khong hop le', 400);
     const bool = (v, d) => (v == null ? d : (v === true || v === 'true' || v === 1));
-    await run(
+    await tx(c => c.run(
       `INSERT INTO notification_preferences(user_id,category,enabled,sound,toast,min_priority,updated_at)
        VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
        ON CONFLICT(user_id, category) DO UPDATE SET
@@ -170,7 +170,7 @@ router.put('/notifications/preferences', async (req, res) => {
          updated_at=CURRENT_TIMESTAMP`,
       [req.user.id, cat, bool(b.enabled, true), bool(b.sound, false), bool(b.toast, true), prio,
        b.enabled != null, b.sound != null, b.toast != null, b.min_priority != null]
-    );
+    ));
     const row = await get('SELECT * FROM notification_preferences WHERE user_id=? AND category=?', [req.user.id, cat]);
     return ok(res, row);
   } catch (e) { return fail(res, e); }
@@ -268,16 +268,22 @@ router.get('/notifications/stream', async (req, res) => {
     // CACH DUNG: replay theo batch toi khi het (co tran), ghi nho id lon nhat DA
     // gui, roi dat con tro = id do. Moi event > id do do sweep (hoac lan replay
     // sau) dam nhiem => khong con khoang trong.
-    const lastId = Number(req.headers['last-event-id'] || req.query.lastEventId || 0);
+    const rawCursor = req.headers['last-event-id'] || req.query.lastEventId;
+    // Zero is an explicit position before the first event, not a resource ID.
+    const lastId = rawCursor === '0' ? 0 : asNumericId(rawCursor);
+    let resync = !!rawCursor && lastId == null;
+    const drainReplay = async () => await hub.waitForDrain(res) && !cleanedUp && await valid();
     const replayedIds = [];
     const replaySet = new Set();
     let replayedThrough = null;
-    if (Number.isSafeInteger(lastId) && lastId > 0) {
+    if (lastId != null) {
       // A cursor from another account or a restored database cannot suppress
       // delivery to other tabs sharing this user's in-process high watermark.
       const current = await get('SELECT COALESCE(MAX(id),0) AS m FROM notifications WHERE user_id=?', [userId]);
       if (cleanedUp) return;
-      replayedThrough = Math.min(lastId, Number(current.m));
+      const maxId = asNumericId(current.m) || 0;
+      resync = BigInt(lastId) > BigInt(maxId);
+      replayedThrough = resync ? maxId : lastId;
       const BATCH = 200;
       const MAX_BATCHES = 25; // tran: phan con lai do sweep tiep tuc tu con tro nay
       let more = true;
@@ -290,16 +296,17 @@ router.get('/notifications/stream', async (req, res) => {
         if (cleanedUp) return;
         for (const n of missed) {
           if (!hub.writeFrame(sub, { id: n.id, event: 'notification', data: { ...notify.serialize(n), historical: true } })) return stop();
-          if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
-          replayedThrough = Number(n.id);
-          replayedIds.push(Number(n.id));
-          replaySet.add(Number(n.id));
+          if (res.writableNeedDrain && !(await drainReplay())) return stop();
+          replayedThrough = asNumericId(n.id);
+          replayedIds.push(replayedThrough);
+          replaySet.add(replayedThrough);
         }
         more = missed.length === BATCH;
         // Client da nhan batch nay: cho socket day du lieu truoc khi doc tiep.
         if (more && !hub.writeRaw(res, ': replay\n\n')) return stop();
-        if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
+        if (res.writableNeedDrain && !(await drainReplay())) return stop();
       }
+      resync ||= more;
     }
     // Danh dau user dang mo stream + cac id da replay (de sweep khong gui lai).
     // `replayedThrough` chi la con tro cho delivery truc tiep; dong outbox con
@@ -308,14 +315,20 @@ router.get('/notifications/stream', async (req, res) => {
     await require('../common/notify-bridge').watch(userId, { replayedThrough, replayedIds });
     if (cleanedUp) return;
     const snapshot = await get('SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS unread, COALESCE(MAX(id),0) AS last_id FROM notifications WHERE user_id=?', [userId]);
-    sub.historyThrough = Number(snapshot.last_id);
+    if (cleanedUp || !await valid()) return stop();
+    sub.historyThrough = asNumericId(snapshot.last_id) || 0;
     if (cleanedUp || !hub.writeFrame(sub, { event: 'ready', data: { unread: Number(snapshot.unread), through: sub.historyThrough } })) return stop();
-    if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
+    if (res.writableNeedDrain && !(await drainReplay())) return stop();
     for (const [id, data] of sub.pending) {
-      if (replaySet.has(id) || id <= sub.historyThrough) continue;
+      if (replaySet.has(id)) continue;
+      if (BigInt(id) <= BigInt(sub.historyThrough)) {
+        resync = true;
+        continue;
+      }
       if (!hub.writeFrame(sub, { id, event: 'notification', data })) return stop();
-      if (res.writableNeedDrain && !(await hub.waitForDrain(res))) return stop();
+      if (res.writableNeedDrain && !(await drainReplay())) return stop();
     }
+    if (resync && !hub.writeFrame(sub, { event: 'inbox-sync', data: {} })) return stop();
     sub.replaying = false;
     sub.pending = null;
     // A NOTIFY can arrive between the last replay page and watch registration.

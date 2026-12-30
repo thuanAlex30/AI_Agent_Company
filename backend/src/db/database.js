@@ -46,7 +46,7 @@ function hasConfig(env = process.env) {
 }
 
 function buildPoolConfig(env = process.env) {
-  const positive = (raw, fallback) => Number.isSafeInteger(Number(raw)) && Number(raw) > 0 ? Number(raw) : fallback;
+  const positive = (raw, fallback) => Number.isSafeInteger(Number(raw)) && Number(raw) > 0 && Number(raw) <= 2147483647 ? Number(raw) : fallback;
   const statementMs = positive(env.PG_STATEMENT_TIMEOUT_MS, 15000);
   const common = {
     max: positive(env.PG_POOL_MAX, 10),
@@ -101,7 +101,7 @@ function createPool(env = process.env) {
   if (!hasConfig(env)) {
     throw new Error(
       'Thieu cau hinh PostgreSQL: dat DATABASE_URL, hoac PG_HOST/PG_USER/PG_DB ' +
-      '(va PG_PASSWORD neu can). Hien tai: ' + describeConfig(env)
+      '(va PG_PASSWORD neu can).'
     );
   }
   const p = new Pool(buildPoolConfig(env));

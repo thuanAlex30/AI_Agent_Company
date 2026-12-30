@@ -44,6 +44,12 @@ test('l3a: amount > remain -> 2xx, phan du vao unallocated_payments (khong 400)'
   assert.ok(txRow, 'phai co giao dich ngan hang');
   const log = await get('SELECT * FROM pay_webhook_logs WHERE bank_ref=?', [ref]);
   assert.ok(log && log.processed_at, 'webhook log phai co processed_at');
+  const retry = await postWebhook({ provider: 'vietqr', amount: '1500000', order_code: order.code, bank_ref: ref });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.body.data, { ...r.body.data, deduped: true });
+  const conflict = await postWebhook({ bank_ref: ref, order_code: order.code, amount: 1500001, provider: 'vietqr' });
+  assert.equal(conflict.status, 409);
+  assert.equal((await get('SELECT COUNT(*) AS n FROM bank_payment_allocations WHERE bank_ref=?', [ref])).n, 1);
 });
 
 test('l3b: webhook cho don refunded -> 2xx + unallocated (khong 400/404)', async () => {
@@ -108,6 +114,9 @@ test('l3e: mark-refunded ghi audit + doi trang thai', async () => {
   await require('../src/common/scope').setBusinessScope(null, 'transactions', debit.id, 'finance');
   const r = await mark().send({refund_ref});
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  const replay = await mark().send({refund_ref}).expect(200);
+  assert.deepEqual(replay.body.data, { ...r.body.data, deduped: true });
+  await mark().send({ refund_ref: refund_ref + '-changed' }).expect(409);
   const after = await get('SELECT * FROM unallocated_payments WHERE id=?', [un.id]);
   assert.equal(after.status, 'refunded');
   const audit = await get("SELECT * FROM audit_log WHERE table_name='unallocated_payments' AND record_id=? ORDER BY id DESC LIMIT 1", [un.id]);

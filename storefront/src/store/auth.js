@@ -5,15 +5,20 @@
 // giu `account` (du lieu hien thi) va `status`.
 import { useSyncExternalStore } from 'react';
 import { announceSessionChange, csrfToken, customerApi, sessionChangeKey, setSessionExpiredHandler, resetSession, sessionGeneration } from '../services/customer.js';
-import { readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft, clearOrderReceipts } from '../services/checkout.js';
+import { readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft, clearOrderReceipts, pendingOrder } from '../services/checkout.js';
+import { selectCartAccount } from './cart.js';
 
 // status: 'unknown' | 'guest' | 'authed' | 'unavailable'
 let state = { status: 'unknown', account: null };
+if (typeof window !== 'undefined' && csrfToken()) selectCartAccount(null, { pending:true });
 const listeners = new Set();
 let booted = null;
 
-function set(next) {
+function set(next, resumeCheckout = false) {
   state = { ...state, ...next };
+  if (typeof window !== 'undefined') selectCartAccount(state.account?.id, {
+    pending: ['unknown','unavailable'].includes(state.status), resumeCheckout,
+  });
   listeners.forEach((fn) => fn());
 }
 
@@ -36,12 +41,16 @@ function clearCheckoutIdentity() {
   clearOrderReceipts(account);
 }
 
-function transition(next, guestDraft) {
+function transition(next, guestDraft, resumeCheckout = false) {
   clearCheckoutIdentity();
   if (guestDraft && next.account) saveCheckoutDraft(next.account.id, guestDraft);
+  if (next.account && state.status === 'guest') {
+    clearCheckoutDraft(null);
+    clearOrderReceipts(null);
+  }
   resetSession();
   booted = null;
-  set(next);
+  set(next, resumeCheckout);
 }
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
   if (event.key !== sessionChangeKey) return;
@@ -88,8 +97,9 @@ export function useAuth() {
 
 export async function loginCustomer(email, password, { resumeCheckout = false } = {}) {
   const d = await customerApi.login(email, password);
-  const guestDraft = resumeCheckout && state.status === 'guest' ? readCheckoutDraft(null) : null;
-  transition({ status: 'authed', account: d.account }, guestDraft);
+  const resume = resumeCheckout && state.status === 'guest' && !pendingOrder(null);
+  const guestDraft = resume ? readCheckoutDraft(null) : null;
+  transition({ status: 'authed', account: d.account }, guestDraft, resume);
   return d.account;
 }
 

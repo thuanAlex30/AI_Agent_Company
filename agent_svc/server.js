@@ -57,15 +57,19 @@ let shuttingDown = false;
 let readinessQuery;
 async function databaseReady() {
   // Share only pending work and include pool acquisition in the probe budget.
-  readinessQuery ??= require('./src/db').getPool().query({ text:'SELECT 1', query_timeout:1800 })
-    .then(() => true, () => false)
-    .finally(() => { readinessQuery = null; });
-  let timer;
-  try {
-    return await Promise.race([readinessQuery, new Promise(resolve => {
-      timer = setTimeout(() => resolve(false), 2500);
-    })]);
-  } finally { clearTimeout(timer); }
+  if (!readinessQuery) {
+    let timer;
+    const query = require('./src/db').getPool().query({ text:'SELECT 1', query_timeout:1800 })
+      .then(() => true, () => false);
+    // pg bounds acquisition and discards timed-out query clients. Bound the
+    // owner too, even if a driver callback fails to settle.
+    const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), 2500); });
+    readinessQuery = Promise.race([query, timeout]).finally(() => {
+      clearTimeout(timer);
+      readinessQuery = null;
+    });
+  }
+  return readinessQuery;
 }
 app.get('/ready', async (req, res) => {
   res.set('Cache-Control', 'no-store');

@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
-const KEY = 'bizops-cart-v1';
-const COUPON = 'bizops-cart-coupon';
-const VERSION = 'bizops-cart-revision';
+let KEY = 'bizops-cart-v1';
+let COUPON = 'bizops-cart-coupon';
+let VERSION = 'bizops-cart-revision';
+let generation = 0;
+let suspended = false;
 const LOCK = 'bizops-cart-write';
 export const MAX_QTY = 100;
 export const MAX_LINES = 20;
@@ -50,8 +52,36 @@ function storageSnapshot() {
 }
 
 let inMemoryOnly = false;
+export function selectCartAccount(account, { resumeCheckout = false, pending = false } = {}) {
+  const suffix = account == null ? '' : ':' + account;
+  if (KEY === 'bizops-cart-v1' + suffix && suspended === pending) return;
+  const transfer = resumeCheckout && !suspended && KEY === 'bizops-cart-v1' && account != null && cart.length;
+  const guest = transfer ? { items:cart, code:coupon, revision:version } : null;
+  generation++;
+  suspended = pending;
+  KEY = 'bizops-cart-v1' + suffix;
+  COUPON = 'bizops-cart-coupon' + suffix;
+  VERSION = 'bizops-cart-revision' + suffix;
+  cart = pending ? [] : parse(read(KEY));
+  coupon = pending ? '' : read(COUPON);
+  version = pending ? '' : read(VERSION);
+  inMemoryOnly = false;
+  if (guest && !cart.length && save(guest.items, guest.code, true)) {
+    // Never clear a newer cart from another tab while handing off checkout.
+    try {
+      if (read('bizops-cart-revision') === guest.revision) {
+        localStorage.removeItem('bizops-cart-v1');
+        localStorage.removeItem('bizops-cart-coupon');
+        localStorage.removeItem('bizops-cart-revision');
+      }
+    } catch { /* The account already has a durable copy. */ }
+    return;
+  }
+  notify();
+}
+
 function syncStorage() {
-  if (inMemoryOnly) return;
+  if (inMemoryOnly || suspended) return;
   try {
     const { items, code, revision } = storageSnapshot();
     if (JSON.stringify(items) !== JSON.stringify(cart)) cart = items;
@@ -82,7 +112,12 @@ function save(items, code, requireStorage = false) {
 }
 
 async function writeCart(change, { requireLock = false } = {}) {
-  const apply = () => { syncStorage(); return change(); };
+  const start = generation;
+  const apply = () => {
+    if (suspended || start !== generation) return false;
+    syncStorage();
+    return change();
+  };
   const locks = globalThis.navigator?.locks;
   if (!locks?.request) return requireLock ? false : apply();
   let entered = false;
@@ -127,11 +162,13 @@ export function setQty(sku, qty) {
 }
 export function removeRow(sku, toast) {
   return writeCart(() => {
+    const start = generation;
     const index = cart.findIndex(i => i.sku === sku);
     if (index < 0) return;
     const {qty} = cart[index];
     changeQty(sku, 0);
     toast.info('Đã xóa món khỏi giỏ', {action: {label: 'Hoàn tác', async onClick() {
+      if (start !== generation) return;
       if (!await addToCart(sku, qty, index)) toast.error('Không thể khôi phục. Giỏ tối đa 20 món khác nhau, mỗi món tối đa 100.');
     }}});
   });

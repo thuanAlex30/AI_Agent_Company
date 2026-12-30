@@ -660,8 +660,8 @@ async function updateProfile(accountId, body = {}) {
  * Khong bao gio lo don cua khach khac (IDOR) va khong lo du lieu noi bo.
  */
 async function listOrders(accountId, { limit = 20, offset = 0 } = {}) {
-  const lim = Math.max(1, Math.min(50, Number(limit) || 20));
-  const off = Math.max(0, Number(offset) || 0);
+  const lim = Math.max(1, Math.min(50, Math.trunc(Number(limit)) || 20));
+  const off = Math.min(2147483647, Math.max(0, Math.trunc(Number(offset)) || 0));
   const rows = await all(
     `SELECT id, code, amount, status, fulfillment_status, payment_status, pay_method, delivery_type,
             order_date, created_at, subtotal_amount, discount_amount, ship_fee, promo_code, shipping_method, customer_note
@@ -671,12 +671,12 @@ async function listOrders(accountId, { limit = 20, offset = 0 } = {}) {
   const total = await get('SELECT COUNT(*) AS n FROM orders WHERE customer_account_id=?', [accountId]);
   return {
     items: rows.map((o) => ({
-      id: Number(o.id), code: o.code, amount: Number(o.amount),
+      id: o.id, code: o.code, amount: o.amount,
       status: o.status, fulfillment_status: o.fulfillment_status || null, payment_status: o.payment_status || null,
       pay_method: o.pay_method || null, delivery_type: o.delivery_type || null,
       order_date: o.order_date, created_at: o.created_at,
-      subtotal: o.subtotal_amount == null ? null : Number(o.subtotal_amount),
-      discount: Number(o.discount_amount || 0), ship_fee: Number(o.ship_fee || 0),
+      subtotal: o.subtotal_amount == null ? null : o.subtotal_amount,
+      discount: o.discount_amount ?? 0, ship_fee: o.ship_fee ?? 0,
       promo_code: o.promo_code || null, shipping_method: o.shipping_method || null,
       note: o.customer_note || null,
     })),
@@ -698,17 +698,17 @@ async function getOrder(accountId, code) {
   const ship = await get('SELECT carrier, tracking_code, status, ship_fee FROM shipments WHERE order_id=? ORDER BY id DESC LIMIT 1', [o.id]);
   const balance = await require('./order-balance').orderBalance(o);
   return {
-    id: Number(o.id), code: o.code, amount: Number(o.amount),
+    id: o.id, code: o.code, amount: o.amount,
     status: o.status, fulfillment_status: o.fulfillment_status || null, payment_status: o.payment_status || null,
     pay_method: o.pay_method || null, delivery_type: o.delivery_type || null,
     order_date: o.order_date, created_at: o.created_at,
-    subtotal: o.subtotal_amount == null ? null : Number(o.subtotal_amount),
-    discount: Number(o.discount_amount || 0), ship_fee: Number(o.ship_fee || 0),
+    subtotal: o.subtotal_amount == null ? null : o.subtotal_amount,
+    discount: o.discount_amount ?? 0, ship_fee: o.ship_fee ?? 0,
     promo_code: o.promo_code || null, shipping_method: o.shipping_method || null,
     note: o.customer_note || null,
     ...balance,
-    items: items.map((i) => ({ sku: i.product_sku, name: i.name || i.product_sku, slug: i.slug || null, qty: Number(i.qty), price: Number(i.price) })),
-    shipment: ship ? { carrier: ship.carrier, tracking_code: ship.tracking_code, status: ship.status, ship_fee: Number(ship.ship_fee || 0) } : null,
+    items: items.map((i) => ({ sku: i.product_sku, name: i.name || i.product_sku, slug: i.slug || null, qty: i.qty, price: i.price })),
+    shipment: ship ? { carrier: ship.carrier, tracking_code: ship.tracking_code, status: ship.status, ship_fee: ship.ship_fee ?? 0 } : null,
   };
 }
 

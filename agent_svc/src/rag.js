@@ -22,6 +22,7 @@
 const db = require('./db');
 const logger = require('./logger');
 const provider = require('./ai/provider');
+const { embeddingSpace } = require('./ai/embeddings');
 
 const warned = new Set();
 function warnOnce(key, msg, meta) {
@@ -72,7 +73,7 @@ async function keywordSearch(query, scope, topK) {
     : [];
   // AI-02: loc theo vong doi DOC TU POSTGRES (nguon su that), khong dua vao RAM.
   // Cung dieu kien cho ca duong keyword va vector.
-  const filtered = await require('./kb-lifecycle').filterActive(kept.map((x) => x.c.source));
+  const filtered = await require('./kb-lifecycle').filterActive(kept.map((x) => x.c.source), scope);
   const allowed = new Set(filtered);
   if (!kept.length && rows.length) {
     warnOnce('kw-below-threshold-' + scope, 'rag: keyword retrieval duoi nguong (ngoai pham vi?)', { scope });
@@ -160,10 +161,10 @@ async function embeddingColumnDim() {
   return null;
 }
 
-async function hasVectors(scope) {
+async function hasVectors(scope, space) {
   const col = await db.get("SELECT udt_name FROM information_schema.columns WHERE table_name='kb_chunks' AND column_name='embedding'");
   if (!col || col.udt_name !== 'vector') return false;
-  const row = await db.get('SELECT 1 AS ok FROM kb_chunks WHERE scope=? AND embedding IS NOT NULL LIMIT 1', [scope]);
+  const row = await db.get("SELECT 1 AS ok FROM kb_chunks WHERE scope=? AND embedding_space=? AND embedding IS NOT NULL AND status='active' LIMIT 1", [scope, space]);
   return Boolean(row);
 }
 
@@ -174,9 +175,10 @@ async function hasVectors(scope) {
  * @returns {Promise<Array<{source: string, text: string, score: number}>>}
  */
 async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
-  const q = String(query || '');
-  const k = Math.max(1, Number(topK) || 3);
-  const safeScope = scope === 'public' ? 'public' : 'internal';
+  const q = String(query || '').slice(0, 8192);
+  const k = Math.min(20, Math.max(1, Math.trunc(Number(topK)) || 3));
+  if (!['public', 'internal'].includes(scope)) return [];
+  const safeScope = scope;
   if (!q.trim()) return [];
 
   if (!provider.canEmbed()) {
@@ -184,23 +186,24 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
     return keywordSearch(q, safeScope, k);
   }
   try {
-    if (!(await hasVectors(safeScope))) {
+    const space = embeddingSpace();
+    if (!(await hasVectors(safeScope, space))) {
       warnOnce('no-vectors-' + safeScope, 'rag: kb_chunks chua co embedding - dung keyword retrieval', { scope: safeScope });
       return keywordSearch(q, safeScope, k);
     }
     const emb = await provider.embed({ input: q });
     const vec = emb.ok ? emb.vectors?.[0] : null;
-    if (!Array.isArray(vec) || !vec.length) throw new Error('embedding khong hop le');
+    if (!Array.isArray(vec) || !vec.length || !vec.every(Number.isFinite) || space !== embeddingSpace()) throw new Error('embedding khong hop le');
     // Chieu vector phai khop cot that: sai chieu => pgvector bao loi, ta fallback.
     const colDim = await embeddingColumnDim();
     if (colDim && vec.length !== colDim) throw new Error(`embedding sai chieu (${vec.length} != ${colDim})`);
     const rows = await db.query(
-      `SELECT source, title, body, 1 - (embedding <=> ?::vector) AS cosine
+      `SELECT source, title, LEFT(body, 8192) AS body, 1 - (embedding <=> ?::vector) AS cosine
          FROM kb_chunks
-        WHERE scope=? AND embedding IS NOT NULL AND status='active'
+        WHERE scope=? AND embedding_space=? AND embedding IS NOT NULL AND status='active'
         ORDER BY embedding <=> ?::vector
         LIMIT 50`,
-      [vectorLiteral(vec), safeScope, vectorLiteral(vec)]
+      [vectorLiteral(vec), safeScope, space, vectorLiteral(vec)]
     );
     if (!rows.length) return keywordSearch(q, safeScope, k);
     const w = W_VECTOR();

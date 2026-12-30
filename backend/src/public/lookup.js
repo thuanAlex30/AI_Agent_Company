@@ -25,7 +25,7 @@ function vietQrFor(code, amount) {
   const bank = String(process.env.VIETQR_BANK_BIN || '').trim();
   const accountNo = String(process.env.VIETQR_ACCOUNT_NO || '').trim();
   const accountName = String(process.env.VIETQR_ACCOUNT_NAME || '').trim();
-  const amt = Math.round(Number(amount) || 0);
+  const amt = amount;
   const configured = Boolean(bank && accountNo);
   return {
     configured, bank_bin: bank || null, account_no: accountNo || null,
@@ -174,17 +174,18 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
       pay_method: order.pay_method || null,
       delivery_type: order.delivery_type || null,
       awaiting_approval: ful === 'pending_approval',
-      vietqr: (order.pay_method === 'bank' && ful !== 'pending_approval' && balance.remain > 0)
+      vietqr: (order.pay_method === 'bank' && ful !== 'pending_approval' && balance.remain > 0 &&
+        balance.held_amount === 0 && balance.refund_queued === 0 && ['partial','unpaid'].includes(order.payment_status))
         ? vietQrFor(order.code, balance.remain)
         : null,
       status: order.status,
       // PHASE 4: tra 2 truc moi de FE hien thi dung (khong chi 1 cot gop).
       fulfillment_status: order.fulfillment_status || null,
       payment_status: order.payment_status || null,
-      amount:Number(order.amount),
+      amount:order.amount,
       ...balance,
       order_date: order.order_date,
-      shipment: ships[0] ? { carrier: ships[0].carrier, status: ships[0].status, ship_fee: Number(ships[0].ship_fee || 0) } : null,
+      shipment: ships[0] ? { carrier: ships[0].carrier, status: ships[0].status, ship_fee: ships[0].ship_fee ?? 0 } : null,
       timeline,
     });
   } catch (e) { return fail(res, e); }

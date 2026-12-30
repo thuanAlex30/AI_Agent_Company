@@ -115,6 +115,19 @@ test('bank matching distinguishes a partial receipt, an ambiguous reference and 
   assert.equal((await db.get('SELECT paid FROM debts WHERE id=?', [debtId])).paid, 10000);
 });
 
+test('a payable with no matching ledger balance cannot accept another payment', async () => {
+  const db = require('../src/common/db');
+  const rollback = new Error('rollback inconsistent fixture');
+  await assert.rejects(db.tx(async c => {
+    const debt = await c.get("INSERT INTO debts(type,amount,paid,status) VALUES('payable',100,5,'open') RETURNING id");
+    await assert.rejects(financeService.recordPayment(c, {
+      debt_id: debt.id, amount: 10, method: 'cash', actor: 'test', idempotency_key: 'imbalanced-' + debt.id,
+    }), { code: 'CONFLICT' });
+    assert.equal((await c.get('SELECT COUNT(*) AS n FROM payments WHERE debt_id=?', [debt.id])).n, 0);
+    throw rollback;
+  }), err => err === rollback);
+});
+
 test('pay3: expense chua duyet -> APPROVAL_REQUIRED; duyet roi ghi payment', async () => {
   const code = `CPK-${S}`;
   // BUG (PG-DB-04): `created_by` la cot BIGINT (ID nguoi). Literal 'test'
