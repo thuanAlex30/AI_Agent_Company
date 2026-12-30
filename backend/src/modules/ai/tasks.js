@@ -103,13 +103,6 @@ async function createTask(conn, {
   if (!['low', 'normal', 'high', 'urgent'].includes(priority)) throw new AppError('VALIDATION', 'priority khong hop le', 400);
   if (!STATUSES.includes('queued')) throw new AppError('INTERNAL', 'state machine loi', 500);
 
-  if (idempotency_key) {
-    const dup = await c.get('SELECT * FROM ai_tasks WHERE idempotency_key=?', [idempotency_key]);
-    if (dup && parent_task_id && String(dup.parent_task_id) !== String(parent_task_id)) {
-      throw new AppError('CONFLICT', 'Task da thuoc ve yeu cau khac', 409);
-    }
-    if (dup) return { ...dup, deduped: true };
-  }
   const { VERIFIERS, verifierForTool } = require('./verification');
   if (instructions && typeof instructions === 'object') instructions = JSON.stringify(instructions);
   let ins;
@@ -138,12 +131,22 @@ async function createTask(conn, {
     `INSERT INTO ai_tasks(code,plan_id,parent_task_id,source,created_by_agent,assignee_agent,assignee_user,dept_code,
        objective,instructions,priority,status,autonomy_level,due_at,sla_due_at,requires_verification,verification_method,idempotency_key,
        assignment_deadline_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT (idempotency_key) DO NOTHING`,
     [code, plan_id, parent_task_id, source, created_by_agent, assignee_agent, assignee_user, dept_code,
       String(objective).slice(0, 2000), instructions ? String(instructions).slice(0, 8000) : null,
       priority, status, autonomy_level, due_at, sla, requires_verification ? 1 : 0, verification_method, idempotency_key,
       assignDeadline]
   );
+  if (idempotency_key != null && !r.changes) {
+    // A concurrent delivery can commit while INSERT waits. Read its row in
+    // a fresh statement and leave the creation event to the winner.
+    const dup = await c.get('SELECT * FROM ai_tasks WHERE idempotency_key=?', [idempotency_key]);
+    if (!dup || (parent_task_id && String(dup.parent_task_id) !== String(parent_task_id))) {
+      throw new AppError('CONFLICT', 'Task da thuoc ve yeu cau khac', 409);
+    }
+    return { ...dup, deduped: true };
+  }
   const id = insertedId(r, 'ai_tasks');
   await c.run(
     'INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,?,?)',

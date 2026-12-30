@@ -58,7 +58,10 @@ function lookupToken() {
 // An toan dua vao escape luc render (React text node) — repo khong dung
 // dangerouslySetInnerHTML.
 function sanitize(s, max = 500) {
-  return String(s ?? '').trim().slice(0, max);
+  if (s != null && typeof s !== 'string') throw new AppError('VALIDATION', 'Nội dung phải là văn bản.', 400);
+  const text = (s ?? '').trim();
+  if (text.length > max) throw new AppError('VALIDATION', `Nội dung tối đa ${max} ký tự.`, 400);
+  return text;
 }
 
 // [L17] Xu ly khi trung Idempotency-Key:
@@ -214,7 +217,7 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
     // Street (300), ward/district/city (80 each) and three ", " separators.
     const address = String(body.address ?? '').trim();
     if (address.length > 546) throw new AppError('VALIDATION', 'Địa chỉ giao hàng tối đa 546 ký tự.', 400);
-    const note = sanitize(body.note || '', 500);
+    const note = sanitize(body.note, 500);
     const payMethod = reqStr(body, 'pay_method', { max: 20 });
     if (!['cash', 'bank', 'ewallet'].includes(payMethod)) throw new AppError('VALIDATION', 'Vui l\u00f2ng ch\u1ecdn ph\u01b0\u01a1ng th\u1ee9c thanh to\u00e1n', 400);
     const rawDelivery = String(body.delivery_type ?? '').trim().toLowerCase();
@@ -311,7 +314,7 @@ router.post('/orders', publicOrderLimiter, customerCsrf, async (req, res) => {
       }
       // Ticket CSKH liên kết đơn (helpdesk sở hữu tickets)
       const hd = require('../modules/helpdesk/service');
-      const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'easy', subject: `Don web ${code}`, content: `KH ${name} ${phone} dat ${lines.map(l => l.sku + 'x' + l.qty).join(', ')} — ${note}`.slice(0, 500), priority: 'normal', actor: 'storefront' });
+      const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'easy', subject: `Don web ${code}`, content: `KH ${name} ${phone} dat ${lines.map(l => l.sku + 'x' + l.qty).join(', ')} — ${note}`, priority: 'normal', actor: 'storefront' });
       // PHASE 1 (Gate 1): lien ket ticket-don loi => rollback thay vi nuot loi.
       await c.run('UPDATE tickets SET order_id=? WHERE id=?', [orderId, tck.id]);
       const { writeAudit } = require('../common/audit');
@@ -378,7 +381,7 @@ router.post('/service-requests', serviceRequestLimiter, async (req, res) => {
       if (location.length > 300) throw new AppError('VALIDATION', 'Địa điểm tối đa 300 ký tự.', 400);
       const taxCode = body.tax_code ? String(body.tax_code).trim() : null;
       if (taxCode && !/^\d{10}(-\d{3})?$/.test(taxCode)) throw new AppError('VALIDATION', 'MST 10 hoac 13 so', 400);
-      const note = sanitize(body.note || '', 500);
+      const note = sanitize(body.note, 500);
       if (slotTime && !(Date.parse(slotTime.replace(' ', 'T')) > Date.now()))
         throw new AppError('VALIDATION', 'Vui lòng chọn giờ tổ chức trong tương lai.', 400);
       // PG-DB-07: `services.id` la BIGINT. Bind 'DV-TEABREAK' (ma dich vu,
@@ -405,7 +408,7 @@ router.post('/service-requests', serviceRequestLimiter, async (req, res) => {
       const srDept = await resolveResourceDept(c, 'service_requests', { customerId: cust.id });
       await setBusinessScope(c, 'service_requests', id, srDept);
       const hd = require('../modules/helpdesk/service');
-      const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'policy_inquiry', subject: `Dat lich ${svc.code} ${reqCode}`, content: `${name} ${phone} slot ${slotTime || 'lien he'} x${partySize || '?'} @${location || '?'} MST:${taxCode || '-'} — ${note}`.slice(0, 500), priority: 'normal', actor: 'storefront' });
+      const tck = await hd.createTicket(c, { customer_id: cust.id, category: 'policy_inquiry', subject: `Dat lich ${svc.code} ${reqCode}`, content: `${name} ${phone} slot ${slotTime || 'lien he'} x${partySize || '?'} @${location || '?'} MST:${taxCode || '-'} — ${note}`, priority: 'normal', actor: 'storefront' });
       const { writeAudit } = require('../common/audit');
       await writeAudit(c, 'storefront', 'create', 'service_requests', id, null, { code: reqCode, service: svc.code });
       const receipt = { id, code: reqCode, service: svc.code, ticket: tck.code };

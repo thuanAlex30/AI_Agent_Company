@@ -73,11 +73,13 @@ async function orderBalance(c, order) {
         (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.debt_id=d.id)) AS wrong_balance
     FROM debts d WHERE order_id=? AND type='receivable'`, [order.customer_id, order.id]);
   const ledger = await c.get(`SELECT COALESCE(SUM(p.amount),0) AS paid,
-      COUNT(*) FILTER (WHERE p.order_id IS DISTINCT FROM d.order_id OR d.customer_id IS DISTINCT FROM ?) AS mismatched
+      COUNT(*) FILTER (WHERE p.order_id IS DISTINCT FROM d.order_id OR d.customer_id IS DISTINCT FROM ?) AS mismatched,
+      EXISTS (SELECT 1 FROM payments x LEFT JOIN debts y ON y.id=x.debt_id
+        WHERE x.order_id=? AND y.order_id IS DISTINCT FROM x.order_id) AS invalid_link
     FROM payments p JOIN debts d ON d.id=p.debt_id
-    WHERE (p.order_id=? OR d.order_id=?) AND d.type='receivable'`, [order.customer_id, order.id, order.id]);
+    WHERE (p.order_id=? OR d.order_id=?) AND d.type='receivable'`, [order.customer_id, order.id, order.id, order.id]);
   const paid = Number(ledger.paid);
-  if (Number(ar.wrong_customer) || Number(ar.wrong_balance) || Number(ledger.mismatched) || !Number.isSafeInteger(paid) ||
+  if (ledger.invalid_link || Number(ar.wrong_customer) || Number(ar.wrong_balance) || Number(ledger.mismatched) || !Number.isSafeInteger(paid) ||
       !Number.isSafeInteger(Number(ar.billed)) || Number(ar.billed) < 0 || Number(ar.billed) > Number(order.amount) ||
       !Number.isSafeInteger(Number(order.amount)) || paid < 0 || paid !== Number(ar.paid) || paid > Number(order.amount)) {
     throw new AppError('CONFLICT', 'Công nợ, khách hàng hoặc số tiền không khớp sổ đơn hàng.', 409);

@@ -484,24 +484,30 @@ async function setOrderPaid(conn, orderId, actor) {
   }, conn);
 }
 
+async function assertUnpaidClosure(c, order) {
+  // A supplier disbursement can reference the sale without being a customer receipt.
+  const pay = await c.get(`SELECT COUNT(*) c FROM payments p WHERE p.order_id=? AND NOT EXISTS (
+    SELECT 1 FROM debts d WHERE d.id=p.debt_id AND d.order_id=p.order_id AND d.type='payable'
+  )`, [order.id]);
+  if (Number(pay.c) > 0) throw new AppError('VALIDATION', 'Don da co payment — phai refund, khong duoc cancel', 400);
+  // Legacy receipts may reference the debt but omit payment.order_id.
+  const { paid } = await require('../finance/service').orderBalance(c, order);
+  if (paid || (order.payment_status != null && order.payment_status !== 'unpaid') ||
+      ['partial', 'paid', 'refunded'].includes(order.status)) {
+    throw new AppError('CONFLICT', 'Cần đối chiếu thanh toán trước khi hủy đơn.', 409);
+  }
+}
+
 async function cancelOrder(conn, orderId, actor, actor_id = null) {
   return withTx(async (c) => {
     // P1-9: khoa dong order truoc khi kiem tra + ghi (chong 2 cancel song song).
     const o = await lockOrder(c, orderId);
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
-    const pay = await c.get('SELECT COUNT(*) c FROM payments WHERE order_id=?', [orderId]);
-    if (Number(pay?.c || 0) > 0) throw new AppError('VALIDATION', 'Don da co payment — phai refund, khong duoc cancel', 400);
+    await assertUnpaidClosure(c, o);
     const oldFul = String(o.fulfillment_status || 'draft');
     assertFulfillmentTransition(oldFul, 'cancelled');
     const supplyService = require('../supply/service');
     const financeService = require('../finance/service');
-    // Historical receipts can reference the debt but omit payment.order_id.
-    // Reconcile both links before returning stock or closing receivables.
-    const { paid } = await financeService.orderBalance(c, o);
-    if (paid || (o.payment_status != null && o.payment_status !== 'unpaid') ||
-        ['partial', 'paid', 'refunded'].includes(o.status)) {
-      throw new AppError('CONFLICT', 'Cần đối chiếu thanh toán trước khi hủy đơn.', 409);
-    }
     // PHASE 4/5 (A3/A4): hoan kho theo LEDGER (chi phan chua bi dao) +
     // huy van don pending. Don pending_approval chua tru kho => khong co gi hoan.
     await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
@@ -594,14 +600,18 @@ async function refundOrder(conn, orderId, actor, actor_id = null, operationKey =
       await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-refunded' });
       const debts = await c.query("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id FOR UPDATE", [orderId]);
       const { paid: refundAmount } = await financeService.orderBalance(c, o);
-      if (refundAmount <= 0 || debts.some(d => d.paid == null || Number(d.paid) < 0 || Number(d.paid) > Number(d.amount))) {
+      if (refundAmount <= 0 || (oldPay === 'paid') !== (refundAmount === Number(o.amount)) ||
+          debts.some(d => d.paid == null || Number(d.paid) < 0 || Number(d.paid) > Number(d.amount))) {
         throw new AppError('CONFLICT', 'So tien hoan can doi soat lai', 409);
       }
       for (const d of debts) {
         if (Number(d.paid) > 0) {
           // G.2: ban ghi am chi la BUT TOAN NOI BO. Khong duoc goi la da hoan tien
           // khi chua co bang chung giao dich ngoai (bank_ref / phieu chi).
-          await financeService.reverseReceivable(c, d, o, actor);
+          const reversal = await financeService.reverseReceivable(c, d, o, actor);
+          // A completed refund replays via runOperation above. An existing leg
+          // here would leave the current receivable paid while closing the order.
+          if (reversal.deduped) throw new AppError('CONFLICT', 'Bút toán hoàn tiền đã tồn tại, cần đối chiếu.', 409);
         }
       }
       // Neu tien khach dang o hang doi chua gan cong no (unallocated), phai xe
@@ -650,6 +660,7 @@ async function rejectOrder(conn, orderId, actor = null, actor_id = null) {
     const oldFul = String(o.fulfillment_status || 'draft');
     if (oldFul === 'rejected') return { id: orderId, fulfillment_status: 'rejected', deduped: true };
     assertFulfillmentTransition(oldFul, 'rejected');
+    await assertUnpaidClosure(c, o);
     const supplyService = require('../supply/service');
     const financeService = require('../finance/service');
     // Neu da release (hiem, do duyet bo sung sau) thi phai hoan kho truoc.

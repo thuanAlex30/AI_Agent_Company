@@ -40,7 +40,8 @@ async function getOverview(conn) {
 
   out.cskh = await safe(async () => {
     const open = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing')");
-    const breach = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing') AND sla_due < CURRENT_TIMESTAMP");
+    // Compare TIMESTAMPTZ against the database instant at this read, even in a long transaction.
+    const breach = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing') AND sla_due < statement_timestamp()");
     const csat = await c.get('SELECT AVG(stars) a, COUNT(*) c FROM ratings');
     const res = await c.get("SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets WHERE status IN ('resolved','closed')");
     const rc = Number(res?.c || 0), rs = Number(res?.s || 0);

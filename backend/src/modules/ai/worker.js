@@ -577,7 +577,7 @@ async function runOnce({ limit = 10, signal } = {}) {
         const real = triggers.filter((t) => t.trigger !== 'resource_unavailable' || plan.status === 'running');
         if (!real.length) continue;
         const r = await db.tx((c) => replan.replan(c, planId, { trigger: real[0].trigger, reason: real[0].detail, actor: { id: null, username: 'worker', role: 'system' } }));
-        replanned.push({ plan_id: planId, trigger: real[0].trigger, ...r, plan: undefined });
+        if (!r.deduped) replanned.push({ plan_id: planId, trigger: real[0].trigger, ...r, plan: undefined });
       } catch (e) { logger.warn('worker replan fail', { plan: planId, msg: String(e.message).slice(0, 150) }); }
     }
   }

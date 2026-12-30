@@ -199,25 +199,32 @@ async function verifyByTool(c, { tool, action, task }) {
         // payments KHONG co cot `type`: hoan tien ghi bang amount AM (recordPayment
         // voi amount = -paid). Doi chieu ledger, khong tin payment_status.
         const ledger = await c.get(
-          "SELECT COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END),0) refunded, COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END),0) collected, COUNT(*) n FROM payments WHERE order_id=?",
+          `SELECT COALESCE(SUM(-p.amount) FILTER (WHERE p.amount < 0),0) refunded,
+                  COALESCE(SUM(p.amount) FILTER (WHERE p.amount > 0),0) collected,
+                  COUNT(*) FILTER (WHERE p.amount < 0) refund_rows
+             FROM payments p JOIN debts d ON d.id=p.debt_id AND d.order_id=p.order_id
+            WHERE d.type='receivable' AND p.order_id=?`,
           [orderId]);
         const refunded = ledger?.refunded;
         const collected = ledger?.collected;
         const balanced = exactAmount(collected) > 0n && exactAmount(refunded) === exactAmount(collected);
-        const refundRows = await c.get('SELECT COUNT(*) n FROM payments WHERE order_id=? AND amount < 0', [orderId]);
+        const refundRows = Number(ledger?.refund_rows || 0);
         const debtOpen = await c.get("SELECT COUNT(*) n FROM debts WHERE order_id=? AND type='receivable' AND status NOT IN ('cancelled','done')", [orderId]);
         checks.push({ check: 'orders.trang_thai_hoan_tien', ok: String(o.payment_status) === 'refunded', status: o.payment_status });
-        checks.push({ check: 'payments.co_giao_dich_hoan', ok: refunded > 0, refunded, rows: Number(refundRows?.n || 0) });
+        checks.push({ check: 'payments.co_giao_dich_hoan', ok: refunded > 0, refunded, rows: refundRows });
         checks.push({ check: 'hoan_du_tien_da_thu', ok: balanced, collected, refunded });
         checks.push({ check: 'khong_con_cong_no_mo', ok: Number(debtOpen?.n || 0) === 0 });
-        const ok = String(o.payment_status) === 'refunded' && Number(refundRows?.n) > 0
+        const ok = String(o.payment_status) === 'refunded' && refundRows > 0
           && balanced && Number(debtOpen?.n) === 0;
         return { verified: ok, method: 'db:orders.refund', checks };
       }
       case 'payment.reconcile_state': {
         const o = await exists(c, 'orders', orderId, 'id, amount, payment_status');
         if (!o) return { verified: false, method: 'db:payments.reconcile', checks: [{ check: 'orders.ton_tai', ok: false }], reason: 'don_khong_ton_tai' };
-        const p = await c.get('SELECT COALESCE(SUM(amount),0) s, COUNT(*) c FROM payments WHERE order_id=?', [orderId]);
+        const p = await c.get(
+          `SELECT COALESCE(SUM(p.amount),0) s, COUNT(*) c
+             FROM payments p JOIN debts d ON d.id=p.debt_id AND d.order_id=p.order_id
+            WHERE d.type='receivable' AND p.order_id=?`, [orderId]);
         const paid = p?.s;
         const count = Number(p?.c || 0);
         const status = String(o.payment_status);

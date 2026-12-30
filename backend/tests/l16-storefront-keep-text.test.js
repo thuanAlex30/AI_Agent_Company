@@ -15,6 +15,16 @@ const app = require('../src/server');
 const { get } = require('../src/common/db');
 const { ensureStockAll } = require('./helpers/stock');
 
+const crypto = require('node:crypto');
+const digest = text => crypto.createHash('sha256').update(text).digest('hex');
+async function checkout(name, phone, note = '') {
+  const payload = {name, phone, note, items:[{sku:'BANH-01',qty:1}], pay_method:'cash',
+    delivery_type:'pickup', shipping_method:'pickup', expected_account:null};
+  const quote = await request(app).post('/api/public/orders/quote').send(payload).expect(200);
+  payload.quote_id = quote.body.data.quote_id;
+  const proof = crypto.randomBytes(32).toString('hex');
+  return request(app).post('/api/public/orders').set('Idempotency-Key',digest(proof + digest(JSON.stringify(payload)))).send({...payload,proof});
+}
 const S = Date.now();
 const PHONE = '0977000' + String(S).slice(-3);
 
@@ -24,26 +34,23 @@ test.before(async () => {
 
 test('l16a: ten/ghi chu co ky dac biet duoc luu NGUYEN van', async () => {
   const name = `O'Neil & A <chi nhanh 2> "Q1"`;
-  const note = `Giao gio 5h, hoi "trong" <cua sau> & goi truoc`;
-  const r = await request(app).post('/api/public/orders').send({
-    name, phone: PHONE, items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash', note,
-    idempotency_key: `L16A-${S}`,
-  });
+  const note = `Giao lúc 5h, hỏi "trong" <cửa sau> & gọi trước`.padEnd(499, 'đ') + '–';
+  const r = await checkout(name, PHONE, note);
   assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
   const order = await get('SELECT * FROM orders WHERE code=?', [r.body.data.code]);
   const cust = await get('SELECT * FROM customers WHERE id=?', [order.customer_id]);
   assert.equal(cust.name, name, 'ten phai duoc luu nguyen van');
   const ticket = await get('SELECT * FROM tickets WHERE order_id=?', [order.id]);
+  assert.equal(order.customer_note,note);
+  assert.ok(ticket.content.endsWith(note));
+  assert.equal((await checkout(name, PHONE, note + '!')).status, 400);
   assert.ok(String(ticket.content).includes('O\'Neil'), 'ghi chu phai con nguyen ky tu: ' + ticket.content);
 });
 
 test('l16b: ten dai dung gioi han van duoc luu day du (khong bi cat ky tu)', async () => {
   // 120 ky tu gom ca ky dac biet = dung gioi han validator.
   const longName = (`O'Neil & <"A"> `.repeat(20)).slice(0, 120);
-  const r = await request(app).post('/api/public/orders').send({
-    name: longName, phone: PHONE + '1', items: [{ sku: 'BANH-01', qty: 1 }], pay_method: 'cash',
-    idempotency_key: `L16B-${S}`,
-  });
+  const r = await checkout(longName, PHONE + '1');
   assert.ok([200, 201].includes(r.status), JSON.stringify(r.body));
   const order = await get('SELECT * FROM orders WHERE code=?', [r.body.data.code]);
   const cust = await get('SELECT * FROM customers WHERE id=?', [order.customer_id]);

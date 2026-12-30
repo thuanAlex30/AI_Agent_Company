@@ -202,12 +202,13 @@ function eventFence(claim) {
 // A retry after the plan committed but before acknowledgement reuses the
 // existing plan. Fence both ends of the write transaction, including learnings.
 function eventTransaction(ev, work) {
-  if (!ev.locked_by || ev.locked_generation == null) return db.tx(work);
   return db.tx(async (c) => {
     const f = eventFence(ev);
     const sql = `SELECT id FROM ai_events WHERE id=?${f.sql}`;
     const params = [ev.id, ...f.params];
-    if (!await c.lock(sql, params)) return { stale: true, reason: 'mat lease' };
+    // Direct delivery and the dispatcher must both lock the event before
+    // inserting the unique plan. NO KEY UPDATE permits the plan FK's KEY SHARE.
+    if (!await c.get(sql + ' FOR NO KEY UPDATE', params)) return { stale: true, reason: 'mat lease' };
     const plan = await c.get('SELECT id,status FROM ai_plans WHERE trigger_event_id=? LIMIT 1', [ev.id]);
     if (plan) return { plan_id: plan.id, status: plan.status, deduped: true };
     const result = await work(c);

@@ -114,11 +114,16 @@ test('ai2: don >= nguong => approval_pending + task duyet; duyet => approved; th
   const orderId = Number(big.body.data.id);
   const amount = Number(big.body.data.amount);
 
-  const { evs } = await processOrderEvents(orderId);
+  const evs = await eventsOf(orderId);
   assert.ok(evs.some((e) => e.event_type === 'order_approval_pending'), 'phai co order_approval_pending');
+  // Both events request the same approval. Deliver them concurrently to
+  // exercise the unique task key across independent event transactions.
+  const orc = require('../src/modules/ai/orchestrator');
+  await Promise.all(evs.map((event) => orc.handleEvent(event)));
   const plans = await plansOfEvents(evs.map((e) => Number(e.id)));
   const tasks = await tasksOfPlans(plans.map((p) => Number(p.id)));
   const approvalTask = tasks.find((t) => String(t.idempotency_key || '').endsWith(':approval'));
+  assert.equal(tasks.filter((t) => t.idempotency_key === `order:${orderId}:approval`).length, 1);
   assert.ok(approvalTask, 'phai co task duyet (idempotency_key ...:approval)');
   assert.ok(approvalTask.assignee_user, 'task duyet phai duoc giao cho nguoi that: ' + JSON.stringify(approvalTask));
 
@@ -177,13 +182,14 @@ test('ai4: 5 request cung Idempotency-Key => dung 1 event/plan/task', async () =
 
   const evs = await eventsOf(orderId);
   assert.equal(evs.filter((e) => e.event_type === 'order_created').length, 1, 'dung 1 order_created');
-  // Xu ly 2 lan: plan/task phai idempotent (event retry khong tao trung).
-  await processOrderEvents(orderId);
-  await processOrderEvents(orderId);
+  // Redeliver before the first transaction commits.
+  await Promise.all([processOrderEvents(orderId), processOrderEvents(orderId)]);
   const plans = await plansOfEvents(evs.map((e) => Number(e.id)));
   const createdPlans = plans.filter((p) => Number(p.trigger_event_id) === Number(evs.find((e) => e.event_type === 'order_created').id));
   assert.equal(createdPlans.length, 1, 'dung 1 plan cho order_created');
   const tasks = await tasksOfPlans([Number(createdPlans[0].id)]);
+  assert.ok(tasks.length > 0);
+  assert.equal(createdPlans[0].status, 'running');
   const keys = tasks.map((t) => t.idempotency_key);
   assert.equal(new Set(keys).size, keys.length, 'khong co task trung idempotency_key');
 });

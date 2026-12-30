@@ -89,8 +89,7 @@ async function setTicket(conn, id, { status, assignee = null }, actor) {
 async function listSLA(conn) {
   const db = require('../db');
   const c = (conn && conn.run) ? conn : db;
-  // DB-01 parity backend: nguon thoi gian duy nhat o app, khong dung CURRENT_TIMESTAMP trong src.
-  return c.query('SELECT id, code, priority, sla_due FROM tickets WHERE status IN (\'open\',\'processing\') AND sla_due IS NOT NULL AND sla_due < ? ORDER BY sla_due', [new Date().toISOString()]);
+  return c.query('SELECT id, code, priority, sla_due FROM tickets WHERE status IN (\'open\',\'processing\') AND sla_due IS NOT NULL AND sla_due < statement_timestamp() ORDER BY sla_due');
 }
 
 async function csat(conn) {

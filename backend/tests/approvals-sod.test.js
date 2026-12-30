@@ -203,3 +203,22 @@ test('F03-012: quyet dinh bi tu choi vi SoD co audit trail', async () => {
     assert.match(String(au.new_json), /self_approval/);
   } finally { await cleanup(ct.id); }
 });
+
+test('nested approval denial survives outer rollback and uses the database actor', async () => {
+  const ct = await newContract();
+  const mgr = await ensureUser('sod_mgr', 'manager');
+  try {
+    const a = await gov.requestApproval(null, {ref_type:'contract', ref_id:ct.id, requester:mgr.id, level:'ceo'});
+    await assert.rejects(db.tx(async c => {
+      await c.run("UPDATE approvals SET note='rollback-only' WHERE id=?", [a.id]);
+      await gov.decideApproval(c,a.id,{decider:mgr.id,decider_username:'forged',decision:'approved'});
+    }), e => e.status === 403);
+    const row = await get('SELECT status,note FROM approvals WHERE id=?',[a.id]);
+    assert.equal(row.status,'pending');
+    assert.notEqual(row.note,'rollback-only');
+    const audits = await db.all("SELECT actor,new_json FROM audit_log WHERE table_name='approvals' AND record_id=? AND action='deny'",[a.id]);
+    assert.equal(audits.length,1);
+    assert.equal(audits[0].actor,'sod_mgr');
+    assert.match(String(audits[0].new_json),/self_approval/);
+  } finally { await cleanup(ct.id); }
+});

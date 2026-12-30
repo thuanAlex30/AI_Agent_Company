@@ -372,6 +372,7 @@ async function tx(fn, opts = {}) {
   for (let attempt = 0; ; attempt++) {
     checkDeadline();
     const client = await getPool().connect();
+    const afterRelease = [];
     // mot client = mot lan BEGIN/COMMIT/ROLLBACK va CHI 1 lan release. Khong
     // goi release o nhanh catch/retry (finally ben duoi da lo phan bo).
     let released = false, committing = false, active = false, pending = 0, broken = false;
@@ -399,6 +400,11 @@ async function tx(fn, opts = {}) {
       await client.query('BEGIN');
       let spSeq = 0;
       const conn = {
+        // Denied security decisions must survive even a caller's outer rollback.
+        afterRelease(callback) {
+          if (!active || released) throw new AppError('TX_CLOSED', 'Giao dịch đã đóng.', 409);
+          afterRelease.push(callback);
+        },
         query: async (s, p = []) => (await execute(qmarksToPg(s, p), p)).rows,
         all: (s, p = []) => conn.query(s, p),
         get: async (s, p = []) => (await conn.query(s, p))[0] || null,
@@ -497,7 +503,10 @@ async function tx(fn, opts = {}) {
       // de pg huy no. Khong retry tren connection hong.
       if (rollbackError) releaseOnce(rollbackError);
       throw rollbackError || e;
-    } finally { releaseOnce(); }
+    } finally {
+      releaseOnce();
+      for (const callback of afterRelease) await callback();
+    }
   }
 }
 

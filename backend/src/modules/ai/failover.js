@@ -105,7 +105,12 @@ async function interruptAgentTasks(c, agentKey, reason) {
   let n = 0;
   for (const t of rows) {
     try {
-      const moved = await c.run("UPDATE ai_tasks SET status='interrupted', updated_at=? WHERE id=? AND status=? AND assignee_agent=?", [new Date().toISOString(), t.id, t.status, agentKey]);
+      const moved = await c.run(
+        `UPDATE ai_tasks SET status='interrupted', updated_at=?, claimed_by=NULL, claim_expires_at=NULL,
+                lease_heartbeat_at=NULL, claim_generation=COALESCE(claim_generation,0)+1
+          WHERE id=? AND status=? AND assignee_agent=?
+            AND NOT EXISTS (SELECT 1 FROM ai_fallback WHERE task_id=ai_tasks.id AND status='taken_over')`,
+        [new Date().toISOString(), t.id, t.status, agentKey]);
       if (!moved.changes) continue;
       await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,'failover','system',?)",
         [t.id, t.status, 'interrupted', String(reason).slice(0, 300)]);
@@ -132,7 +137,8 @@ async function interruptAgentTasks(c, agentKey, reason) {
  *   - AI KHONG lay lai viec nguoi da tiep quan (reconcile kiem tra assignee_user).
  */
 async function takeOver(conn, id, user, note = null) {
-  const c = conn && conn.run ? conn : db;
+  if (!conn || conn === db) return db.tx((c) => takeOver(c, id, user, note));
+  const c = conn;
   const { AppError } = require('../../common/errors');
   const { canAccessDept, resolveScope } = require('../../common/scope');
   const policy = require('./policy');
@@ -150,6 +156,9 @@ async function takeOver(conn, id, user, note = null) {
   }
   const task = row.task_id ? await c.get('SELECT * FROM ai_tasks WHERE id=? FOR UPDATE', [row.task_id]) : null;
   if (row.task_id != null && !task) throw new AppError('CONFLICT', 'Nhiệm vụ không còn tồn tại.', 409);
+  if (task && ['completed', 'cancelled'].includes(task.status)) {
+    throw new AppError('CONFLICT', 'Nhiệm vụ đã đóng.', 409);
+  }
   const dept = task ? task.dept_code : null;
   const s = resolveScope(user);
   if (!s.allDepts && dept && !canAccessDept(user, dept)) {
@@ -165,7 +174,8 @@ async function takeOver(conn, id, user, note = null) {
   );
   if (!Number(claim?.changes || 0)) throw new AppError('CONFLICT', 'Muc fallback vua duoc nguoi khac tiep quan', 409);
   if (row.task_id) {
-    await c.run('UPDATE ai_tasks SET assignee_user=?, claimed_by=NULL, claim_expires_at=NULL, updated_at=? WHERE id=?',
+    await c.run(`UPDATE ai_tasks SET assignee_user=?, claimed_by=NULL, claim_expires_at=NULL,
+                   lease_heartbeat_at=NULL, claim_generation=COALESCE(claim_generation,0)+1, updated_at=? WHERE id=?`,
       [uid, new Date().toISOString(), row.task_id]);
     await c.run("INSERT INTO ai_task_events(task_id,from_status,to_status,actor,actor_type,note) VALUES(?,?,?,?,'human',?)",
       [row.task_id, task.status, task.status, user.username || 'human', String(note || 'Nguoi tiep quan tu fallback').slice(0, 300)]);

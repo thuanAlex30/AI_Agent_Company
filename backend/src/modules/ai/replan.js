@@ -118,13 +118,22 @@ async function detectTriggers(conn, plan) {
  * @returns {Promise<object>} { plan, revision, cause_class, escalated? }
  */
 async function replan(conn, planId, opts = {}) {
-  const c = conn || db;
-  const plan = await c.get('SELECT * FROM ai_plans WHERE id=?', [planId]);
+  if (!conn || conn === db) return db.tx((c) => replan(c, planId, opts));
+  const c = conn;
+  // The worker and sweep can both see a failed plan before either creates a
+  // revision. Serialize only this parent and check again under its lock.
+  const plan = await c.get('SELECT * FROM ai_plans WHERE id=? FOR NO KEY UPDATE', [planId]);
   if (!plan) {
     const { AppError } = require('../../common/errors');
     throw new AppError('NOT_FOUND', 'Khong tim thay plan', 404);
   }
 
+  const child = await c.get('SELECT * FROM ai_plans WHERE replanned_from=? ORDER BY id LIMIT 1', [planId]);
+  if (child) return { plan: child, from: plan.code, revision: child.revision, deduped: true };
+  if (['completed', 'cancelled'].includes(plan.status)) {
+    const { AppError } = require('../../common/errors');
+    throw new AppError('CONFLICT', 'Plan da dong, khong the lap lai', 409);
+  }
   const count = await replanCount(c, planId);
   const triggers = await detectTriggers(c, plan);
   const trigger = opts.trigger || triggers[0]?.trigger || 'unexpected_outcome';
@@ -133,6 +142,8 @@ async function replan(conn, planId, opts = {}) {
   });
 
   if (count >= MAX_REPLANS) {
+    const prior = await c.get('SELECT id FROM ai_plan_revisions WHERE plan_id=? AND new_plan_id IS NULL LIMIT 1', [planId]);
+    if (prior) return { plan_id: planId, escalated: true, count, deduped: true };
     // Het luot: escalate cho nguoi, KHONG lap vo han, KHONG tang muc tu chu.
     await c.run(
       "INSERT INTO ai_fallback(task_id,agent_key,reason,severity,status,payload) VALUES(NULL,?,?,?,'open',?)",
@@ -197,6 +208,7 @@ async function sweep({ limit = 20 } = {}) {
     const tr = await detectTriggers(db, p);
     if (!tr.length) continue;
     const r = await db.tx((c) => replan(c, p.id, { trigger: tr[0].trigger, reason: tr[0].detail }));
+    if (r.deduped) { skipped.push({ plan_id: p.id, reason: 'da co plan sua' }); continue; }
     out.push({ plan_id: p.id, ...r, plan: undefined });
   }
   return { checked: plans.length, replanned: out.length, skipped: skipped.length, results: out };

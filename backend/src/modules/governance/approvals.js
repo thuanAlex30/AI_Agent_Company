@@ -327,24 +327,24 @@ async function lockDocumentApprovals(c, refType, refId) {
   return c.query(sql, [refType, refId]);
 }
 
-/** F-03: ghi audit khi tu choi vi SoD (transaction rieng: quyet dinh da rollback). */
-async function auditSodDenied(ap, decider, deciderUsername, detail) {
-  const db = require('../../common/db');
+async function auditDenial(id, actor, detail) {
+  const logger = require('../../common/logger');
   try {
-    await db.tx(async (c) => {
-      await writeAudit(c, String(deciderUsername || decider), 'deny', 'approvals', ap.id,
-        { document: `${ap.ref_type}#${ap.ref_id}`, step: ap.level }, detail);
-    });
-  } catch { /* khong che giau loi SoD chinh vi audit phu */ }
+    await require('../../common/db').tx(c => writeAudit(c, actor, 'deny', 'approvals', id, null,
+      { ...detail, outcome:'denied', requestId:logger.currentRequestId() }));
+  } catch (error) {
+    logger.error('approval denial audit failed', { approvalId:id, code:error.code });
+    throw new AppError('AUDIT_UNAVAILABLE','Không thể ghi nhận quyết định bị từ chối.',503);
+  }
 }
 
-async function decideApproval(conn, approvalId, { decider, decider_username = null, decision, note = null, contract_revision, scopeUser }) {
+async function decideApproval(conn, approvalId, { decider, decision, note = null, contract_revision, scopeUser }) {
   const db = require('../../common/db');
   // PHASE 4 (A12): ton trong `conn` cua caller (khong mo tx moi khi da o trong tx).
   // Truoc day luon `db.tx(...)` => neu caller da co tx thi tao transaction long nhau
   // (SQLite khong ho tro) hoac ghi ngoai tx cua caller.
   let denial;
-  const runIn = async (tc) => {
+  const decide = async (tc, decUser) => {
     if (scopeUser) {
       if (String(scopeUser.id) !== String(decider)) throw new AppError('FORBIDDEN','Sai người duyệt',403);
       await require('../../common/scope').assertBusinessScope(tc,scopeUser,'approvals',approvalId);
@@ -364,7 +364,7 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     const document = await lockDocument(tc, ap0.ref_type, ap0.ref_id);
     if (ESCALATE_TO_TABLE[ap0.ref_type] && !document) throw new AppError('NOT_FOUND', 'Khong tim thay chung tu', 404);
     const docApprovals = await lockDocumentApprovals(tc, ap0.ref_type, ap0.ref_id);
-    const ap = docApprovals.find((x) => Number(x.id) === Number(approvalId));
+    const ap = docApprovals.find((x) => String(x.id) === String(ap0.id));
     if (!ap) throw new AppError('CONFLICT', 'Approval da thay doi', 409);
 
     // Compare the revision shown in the decision dialog and the current
@@ -378,7 +378,7 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
 
     if (document) assertApprovable(ap.ref_type, document);
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
-    if (ap.requester != null && Number(ap.requester) === Number(decider)) {
+    if (ap.requester != null && String(ap.requester) === String(decUser.id)) {
       denial = { ap, detail: { rule: 'self_approval', decider } };
       throw new AppError('FORBIDDEN', 'Requester khong duoc tu duyet (ke ca CEO)', 403);
     }
@@ -390,13 +390,13 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     const sod = sodPolicyFor(ap.ref_type);
     if (sod.document_level) {
       const priorRequesters = [...new Set(docApprovals
-        .filter((x) => x.requester != null && Number(x.requester) !== Number(decider))
-        .map((x) => Number(x.requester)))];
-      const conflicted = docApprovals.find((x) => x.requester != null && Number(x.requester) === Number(decider));
+        .filter((x) => x.requester != null && String(x.requester) !== String(decUser.id))
+        .map((x) => x.requester))];
+      const conflicted = docApprovals.find((x) => x.requester != null && String(x.requester) === String(decUser.id));
       if (conflicted) {
         denial = { ap, detail: {
           rule: 'document_level_sod', decider, requested_step: conflicted.level,
-          requested_approval: Number(conflicted.id), deciding_approval: Number(ap.id),
+          requested_approval: conflicted.id, deciding_approval: ap.id,
           other_requesters: priorRequesters,
         } };
         throw new AppError('FORBIDDEN',
@@ -404,8 +404,6 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
       }
     }
 
-    const decUser = await tc.get('SELECT * FROM users WHERE id=?', [decider]);
-    if (!decUser) throw new AppError('NOT_FOUND', 'Khong tim thay nguoi duyet', 404);
     // PHASE 4 (A12): cap duyet lay tu COT users.approval_level do admin cap,
     // KHONG suy tu chuoi employees.title (de bi sua title => leo quyen).
     const dl = String(decUser.approval_level || '').trim() || userLevel(null, decUser.role);
@@ -424,22 +422,30 @@ async function decideApproval(conn, approvalId, { decider, decider_username = nu
     if (Number(up?.changes || 0) !== 1) {
       throw new AppError('CONFLICT', 'Approval vua bi quyet boi giao dich khac', 409);
     }
-    await writeAudit(tc, String(decider_username || decider), 'update', 'approvals', approvalId, { status: 'pending' }, { status: decision });
+    await writeAudit(tc, decUser.username, 'update', 'approvals', approvalId, { status: 'pending' }, { status: decision });
 
     // day trang thai chung tu khi dieu kien (CUNG transaction).
-    await propagateApproval(tc, ap, decision, String(decider_username || decider));
+    await propagateApproval(tc, ap, decision, decUser.username);
     await require('../../common/notify').onApprovalDecided(tc, {
       approval: ap, decision, deciderUsername: decUser.username, note,
     });
     return { id: approvalId, status: decision };
   };
-  try {
-    return await (conn && typeof conn.run === 'function' ? runIn(conn) : db.tx(runIn));
-  } catch (err) {
-    // A nested tx would be a savepoint and lose the denial on rollback.
-    if (denial && err.status === 403) await auditSodDenied(denial.ap, decider, decider_username, denial.detail);
-    throw err;
-  }
+  const runIn = async tc => {
+    const user = await tc.get('SELECT id,username,role,approval_level,account_status FROM users WHERE id=?', [scopeUser?.id ?? decider]);
+    if (!user) throw new AppError('NOT_FOUND', 'Khong tim thay nguoi duyet', 404);
+    try {
+      if (user.account_status !== 'active') throw new AppError('FORBIDDEN','Tài khoản không hoạt động.',403);
+      return await decide(tc,user);
+    } catch (err) {
+      if ([400,403,409].includes(err.status) && /^[1-9]\d{0,18}$/.test(String(approvalId))) {
+        const detail = denial?.detail || { rule:err.status === 403 ? 'access_denied' : 'invalid_transition', decider:user.id };
+        tc.afterRelease(() => auditDenial(approvalId,user.username,detail));
+      }
+      throw err;
+    }
+  };
+  return conn && typeof conn.run === 'function' ? runIn(conn) : db.tx(runIn);
 }
 
 async function propagateApproval(c, ap, decision, actor) {

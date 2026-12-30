@@ -6,10 +6,11 @@ async function orderBalance(order) {
   // Compute in PostgreSQL NUMERIC. A queued refund is not another payment.
   const row = await get(`SELECT balances.*, amount-paid-held AS due FROM (
     SELECT o.amount,o.status,o.payment_status,o.fulfillment_status,o.customer_id,
-      (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.order_id=o.id) AS paid,
+      (SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN debts d ON d.id=p.debt_id
+        WHERE p.order_id=o.id AND d.order_id=o.id AND d.type='receivable') AS paid,
       EXISTS (SELECT 1 FROM payments p LEFT JOIN debts d ON d.id=p.debt_id
-        WHERE p.order_id=o.id AND (d.order_id IS DISTINCT FROM o.id OR d.type IS DISTINCT FROM 'receivable'
-          OR d.customer_id IS DISTINCT FROM o.customer_id)) AS invalid_link,
+        WHERE p.order_id=o.id AND (d.order_id IS DISTINCT FROM o.id
+          OR (d.type='receivable' AND d.customer_id IS DISTINCT FROM o.customer_id))) AS invalid_link,
       EXISTS (SELECT 1 FROM debts d WHERE d.order_id=o.id AND d.type='receivable' AND (
         (d.customer_id IS DISTINCT FROM o.customer_id AND (d.status<>'cancelled' OR d.paid<>0))
         OR d.paid IS DISTINCT FROM (SELECT COALESCE(SUM(p.amount),0) FROM payments p WHERE p.debt_id=d.id)
@@ -26,7 +27,7 @@ async function orderBalance(order) {
       ![row.paid,row.amount,row.held,row.queued].every(v => Number.isSafeInteger(v) && v >= 0) ||
       row.paid > row.amount || (payment === 'paid' && row.paid !== row.amount) ||
       (payment === 'partial' && (!row.paid || row.paid >= row.amount)) ||
-      (payment === 'unpaid' && row.paid !== 0))
+      (['unpaid','refunded'].includes(payment) && row.paid !== 0))
     throw new AppError('BALANCE_INVALID','Cần đối chiếu số tiền của đơn hàng.',409);
   const closed = ['cancelled','rejected'].includes(order.fulfillment_status || order.status);
   const refunded = (order.payment_status || order.status) === 'refunded';

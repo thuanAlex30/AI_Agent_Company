@@ -48,7 +48,9 @@ async function checkFulfillment(c, orderId, sc = null) {
   const tickets = await strictAll(c,
     'SELECT id, code, status, order_id FROM tickets WHERE order_id=?', [db.asNumericId(orderId)]);
   const payments = await strictGet(c,
-    'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM payments WHERE order_id=?', [db.asNumericId(orderId)]);
+    `SELECT COALESCE(SUM(p.amount),0) s, COUNT(*) n
+       FROM payments p JOIN debts d ON d.id=p.debt_id AND d.order_id=p.order_id
+      WHERE d.type='receivable' AND p.order_id=?`, [db.asNumericId(orderId)]);
 
   // So luong XUAT KHO KY VONG: explode combo giong issueStockForOrder (dong nguon).
   const expected = await strictAll(c,
@@ -357,6 +359,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
       trigger_event_id: ev.id, status: 'running', autonomy_level: 1,
     });
     const steps = [];
+    if (plan.deduped) return { plan_id: db.asNumericId(plan.id), status: plan.status, steps, deduped: true };
     const done = async (t) => { if (t && !t.deduped) steps.push(t.code); return t; };
 
     if (ev.event_type === 'order_created') {
@@ -388,7 +391,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
         const assigned = await assignToHuman(c, t, {
           dept, preferRole: 'manager', excludeUserId: ap ? db.asNumericId(ap.requester) : null,
         });
-        await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
+        if (!t.deduped) await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
         await done(t);
       }
       // (3) Thong bao noi bo cho Sales.
@@ -416,7 +419,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
       const assigned = await assignToHuman(c, t, {
         dept, preferRole: 'manager', excludeUserId: ap ? db.asNumericId(ap.requester) : null,
       });
-      await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
+      if (!t.deduped) await bindApprovalAssignee(c, ap?.id, assigned?.assignee_user);
       await done(t);
     } else if (ev.event_type === 'order_approved') {
       // Bang chung phe duyet la dieu kien TIEN QUYET, khong phai tuy chon.
@@ -506,6 +509,7 @@ async function handleOrderEvent(ev, { createPlan, transaction = db.tx } = {}) {
     // Khong co task nao => plan khong treo o 'running'.
     if (!steps.length) {
       await c.run("UPDATE ai_plans SET status='completed', completed_at=? WHERE id=?", [new Date().toISOString(), plan.id]);
+      return { plan_id: db.asNumericId(plan.id), status: 'completed', steps };
     }
     return { plan_id: db.asNumericId(plan.id), status: 'running', steps };
   });
