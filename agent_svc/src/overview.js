@@ -6,7 +6,7 @@ const { APPROVED_REVENUE_SQL } = require('./revenue');
 
 async function safe(fn) {
   try { return await fn(); }
-  catch (e) { return { status: 'error', message: String(e.message || e).slice(0, 120) }; }
+  catch (e) { return { status: e.code === '42501' ? 'forbidden' : 'unavailable' }; }
 }
 
 async function getOverview(conn) {
@@ -14,46 +14,44 @@ async function getOverview(conn) {
   const c = (conn && conn.run) ? conn : db;
   const out = {};
 
-  out.ceo = await safe(async () => {
-    const emp = await c.get("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
-    const rev = await c.get('SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
-    const appr = await c.get("SELECT COUNT(*) c FROM approvals WHERE status='pending'");
-    return { headcount: Number(emp?.c || 0), revenue30d: Number(rev?.s || 0), approvals_pending: Number(appr?.c || 0) };
-  });
+  // Privileged signals are available only via the backend's scoped context.
+  out.ceo = { status: 'forbidden' };
+  out.finance = { status: 'forbidden' };
+  out.hr = { status: 'forbidden' };
 
   out.sales = await safe(async () => {
     const rev = await c.get('SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
     const won = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='won'");
     const lost = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='lost'");
     const w = Number(won?.c || 0), l = Number(lost?.c || 0);
-    const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : 0;
+    const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : null;
     const r1 = await c.get('SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE ' + APPROVED_REVENUE_SQL);
     const r2 = await c.get('SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ' + APPROVED_REVENUE_SQL + ' GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers');
-    const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : 0;
+    const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : null;
     return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
   });
 
   out.marketing = await safe(async () => {
-    const rows = await c.query('SELECT * FROM v_campaign_roi');
-    const leads = rows.reduce((s, r) => s + Number(r.leads || 0), 0);
-    const orders = rows.reduce((s, r) => s + Number(r.orders || 0), 0);
-    const cost = rows.reduce((s, r) => s + Number(r.cost || 0), 0);
-    return { campaigns: rows.length, leads, orders, cost };
+    return c.get(`SELECT COUNT(*) AS campaigns, COALESCE(SUM(cost),0) AS cost,
+      COALESCE(SUM(l.n),0) AS leads, COALESCE(SUM(l.won),0) AS orders FROM campaigns c
+      LEFT JOIN (SELECT campaign_id, COUNT(*) AS n, COUNT(*) FILTER (WHERE stage='won') AS won
+                 FROM leads GROUP BY campaign_id) l ON l.campaign_id=c.id`);
   });
 
   out.cskh = await safe(async () => {
     const open = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing')");
-    const breach = await c.get('SELECT COUNT(*) c FROM v_sla_breach');
+    const breach = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing') AND sla_due < CURRENT_TIMESTAMP");
     const csat = await c.get('SELECT AVG(stars) a, COUNT(*) c FROM ratings');
     const res = await c.get("SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets WHERE status IN ('resolved','closed')");
     const rc = Number(res?.c || 0), rs = Number(res?.s || 0);
-    const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : 100;
-    return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a ? Math.round(Number(csat.a) * 100) / 100 : 0, fcr };
+    const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : null;
+    return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a ? Math.round(Number(csat.a) * 100) / 100 : null, fcr };
   });
 
   out.ops = await safe(async () => {
-    const alerts = await c.query('SELECT p.sku, COALESCE((SELECT SUM(qty) FROM stock_moves s WHERE s.product_sku=p.sku),0) AS stock, p.stock_alert FROM products p');
-    const low = alerts.filter((r) => Number(r.stock) <= Number(r.stock_alert)).length;
+    const { low } = await c.get(`SELECT COUNT(*) AS low FROM products p LEFT JOIN
+      (SELECT product_sku,SUM(qty) AS stock FROM stock_moves GROUP BY product_sku) s
+      ON s.product_sku=p.sku WHERE COALESCE(s.stock,0)<=p.stock_alert`);
     const ship = await c.get("SELECT COUNT(*) c FROM shipments WHERE status IN ('pending','shipping')");
     const sop = await c.get("SELECT COUNT(*) c FROM sop_tasks WHERE status='overdue'");
     return { stock_low: low, shipments_open: Number(ship?.c || 0), sop_overdue: Number(sop?.c || 0) };
@@ -63,37 +61,6 @@ async function getOverview(conn) {
     const po = await c.get("SELECT COUNT(*) c FROM purchase_orders WHERE status IN ('draft','pending_approval','approved','sent')");
     const sup = await c.get('SELECT COUNT(*) c FROM suppliers');
     return { po_open: Number(po?.c || 0), suppliers: Number(sup?.c || 0) };
-  });
-
-  out.finance = await safe(async () => {
-    // P0-05: tach AR qua han / chua den han (truoc day gop lam mot so `ar`).
-    const today = todayVN();
-    const days = Number(process.env.AR_DUE_SOON_DAYS || 7);
-    const ar = await c.get(
-      `SELECT COALESCE(SUM(amount-paid),0) AS total,
-              COALESCE(SUM(amount-paid) FILTER (WHERE due_date < ?::date),0) AS overdue,
-              COUNT(*) FILTER (WHERE due_date < ?::date) AS overdue_count,
-              COALESCE(SUM(amount-paid) FILTER (WHERE due_date BETWEEN ?::date AND ?::date + ?::int),0) AS due_soon
-         FROM debts WHERE type='receivable' AND status IN ('open','overdue') AND paid < amount`,
-      [today, today, today, today, days]);
-    const arTotal = Number(ar.total), arOverdue = Number(ar.overdue), arDueSoon = Number(ar.due_soon);
-    const arOverdueCount = Number(ar.overdue_count), arNotDue = arTotal - arOverdue - arDueSoon;
-    const rev = await c.get('SELECT COALESCE(SUM(amount),0) s FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
-    const rev30 = Number(rev?.s || 0);
-    // Khong biet DSO khi chua co doanh thu 30 ngay => null (khong tra 0).
-    const dso = rev30 > 0 ? arTotal / (rev30 / 30) : null;
-    const cash = await c.get('SELECT COALESCE(SUM(CASE WHEN debt_id IS NOT NULL THEN amount ELSE 0 END),0) thu, COALESCE(SUM(CASE WHEN expense_id IS NOT NULL THEN amount ELSE 0 END),0) chi FROM payments');
-    return { ar: arTotal, ar_total: arTotal, ar_overdue: arOverdue, ar_overdue_count: arOverdueCount, ar_due_soon: arDueSoon, ar_not_due: arNotDue, revenue30d: rev30, dso: dso == null ? null : Math.round(dso * 10) / 10, thu: Number(cash?.thu || 0), chi: Number(cash?.chi || 0) };
-  });
-
-  out.hr = await safe(async () => {
-    const total = await c.get("SELECT COUNT(*) c FROM employees WHERE status IN ('active','probation')");
-    const left = await c.get('SELECT COUNT(*) c FROM employees WHERE left_date IS NOT NULL AND left_date >= ?', [sinceVN(30)]);
-    const t = Number(total?.c || 0);
-    const turnover = t ? Math.round(Number(left?.c || 0) / t * 1000) / 10 : 0;
-    const today = todayVN();
-    const present = await c.get("SELECT COUNT(*) c FROM attendance WHERE work_date=? AND status IN ('present','late')", [today]);
-    return { headcount: t, turnover_30d: turnover, present_today: Number(present?.c || 0) };
   });
 
   out.it = await safe(async () => {
@@ -143,9 +110,15 @@ function dailyBrief(ov) {
   const L = [];
   L.push(`# Daily Brief — ${ov.business_day || todayVN()}`);
   L.push(``);
-  L.push(`- Doanh thu 30d: ${Number(ov.sales?.revenue30d || 0).toLocaleString('vi-VN')}d | Don: ${ov.sales?.orders30d ?? 0} | Win-rate: ${ov.sales?.win_rate ?? 0}% | Retention: ${ov.sales?.retention ?? 0}%`);
-  L.push(`- AR: ${Number(ov.finance?.ar_total ?? ov.finance?.ar ?? 0).toLocaleString('vi-VN')}d (qua han ${Number(ov.finance?.ar_overdue || 0).toLocaleString('vi-VN')}d) | DSO: ${ov.finance?.dso == null ? '—' : ov.finance.dso + ' ngay'} | Ton kho do: ${ov.ops?.stock_low ?? 0} | Ticket tre SLA: ${ov.cskh?.sla_breach ?? 0}`);
-  L.push(`- Nhan su: ${ov.hr?.headcount ?? 0} (present hom nay ${ov.hr?.present_today ?? 0}, turnover 30d ${ov.hr?.turnover_30d ?? 0}%) | QA fail: ${ov.qa?.fail ?? 0} | IT mo: ${ov.it?.open ?? 0}`);
+  const field = (part, key, suffix = '') => {
+    if (part?.status === 'forbidden') return 'không có quyền';
+    if (part?.status === 'stale') return 'đã cũ';
+    if (!part || part.status === 'unavailable') return 'không khả dụng';
+    return part[key] == null ? 'chưa có dữ liệu' : Number(part[key]).toLocaleString('vi-VN') + suffix;
+  };
+  L.push(`- Doanh thu 30 ngày ${field(ov.sales,'revenue30d','đ')} | Đơn ${field(ov.sales,'orders30d')} | Win-rate ${field(ov.sales,'win_rate','%')} | Retention ${field(ov.sales,'retention','%')}`);
+  L.push(`- AR ${field(ov.finance,'ar_total','đ')} | Quá hạn ${field(ov.finance,'ar_overdue','đ')} | DSO ${field(ov.finance,'dso',' ngày')} | Tồn thấp ${field(ov.ops,'stock_low')} | Trễ SLA ${field(ov.cskh,'sla_breach')}`);
+  L.push(`- Nhân sự ${field(ov.hr,'headcount')} | Có mặt ${field(ov.hr,'present_today')} | Turnover ${field(ov.hr,'turnover_30d','%')} | QA lỗi ${field(ov.qa,'fail')} | IT mở ${field(ov.it,'open')}`);
   L.push(``);
   L.push(`## 5 viec hom nay`);
   (ov.agent_suggestion || []).slice(0, 5).forEach((s, i) => {

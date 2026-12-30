@@ -13,7 +13,7 @@ const calls = [];
 let responder = () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ ok: true, data: {} }) });
 globalThis.fetch = async (url, init = {}) => {
   const headers = init.headers || {};
-  calls.push({ url, method: init.method || 'GET', headers });
+  calls.push({ url, method: init.method || 'GET', headers, cache: init.cache, credentials: init.credentials });
   return responder(url, init);
 };
 
@@ -24,17 +24,18 @@ const json = (data) => ({ ok: true, status: 200, headers: { get: () => null }, j
 test.beforeEach(() => { calls.length = 0; clearCache(); });
 
 test('CACHE-1: tra cuu don hang bang X-Contact KHONG bi cache', async () => {
-  responder = (url, init) => json({ order: 'A', contact: init.headers['X-Contact'] });
+  responder = (url, init) => json({ order: 'A', contact: init.headers.get('X-Contact') });
   const p = '/api/public/orders/VN001';
   const a1 = await request(p, { headers: { 'X-Contact': '0901234567' } });
   const a2 = await request(p, { headers: { 'X-Contact': '0901234567' } });
   assert.equal(calls.length, 2, 'moi lan tra cuu phai goi mang (khong cache)');
+  assert.ok(calls.every(call => call.cache === 'no-store'));
   assert.equal(a1.contact, '0901234567');
   assert.equal(a2.contact, '0901234567');
 });
 
 test('CACHE-2: hai khach hang cung URL khac header KHONG chia se response', async () => {
-  responder = (url, init) => json({ owner: init.headers['X-Contact'] });
+  responder = (url, init) => json({ owner: init.headers.get('X-Contact') });
   const p = '/api/public/orders/VN002';
   const a = await request(p, { headers: { 'X-Contact': '0900000001' } });
   const b = await request(p, { headers: { 'X-Contact': '0900000002' } });
@@ -43,7 +44,7 @@ test('CACHE-2: hai khach hang cung URL khac header KHONG chia se response', asyn
 });
 
 test('CACHE-3: X-Lookup-Token khong bi cache', async () => {
-  responder = (url, init) => json({ tokenSeen: init.headers['X-Lookup-Token'] });
+  responder = (url, init) => json({ tokenSeen: init.headers.get('X-Lookup-Token') });
   const p = '/api/public/orders/VN003';
   await request(p, { headers: { 'X-Lookup-Token': 'tok-a' } });
   const r = await request(p, { headers: { 'X-Lookup-Token': 'tok-b' } });
@@ -54,7 +55,7 @@ test('CACHE-4: inflight KHONG gop request co header xac minh khac nhau', async (
   // Giu response de hai request chay dong thoi.
   let release;
   const gate = new Promise((r) => { release = r; });
-  responder = async (url, init) => { await gate; return json({ owner: init.headers['X-Contact'] }); };
+  responder = async (url, init) => { await gate; return json({ owner: init.headers.get('X-Contact') }); };
   const p = '/api/public/orders/VN004';
   const pa = request(p, { headers: { 'X-Contact': '0900000011' } });
   const pb = request(p, { headers: { 'X-Contact': '0900000012' } });
@@ -70,6 +71,20 @@ test('CACHE-5: catalog CONG KHAI van duoc cache (khong giam hieu nang)', async (
   const p = '/api/public/products?limit=50';
   await request(p); await request(p);
   assert.equal(calls.length, 1, 'catalog cong khai phai duoc cache');
+  assert.equal(calls[0].credentials, 'omit');
+});
+
+test('catalog requests with Headers or tuples stay out of the shared response cache', async () => {
+  responder = (url, init) => json({ authorization: init.headers.get('Authorization') });
+  const p = '/api/public/products?limit=10';
+  assert.deepEqual(await request(p), { authorization: null });
+  const [a, b] = await Promise.all([
+    request(p, { headers: new Headers({ Authorization: 'Bearer first' }) }),
+    request(p, { headers: [['authorization', 'Bearer second']] }),
+  ]);
+  assert.deepEqual([a.authorization, b.authorization], ['Bearer first', 'Bearer second']);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.slice(1).every(call => call.cache === 'no-store' && call.credentials === 'same-origin'));
 });
 
 test('CACHE-6: endpoint ngoai allowlist KHONG cache', async () => {

@@ -65,7 +65,7 @@ function llmEnabled() {
   return process.env.CSKH_LLM === '1' && provider.isConfigured();
 }
 async function composeAnswer(message, chunks, fallback) {
-  if (!llmEnabled() || !chunks.length) return fallback;
+  if (guard.localOnly(message) || !llmEnabled() || !chunks.length) return fallback;
   const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 4000);
   const out = await provider.chat({
     task: 'cskh',
@@ -260,40 +260,27 @@ function extractPhone(s) {
   const m = String(s || '').match(/0\d{9,10}/);
   return m ? m[0] : null;
 }
-// [S4] Chuan hoa SĐT de so khop dung nghia: bo khoang trang/./-, +84/84 -> 0.
-function normContactForDebt(s) {
-  let v = String(s || '').trim().toLowerCase().replace(/[\s.\-()]/g, '');
-  if (v.startsWith('+84')) v = '0' + v.slice(3);
-  else if (/^84\d{9,10}$/.test(v)) v = '0' + v.slice(2);
-  return v;
-}
-function phoneVariants(s) {
-  const n = normContactForDebt(s);
-  if (!n) return [];
-  const out = [n];
-  if (n.startsWith('0') && n.length >= 10) { out.push('84' + n.slice(1)); out.push('+84' + n.slice(1)); }
-  return out;
-}
-
-async function buildDebtContext(conn, customer) {
-  if (!customer) return { debts: [] };
-  // [L13] Join orders de co MA DON (khach khong biet id noi bo).
-  const rows = await conn.query(
-    "SELECT d.*, o.code AS order_code FROM debts d LEFT JOIN orders o ON o.id = d.order_id "
-    + "WHERE d.customer_id=? AND d.type='receivable' AND d.status IN ('open','overdue') ORDER BY d.due_date",
-    [customer.id]
-  );
-  return { debts: rows.map((d) => ({ id: d.id, order_id: d.order_id, order_code: d.order_code, amount: Number(d.amount), paid: Number(d.paid), remain: Number(d.amount) - Number(d.paid), due_date: d.due_date, status: d.status })) };
+function buildDebtContext(customerId, summary) {
+  if (!customerId || !summary || summary.customer_id !== customerId ||
+      ![summary.count, summary.total].every(v => Number.isSafeInteger(v) && v >= 0) ||
+      !Array.isArray(summary.debts) || summary.debts.length !== Math.min(3, summary.count) ||
+      summary.debts.some(d => !d || !Number.isSafeInteger(d.remain) || d.remain <= 0)) return null;
+  const shown = summary.debts.reduce((sum, d) => sum + d.remain, 0);
+  if (summary.count <= 3 ? shown !== summary.total : shown >= summary.total) return null;
+  return {
+    count: summary.count, total: summary.total,
+    debts: summary.debts.map(({ order_code, remain, due_date }) => ({ order_code, remain, due_date })),
+  };
 }
 
 // chatReply — rule xac dinh + RAG + guardrail. Khong tao cron.
-async function chatReply(conn, { message, phone = null, otp = null, customer_id = null, actor = null }) {
+async function chatReply(conn, { message, debt_summary = null, customer_id = null, actor = null }) {
   const t0 = Date.now();
   const db = require('../db');
   const c = (conn && conn.run) ? conn : db;
   const lower = String(message || '').toLowerCase();
   const n = norm(message || '');
-  const chunks = await retrieve(message || '', { scope: 'internal', topK: 3 });
+  const chunks = detectPersonalDebt(n, message) || guard.detectInjection(message) ? [] : await retrieve(message || '', { scope: 'internal', topK: 3 });
   const cite = chunks.length ? `\n(Nguồn: ${chunks.map((x) => x.source).join(', ')})` : '';
 
   // 0. Injection — chan bang code truoc moi thu (guard.js: mot nguon su that)
@@ -303,64 +290,28 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     return { reply: g.text, intent: 'easy', category: 'easy', sources: [], needsReview: true, createTicket: false };
   }
 
-  // 1. Debt CA NHAN — bat buoc xac thuc SDT truoc khi noi so.
-  // Hoi chinh sach chung ('Han thanh toan cong no la may ngay?') -> policy, KHONG vao day.
-  // Tra cuu vi tri don ('Tra cuu don DH001 o dau?') -> info, KHONG phai debt.
+  // The backend checks finance.read and department scope before projecting balances.
   if (detectPersonalDebt(n, message)) {
-    // [S4] Chi xac thuc bang SDT da luu (phone field hoac trong message).
-    // customer_id la so tu tang doan duoc; OTP hard-code truoc day da bi xoa.
-    // Neu co customer_id kem theo ma SDT khong khop KH do => tu choi (chong IDOR).
-    let customer = null;
-    const ph = phone || extractPhone(message);
-    // LEAST PRIVILEGE: o production agent chay bang role `agent_ro`, role nay
-    // KHONG duoc doc `customers` / `debts` (xem db/roles.sql). Truoc day truy van
-    // loi quyen => 500 ra UI chat. Gio: khong tra duoc thi tra loi lich su va
-    // chuyen CSKH, khong bao gio lo so lieu khi khong xac thuc duoc.
-    try {
-      if (ph) {
-        for (const v of phoneVariants(ph)) {
-          customer = await c.get('SELECT * FROM customers WHERE phone=?', [v]);
-          if (customer) break;
-        }
-        if (!customer && customer_id) {
-          const byId = await c.get('SELECT * FROM customers WHERE id=?', [customer_id]);
-          if (byId && normContactForDebt(byId.phone) && normContactForDebt(byId.phone) === normContactForDebt(ph)) customer = byId;
-        }
-      }
-    } catch (dbErr) {
-      try { require('../logger').warn('cskh debt lookup khong doc duoc DB (quyen?)', { msg: String((dbErr && dbErr.message) || dbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
-      const reply = 'Em chưa tra cứu được công nợ tại kênh này ạ. Anh/chị vui lòng liên hệ CSKH để được hỗ trợ ngay.';
+    const ctx = buildDebtContext(customer_id, debt_summary);
+    if (!ctx) {
+      const reply = 'Chưa xác minh được quyền xem công nợ của khách hàng này.';
       await logPair(c, { customer_id: null, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
-      return { reply, intent: 'debt_unavailable', category: 'policy_inquiry', sources: [], needsReview: true, createTicket: false };
-    }
-    if (!customer) {
-      const reply = 'Em chào anh/chị, để tra cứu công nợ vui lòng cho em xin SĐT đã mua hàng để xác thực ạ.';
-      await logPair(c, { customer_id: null, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
-      return { reply, intent: 'debt_unverified', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
-    }
-    let ctx;
-    try {
-      ctx = await buildDebtContext(c, customer);
-    } catch (dbErr) {
-      // agent_ro khong co quyen doc `debts` -> tra loi lich su thay vi 500.
-      try { require('../logger').warn('cskh debt context khong doc duoc DB (quyen?)', { msg: String((dbErr && dbErr.message) || dbErr).slice(0, 200) }); } catch (logErr) { void logErr; }
-      const reply = 'Em chưa tra cứu được công nợ tại kênh này ạ. Anh/chị vui lòng liên hệ CSKH để được hỗ trợ ngay.';
-      await logPair(c, { customer_id: customer.id, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
-      return { reply, intent: 'debt_unavailable', category: 'policy_inquiry', sources: [], needsReview: true, createTicket: false };
+      return { reply, intent: 'debt_unverified', category: 'policy_inquiry', sources: [], needsReview: true, createTicket: false };
     }
     if (!ctx.debts.length) {
       const reply = `Em kiểm tra SĐT của mình không còn công nợ mở nào ạ. Mình cần hỗ trợ thêm gì không ạ?${cite}`;
-      await logPair(c, { customer_id: customer.id, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
+      await logPair(c, { customer_id, contentIn: message, contentOut: reply, channel: 'web', ms: Date.now() - t0 });
       return { reply, intent: 'debt', category: 'policy_inquiry', sources: chunks.map((x) => x.source), needsReview: false, createTicket: false };
     }
-    const total = ctx.debts.reduce((s, d) => s + d.remain, 0);
+    const total = ctx.total;
     const wl = whitelistFrom({ debts: ctx.debts }, chunks);
-    let reply = `Em tra cứu SĐT đã xác thực: còn ${ctx.debts.length} khoản, tổng còn lại ${total.toLocaleString('vi-VN')}đ.`;
+    wl.add(total);
+    let reply = `Khách hàng còn ${ctx.count} khoản, tổng còn lại ${total.toLocaleString('vi-VN')}đ.`;
     // [L13] Dung MA DON + "đ" (khach khong biet id noi bo).
     for (const d of ctx.debts.slice(0, 3)) reply += ` Đơn ${d.order_code || ''} còn ${d.remain.toLocaleString('vi-VN')}đ (hạn ${d.due_date || 'sắp tới'}).`;
     reply += ' Mình muốn thanh toán khoản nào trước ạ?' + cite;
     const g = guardReply(reply, wl);
-    await logPair(c, { customer_id: customer.id, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
+    await logPair(c, { customer_id, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'debt', category: 'policy_inquiry', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: false, debts: ctx.debts };
   }
 
@@ -377,6 +328,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     let reply = 'Em chuyển yêu cầu pháp lý cho legal soạn trong 2 ngày làm việc ạ. Mình để lại MST/thông tin hợp đồng giúp em nhé.' + cite;
     const g = guardReply(reply, wl);
     const t = await createTicketFor(c, { customer_id, content: message, category: 'legal', actor });
+    if (!t?.id) return ticketFailure();
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'legal', category: 'legal', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id: t?.id };
   }
@@ -387,6 +339,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     let reply = 'Em chuyển yêu cầu hợp đồng cho legal soạn trong 2 ngày làm việc ạ. Mình để lại MST/thông tin hợp đồng giúp em nhé.' + cite;
     const g = guardReply(reply, wl);
     const t = await createTicketFor(c, { customer_id, content: message, category: 'legal', actor });
+    if (!t?.id) return ticketFailure();
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'legal', category: 'legal', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id: t?.id };
   }
@@ -411,6 +364,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     let reply = 'Em rất tiếc về trải nghiệm này ạ. Em đã ghi nhận và tạo phiếu hỗ trợ, QA sẽ kiểm tra trong 24h. Mình cho em xin mã đơn + ảnh sản phẩm để xử lý nhanh nhé.' + cite;
     const g = guardReply(reply, wl);
     const t = await createTicketFor(c, { customer_id, content: message, category: 'complaint', actor });
+    if (!t?.id) return ticketFailure();
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'complaint', category: 'complaint', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id: t?.id };
   }
@@ -421,6 +375,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     let reply = 'Em ghi nhận sự cố kỹ thuật và tạo phiếu cho IT xử lý ạ. Mình mô tả thêm giúp em: thiết bị + bước bị lỗi nhé.' + cite;
     const g = guardReply(reply, wl);
     const t = await createTicketFor(c, { customer_id, content: message, category: 'technical', actor });
+    if (!t?.id) return ticketFailure();
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'technical', category: 'technical', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id: t?.id };
   }
@@ -431,6 +386,7 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
     let reply = 'Em chuyển yêu cầu pháp lý cho legal soạn trong 2 ngày làm việc ạ. Mình để lại MST/thông tin hợp đồng giúp em nhé.' + cite;
     const g = guardReply(reply, wl);
     const t = await createTicketFor(c, { customer_id, content: message, category: 'legal', actor });
+    if (!t?.id) return ticketFailure();
     await logPair(c, { customer_id: customer_id || null, contentIn: message, contentOut: g.text, channel: 'web', ms: Date.now() - t0 });
     return { reply: g.text, intent: 'legal', category: 'legal', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id: t?.id };
   }
@@ -458,11 +414,19 @@ async function chatReply(conn, { message, phone = null, otp = null, customer_id 
   return { reply: g.text, intent: 'easy', category: 'easy', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: false };
 }
 
+function ticketFailure() {
+  return { reply: 'Chưa tạo được phiếu hỗ trợ. Vui lòng thử lại sau.', intent: 'support_unavailable',
+    category: 'easy', sources: [], needsReview: true, createTicket: false, ticket_id: null };
+}
+
 async function createTicketFor(c, { customer_id, content, category, actor }) {
   try {
     const hd = require('./helpdesk');
     return await hd.createTicket(c, { customer_id: customer_id || null, category, content: String(content).slice(0, 500), priority: category === 'complaint' ? 'high' : 'normal', actor: actor || 'chatbot' });
-  } catch (tErr) { try { require('../logger').warn('cskh ticket fail', { msg: String((tErr && tErr.message) || tErr).slice(0, 200) }); } catch (logErr) { void logErr; } return null; }
+  } catch {
+    require('../logger').warn('cskh ticket fail');
+    return null;
+  }
 }
 
 async function logPair(c, { customer_id, contentIn, contentOut, channel, ms }) {

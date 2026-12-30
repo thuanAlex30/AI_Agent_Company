@@ -7,6 +7,8 @@ test('invalid usage preserves known counts and negative limits cannot disable bu
   const budget = require('../src/ai/budget');
   await withEnv({ AI_DAILY_TOKEN_BUDGET: '-1', AI_ESTIMATED_CHARS_PER_TOKEN: '4' }, async () => {
     await assert.rejects(budget.reserve({ requestKey: 'negative' }), /Invalid AI budget/);
+  });
+  await withEnv({ AI_ESTIMATED_CHARS_PER_TOKEN: '4' }, async () => {
     assert.deepEqual(budget.usageOf({ prompt_tokens: null, completion_tokens: 7 },
       [{ content: 'hello' }], 20), { input: 2, output: 7, estimated: true });
   });
@@ -26,14 +28,12 @@ async function withEnv(vars, fn) {
 test('daily budget rejects aggregate excess before insert and locks the actor first', async (t) => {
   const db = require('../src/db');
   const calls = [];
-  t.mock.method(db, 'tx', async fn => fn({
-    query: async (sql, args) => calls.push({ sql, args }),
-    get: async sql => {
-      assert.match(calls.at(-1).sql, /pg_advisory_xact_lock/);
-      assert.match(sql, /SUM\(total_tokens\)/);
-      return { used: '90' };
-    },
-  }));
+  t.mock.method(db, 'get', async (sql, args) => {
+    assert.match(sql, /public\.agent_budget_reserve/);
+    calls.push(args);
+    const used = 90 + args[5] + args[6];
+    return used > args[7] ? { ok:false, used:90 } : { ok:true, used };
+  });
   const budget = require('../src/ai/budget');
   const request = { requestKey: 'first', model: 'test', task: 'summary', inputTokens: 5, maxTokens: 6 };
   await withEnv({ AI_DAILY_TOKEN_BUDGET: '100' }, async () => {
@@ -42,7 +42,11 @@ test('daily budget rejects aggregate excess before insert and locks the actor fi
     const approved = await budget.reserve({ ...request, maxTokens: 5 });
     assert.equal(approved.used, 100);
     assert.equal(approved.inserted, true);
-    assert.match(calls.at(-1).sql, /INSERT INTO ai_token_usage_daily/);
+    assert.equal(calls.length, 2);
+    const fs = require('node:fs');
+    const dir = require('node:path').resolve(__dirname, '../../backend/src/db/migrations');
+    const sql = fs.readFileSync(dir + '/' + fs.readdirSync(dir).find(f => f.startsWith('069_')), 'utf8');
+    assert.match(sql, /pg_advisory_xact_lock[\s\S]*sum\(total_tokens\)[\s\S]*IF ok THEN[\s\S]*INSERT INTO public.ai_token_usage_daily/i);
   });
 });
 

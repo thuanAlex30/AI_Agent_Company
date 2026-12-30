@@ -12,7 +12,7 @@
 
 const { Pool } = require('pg');
 const { AsyncLocalStorage } = require('async_hooks');
-require('dotenv').config();
+if (process.env.NODE_ENV !== 'test') require('dotenv').config();
 
 // Store transaction: ham module-level trong tx phai dung CUNG client.
 const txStore = new AsyncLocalStorage();

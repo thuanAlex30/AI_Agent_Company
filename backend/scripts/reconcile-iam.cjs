@@ -15,7 +15,7 @@ const { reconcile } = require('../src/modules/iam/iam-reconcile');
 const { closePool } = require('../src/common/db');
 
 (async () => {
-  const apply = process.argv.includes('--apply');
+  const apply = await require('./_safety.cjs').confirmAccountOp('reconcile-iam');
   const allowPrivileged = process.argv.includes('--allow-privileged');
   const allowBulk = process.argv.includes('--allow-bulk');
   const onlyArg = process.argv.find((a) => a.startsWith('--only='));
@@ -51,4 +51,4 @@ const { closePool } = require('../src/common/db');
     console.log('\nChay lai voi --apply de ap dung (moi thay doi co audit trong transaction).');
   }
   await closePool();
-})().catch((e) => { console.error('ERR', e.message); process.exit(1); });
+})().catch((e) => { console.error('Account operation failed', /^[A-Z0-9_]{3,32}$/.test(e.code) ? e.code : 'check configuration and target'); process.exit(1); });

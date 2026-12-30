@@ -1,5 +1,5 @@
 const express = require('express');
-const { authenticate, requirePerm } = require('../common/auth');
+const { authenticate, requirePerm, userPermissions } = require('../common/auth');
 const { ok, fail } = require('../common/errors');
 const { tx } = require('../common/db');
 const { requireScoped, scopedList, assertBusinessScope, setBusinessScope, resolveResourceDept } = require('../common/scope');
@@ -14,16 +14,33 @@ const { agentRequest } = require('../common/agent-request');
 const cfgKeys = require('../config');
 const AGENT_KEY = cfgKeys.AGENT_INTERNAL_KEY;
 
+async function chatDebtSummary(user, customerId, message) {
+  if (!customerId || !userPermissions(user.role).includes('finance.read')) return null;
+  const normalized = message.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  if (!/\b(no|thieu|du no|han thanh toan|da tra|con lai)\b/.test(normalized)) return null;
+  const rows = await scopedList(null, user, 'debts',
+    `SELECT o.code AS order_code, d.amount - d.paid AS remain, d.due_date,
+            COUNT(*) OVER () AS count, SUM(d.amount - d.paid) OVER () AS total
+       FROM debts d LEFT JOIN orders o ON o.id=d.order_id AND o.customer_id=d.customer_id
+      WHERE d.customer_id=? AND d.type='receivable' AND d.status IN ('open','overdue')
+        AND d.amount>d.paid ORDER BY d.due_date, d.id LIMIT 3`, [customerId]);
+  return { customer_id: customerId, count: rows[0]?.count ?? 0, total: rows[0]?.total ?? 0,
+    debts: rows.map(({ order_code, remain, due_date }) => ({ order_code, remain, due_date })) };
+}
+
 // POST /api/cskh/chat -> proxy sang agent_svc (HTTP, port 3100).
 // Backend giu auth + RBAC + rate-limit; agent giu rule-engine + RAG + guardrail.
-router.post('/cskh/chat', requirePerm('chat.write'), chatLimiter, async (req, res) => {
+router.post('/cskh/chat', requireScoped('chat.write'), chatLimiter, async (req, res) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
+    const message = String(req.body.message || '').trim().slice(0, 2000);
+    if (!message) return res.status(400).json({ ok: false, error: { code: 'VALIDATION', message: 'Thiếu tin nhắn' } });
     const customerId = require('../common/validate').reqIntPos(req.body, 'customer_id', { optional: true }) ?? null;
     if (customerId != null) await assertBusinessScope(null, req.user, 'customers', customerId);
     const data = await agentRequest('/chat', {
       key: AGENT_KEY, res, headers: { 'x-request-id': req.requestId || '' },
-      payload: { message: req.body.message || '', phone: req.body.phone || null,
-        otp: req.body.otp || null, customer_id: customerId, actor: req.user.username },
+      payload: { message, customer_id: customerId, actor: req.user.username,
+        debt_summary: await chatDebtSummary(req.user, customerId, message) },
     });
     return ok(res, { ...data, channel: 'web' });
   } catch (e) { return fail(res, e); }
@@ -42,6 +59,7 @@ router.post('/cskh/tickets', requirePerm('tickets.write'), async (req, res) => {
   try {
     // Phase 3 + GOV-01: ghi resource_dept + audit trong CUNG transaction.
     const out = await tx(async (c) => {
+      if (req.body.customer_id) await assertBusinessScope(c, req.user, 'customers', req.body.customer_id);
       const t = await hd.createTicket(c, {
         customer_id: req.body.customer_id || null, category: req.body.category || 'easy',
         subject: req.body.subject || null, content: req.body.content,
@@ -85,9 +103,15 @@ router.get('/cskh/csat', requireScoped('cskh.csat.read'), async (req, res) => {
 router.post('/ratings', requirePerm('tickets.write'), async (req, res) => {
   try {
     // Phase 3 (P0-4): rating chi gan voi don/ticket TRONG scope.
-    if (req.body.order_id) await assertBusinessScope(null, req.user, 'orders', req.body.order_id);
-    if (req.body.ticket_id) await assertBusinessScope(null, req.user, 'tickets', req.body.ticket_id);
     const out = await tx(async (c) => {
+      await assertBusinessScope(c, req.user, 'customers', req.body.customer_id);
+      for (const [table, id] of [['orders', req.body.order_id], ['tickets', req.body.ticket_id]]) {
+        if (!id) continue;
+        await assertBusinessScope(c, req.user, table, id);
+        const row = await c.lock(`SELECT customer_id FROM ${table} WHERE id=?`, [id]);
+        if (row?.customer_id == null || String(row.customer_id) !== String(req.body.customer_id))
+          throw new (require('../common/errors').AppError)('NOT_FOUND', 'Không tìm thấy giao dịch của khách hàng.', 404);
+      }
       const r = await hd.addRating(c, {
         customer_id: req.body.customer_id, order_id: req.body.order_id || null,
         ticket_id: req.body.ticket_id || null, stars: req.body.stars,

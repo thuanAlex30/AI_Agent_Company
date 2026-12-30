@@ -66,7 +66,7 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-timeout -k 10 "$deadline" pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner --no-acl -f "$tmp"
+timeout -k 10 "$deadline" pg_dump "${connection[@]}" -d "$PG_DB" -Fc --no-owner -f "$tmp"
 [[ -s $tmp ]]
 timeout -k 10 "$deadline" pg_restore --list "$tmp" >/dev/null
 digest="$(timeout -k 10 "$deadline" sha256sum < "$tmp")"
@@ -86,7 +86,7 @@ owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$ver
 [[ $owned_oid =~ ^[1-9][0-9]*$ ]]
 sql -d postgres -c "REVOKE ALL ON DATABASE $verify_db FROM PUBLIC" \
   -c "ALTER DATABASE $verify_db ALLOW_CONNECTIONS true"
-timeout -k 10 "$deadline" pg_restore "${connection[@]}" --exit-on-error --no-owner --no-acl -d "$verify_db" "$pending"
+timeout -k 10 "$deadline" pg_restore "${connection[@]}" --exit-on-error --single-transaction --no-owner -d "$verify_db" "$pending"
 
 # Validate the actual migration ledger and all contract queries. SQL errors
 # and any rows returned by invariants.sql are failures, never empty success.
@@ -94,6 +94,9 @@ ledger="SELECT version,checksum FROM public.schema_migrations ORDER BY version"
 expected="$(sql -d "$PG_DB" -c "$ledger")"
 actual="$(sql -d "$verify_db" -c "$ledger")"
 [[ -n $actual && $actual == "$expected" ]] || { echo '[backup] migration ledger mismatch' >&2; exit 1; }
+# A legacy archive without ACLs restores SECURITY DEFINER functions with PUBLIC execute.
+budget_acl="$(sql -d "$verify_db" -c "SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN ('agent_budget_reserve','agent_budget_settle','agent_budget_release') AND has_function_privilege('public',oid,'EXECUTE')")"
+[[ $budget_acl == 0 ]] || { echo 'Unsafe restored function privileges' >&2; exit 1; }
 violations="$(sql -d "$verify_db" -f "$INVARIANTS")"
 [[ -z $violations ]] || { echo '[backup] restored data violates contract' >&2; exit 1; }
 release_verify_db

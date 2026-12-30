@@ -293,15 +293,17 @@ async function onTicketCreated(conn, { ticket, actorUsername }) {
 
 /** Van don doi trang thai => bao cho nguoi doc duoc van don trong phong ban. */
 async function onShipmentUpdated(conn, { shipment, status, actorUsername }) {
-  const recipients = await resolveRecipients(conn, { permission: 'shipments.read', deptCode: 'supply' });
+  const scope = await conn.get("SELECT dept_code FROM resource_dept WHERE table_name='shipments' AND record_id=?", [shipment.id]);
+  if (!scope?.dept_code) return { ids: [], userIds: [] };
+  const recipients = await resolveRecipients(conn, { permission: 'shipments.read', deptCode: scope.dept_code });
   return notify(conn, recipients, {
-    eventType: 'shipment.' + (status === 'delivered' ? 'completed' : status === 'failed' ? 'failed' : 'status_changed'),
+    eventType: 'shipment.' + (status === 'done' ? 'completed' : status === 'failed' ? 'failed' : 'status_changed'),
     category: 'inventory',
     priority: status === 'failed' ? 'high' : 'normal',
     title: `Vận đơn ${shipment.code || '#' + shipment.id}: ${status}`,
     body: `${actorUsername || 'Hệ thống'} cập nhật trạng thái vận chuyển`,
     entityType: 'shipments', entityId: shipment.id, link: '/ops',
-    idempotencyKey: `shipment.${shipment.id}:${status}`,
+    idempotencyKey: `shipment.${shipment.id}:${shipment.attempt}:${status}`,
   });
 }
 

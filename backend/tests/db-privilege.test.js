@@ -18,8 +18,17 @@ const rolesSql = fs.readFileSync(path.join(ROOT, 'backend', 'src', 'db', 'roles.
 const compose = fs.readFileSync(path.join(ROOT, 'docker-compose.yml'), 'utf8');
 
 test('roles.sql: tao ca 2 role va khong cap superuser', () => {
-  assert.ok(/CREATE ROLE agent_ro LOGIN/.test(rolesSql), 'phai tao agent_ro');
-  assert.ok(/CREATE ROLE backend_rw LOGIN/.test(rolesSql), 'phai tao backend_rw');
+  const { configuration,renderRolesSql } = require('../src/db/bootstrap-roles');
+  const env = {PG_HOST:'pg',PG_DB:'sample_test',PG_USER:'admin31',PG_AGENT_USER:'ops_reader',
+    PG_BACKEND_USER:'ops_writer',PG_AGENT_PASSWORD:"a'€雪",PG_BACKEND_PASSWORD:'b%$x'};
+  const cfg = configuration(env);
+  const sql = renderRolesSql(cfg);
+  assert.ok(sql.includes('ALTER ROLE "ops_reader" NOSUPERUSER'));
+  assert.ok(sql.includes('ALTER ROLE "ops_writer" NOSUPERUSER'));
+  assert.ok(!sql.includes(env.PG_AGENT_PASSWORD) && !sql.includes(env.PG_BACKEND_PASSWORD));
+  assert.doesNotMatch(sql,/^\\/m);
+  for (const name of ['postgres','pg_read_all_data','ops_writer','admin31','bad;role'])
+    assert.throws(()=>configuration({...env,PG_AGENT_USER:name}));
   // Moi role phai bi ha quyen he thong.
   assert.ok(/ALTER ROLE agent_ro NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS/.test(rolesSql),
     'agent_ro phai NOSUPERUSER + NOCREATEDB + NOCREATEROLE + NOBYPASSRLS');
@@ -95,7 +104,7 @@ test('compose: backend van dung role rieng va khong share mat khau agent', () =>
 
 test('compose: buoc release bootstrap role least-privilege', () => {
   const migrateBlock = compose.slice(compose.indexOf('\n  migrate:'), compose.indexOf('\n  backend:'));
-  assert.ok(/bootstrap-roles\.js/.test(migrateBlock),
+  assert.ok(/bootstrap-roles\.js --apply/.test(migrateBlock),
     'buoc release phai chay bootstrap-roles (tao/verify quyen that)');
   assert.ok(/PG_AGENT_PASSWORD=\$\{PG_AGENT_PASSWORD:/.test(migrateBlock),
     'migrate phai co PG_AGENT_PASSWORD de tao agent_ro');

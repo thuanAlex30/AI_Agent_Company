@@ -359,10 +359,10 @@ const mutationGuard = new (require('node:async_hooks').AsyncLocalStorage)();
 async function tx(fn, opts = {}) {
   const parent = activeTransaction();
   if (parent) return parent.savepoint(fn);
-  // Retry co gioi han chi cho deadlock (40P01) / serialization (40001):
-  // day la loi PostgreSQL bao "hay chay lai ca transaction", an toan de retry.
-  const retries = Number(opts.retries ?? process.env.PG_TX_RETRIES ?? 2);
-  const maxRetries = Number.isInteger(retries) ? Math.min(5, Math.max(0, retries)) : 2;
+  // Only a caller that can safely replay its whole callback may opt in.
+  // A process-wide retry setting alone cannot authorize a replay.
+  const retries = opts.retries ?? (opts.replaySafe === true ? Number(process.env.PG_TX_RETRIES ?? 2) : 0);
+  const maxRetries = Number.isSafeInteger(retries) ? Math.min(5, Math.max(0, retries)) : 0;
   const budget = Number(opts.timeoutMs ?? process.env.PG_TX_TIMEOUT_MS);
   const deadline = Date.now() + (Number.isSafeInteger(budget) && budget > 0 ? budget : 60000);
   function checkDeadline() {

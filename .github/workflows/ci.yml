@@ -49,7 +49,7 @@ jobs:
           PG_DB: bizops_test
           PG_AGENT_PASSWORD: ci-agent-role-password
           PG_BACKEND_PASSWORD: ci-backend-role-password
-        run: node src/db/bootstrap-roles.js
+        run: node src/db/bootstrap-roles.js --apply
       - name: Bootstrap lan 2 (idempotent)
         working-directory: backend
         env:
@@ -59,7 +59,20 @@ jobs:
           PG_DB: bizops_test
           PG_AGENT_PASSWORD: ci-agent-role-password
           PG_BACKEND_PASSWORD: ci-backend-role-password
-        run: node src/db/bootstrap-roles.js --check
+        run: |
+          node src/db/bootstrap-roles.js --apply
+          node src/db/bootstrap-roles.js --check
+      - name: Agent runtime dependencies
+        working-directory: agent_svc
+        run: npm ci --omit=dev --no-audit --no-fund
+      - name: Agent runtime capabilities
+        working-directory: agent_svc
+        env:
+          PG_HOST: localhost
+          PG_USER: agent_ro
+          PG_DB: bizops_test
+          PG_PASSWORD: ci-agent-role-password
+        run: node scripts/check-runtime-role.js
       - run: npm run seed:storefront
         working-directory: backend
         env:
@@ -150,6 +163,8 @@ jobs:
         with:
           node-version: 20
       - run: npm ci --no-audit --no-fund
+        working-directory: storefront
+      - run: npm test
         working-directory: storefront
       - run: npm run build
         working-directory: storefront

@@ -121,8 +121,6 @@
 @container (min-width:1100px) { :is(.cafe-menu-preview,#catalog-results,.route-product-fallback) > .commerce-grid { grid-template-columns:repeat(5,minmax(0,1fr)); } }
 @container (min-width:1380px) { :is(.cafe-menu-preview,#catalog-results,.route-product-fallback) > .commerce-grid { grid-template-columns:repeat(6,minmax(0,1fr)); } }
 .catalog-pending { opacity:.48; pointer-events:none; }
-@container (min-width:1840px) { :is(#catalog-results,.route-product-fallback) > .commerce-grid { grid-template-columns:repeat(8,minmax(0,1fr)); } }
-@container (min-width:2700px) { :is(#catalog-results,.route-product-fallback) > .commerce-grid { grid-template-columns:repeat(12,minmax(0,1fr)); } }
 @media (max-width:390px) {
   .commerce-grid { gap:9px; }
   .pcard-price .ui-price-now { font-size:1rem; }

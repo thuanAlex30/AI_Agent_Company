@@ -170,3 +170,10 @@ BUS-25,Checkout and order contracts,orders,checkout-invariants.test.js|erp-order
 SEC-25,Scoped dashboard and trend,orders,overview-owner-scope.unit.test.js|sales-trend.unit.test.js,tab-sales
 QA-25,Runtime and module validation,stock_moves,module-normalization.unit.test.js|runtime-normalization.unit.test.js,tab-ops
 US-AI-ME-01,GET /api/ai/me,"ai_fallback,ai_tasks,users",ai-me-scope.test.js,tab-ai
+US-OMEGA-31,Concurrent payment refund checkout and approvals,"orders,debts,payments,expenses,approvals,stock_moves",omega-concurrency.test.js,tab-finance
+IAM-31,Throttle and reset access,"login_throttles,customer_password_resets",gate2-auth.test.js|storefront-customer.test.js,storefront
+AI-31,Planning inputs and runtime privileges,"ai_objectives,ai_task_deps,ai_plan_revisions,business_kg_nodes,business_kg_edges,ai_token_usage_daily",ai-hardening.test.js|db-privilege.test.js,tab-ai
+PAY-31,Payment and settlement operations,"finance_operations,refund_settlement_evidence,bank_payment_allocations",omega-concurrency.test.js|l4-refund-shipment.test.js,tab-finance
+PUR-31,Purchase receipt lines,"purchase_order_items,purchase_receipts,purchase_receipt_items",l12-receive-po-idempotent.test.js,tab-supply
+CART-31,Promotion and checkout recovery,"promotion_products,checkout_closed_attempts",checkout-invariants.test.js|storefront-customer.test.js,storefront
+DB-31,Operational table access and lifecycle,"import_batches,import_rows,scheduler_runs,notification_outbox_archive",db-privilege.test.js|notify-consistency.test.js,backend

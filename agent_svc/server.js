@@ -1,7 +1,7 @@
 const express = require('express');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
-require('dotenv').config();
+if (process.env.NODE_ENV !== 'test') require('dotenv').config();
 const cfg = require('./src/config');
 const { ok, fail } = require('./src/errors');
 const chatRoutes = require('./src/routes/chat');
@@ -59,8 +59,8 @@ async function databaseReady() {
   // Share only pending work and include pool acquisition in the probe budget.
   if (!readinessQuery) {
     let timer;
-    const query = require('./src/db').getPool().query({ text:'SELECT 1', query_timeout:1800 })
-      .then(() => true, () => false);
+    const query = require('./src/runtime-ready').runtimeReady(require('./src/db').getPool())
+      .catch(() => false);
     // pg bounds acquisition and discards timed-out query clients. Bound the
     // owner too, even if a driver callback fails to settle.
     const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), 2500); });

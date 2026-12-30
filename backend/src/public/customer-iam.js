@@ -193,13 +193,18 @@ async function login({ email, password }, req = null) {
   try { okPwd = await bcrypt.compare(String(password || ''), acc ? acc.password_hash : DUMMY_HASH); } catch { okPwd = false; }
   if (!acc || !okPwd) {
     if (acc) {
-      const failed = Number(acc.failed_attempts || 0) + 1;
-      if (failed >= LOCK_THRESHOLD) {
-        await run('UPDATE customer_accounts SET failed_attempts=?, locked_until=? WHERE id=?',
-          [0, toSqlDateTime(new Date(Date.now() + LOCK_MINUTES * 60000)), acc.id]);
-      } else {
-        await run('UPDATE customer_accounts SET failed_attempts=? WHERE id=?', [failed, acc.id]);
-      }
+      await tx(async c => {
+        const current = await c.lock('SELECT failed_attempts,locked_until,password_hash FROM customer_accounts WHERE id=?', [acc.id]);
+        if (!current || current.password_hash !== acc.password_hash || new Date(current.locked_until) > new Date()) return;
+        const failed = Number(current.failed_attempts) + 1;
+        if (failed >= LOCK_THRESHOLD) {
+          await c.run('UPDATE customer_accounts SET failed_attempts=0, locked_until=?, auth_version=auth_version+1 WHERE id=?',
+            [toSqlDateTime(new Date(Date.now() + LOCK_MINUTES * 60000)), acc.id]);
+          await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='locked' WHERE account_id=? AND revoked IS NOT TRUE", [acc.id]);
+        } else {
+          await c.run('UPDATE customer_accounts SET failed_attempts=? WHERE id=?', [failed, acc.id]);
+        }
+      });
     }
     throw new AppError('AUTH', 'Sai email hoac mat khau', 401);
   }
@@ -293,7 +298,7 @@ async function liveCustomer(p, c = null) {
     throw new AppError('AUTH','Phiên khách hàng không hợp lệ.',401);
   const read = c ? c.get : get;
   const acc = await read('SELECT id,customer_id,name,email,status,locked_until,auth_version FROM customer_accounts WHERE id=?' +
-    (c ? ' FOR SHARE' : ''),[p.sub]);
+    (c ? ' FOR UPDATE' : ''),[p.sub]);
   if (!acc || acc.auth_version !== p.av || !Number.isSafeInteger(acc.customer_id))
     throw new AppError('AUTH','Phiên khách hàng đã thay đổi.',401);
   await lockCheck(acc);
@@ -384,7 +389,12 @@ async function changePassword(accountId, oldPassword, newPassword) {
   if (await bcrypt.compare(pw, acc.password_hash)) throw new AppError('VALIDATION', 'Mat khau moi khong duoc trung mat khau cu', 400);
   const hash = await bcrypt.hash(pw, 10);
   await tx(async (c) => {
+    const current = await c.lock('SELECT password_hash,auth_version FROM customer_accounts WHERE id=?', [acc.id]);
+    if (!current || current.password_hash !== acc.password_hash || current.auth_version !== acc.auth_version)
+      throw new AppError('AUTH','Tài khoản đã thay đổi.',401);
     await c.run('UPDATE customer_accounts SET password_hash=?, auth_version=COALESCE(auth_version,1)+1, failed_attempts=0, locked_until=NULL, updated_at=? WHERE id=?', [hash, nowISO(), acc.id]);
+    await c.run('UPDATE customer_password_resets SET used_at=clock_timestamp() WHERE account_id=? AND used_at IS NULL', [acc.id]);
+    await c.run("INSERT INTO audit_log(actor,action,table_name,record_id) VALUES(?,'security.customer_password_change','customer_accounts',?)", ['customer:' + acc.id, acc.id]);
     await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='password_change' WHERE account_id=? AND revoked IS NOT TRUE", [acc.id]);
   });
   return { changed: true };
@@ -405,28 +415,29 @@ async function requestPasswordReset(email, req = null) {
   const GENERIC = { requested: true, message: 'Neu email da dang ky, huong dan dat lai mat khau se duoc gui.' };
   const em = String(email || '').trim().toLowerCase();
   if (!isEmail(em)) return GENERIC;
-  const acc = await get('SELECT * FROM customer_accounts WHERE lower(email)=?', [em]);
-  if (!acc) return GENERIC;
-  // Chong lam dung: toi da 3 yeu cau / 30 phut / tai khoan.
-  const recent = await get(
-    "SELECT COUNT(*) AS n FROM customer_password_resets WHERE account_id=? AND created_at > (CURRENT_TIMESTAMP - INTERVAL '30 minutes')",
-    [acc.id]
-  );
-  if (Number(recent?.n || 0) >= 3) return GENERIC;
   const mp = require('../common/message-provider');
   const raw = crypto.randomBytes(32).toString('hex');
   const tokHash = hashToken(raw);
   const ip = req ? String(req.ip || '').slice(0, 64) : null;
-  await tx(async (c) => {
+  const acc = await tx(async (c) => {
+    const account = await c.lock('SELECT id,customer_id,email,phone,phone_verified,status FROM customer_accounts WHERE lower(email)=?', [em]);
+    if (!account || account.status !== 'active') return null;
+    const recent = await c.get(
+      "SELECT COUNT(*) AS n FROM customer_password_resets WHERE account_id=? AND created_at > (clock_timestamp() - INTERVAL '30 minutes')",
+      [account.id]
+    );
+    if (Number(recent.n) >= 3) return null;
     // Chi 1 lien ket dat lai con song: yeu cau moi vo hieu cac token cu chua dung.
     // Neu khong, moi lan yeu cau lai (toi 3 lan/30 phut) de lai them mot manh token
     // song song — cang nhieu manh token con hieu luc thi cang de bi do/lo.
     // Danh dau used_at thay vi DELETE: so dong van la bo dem cho rate limit
     // (xoa di se lam gioi han 3 lan/30 phut bi vo hieu).
-    await c.run('UPDATE customer_password_resets SET used_at=CURRENT_TIMESTAMP WHERE account_id=? AND used_at IS NULL', [acc.id]);
+    await c.run('UPDATE customer_password_resets SET used_at=clock_timestamp() WHERE account_id=? AND used_at IS NULL', [account.id]);
     await c.run('INSERT INTO customer_password_resets(account_id,token_hash,expires_at,ip) VALUES(?,?,?,?)',
-      [acc.id, tokHash, toSqlDateTime(new Date(Date.now() + RESET_TTL_MINUTES * 60000)), ip]);
+      [account.id, tokHash, toSqlDateTime(new Date(Date.now() + RESET_TTL_MINUTES * 60000)), ip]);
+    return account;
   });
+  if (!acc) return GENERIC;
 
   // Kenh gui: email neu co, khong thi SMS. Khong co kenh => khong gui duoc.
   const link = `${String(process.env.STOREFRONT_URL || 'http://localhost:5174').replace(/\/$/, '')}/tai-khoan/dat-lai-mat-khau?token=${encodeURIComponent(raw)}`
@@ -436,13 +447,13 @@ async function requestPasswordReset(email, req = null) {
   if (mp.emailConfig().configured && acc.email) {
     delivered = await mp.sendEmail({ to: acc.email, subject: 'Dat lai mat khau tai khoan BizOps', text });
   }
-  if (!delivered.sent && delivered.delivery !== 'unknown' && mp.smsConfig().configured && acc.phone) {
+  if (!delivered.sent && delivered.delivery !== 'unknown' && acc.phone_verified && acc.phone && mp.smsConfig().configured) {
     delivered = await mp.sendSms({ to: acc.phone, text });
   }
 
   if (!delivered.sent && delivered.delivery !== 'unknown') {
-    // Khong gui duoc (chac chan): XOA token vua tao (khong de ton tai token hop le ma khong ai nhan).
-    await run('DELETE FROM customer_password_resets WHERE token_hash=? AND used_at IS NULL', [tokHash]);
+    // Preserve failed delivery attempts for the shared rate limit.
+    await run('UPDATE customer_password_resets SET used_at=clock_timestamp() WHERE token_hash=? AND used_at IS NULL', [tokHash]);
     // Chuyen sang kenh ho tro nguoi that; KHONG dua token/manh token vao ticket.
     try {
       const hd = require('../modules/helpdesk/service');
@@ -468,10 +479,15 @@ async function resetPassword(token, newPassword) {
   const pw = checkPasswordPolicy(newPassword);
   const hash = await bcrypt.hash(pw, 10);
   await tx(async (c) => {
-    const upd = await c.run('UPDATE customer_password_resets SET used_at=? WHERE id=? AND used_at IS NULL', [nowISO(), row.id]);
+    const acc = await c.lock('SELECT status FROM customer_accounts WHERE id=?', [row.account_id]);
+    if (acc?.status !== 'active') throw new AppError('AUTH', 'Lien ket dat lai mat khau khong hop le', 400);
+    const upd = await c.run(`UPDATE customer_password_resets SET used_at=clock_timestamp()
+      WHERE id=? AND account_id=? AND token_hash=? AND used_at IS NULL AND expires_at>clock_timestamp()`, [row.id, row.account_id, h]);
     if (Number(upd?.changes || 0) !== 1) throw new AppError('AUTH', 'Lien ket da duoc su dung', 400);
     await c.run('UPDATE customer_accounts SET password_hash=?, auth_version=COALESCE(auth_version,1)+1, failed_attempts=0, locked_until=NULL, updated_at=? WHERE id=?', [hash, nowISO(), row.account_id]);
     await c.run("UPDATE customer_sessions SET revoked=TRUE, revoked_reason='password_reset' WHERE account_id=? AND revoked IS NOT TRUE", [row.account_id]);
+    await c.run('UPDATE customer_password_resets SET used_at=clock_timestamp() WHERE account_id=? AND used_at IS NULL', [row.account_id]);
+    await c.run("INSERT INTO audit_log(actor,action,table_name,record_id) VALUES(?,'security.customer_password_reset','customer_accounts',?)", ['customer:' + row.account_id, row.account_id]);
   });
   return { reset: true };
 }
@@ -505,24 +521,26 @@ async function requestVerification(accountId, { target_type = 'email' } = {}, re
   const value = type === 'phone' ? acc.phone : acc.email;
   if (!value) return GENERIC;
   if (isVerified(acc, type)) return { ...GENERIC, already_verified: true };
-  // Rate limit: toi da 3 yeu cau / 30 phut / tai khoan / kenh.
-  const recent = await get(
-    "SELECT COUNT(*) AS n FROM customer_verifications WHERE account_id=? AND target_type=? AND created_at > (CURRENT_TIMESTAMP - INTERVAL '30 minutes')",
-    [acc.id, type]
-  );
-  if (Number(recent?.n || 0) >= 3) return GENERIC;
   const mp = require('../common/message-provider');
   const cfg = type === 'email' ? mp.emailConfig() : mp.smsConfig();
   if (!cfg.configured) return { ...GENERIC, delivered: false, reason: 'not_configured' };
 
   const raw = crypto.randomBytes(32).toString('hex');
-  await tx(async (c) => {
-    // Token cu cua cung kenh bi vo hieu (chi 1 lien ket con song).
-    await c.run('DELETE FROM customer_verifications WHERE account_id=? AND target_type=? AND used_at IS NULL', [acc.id, type]);
+  const issued = await tx(async (c) => {
+    const current = await c.lock('SELECT phone,email,status,phone_verified,email_verified FROM customer_accounts WHERE id=?', [accountId]);
+    if (current?.status !== 'active' || current[type] !== value || isVerified(current, type)) return false;
+    const recent = await c.get(
+      "SELECT COUNT(*) AS n FROM customer_verifications WHERE account_id=? AND target_type=? AND created_at > (clock_timestamp() - INTERVAL '30 minutes')",
+      [acc.id, type]
+    );
+    if (Number(recent.n) >= 3) return false;
+    await c.run('UPDATE customer_verifications SET used_at=clock_timestamp() WHERE account_id=? AND target_type=? AND used_at IS NULL', [acc.id, type]);
     await c.run('INSERT INTO customer_verifications(account_id,target_type,target_value,token_hash,expires_at,ip) VALUES(?,?,?,?,?,?)',
       [acc.id, type, String(value), hashToken(raw), toSqlDateTime(new Date(Date.now() + VERIFY_TTL_MINUTES * 60000)),
         req ? String(req.ip || '').slice(0, 64) : null]);
+    return true;
   });
+  if (!issued) return GENERIC;
   const link = `${String(process.env.STOREFRONT_URL || 'http://localhost:5174').replace(/\/$/, '')}/tai-khoan/xac-minh?token=${encodeURIComponent(raw)}`;
   const text = `Xac minh ${type === 'email' ? 'email' : 'so dien thoai'} tai khoan BizOps: ${link} (het han sau ${Math.round(VERIFY_TTL_MINUTES / 60)} gio)`;
   const sent = type === 'email'
@@ -531,7 +549,7 @@ async function requestVerification(accountId, { target_type = 'email' } = {}, re
   if (!sent.sent) {
     // 'unknown' (timeout) => co the da toi: giu token de khong vo hieu lien ket da gui.
     if (sent.delivery !== 'unknown') {
-      await run('DELETE FROM customer_verifications WHERE token_hash=? AND used_at IS NULL', [hashToken(raw)]);
+      await run('UPDATE customer_verifications SET used_at=clock_timestamp() WHERE token_hash=? AND used_at IS NULL', [hashToken(raw)]);
     }
     return { ...GENERIC, delivered: false, reason: sent.reason || 'provider_failed', delivery: sent.delivery || null };
   }
@@ -547,12 +565,12 @@ async function confirmVerification(token) {
   if (!row || row.used_at) throw BAD;
   if (Time.isExpired(row.expires_at, new Date())) throw BAD;
   await tx(async (c) => {
-    const acc = await c.get('SELECT * FROM customer_accounts WHERE id=?', [row.account_id]);
-    if (!acc) throw BAD;
+    const acc = await c.lock('SELECT email,phone,status FROM customer_accounts WHERE id=?', [row.account_id]);
+    if (acc?.status !== 'active') throw BAD;
     const current = row.target_type === 'phone' ? acc.phone : acc.email;
     // Gia tri da doi sau khi phat token => token nay khong con dung.
     if (String(current || '') !== String(row.target_value || '')) throw BAD;
-    const upd = await c.run('UPDATE customer_verifications SET used_at=CURRENT_TIMESTAMP WHERE id=? AND used_at IS NULL', [row.id]);
+    const upd = await c.run('UPDATE customer_verifications SET used_at=clock_timestamp() WHERE id=? AND used_at IS NULL AND expires_at>clock_timestamp()', [row.id]);
     if (Number(upd?.changes || 0) !== 1) throw BAD;
     const col = row.target_type === 'phone' ? 'phone_verified' : 'email_verified';
     await c.run(`UPDATE customer_accounts SET ${col}=TRUE, updated_at=? WHERE id=?`, [nowISO(), row.account_id]);
@@ -586,9 +604,27 @@ async function listAddresses(accountId) {
   return all('SELECT * FROM customer_addresses WHERE account_id=? ORDER BY is_default DESC, id DESC', [accountId]);
 }
 
+function addressId(id) {
+  const aid = require('../common/db').asNumericId(id);
+  if (aid == null) throw new AppError('NOT_FOUND', 'Khong tim thay dia chi', 404);
+  return aid;
+}
+
+async function addressMutation(accountId, action, mutate) {
+  return tx(async c => {
+    // The account lock also protects the first address when there is no row to lock.
+    const account = await c.lock('SELECT status FROM customer_accounts WHERE id=?', [accountId]);
+    if (account?.status !== 'active') throw new AppError('AUTH', 'Phiên không hợp lệ.', 401);
+    const result = await mutate(c);
+    await c.run("INSERT INTO audit_log(actor,action,table_name,record_id) VALUES(?,?,'customer_addresses',?)",
+      ['customer:' + accountId, 'customer.address_' + action, result.id]);
+    return result;
+  });
+}
+
 async function createAddress(accountId, body) {
   const a = cleanAddress(body);
-  return tx(async (c) => {
+  return addressMutation(accountId, 'create', async c => {
     const n = await c.get('SELECT COUNT(*) AS n FROM customer_addresses WHERE account_id=?', [accountId]);
     const isDefault = body.is_default === true || Number(n?.n || 0) === 0;
     if (isDefault) await c.run('UPDATE customer_addresses SET is_default=FALSE WHERE account_id=?', [accountId]);
@@ -602,11 +638,11 @@ async function createAddress(accountId, body) {
 }
 
 async function updateAddress(accountId, id, body) {
-  const aid = Number(id);
-  const own = await get('SELECT * FROM customer_addresses WHERE id=? AND account_id=?', [aid, accountId]);
-  if (!own) throw new AppError('NOT_FOUND', 'Khong tim thay dia chi', 404);
-  const a = cleanAddress({ ...own, ...body });
-  return tx(async (c) => {
+  const aid = addressId(id);
+  return addressMutation(accountId, 'update', async c => {
+    const own = await c.lock('SELECT * FROM customer_addresses WHERE id=? AND account_id=?', [aid, accountId]);
+    if (!own) throw new AppError('NOT_FOUND', 'Khong tim thay dia chi', 404);
+    const a = cleanAddress({ ...own, ...body });
     const isDefault = body.is_default === true ? true : (body.is_default === false ? false : own.is_default === true);
     if (isDefault) await c.run('UPDATE customer_addresses SET is_default=FALSE WHERE account_id=?', [accountId]);
     await c.run(
@@ -614,21 +650,21 @@ async function updateAddress(accountId, id, body) {
         WHERE id=? AND account_id=?`,
       [a.label, a.recipient_name, a.phone, a.address, a.ward, a.district, a.city, isDefault, nowISO(), aid, accountId]
     );
-    return c.get('SELECT * FROM customer_addresses WHERE id=?', [aid]);
+    return c.get('SELECT * FROM customer_addresses WHERE id=? AND account_id=?', [aid, accountId]);
   });
 }
 
 async function deleteAddress(accountId, id) {
-  const aid = Number(id);
-  const own = await get('SELECT * FROM customer_addresses WHERE id=? AND account_id=?', [aid, accountId]);
-  if (!own) throw new AppError('NOT_FOUND', 'Khong tim thay dia chi', 404);
-  await run('DELETE FROM customer_addresses WHERE id=? AND account_id=?', [aid, accountId]);
-  if (own.is_default === true) {
-    // Chon dia chi khac lam mac dinh (khong phai "lay ID vua ghi"): uu tien cai moi nhat.
-    const next = await get('SELECT * FROM customer_addresses WHERE account_id=? ORDER BY is_default DESC, id DESC LIMIT 1', [accountId]);
-    if (next) await run('UPDATE customer_addresses SET is_default=TRUE WHERE id=?', [next.id]);
-  }
-  return { deleted: true, id: aid };
+  const aid = addressId(id);
+  return addressMutation(accountId, 'delete', async c => {
+    const own = await c.get('DELETE FROM customer_addresses WHERE id=? AND account_id=? RETURNING is_default', [aid, accountId]);
+    if (!own) throw new AppError('NOT_FOUND', 'Khong tim thay dia chi', 404);
+    if (own.is_default) {
+      await c.run(`UPDATE customer_addresses SET is_default=TRUE
+        WHERE id=(SELECT MAX(id) FROM customer_addresses WHERE account_id=?)`, [accountId]);
+    }
+    return { deleted: true, id: aid };
+  });
 }
 
 async function updateProfile(accountId, body = {}) {
@@ -647,12 +683,22 @@ async function updateProfile(accountId, body = {}) {
   // Doi so dien thoai => trang thai xac minh cua so MOI quay ve chua xac minh.
   // Neu khong reset, co `phone_verified=TRUE` se nam tren mot so khac
   // (trang thai noi doi) va duoc dung lam bang chung o cac luong khac.
-  const resetPhoneVerified = patch.phone !== undefined;
   const keys = Object.keys(patch);
-  if (!keys.length) return publicAccount(await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]));
-  const sets = keys.map((k) => `${k}=?`).join(', ') + (resetPhoneVerified ? ', phone_verified=FALSE' : '');
-  await run(`UPDATE customer_accounts SET ${sets}, updated_at=? WHERE id=?`, [...keys.map((k) => patch[k]), nowISO(), accountId]);
-  return publicAccount(await get('SELECT * FROM customer_accounts WHERE id=?', [accountId]));
+  return tx(async c => {
+    const current = await c.lock('SELECT id, email, name, phone, email_verified, phone_verified, marketing_opt_in, status, created_at FROM customer_accounts WHERE id=?', [accountId]);
+    if (current?.status !== 'active') throw new AppError('AUTH', 'Phiên không hợp lệ.', 401);
+    if (!keys.length) return publicAccount(current);
+    const changePhone = patch.phone !== undefined && patch.phone !== current.phone;
+    const sets = keys.map((k) => `${k}=?`).join(', ') + (changePhone ? ', phone_verified=FALSE' : '');
+    await c.run(`UPDATE customer_accounts SET ${sets}, updated_at=clock_timestamp() WHERE id=?`, [...keys.map((k) => patch[k]), accountId]);
+    if (changePhone) {
+      await c.run("UPDATE customer_verifications SET used_at=clock_timestamp() WHERE account_id=? AND target_type='phone' AND used_at IS NULL", [accountId]);
+      await c.run('UPDATE customer_password_resets SET used_at=clock_timestamp() WHERE account_id=? AND used_at IS NULL', [accountId]);
+    }
+    await c.run("INSERT INTO audit_log(actor,action,table_name,record_id,new_json) VALUES(?,'customer.profile_update','customer_accounts',?,?)",
+      ['customer:' + accountId, accountId, JSON.stringify({ fields:keys })]);
+    return publicAccount({ ...current, ...patch, phone_verified:changePhone ? false : current.phone_verified });
+  });
 }
 
 /**

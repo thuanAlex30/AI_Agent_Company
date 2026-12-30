@@ -5,7 +5,7 @@
 // Khong dong toi tai khoan 'disabled' (rac test da vo hieu hoa).
 //
 // Mat khau KHONG bao gio luu plaintext vao DB/log: chi ghi ra file TXT trong
-// tmp_demo/ (da gitignore) de ban phat hanh roi xoa.
+// ACCOUNT_OUTPUT_DIR/ (da gitignore) de ban phat hanh roi xoa.
 //
 // Chay: node scripts/rotate-passwords.cjs [--apply]
 require('dotenv').config();
@@ -22,6 +22,8 @@ const APPLY = process.argv.includes('--apply');
 const genPassword = () => crypto.randomBytes(15).toString('base64url');
 
 (async () => {
+  if (!await confirmAccountOp('rotate-passwords')) return;
+  const dir = require('./_safety.cjs').privateOutputDir();
   const users = await all(`
     SELECT u.id, u.username, u.role, u.employee_code, e.name AS full_name, e.dept_code
       FROM users u
@@ -40,53 +42,44 @@ const genPassword = () => crypto.randomBytes(15).toString('base64url');
   });
   console.log('Mat khau duy nhat:', used.size, '/', rows.length, used.size === rows.length ? 'OK' : 'LOI TRUNG');
 
-  if (!APPLY) {
-    console.log('(DRY-RUN) Chay lai voi --apply de ghi.');
-    await closePool();
-    return;
-  }
-  // V19.3: xac nhan ro rang + chan chay nham production.
-  if (!confirmAccountOp('rotate-passwords')) { await closePool().catch(() => {}); return; }
-
-  for (const r of rows) {
-    const hash = await bcrypt.hash(r.password, 10);
-    await tx(async (conn) => {
-      await conn.run(
+  for (const row of rows) row.hash = await bcrypt.hash(row.password, 10);
+  await tx(async conn => {
+    for (const r of rows) {
+      const updated = await conn.run(
         `UPDATE users SET password_hash=$2, must_change_password=TRUE,
                 auth_version = COALESCE(auth_version,1) + 1,
                 failed_attempts=0, failed_window_start=NULL, locked_until=NULL,
                 updated_at=CURRENT_TIMESTAMP
-          WHERE id=$1`,
-        [r.id, hash],
+          WHERE id=$1 AND account_status='active' AND username=$3`,
+        [r.id, r.hash, r.username],
       );
+      if (updated.changes !== 1) throw Error('Account changed');
       // Thu hoi moi phien dang nhap cu cua tai khoan nay.
       await conn.run('UPDATE refresh_tokens SET revoked=TRUE WHERE user_id=$1 AND revoked=FALSE', [r.id]);
-    });
-  }
+    }
 
-  const dir = path.join(__dirname, '..', '..', 'tmp_demo');
-  fs.mkdirSync(dir, { recursive: true });
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const file = path.join(dir, `PASSWORDS_ROTATED.${stamp}.txt`);
-  const lines = [
-    '='.repeat(70),
-    'BIZOPS AI - MAT KHAU MOI (NGAN HAN, KHONG COMMIT)',
-    '='.repeat(70),
-    `Generated At: ${new Date().toISOString()}`,
-    `Total accounts: ${rows.length}`,
-    'Moi tai khoan mot mat khau ngau nhien rieng (20 ky tu).',
-    'Bat buoc doi mat khau o lan dang nhap dau (must_change_password=true).',
-    'Hay phat hanh an toan roi XOA file nay.',
-    '',
-    'USERNAME             | ROLE        | MA NV    | MAT KHAU',
-    '-'.repeat(70),
-    ...rows.map((r) => `${r.username.padEnd(20)} | ${String(r.role).padEnd(11)} | ${String(r.employee_code || '-').padEnd(8)} | ${r.password}`),
-    '',
-  ];
-  fs.writeFileSync(file, lines.join('\n'), 'utf8');
-  console.log('Wrote:', file);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const file = path.join(dir, `PASSWORDS_ROTATED.${stamp}.txt`);
+    const lines = [
+      '='.repeat(70),
+      'BIZOPS AI - MAT KHAU MOI (NGAN HAN, KHONG COMMIT)',
+      '='.repeat(70),
+      `Generated At: ${new Date().toISOString()}`,
+      `Total accounts: ${rows.length}`,
+      'Moi tai khoan mot mat khau ngau nhien rieng (20 ky tu).',
+      'Bat buoc doi mat khau o lan dang nhap dau (must_change_password=true).',
+      'Hay phat hanh an toan roi XOA file nay.',
+      '',
+      'USERNAME             | ROLE        | MA NV    | MAT KHAU',
+      '-'.repeat(70),
+      ...rows.map((r) => `${r.username.padEnd(20)} | ${String(r.role).padEnd(11)} | ${String(r.employee_code || '-').padEnd(8)} | ${r.password}`),
+      '',
+    ];
+    fs.writeFileSync(file, lines.join('\n'), { encoding:'utf8', mode:0o600, flag:'wx', flush:true });
+  });
+  console.log('Private export completed');
 
   const admin = rows.find((r) => r.username === 'admin');
   console.log('admin da doi:', Boolean(admin), '| role:', admin?.role);
   await closePool();
-})().catch((e) => { console.error('ERR', e.message); process.exit(1); });
+})().catch((e) => { console.error('Account operation failed', /^[A-Z0-9_]{3,32}$/.test(e.code) ? e.code : 'check configuration and target'); process.exit(1); });

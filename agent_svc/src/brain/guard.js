@@ -116,4 +116,12 @@ function detectPromise(text) {
   return PROMISE.test(fold(text));
 }
 
-module.exports = { fold, detectInjection, detectSensitiveAsk, detectPromise, isSalaryAsk, INJECTION, SENSITIVE, NON_SALARY_LUONG };
+// Keep identifiable messages on local retrieval and deterministic rules.
+function localOnly(text) {
+  const value = String(text || '');
+  return /@|(?:\d[ .()-]*){8}|\b(?:DHW|LK)-[A-Z0-9-]+|\b(?:bearer|otp|password|token|api[_ -]?key)\b/i.test(value)
+    || /\b(?:dia chi|mat khau|so tai khoan|ma xac thuc|cong no cua|du no cua)\b/.test(fold(value))
+    || detectInjection(value);
+}
+
+module.exports = { localOnly, fold, detectInjection, detectSensitiveAsk, detectPromise, isSalaryAsk, INJECTION, SENSITIVE, NON_SALARY_LUONG };

@@ -8,6 +8,8 @@ const { all, closePool } = require('../src/common/db');
 const { buildReport, fileNameFor, filterAccounts } = require('../src/modules/iam/account-report');
 
 (async () => {
+  if (!await require('./_safety.cjs').confirmAccountOp('export-accounts-txt')) return;
+  const dir = require('./_safety.cjs').privateOutputDir();
   const kindArg = process.argv.find((a) => a.startsWith('--kind='));
   const kind = kindArg ? kindArg.split('=')[1] : 'full';
 
@@ -33,15 +35,13 @@ const { buildReport, fileNameFor, filterAccounts } = require('../src/modules/iam
 
   const filtered = filterAccounts(accounts, kind);
   const content = buildReport(filtered, { generatedAt: new Date(), generatedBy: 'export-accounts-txt', batchId: 1 });
-  const dir = path.join(__dirname, '..', '..', 'docs', 'Bàn_giao');
-  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, fileNameFor(kind));
-  fs.writeFileSync(file, content, 'utf8');
+  fs.writeFileSync(file, content, { encoding:'utf8', mode:0o600, flag:'wx', flush:true });
 
-  console.log('Wrote:', file);
+  console.log('Private export completed');
   console.log('Records:', filtered.length, '| Bytes:', Buffer.byteLength(content));
   const counts = {};
   filtered.forEach((a) => { counts[a.outcome] = (counts[a.outcome] || 0) + 1; });
   console.log('By outcome:', counts);
   await closePool();
-})().catch((e) => { console.error('ERR', e.message); process.exit(1); });
+})().catch((e) => { console.error('Account operation failed', /^[A-Z0-9_]{3,32}$/.test(e.code) ? e.code : 'check configuration and target'); process.exit(1); });

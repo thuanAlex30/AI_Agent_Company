@@ -181,6 +181,7 @@ async function retrieve(query, { scope = 'internal', topK = 3 } = {}) {
   const safeScope = scope;
   if (!q.trim()) return [];
 
+  if (require('./brain/guard').localOnly(q)) return keywordSearch(q, safeScope, k);
   if (!provider.canEmbed()) {
     warnOnce('no-embed', 'rag: embedding chua cau hinh - dung keyword retrieval', { scope: safeScope });
     return keywordSearch(q, safeScope, k);

@@ -248,6 +248,9 @@ async function setShipment(conn, id, { status, tracking_code = null, carrier = n
           { suffix: `${id}:${attempt}:${status}` });
       }
     }
+    await require('../../common/notify').onShipmentUpdated(c, {
+      shipment: { id, attempt }, status, actorUsername: actor,
+    });
     return { id, status, order };
   }, conn);
 }

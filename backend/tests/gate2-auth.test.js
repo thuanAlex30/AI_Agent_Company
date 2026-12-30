@@ -63,6 +63,19 @@ test('V29 concurrent rotation detects reuse and logout follows only its own fami
 
 // g2-1: khoa tai khoan 15 phut, dung o 2 timezone
 // ---------------------------------------------------------------------------
+test('V31 concurrent failures count once each and revoke previous sessions', async () => {
+  const u = await mkUser();
+  const auth = require('../src/common/auth');
+  const session = await auth.login(u.username, u.password);
+  await Promise.all(Array.from({ length:auth.LOCK_THRESHOLD }, () =>
+    assert.rejects(auth.login(u.username, 'incorrect-password'), { code:'AUTH' })));
+  const locked = await db.get('SELECT failed_attempts,locked_until FROM users WHERE id=?', [u.row.id]);
+  assert.equal(locked.failed_attempts, auth.LOCK_THRESHOLD);
+  assert.ok(new Date(locked.locked_until) > new Date());
+  await db.run('UPDATE users SET locked_until=NULL WHERE id=?', [u.row.id]);
+  await assert.rejects(auth.refresh(session.refresh), { code:'AUTH' });
+});
+
 test('g2-1: 6 lan sai => locked_until = now+15 phut (2 timezone)', async () => {
   const u = await mkUser();
   for (let i = 0; i < 6; i++) {
@@ -192,4 +205,6 @@ test('g2-6: doi role => access token cu bi tu choi', async () => {
 
   const me2 = await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + token);
   assert.equal(me2.status, 401, 'token cu phai bi tu choi sau khi doi role, thay ' + me2.status);
+  const refresh = r.headers['set-cookie'].find(c => c.startsWith('refresh_token=')).split(';')[0].split('=')[1];
+  await request(app).post('/api/auth/refresh').send({ refresh }).expect(401);
 });

@@ -128,11 +128,14 @@ sql -d postgres -c "CREATE DATABASE $DRILL_DB TEMPLATE template0 ALLOW_CONNECTIO
 owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user")"
 [[ $owned_oid =~ ^[1-9][0-9]*$ ]] || exit 1
 sql -d postgres -c "REVOKE ALL ON DATABASE $DRILL_DB FROM PUBLIC" -c "ALTER DATABASE $DRILL_DB ALLOW_CONNECTIONS true"
-timeout -k 10 "$deadline" pg_restore "${PSQL_OPTS[@]}" -d "$DRILL_DB" --exit-on-error --no-owner --no-acl "$BACKUP_FILE"
+timeout -k 10 "$deadline" pg_restore "${PSQL_OPTS[@]}" -d "$DRILL_DB" --exit-on-error --single-transaction --no-owner "$BACKUP_FILE"
 tables="$(sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'")"
 [[ $tables -ge 10 ]]
 sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM users"
 ledger="$(sql -d "$DRILL_DB" -c "SELECT version,checksum FROM schema_migrations ORDER BY version")"
 [[ -n $ledger ]]
+# A legacy archive without ACLs restores SECURITY DEFINER functions with PUBLIC execute.
+budget_acl="$(sql -d "$DRILL_DB" -c "SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN ('agent_budget_reserve','agent_budget_settle','agent_budget_release') AND has_function_privilege('public',oid,'EXECUTE')")"
+[[ $budget_acl == 0 ]] || { echo 'Unsafe restored function privileges' >&2; exit 1; }
 violations="$(sql -d "$DRILL_DB" -f "$(dirname "$0")/../docs/contract/invariants.sql")"
 [[ -z $violations ]]

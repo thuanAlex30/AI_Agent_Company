@@ -6,15 +6,15 @@ require('./setup');
 const cskh = require('../src/brain/cskh');
 
 test('l13e: buildDebtContext tra order_code, khong chi order_id', async () => {
-  // gia lap conn: chi can query tra ve dong co order_code.
-  const fakeConn = {
-    query: async (sql, params) => {
-      assert.ok(/LEFT JOIN orders/i.test(sql), 'phai join orders de lay ma don: ' + sql);
-      assert.ok(/order_code/i.test(sql), 'phai select order_code');
-      return [{ id: 1, order_id: 42, order_code: 'DHW-ABC123', amount: 1000000, paid: 200000, due_date: '2026-12-01', status: 'overdue' }];
-    },
-  };
-  const ctx = await cskh.buildDebtContext(fakeConn, { id: 7 });
+  const route = require('fs').readFileSync(require('path').resolve(__dirname,'../../backend/src/routes/helpdesk.js'),'utf8');
+  assert.match(route, /LEFT JOIN orders o ON o.id=d.order_id AND o.customer_id=d.customer_id/);
+  assert.match(route, /o.code AS order_code/);
+  const summary = { customer_id:7, count:1, total:800000,
+    debts:[{order_id:42, order_code:'DHW-ABC123', remain:800000, due_date:'2026-12-01'}] };
+  assert.equal(cskh.buildDebtContext(8, summary), null);
+  assert.equal(cskh.buildDebtContext(7, {...summary,total:900000}), null);
+  const ctx = cskh.buildDebtContext(7, summary);
+  assert.equal(ctx.debts[0].order_id, undefined);
   assert.equal(ctx.debts[0].order_code, 'DHW-ABC123');
   assert.equal(ctx.debts[0].remain, 800000);
 });

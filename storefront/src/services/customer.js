@@ -58,6 +58,11 @@ export function resetSession() {
   previous.abort();
 }
 export const sessionGeneration = () => generation;
+export function captureSession() {
+  const start = generation;
+  const marker = sessionMarker();
+  return () => start === generation && marker === sessionMarker();
+}
 function checkSession(start, marker) {
   if (start !== generation || marker !== sessionMarker()) throw Object.assign(new Error('Phiên đã thay đổi.'), {code:'SESSION_CHANGED'});
 }

@@ -48,7 +48,7 @@ services:
       - PG_BACKEND_USER=${PG_BACKEND_USER:-backend_rw}
       - PG_AGENT_PASSWORD=${PG_AGENT_PASSWORD:?dat PG_AGENT_PASSWORD trong .env truoc khi up}
       - PG_BACKEND_PASSWORD=${PG_BACKEND_PASSWORD:?dat PG_BACKEND_PASSWORD trong .env truoc khi up}
-    command: ["sh", "-c", "node src/db/migrate.js && node src/db/bootstrap-roles.js"]
+    command: ["sh", "-c", "node src/db/migrate.js && node src/db/bootstrap-roles.js --apply"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -160,6 +160,10 @@ services:
       - AGENT_INTERNAL_KEY_OLD=${AGENT_INTERNAL_KEY_OLD:-}
       - AGENT_PUBLIC_KEY_OLD=${AGENT_PUBLIC_KEY_OLD:-}
       # LLM: OpenRouter (Gemma). Khong co key => agent van chay, AI degraded.
+      - AI_DAILY_TOKEN_BUDGET=${AI_DAILY_TOKEN_BUDGET:-100000}
+      - AI_BUDGET_ACTOR=${AI_BUDGET_ACTOR:-agent_svc}
+      - AI_ESTIMATED_CHARS_PER_TOKEN=${AI_ESTIMATED_CHARS_PER_TOKEN:-4}
+      - AI_COST_MICRO_USD_PER_MILLION=${AI_COST_MICRO_USD_PER_MILLION:-0}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-google/gemma-4-26b-a4b-it:free}

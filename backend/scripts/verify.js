@@ -30,16 +30,8 @@ ok(!(' timezone' in manifest) && !(' Conventions' in manifest), 'khong con key t
 //    migrations/legacy-sqlite/ va KHONG con chay)
 const MIG_DIR = path.join(ROOT, 'src/db/migrations');
 const migPg = read(path.join(MIG_DIR, '001_init.postgres.sql'));
-const migPg2 = read(path.join(MIG_DIR, '002_storefront.postgres.sql'));
-const migPg3 = read(path.join(MIG_DIR, '003_datetime_normalize.postgres.sql'));
-const migPg4 = read(path.join(MIG_DIR, '004_session.postgres.sql'));
-const migPg5 = read(path.join(MIG_DIR, '005_dept_scope.postgres.sql'));
-const migPg6 = read(path.join(MIG_DIR, '006_backfill_dept_scope.postgres.sql'));
-const migPg7 = read(path.join(MIG_DIR, '007_qa_ref_id_text.postgres.sql'));
-const migPg12 = read(path.join(MIG_DIR, '012_storefront_delivery.postgres.sql'));
-const migPg20 = read(path.join(MIG_DIR, '020_kb_vector.postgres.sql'));
-// migAll: toan bo migration dang chay (chi PostgreSQL).
-const migAll = [migPg, migPg2, migPg3, migPg4, migPg5, migPg6, migPg7, migPg12, migPg20].join('\n');
+const migAll = require('../src/db/migration-files').migrationFiles()
+  .map(file => read(path.join(MIG_DIR, file))).join('\n');
 const migPgAll = migAll;
 const mig = migPg;
 if (!mig) ok(false, 'thieu 001_init.postgres.sql');
@@ -58,6 +50,9 @@ else {
 if (mig) for (const [k, vals] of Object.entries(enums)) for (const v of vals) ok(migAll.includes(v), 'enum ' + k + '.' + v + ' co trong migration');
 
 // 3. ownership: auth giu users/refresh_tokens; finance/supply/sales dung bien
+const declaredWrites = Object.values(ownership.ownership).flatMap(domain => domain.write);
+ok(declaredWrites.length === manifest.count && manifest.tables.every(table => declaredWrites.includes(table)),
+  'CONTRACT: every active PostgreSQL table has exactly one declared write owner');
 const byMod = (frag) => files.filter(f => f.toLowerCase().includes(frag)).map(read).join('\n');
 const fin = byMod('finance'), sal = byMod('sales'), sup = byMod('supply'), hr = byMod('/hr');
 ok(!/INSERT\s+INTO\s+shipments|UPDATE\s+orders|UPDATE\s+shipments|UPDATE\s+stock_moves/i.test(fin.replace(/sales\.setOrderPaid/gi, '').replace(/salesService\.setOrderPaid/gi, '')), 'finance khong ghi truc tiep orders/shipments/stock_moves (debts/payments la cua finance)');
@@ -327,8 +322,8 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
 //     "verify.js phai bat duoc loi dialect, khong bao xanh gia" (Prompt 1.2)
 // ===========================================================================
 
-// 12.1 — Parse CREATE TABLE tu 2 file migration, so sanh TAP TEN BANG.
-(function dialectTableParity() {
+// 12.1 — Compare the live PostgreSQL migration set with the contract.
+(function manifestTableParity() {
   function tablesOf(sql) {
     const out = new Set();
     const re = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([a-zA-Z_][a-zA-Z0-9_]*)["`]?/gi;
@@ -338,13 +333,13 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
     while ((m = re.exec(sql))) { const n = m[1].toLowerCase(); if (!n.endsWith('_new')) out.add(n); }
     return out;
   }
-  const tSql = tablesOf(migAll);
+  const tSql = new Set(manifest.tables);
   const tPg = tablesOf(migPgAll);
   const onlySql = [...tSql].filter((t) => !tPg.has(t));
   const onlyPg = [...tPg].filter((t) => !tSql.has(t));
-  ok(onlySql.length === 0, 'dialect parity: khong bang chi co o SQLite' + (onlySql.length ? ' (' + onlySql.join(', ') + ')' : ''));
-  ok(onlyPg.length === 0, 'dialect parity: khong bang chi co o PostgreSQL' + (onlyPg.length ? ' (' + onlyPg.join(', ') + ')' : ''));
-  ok(tSql.size >= 35, 'dialect parity: so bang SQLite=' + tSql.size);
+  ok(onlySql.length === 0, 'manifest: every table has a migration' + (onlySql.length ? ' (' + onlySql.join(', ') + ')' : ''));
+  ok(onlyPg.length === 0, 'manifest: every PostgreSQL table is declared' + (onlyPg.length ? ' (' + onlyPg.join(', ') + ')' : ''));
+  ok(tSql.size === manifest.count && tSql.size >= 35, 'manifest: distinct tables=' + tSql.size);
 })();
 
 // 12.2 — So sanh TAP TEN COT cho tung bang giua 2 dialect.
@@ -399,7 +394,9 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
   const ID_COL = /^(created_by|updated_by|decided_by|approved_by|actor_id|owner_employee_id|employee_id|assignee|manager_id|requester|reviewer|handled_by|user_id|reported_by|created_by_id)$/;
   const TEXTY = /^(actor|created_by_username|approved_by_username|decided_by_name)$/;
   const problems = [];
-  for (const [name, sql] of [['sqlite', migAll], ['postgres', migPgAll]]) {
+  // These text actors are agent names, settlement labels and replay identities, not user FKs.
+  const labels = new Set(['ai_findings.created_by','refund_settlement_evidence.created_by','finance_operations.actor_id']);
+  for (const [name, sql] of [['postgres', migPgAll]]) {
     const re = /^\s*["`]?([a-zA-Z_][a-zA-Z0-9_]*)["`]?\s+(BIGINT|INTEGER|INT|TEXT|TIMESTAMP|TIMESTAMPTZ|DATE|BOOLEAN|NUMERIC|REAL|DOUBLE|SERIAL|BIGSERIAL|VARCHAR|JSONB|JSON|UUID|BLOB)/i;
     const lines = sql.split('\n');
     let cur = null;
@@ -411,7 +408,9 @@ ok(roles.role_scopes && roles.role_scopes.manager && roles.role_scopes.warehouse
       if (!cm || !cur) continue;
       const col = cm[1].toLowerCase();
       const type = cm[2].toUpperCase();
-      if (ID_COL.test(col) && !/^(BIGINT|INTEGER|INT|SERIAL|BIGSERIAL)$/.test(type)) {
+      if (labels.has(cur + "." + col)) {
+        if (type !== "TEXT") problems.push(cur + "." + col + " must be TEXT");
+      } else if (ID_COL.test(col) && !/^(BIGINT|INTEGER|INT|SERIAL|BIGSERIAL)$/.test(type)) {
         problems.push(`${name}: ${cur}.${col} kieu ${type} (phai la so) — se gay loi khi truyen username`);
       }
       if (TEXTY.test(col) && !/^(TEXT|VARCHAR)$/.test(type)) {
@@ -909,7 +908,7 @@ function mutationRoutes(src) {
     && /controller\.signal\.throwIfAborted\(\);\s*checkSession\(epoch, marker\);\s*if \(renewed\) return await request\(path, \{ \.\.\.opts, signal: controller\.signal \}, epoch, false, multipart, marker\)/.test(feApi),
   'Phase 5: retry guarded by generation and disabled on replay');
   ok(/auth:expired/.test(feApi), 'Phase 5: phat event auth:expired khi refresh that bai');
-  ok(/fetch\(path,\s*\{\s*\.\.\.init,[^}]*credentials: 'include',\s*headers: requestHeaders\(opts.headers, multipart\),?\s*\}/.test(feApi)
+  ok(/fetch\(path,\s*\{\s*\.\.\.init,[^}]*credentials: 'include',\s*cache: 'no-store',\s*headers: requestHeaders\(opts.headers, multipart\),?\s*\}/.test(feApi)
     && /headers\.delete\('X-CSRF-Token'\)[^]*?const csrf = readCsrf\(\)[^]*?result\['X-CSRF-Token'\] = csrf/.test(feApi),
   'Phase 5: merged request headers retain the session CSRF token');
 })();

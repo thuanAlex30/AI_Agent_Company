@@ -77,6 +77,7 @@ describe('api client (ERP)', () => {
     expect(transport).toHaveBeenCalledTimes(1);
     await api('/api/shared');
     expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport.mock.calls.every(([, init]) => init.cache === 'no-store')).toBe(true);
   });
 
   it('settles a hung request at its deadline and cancels custom requests on identity change', async () => {

@@ -42,8 +42,7 @@ router.post('/public-chat', concurrentGuard, publicLimiter, async (req, res) => 
     }
     const out = await pub.publicChatReply(null, {
       message: String(req.body.message || '').slice(0, 500),
-      contact: req.body.contact || null,
-      lookup_token: req.body.lookup_token || null,
+      order: req.body.order || null,
       actor: 'public',
     });
     return ok(res, { ...out, channel: 'web' });
@@ -57,8 +56,7 @@ router.post('/chat', async (req, res) => {
   try {
     const out = await cskh.chatReply(null, {
       message: req.body.message || '',
-      phone: req.body.phone || null,
-      otp: req.body.otp || null,
+      debt_summary: req.body.debt_summary || null,
       customer_id: req.body.customer_id || null,
       actor: req.body.actor || 'backend',
     });

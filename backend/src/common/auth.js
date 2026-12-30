@@ -27,7 +27,7 @@ const LOCK_WINDOW_MINUTES = Number(process.env.LOCK_WINDOW_MINUTES || 15);
 const PAIR_THRESHOLD = Number(process.env.LOCK_PAIR_THRESHOLD || 5);
 const PAIR_LOCK_MINUTES = Number(process.env.LOCK_PAIR_MINUTES || 15);
 // Hash gia de login luon chay bcrypt.compare khi user khong ton tai (chong enumeration).
-const DUMMY_HASH = '$2a$10$CwTycUXWue0Thq9StjUM0uJ8aQ8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8Q8';
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 10);
 // Coalesce concurrent reads only. Completed authorization decisions cannot be
 // reused after another replica has changed the role or disabled the account.
 const _authCache = new Map();
@@ -130,8 +130,8 @@ function assertPasswordRotated(user, reqPath = '') {
   if (!user || user.must_change_password !== true) return true;
   const p = String(reqPath || '').split('?')[0];
   if (MUST_CHANGE_ALLOW.has(p)) return true;
-  // Thong bao cua chinh minh van doc duoc (khong phai du lieu nghiep vu).
-  if (p.startsWith('/api/notifications')) return true;
+  // Only the personal inbox is allowed. Streams and subroutes require rotation.
+  if (p === '/api/notifications') return true;
   // Thu hoi 1 phien cua chinh minh cung phai lam duoc (bảo mật khi nghi bi lo).
   if (/^\/api\/auth\/sessions\/\d+$/.test(p)) return true;
   throw new AppError('FORBIDDEN', 'Bat buoc doi mat khau tam truoc khi tiep tuc', 403, { code: 'PASSWORD_CHANGE_REQUIRED' });
@@ -228,6 +228,45 @@ function withUserLock(id, fn) {
   });
 }
 
+async function recordFailedLogin(user, uname, ip) {
+  // Successful logins use the same lock order. Read counts only after locking.
+  const locked = await require('./db').tx(async c => {
+    let locked = false;
+    if (user) {
+      const current = await c.lock('SELECT password_hash,failed_window_start,failed_attempts,locked_until FROM users WHERE id=?', [user.id]);
+      if (!current || current.password_hash !== user.password_hash) return false;
+      const now = new Date();
+      if (parseUtc(current.locked_until) > now) return false;
+      const start = parseUtc(current.failed_window_start);
+      const expired = !start || now - start > LOCK_WINDOW_MINUTES * 60000;
+      const failed = expired ? 1 : Number(current.failed_attempts) + 1;
+      locked = failed >= LOCK_THRESHOLD;
+      await c.run(`UPDATE users SET failed_attempts=?, failed_window_start=?, locked_until=?,
+        auth_version=COALESCE(auth_version,1)+? WHERE id=?`, [
+        failed, utcSql(expired ? now : start), locked ? utcSql(now.getTime() + LOCK_MINUTES * 60000) : null,
+        locked ? 1 : 0, user.id,
+      ]);
+      if (locked) await revokeRefreshTokens(c, user.id, 'locked');
+    }
+    const key = [uname.toLowerCase(), ip];
+    await c.run('INSERT INTO login_throttles(username,ip) VALUES(?,?) ON CONFLICT(username,ip) DO NOTHING', key);
+    const pair = await c.lock('SELECT fails,window_start,locked_until FROM login_throttles WHERE username=? AND ip=?', key);
+    const now = new Date();
+    if (parseUtc(pair.locked_until) > now) return locked;
+    const start = parseUtc(pair.window_start);
+    const expired = !start || now - start > LOCK_WINDOW_MINUTES * 60000;
+    const fails = expired ? 1 : Number(pair.fails) + 1;
+    await c.run('UPDATE login_throttles SET fails=?, window_start=?, locked_until=? WHERE username=? AND ip=?',
+      [fails, utcSql(expired ? now : start), fails >= PAIR_THRESHOLD ? utcSql(now.getTime() + PAIR_LOCK_MINUTES * 60000) : null, ...key]);
+    return locked;
+  });
+  if (locked) revokeLocalSessions(user.id, 'locked');
+}
+
+function revokeRefreshTokens(c, userId, reason) {
+  return c.run('UPDATE refresh_tokens SET revoked=TRUE, revoked_reason=? WHERE user_id=? AND revoked IS NOT TRUE', [reason, userId]);
+}
+
 async function login(username, password, req = null) {
   const uname = String(username || '').trim();
   const ip = req ? requestIp(req) : 'unknown';
@@ -236,58 +275,17 @@ async function login(username, password, req = null) {
   // tai (chong spray/enumeration ma khong ton chi phi bcrypt). Voi tai khoan
   // that, bo dem khoa chuan ben duoi quyet dinh (tranh bi chiem khoa admin).
   if (!user) {
-    try {
-      const pair = await get('SELECT * FROM login_throttles WHERE username=? AND ip=?', [uname.toLowerCase(), ip]);
-      const pairUntil = pair && parseUtc(pair.locked_until);
-      if (pairUntil && pairUntil > new Date()) {
-        throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi, thu lai sau 15 phut', 401);
-      }
-    } catch (e) { if (e instanceof AppError) throw e; /* bang chua migrate -> bo qua */ }
+    const pair = await get('SELECT locked_until FROM login_throttles WHERE username=? AND ip=?', [uname.toLowerCase(), ip]);
+    if (parseUtc(pair?.locked_until) > new Date()) {
+      throw new AppError('AUTH', 'Tai khoan bi khoa tam thoi, thu lai sau 15 phut', 401);
+    }
   }
   // PHASE 2 (B9): luon bcrypt.compare (ke ca user khong ton tai) + thong bao dong nhat.
   const hashToCheck = user ? user.password_hash : DUMMY_HASH;
   let okPwd = false;
   try { okPwd = await bcrypt.compare(String(password || ''), hashToCheck); } catch { okPwd = false; }
   if (!user || !okPwd) {
-    // Dem sai theo cua so thoi gian; reset khi dang nhap dung.
-    if (user) {
-      const now = new Date();
-      const winStart = parseUtc(user.failed_window_start);
-      const winExpired = !winStart || (now.getTime() - winStart.getTime()) > LOCK_WINDOW_MINUTES * 60000;
-      const failed = winExpired ? 1 : (Number(user.failed_attempts || 0) + 1);
-      if (failed >= LOCK_THRESHOLD) {
-        const until = utcSql(new Date(now.getTime() + LOCK_MINUTES * 60000));
-        await run('UPDATE users SET failed_attempts=?, failed_window_start=?, locked_until=? WHERE id=?', [failed, utcSql(now), until, user.id]);
-        authCacheInvalidate(user.id);
-        await bumpAuthVersion(user.id);
-      } else if (winExpired) {
-        await run('UPDATE users SET failed_attempts=1, failed_window_start=? WHERE id=?', [utcSql(now), user.id]);
-      } else {
-        await run('UPDATE users SET failed_attempts=? WHERE id=?', [failed, user.id]);
-      }
-    }
-    // Backoff cap username+ip.
-    try {
-      const now = new Date();
-      const pair = await get('SELECT * FROM login_throttles WHERE username=? AND ip=?', [uname.toLowerCase(), ip]);
-      const winStart = pair && parseUtc(pair.window_start);
-      const winExpired = !pair || !winStart || (now.getTime() - winStart.getTime()) > LOCK_WINDOW_MINUTES * 60000;
-      const fails = winExpired ? 1 : (Number((pair && pair.fails) || 0) + 1);
-      if (fails >= PAIR_THRESHOLD) {
-        const until = utcSql(new Date(now.getTime() + PAIR_LOCK_MINUTES * 60000));
-        await run(
-          'INSERT INTO login_throttles(username,ip,fails,window_start,locked_until) VALUES(?,?,?,?,?) ON CONFLICT(username,ip) DO UPDATE SET fails=excluded.fails, window_start=excluded.window_start, locked_until=excluded.locked_until',
-          [uname.toLowerCase(), ip, fails, utcSql(now), until]
-        );
-      } else if (!pair || winExpired) {
-        await run(
-          'INSERT INTO login_throttles(username,ip,fails,window_start,locked_until) VALUES(?,?,?,?,?) ON CONFLICT(username,ip) DO UPDATE SET fails=excluded.fails, window_start=excluded.window_start, locked_until=NULL',
-          [uname.toLowerCase(), ip, fails, utcSql(now), null]
-        );
-      } else {
-        await run('UPDATE login_throttles SET fails=? WHERE username=? AND ip=?', [fails, uname.toLowerCase(), ip]);
-      }
-    } catch (e) { if (e instanceof AppError) throw e; /* best-effort */ }
+    await recordFailedLogin(user, uname, ip);
     throw new AppError('AUTH', 'Sai tai khoan hoac mat khau', 401);
   }
   // PHASE 2 (B1): so sanh Date-voi-Date (khong so chuoi), thong bao khop thoi han.
@@ -504,12 +502,12 @@ async function isSessionStillValid(userId, tokenAv, identity = null) {
     const db = require('./db');
     // Bo qua cache: kiem tra dinh ky 25s/lan nen di thang DB la chap nhan duoc,
     // va cache 15s co the lam stream song them 15s sau khi bi thu hoi.
-    const u = await db.get(`SELECT u.auth_version,u.locked_until,u.account_status,u.role,u.employee_code,e.dept_code
+    const u = await db.get(`SELECT u.auth_version,u.locked_until,u.account_status,u.must_change_password,u.role,u.employee_code,e.dept_code
       FROM users u LEFT JOIN employees e ON e.code=u.employee_code WHERE u.id=?
       AND (?::uuid IS NULL OR EXISTS (SELECT 1 FROM refresh_tokens s WHERE s.user_id=u.id
         AND s.session_family=? AND s.revoked IS NOT TRUE AND s.expires_at>to_char(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI:SS')))`,
     [userId,identity?.sid ?? null,identity?.sid ?? null]);
-    if (!u) return false;                       // tai khoan da bi xoa
+    if (!u || u.must_change_password) return false;
     if (u.locked_until && new Date(u.locked_until).getTime() > Date.now()) return false;
     // IAM-01: stream phai dong khi tai khoan bi vo hieu hoa/khoa.
     if (!ACCOUNT_STATUS_OK.has(String(u.account_status || '').trim().toLowerCase())) return false;
@@ -584,17 +582,15 @@ async function setUserRole(targetId, newRole, actorUsername) {
   if (!VALID_ROLES.includes(String(newRole))) throw new AppError('VALIDATION', 'Role khong hop le', 400, { fields: ['role'] });
   const db = require('./db');
   const { writeAudit } = require('./audit');
-  const u = await db.get('SELECT * FROM users WHERE id=?', [rid]);
-  if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
-  const oldRole = u.role;
-  await db.tx(async (c) => {
+  const oldRole = await db.tx(async (c) => {
+    const u = await c.lock('SELECT role FROM users WHERE id=?', [rid]);
+    if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
     await c.run('UPDATE users SET role=?, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [String(newRole), rid]);
-    await writeAudit(c, String(actorUsername || 'system'), 'security.role_change', 'users', rid, { role: oldRole }, { role: String(newRole) });
+    await revokeRefreshTokens(c, rid, 'role_changed');
+    await writeAudit(c, String(actorUsername || 'system'), 'security.role_change', 'users', rid, { role: u.role }, { role: String(newRole) });
+    return u.role;
   });
-  // REALTIME: role doi => token cu bi vo hieu => dong SSE de client bat buoc
-  // dang nhap lai va nhan dung quyen moi (khong giu stream voi quyen cu).
-  try { require('./notify-hub').closeUser(rid, 'role_changed'); } catch { /* bo qua */ }
-  authCacheInvalidate(rid);
+  revokeLocalSessions(rid, 'role_changed');
   logger.warn('role changed — auth_version bumped', { user_id: rid, oldRole, newRole });
   return { id: rid, role: String(newRole) };
 }
@@ -610,6 +606,7 @@ async function lockUser(targetId, actorUsername, minutes = LOCK_MINUTES) {
   if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay tai khoan', 404);
   await db.tx(async (c) => {
     await c.run('UPDATE users SET locked_until=?, auth_version = COALESCE(auth_version,1) + 1 WHERE id=?', [until, rid]);
+    await revokeRefreshTokens(c, rid, 'locked');
     await writeAudit(c, String(actorUsername || 'system'), 'security.lock', 'users', rid, null, { locked_until: until });
   });
   authCacheInvalidate(rid);
@@ -756,7 +753,7 @@ function requirePerm(perm) {
         role,
         dept: (req.user && req.user.dept_code) || null,
         perm,
-        resource: req.originalUrl || req.url || null,
+        resource: (req.originalUrl || req.url || '').split('?')[0],
         method: req.method,
         request_id: req.requestId || null,
       });

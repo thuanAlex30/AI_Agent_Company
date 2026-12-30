@@ -67,3 +67,25 @@ test('pub-chat9: rate-limit prod 5p/10req (test noi long de chay suite)', async 
   const src = fs.readFileSync(require('path').join(__dirname, '..', 'src/routes/chat.js'), 'utf8');
   assert.ok(/max: isTest \? 200 : 10/.test(src), 'prod giu 5p/10req, test noi long 200');
 });
+
+test('V31 sensitive questions stay local, failed ticket creation is never confirmed', async t => {
+  const guard = require('../src/brain/guard');
+  const provider = require('../src/ai/provider');
+  const cskh = require('../src/brain/cskh');
+  const rag = require('../src/rag');
+  t.mock.method(provider, 'canEmbed', () => assert.fail('private input reached embedding path'));
+  for (const value of ['email@example.com', '+84 912 345 678', 'DHW-1234-X', 'mã xác thực', 'địa chỉ nhà']) {
+    assert.equal(guard.localOnly(value), true);
+    await rag.retrieve(value, {scope:'public'});
+    assert.equal(await pub.composePublicAnswer(value, [{text:'sample'}], 'local'), 'local');
+    assert.equal(await cskh.composeAnswer(value, [{text:'sample'}], 'local'), 'local');
+  }
+  t.mock.restoreAll();
+  t.mock.method(require('../src/brain/helpdesk'), 'createTicket', async () => { throw Error('rollback'); });
+  for (const reply of [cskh.chatReply, pub.publicChatReply]) {
+    const result = await reply(null, {message:'Khiếu nại hàng bị hỏng khi nhận'});
+    assert.equal(result.createTicket, false);
+    assert.equal(result.ticket_id, null);
+    assert.equal(result.intent, 'support_unavailable');
+  }
+});

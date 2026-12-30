@@ -1,53 +1,11 @@
--- db/roles.sql — PostgreSQL LEAST PRIVILEGE: tach role Backend va Agent.
---
--- LY DO: ban dau ca `backend` va `agent_svc` deu ket noi bang cung mot role
--- (PG_USER) co toan quyen. Agent la thanh phan AI doc du lieu de tra loi cau
--- hoi, KHONG co ly do gi duoc UPDATE/DELETE don hang, tai chinh hay nhan su.
--- Mot lo hong prompt-injection trong agent => mat toan bo DB.
---
--- CACH DUNG (chay 1 lan, sau migrate lan dau):
---   psql -h $PG_HOST -U $PG_USER -d $PG_DB \
---     -v agent_pw="$PG_AGENT_PASSWORD" -v backend_pw="$PG_BACKEND_PASSWORD" \
---     -f src/db/roles.sql
--- Script idempotent: chay lai nhieu lan khong loi (ALTER thay CREATE).
---
--- Bien bat buoc (dung -v):
---   agent_pw     — mat khau role agent_ro
---   backend_pw   — mat khau role backend_rw (role ma container backend dung)
---   db           — ten database (psql -v db=... HOAC dung :"DBNAME")
-
-\set ON_ERROR_STOP on
-
--- Ten DB lay tu ket noi hien tai neu khong truyen -v db.
-\if :{?db}
-\else
-  \set db :DBNAME
-\endif
-
--- ---------------------------------------------------------------------------
--- 1. ROLE agent_ro — CHI DOC, va chi tren allowlist.
---
--- KHONG cap quyen tren:
---   users, refresh_tokens, user_activation_tokens, login_throttles
---     -> chua password_hash / token hash / du lieu chong brute-force.
---   employees, attendance
---     -> chua salary_base (luong) va du lieu ca nhan.
---   debts, payments, transactions, expenses, budgets
---     -> tai chinh: agent khong duoc tra loi ve no/thanh toan cua nguoi khac.
---   audit_log, order_lookup_tokens, unallocated_payments
---     -> dieu tra bao mat / bi mat tra cuu.
--- ---------------------------------------------------------------------------
--- psql does not substitute variables inside a dollar-quoted function body.
-SELECT 'CREATE ROLE agent_ro' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='agent_ro')
-\gexec
-ALTER ROLE agent_ro LOGIN PASSWORD :'agent_pw';
-
+-- Executed only by bootstrap-roles.js in the provisioning transaction.
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 -- Khong superuser/createdb/createrole/bypassrls (chong leo thang quyen).
 ALTER ROLE agent_ro NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 
-REVOKE ALL ON DATABASE :"db" FROM agent_ro;
+REVOKE ALL ON DATABASE __DATABASE__ FROM agent_ro;
 REVOKE ALL ON SCHEMA public FROM agent_ro;
-GRANT CONNECT ON DATABASE :"db" TO agent_ro;
+GRANT CONNECT ON DATABASE __DATABASE__ TO agent_ro;
 GRANT USAGE ON SCHEMA public TO agent_ro;
 
 -- ---------------------------------------------------------------------------
@@ -94,7 +52,7 @@ SELECT
        ELSE left(email, 1) || '***' || substring(email from position('@' in email))
   END AS email_masked,
   type,
-  address,
+  NULL::text AS address,
   created_at
 FROM customers;
 
@@ -119,7 +77,8 @@ GRANT UPDATE (status, priority, assignee, first_response_at, resolved_at,
 GRANT SELECT, INSERT ON ratings TO agent_ro;
 GRANT SELECT, INSERT ON messages TO agent_ro;
 GRANT SELECT, INSERT ON resource_dept TO agent_ro;
-GRANT SELECT, INSERT ON audit_log TO agent_ro;
+GRANT INSERT ON audit_log TO agent_ro;
+GRANT SELECT (id) ON audit_log TO agent_ro;
 -- Audit la append-only: khong sua/xoa du lieu dieu tra.
 REVOKE UPDATE, DELETE ON audit_log FROM agent_ro;
 -- BIGSERIAL INSERT can USAGE/SELECT tren sequence tuong ung; khong cap
@@ -131,24 +90,24 @@ GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq, ratings_id_seq,
 -- 3. ROLE backend_rw — toan quyen schema public cua DB nay, NHUNG khong tao
 --    duoc database/role khac (chong leo thang qua CREATE ROLE).
 -- ---------------------------------------------------------------------------
-SELECT 'CREATE ROLE backend_rw' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname='backend_rw')
-\gexec
-ALTER ROLE backend_rw LOGIN PASSWORD :'backend_pw';
+
 
 ALTER ROLE backend_rw NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
 
-GRANT CONNECT ON DATABASE :"db" TO backend_rw;
-GRANT USAGE, CREATE ON SCHEMA public TO backend_rw;
-GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
-  ON ALL TABLES IN SCHEMA public TO backend_rw;
+GRANT CONNECT ON DATABASE __DATABASE__ TO backend_rw;
+REVOKE CREATE ON SCHEMA public FROM backend_rw;
+GRANT USAGE ON SCHEMA public TO backend_rw;
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM backend_rw;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO backend_rw;
+REVOKE ALL ON notification_outbox_archive FROM backend_rw, agent_ro;
+REVOKE DELETE ON notification_outbox FROM backend_rw;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO backend_rw;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO backend_rw;
+GRANT EXECUTE ON FUNCTION public.agent_budget_reserve(date,text,text,text,text,bigint,bigint,bigint),
+  public.agent_budget_settle(date,text,text,bigint,bigint,bigint,boolean),
+  public.agent_budget_release(date,text,text) TO agent_ro;
 
--- Object tao trong tuong lai boi backend_rw (migration) van thuoc backend_rw.
 ALTER DEFAULT PRIVILEGES FOR ROLE backend_rw IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLES TO backend_rw;
-ALTER DEFAULT PRIVILEGES FOR ROLE backend_rw IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO backend_rw;
+  REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLES FROM backend_rw;
 
 -- ---------------------------------------------------------------------------
 -- 4. Chan tuong minh: neu ai do cap SELECT ON ALL TABLES, cac lenh nay thu hoi.

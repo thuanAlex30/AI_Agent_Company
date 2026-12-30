@@ -113,6 +113,39 @@ async function buildTimeline(orderId, orderStatus, order = null) {
   };
 }
 
+async function authorizedLookup(code, { token, contact }) {
+  const order = await get('SELECT id, code, customer_id, amount, status, fulfillment_status, payment_status, pay_method, delivery_type, order_date FROM orders WHERE code=? OR lookup_code=?', [code, code]);
+  let authed = false;
+
+  if (order) {
+
+    if (token) {
+      const h = crypto.createHash('sha256').update(token).digest('hex');
+      // `order_lookup_tokens.expires_at` la TEXT (migration 003) va trong DB
+      // ton tai CA HAI dinh dang: ISO-UTC ('...T...Z') va gio VN khong TZ
+      // ('YYYY-MM-DD HH:mm:ss'). So sanh CHUOI (hoac so sanh trong SQL) giua
+      // hai dinh dang nay sai: '2026-12-22T19:00Z' < '2026-12-23 01:00' theo
+      // chuoi du thuc te con han. => So sanh thoi diem that bang isExpired.
+      const row2 = await get('SELECT id, expires_at FROM order_lookup_tokens WHERE order_id=? AND token_hash=?', [order.id, h]);
+      if (row2 && !isExpired(row2.expires_at)) authed = true;
+    } else if (contact) {
+      const customer = await get('SELECT phone, email FROM customers WHERE id=?', [order.customer_id]);
+      // SO SANH HANG THOI GIAN: `===` thoat som o ky tu khac nhau => do dai
+      // thoi gian tiet lo tien to dung. Hash ve cung do dai roi timingSafeEqual.
+      const eq = (a, b) => {
+        const ha = crypto.createHash('sha256').update(String(a)).digest();
+        const hb = crypto.createHash('sha256').update(String(b)).digest();
+        return crypto.timingSafeEqual(ha, hb);
+      };
+      const ph = normContact((customer && customer.phone) || '');
+      const em = normContact(((customer && customer.email) || '').toLowerCase());
+      if (ph && eq(ph, contact)) authed = true;
+      else if (em && eq(em, contact)) authed = true;
+    }
+  }
+  return authed ? order : null;
+}
+
 router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
   const t0 = Date.now();
   try {
@@ -122,38 +155,11 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
     // referer header gui sang ben thu 3, analytics. => uu tien header.
     const contact = normContact(req.headers['x-contact'] || '');
     const token = String(req.headers['x-lookup-token'] || '').slice(0, 128);
-    const order = await get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [code, code]);
-    let authed = false;
-    let customer = null;
-    if (order) {
-      customer = await get('SELECT * FROM customers WHERE id=?', [order.customer_id]);
-      if (token) {
-        const h = crypto.createHash('sha256').update(token).digest('hex');
-        // `order_lookup_tokens.expires_at` la TEXT (migration 003) va trong DB
-        // ton tai CA HAI dinh dang: ISO-UTC ('...T...Z') va gio VN khong TZ
-        // ('YYYY-MM-DD HH:mm:ss'). So sanh CHUOI (hoac so sanh trong SQL) giua
-        // hai dinh dang nay sai: '2026-12-22T19:00Z' < '2026-12-23 01:00' theo
-        // chuoi du thuc te con han. => So sanh thoi diem that bang isExpired.
-        const row2 = await get('SELECT id, expires_at FROM order_lookup_tokens WHERE order_id=? AND token_hash=?', [order.id, h]);
-        if (row2 && !isExpired(row2.expires_at)) authed = true;
-      } else if (contact) {
-        // SO SANH HANG THOI GIAN: `===` thoat som o ky tu khac nhau => do dai
-        // thoi gian tiet lo tien to dung. Hash ve cung do dai roi timingSafeEqual.
-        const eq = (a, b) => {
-          const ha = crypto.createHash('sha256').update(String(a)).digest();
-          const hb = crypto.createHash('sha256').update(String(b)).digest();
-          return crypto.timingSafeEqual(ha, hb);
-        };
-        const ph = normContact((customer && customer.phone) || '');
-        const em = normContact(((customer && customer.email) || '').toLowerCase());
-        if (ph && eq(ph, contact)) authed = true;
-        else if (em && eq(em, contact)) authed = true;
-      }
-    }
+    const order = await authorizedLookup(code, { token, contact });
     // Delay đều ~300ms chống timing-attack
     const elapsed = Date.now() - t0;
     if (elapsed < 300) await sleep(300 - elapsed);
-    if (!order || !authed) {
+    if (!order) {
       // Khong cache ca ket qua that bai (tranh dung cache de doan ma don).
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Vary', 'X-Contact, X-Lookup-Token');
@@ -192,3 +198,4 @@ router.get('/orders/:code', publicLookupLimiter, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.authorizedLookup = authorizedLookup;

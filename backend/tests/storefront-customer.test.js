@@ -32,18 +32,24 @@ let tokenA = null;
 let tokenB = null;
 let csrfA = null;
 
-async function checkoutRequest(name,phone,token = null) {
+async function checkoutRequest(name,phone,token = null, extra = {}) {
   const crypto = require('node:crypto');
   const digest = value => crypto.createHash('sha256').update(value).digest('hex');
   const headers = token ? bearer(token) : {};
   const account = token ? (await request(app).get('/api/public/customer/me').set(headers).expect(200)).body.data.account.id : null;
   const payload = { name,phone,pay_method:'cash',delivery_type:'pickup',shipping_method:'pickup',
-    items:[{sku:'BANH-01',qty:1}],expected_account:account };
+    items:[{sku:'BANH-01',qty:1}],...extra,expected_account:account };
   const quote = await request(app).post('/api/public/orders/quote').set(headers).send(payload).expect(200);
   payload.quote_id = quote.body.data.quote_id;
   const proof = crypto.randomBytes(32).toString('hex');
   const key = digest(proof + digest(JSON.stringify(payload)));
   return { send: () => request(app).post('/api/public/orders').set(headers).set('Idempotency-Key',key).send({...payload,proof}), key };
+}
+
+async function linkAccount(email) {
+  await request(app).post('/api/public/customer/register').send({name:'Test account',email,password:PW}).expect(200);
+  const login = await request(app).post('/api/public/customer/login').send({email,password:PW}).expect(200);
+  return login.body.data.access;
 }
 
 function bearer(t) { return { Authorization: `Bearer ${t}` }; }
@@ -208,9 +214,9 @@ test('c1: khach B khong xem duoc don cua khach A (IDOR)', async () => {
 
 test('c2: lien ket don guest can bang chung quyen so huu', async () => {
   const phone = '0977' + String(S).slice(-6);
-  const guest = await request(app).post('/api/public/orders')
-    .send({ name: 'Guest X', phone, pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
-    .expect(200);
+  tokenA ||= await linkAccount(EMAIL_A);
+  tokenB ||= await linkAccount(EMAIL_B);
+  const guest = await (await checkoutRequest('Guest X',phone)).send().expect(200);
   const { code, lookup_token } = guest.body.data;
   // Khong co bang chung => tu choi
   await request(app).post('/api/public/customer/orders/link').set(bearer(tokenA)).send({ code }).expect(404);
@@ -220,14 +226,15 @@ test('c2: lien ket don guest can bang chung quyen so huu', async () => {
   const okr = await request(app).post('/api/public/customer/orders/link').set(bearer(tokenA)).send({ code, lookup_token }).expect(200);
   assert.equal(okr.body.data.linked, true);
   // Khach B khong chiem duoc don da lien ket
-  await request(app).post('/api/public/customer/orders/link').set(bearer(tokenB)).send({ code, lookup_token }).expect(403);
+  await request(app).post('/api/public/customer/orders/link').set(bearer(tokenB)).send({ code, lookup_token }).expect(404);
+  await request(app).get('/api/public/customer/orders/'+code).set(bearer(tokenB)).expect(404);
+  await request(app).get('/api/public/customer/orders/'+code).set(bearer(tokenA)).expect(200);
 });
 
 test('c3: OTP lien ket don — hash, TTL, dung 1 lan, gioi han so lan thu', async () => {
   const phone = '0978' + String(S).slice(-6);
-  const guest = await request(app).post('/api/public/orders')
-    .send({ name: 'Guest Y', phone, pay_method: 'cash', delivery_type: 'pickup', items: [{ sku: 'BANH-01', qty: 1 }] })
-    .expect(200);
+  tokenB ||= await linkAccount(EMAIL_B);
+  const guest = await (await checkoutRequest('Guest Y',phone)).send().expect(200);
   const { code } = guest.body.data;
   const mp = require('../src/common/message-provider');
   const origSmsCfg = mp.smsConfig; const origSendSms = mp.sendSms;
@@ -291,12 +298,12 @@ test('d1: quote tinh o server (khong tin client), ma giam gia tu DB', async () =
   assert.ok(badPromo.body.data.promo.reason, 'co ly do ro rang');
 });
 
-test('d2: phuong thuc giao hang lay tu DB; phuong thuc la => 400', async () => {
+test('d2: phuong thuc giao hang lay tu DB; phuong thuc la => 409', async () => {
   const list = await request(app).get('/api/public/shipping-methods').expect(200);
   assert.ok(list.body.data.items.length >= 2, 'co phuong thuc trong DB');
   assert.ok(list.body.data.items.every((m) => typeof m.code === 'string' && m.fee != null));
   await request(app).post('/api/public/orders/quote')
-    .send({ items: [{ sku: 'BANH-01', qty: 1 }], shipping_method: 'khong-ton-tai' }).expect(400);
+    .send({ items: [{ sku: 'BANH-01', qty: 1 }], shipping_method: 'khong-ton-tai' }).expect(409).expect(res => assert.equal(res.body.error.code,'SHIPPING_UNAVAILABLE'));
 });
 
 test('e1: dat hang co ma giam gia => luu tach gia tri + ghi luot dung', async () => {
@@ -306,15 +313,13 @@ test('e1: dat hang co ma giam gia => luu tach gia tri + ghi luot dung', async ()
   const UNIT = Number((await resolvePrice('CF-SUA-01', prod.price, 'web')).price);
   const SUB = UNIT * 2;
   const DISC = Math.min(Math.floor(SUB * 0.1), 20000);
-  const r = await request(app).post('/api/public/orders')
-    .set(bearer(tokenA))
-    .send({
-      name: 'Khach A', phone: '0955' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'delivery',
+  tokenA ||= await linkAccount(EMAIL_A);
+  const r = await (await checkoutRequest('Khach A','0955' + String(S).slice(-6),tokenA,{
+      delivery_type: 'delivery',
       address: '12 Le Loi, Quan 1, TP.HCM',
       items: [{ sku: 'CF-SUA-01', qty: 2 }],
       promo_code: PROMO, shipping_method: 'standard',
-    })
-    .expect(200);
+    })).send().expect(200);
   const d = r.body.data;
   assert.equal(d.subtotal, SUB);
   assert.equal(d.discount, DISC);
@@ -371,16 +376,15 @@ test('h1: pickup LUON phi giao = 0 du client gui shipping_method standard/expres
   const dl = await request(app).post('/api/public/orders/quote')
     .send({ items, delivery_type: 'delivery', shipping_method: 'express' }).expect(200);
   assert.equal(Number(dl.body.data.shipping.fee), 60000);
-  // Delivery voi phuong thuc la => 400.
+  // Delivery voi phuong thuc la => 409.
   await request(app).post('/api/public/orders/quote')
-    .send({ items, delivery_type: 'delivery', shipping_method: 'khong-ton-tai' }).expect(400);
+    .send({ items, delivery_type: 'delivery', shipping_method: 'khong-ton-tai' }).expect(409).expect(res => assert.equal(res.body.error.code,'SHIPPING_UNAVAILABLE'));
 });
 
 test('h2: pickup dat don that => ship_fee = 0 va amount = subtotal - discount', async () => {
-  const r = await request(app).post('/api/public/orders').send({
-    name: 'KH Pickup', phone: '0977' + String(S).slice(-6), pay_method: 'cash', delivery_type: 'pickup',
-    shipping_method: 'express', items: [{ sku: 'BANH-01', qty: 1 }],
-  }).expect(200);
+  const phone = '0977' + String(S).slice(-6);
+  await (await checkoutRequest('KH Pickup',phone,null,{shipping_method:'express'})).send().expect(400);
+  const r = await (await checkoutRequest('KH Pickup',phone)).send().expect(200);
   const d = r.body.data;
   assert.equal(Number(d.ship_fee), 0, 'pickup khong thu phi giao');
   assert.equal(Number(d.amount), Number(d.subtotal) - Number(d.discount));
@@ -448,6 +452,27 @@ test('h5: quen mat khau: token dai + chi luu hash + dung 1 lan + thu hoi phien',
   // Mat khau cu khong con dung; mat khau moi dung.
   await request(app).post('/api/public/customer/login').send({ email: em, password: PW }).expect(401);
   await request(app).post('/api/public/customer/login').send({ email: em, password: 'MatKhauMoi1' }).expect(200);
+});
+
+test('V31 concurrent reset requests retain the shared quota and password change invalidates the last link', async t => {
+  const iam = require('../src/public/customer-iam');
+  const mp = require('../src/common/message-provider');
+  const email = `quota${S}@example.com`;
+  const { id } = await iam.register({ email, name:'Quota', password:PW });
+  const sent = [];
+  t.mock.method(mp, 'emailConfig', () => ({ configured:true }));
+  t.mock.method(mp, 'sendEmail', async ({ text }) => {
+    sent.push(text.match(/token=([a-f0-9]{64})/)[1]);
+    return { sent:true, channel:'email' };
+  });
+  await Promise.all(Array.from({ length:5 }, () => iam.requestPasswordReset(email)));
+  assert.equal(sent.length, 3);
+  const live = await all('SELECT token_hash FROM customer_password_resets WHERE account_id=? AND used_at IS NULL', [id]);
+  assert.equal(live.length, 1);
+  const token = sent.find(value => iam.hashToken(value) === live[0].token_hash);
+  assert.ok(token);
+  await iam.changePassword(id, PW, 'Changed-Password9');
+  await assert.rejects(iam.resetPassword(token, 'Other-Password9'), { code:'AUTH' });
 });
 
 test('h6: optional customer auth: token het hieu luc / auth_version cu KHONG gan vao don', async () => {

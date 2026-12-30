@@ -58,6 +58,22 @@ test('V27 transaction deadline and abort roll back before commit', async () => {
   await assert.rejects(db.tx(c => c.get('SELECT pg_sleep(0.03)'), { timeoutMs:10 }), {code:'TX_TIMEOUT'});
 });
 
+test('V31 unsafe callbacks are never replayed by process defaults', async () => {
+  const saved = process.env.PG_TX_RETRIES;
+  process.env.PG_TX_RETRIES = '4';
+  let calls = 0;
+  try {
+    await assert.rejects(db.tx(async c => {
+      calls++;
+      await c.query("DO $$ BEGIN RAISE EXCEPTION 'test' USING ERRCODE='40001'; END $$");
+    }), { code: '40001' });
+    assert.equal(calls, 1);
+  } finally {
+    if (saved === undefined) delete process.env.PG_TX_RETRIES;
+    else process.env.PG_TX_RETRIES = saved;
+  }
+});
+
 test('SQLSTATE 40001 retries the entire transaction once and 40P01 stops at the budget', async () => {
   let calls = 0;
   const row = await db.tx(async c => {

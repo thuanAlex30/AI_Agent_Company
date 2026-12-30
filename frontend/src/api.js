@@ -142,7 +142,7 @@ async function request(path, opts, epoch, retry, multipart, marker = sessionMark
   const sentCsrf = readCsrf();
   try {
     const res = await untilAborted(controller.signal, () => fetch(path, {
-      ...init, signal: controller.signal, credentials: 'include',
+      ...init, signal: controller.signal, credentials: 'include', cache: 'no-store',
       headers: requestHeaders(opts.headers, multipart),
     }));
     controller.signal.throwIfAborted();

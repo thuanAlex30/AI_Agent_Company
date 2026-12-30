@@ -121,7 +121,7 @@ function check(name, value, okResult) {
     const snapshot = (await src.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
     const t0 = Date.now();
     run('pg_dump', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
-      '-U', process.env.PG_USER, '-d', SOURCE_DB, '--snapshot', snapshot, '-F', 'c', '--no-owner', '--no-acl', '-f', DUMP]);
+      '-U', process.env.PG_USER, '-d', SOURCE_DB, '--snapshot', snapshot, '-F', 'c', '--no-owner', '-f', DUMP]);
     if (!fs.existsSync(DUMP)) throw new Error('pg_dump khong tao file backup');
     const size = fs.statSync(DUMP).size;
     if (size < 1024) throw new Error(`file backup qua nho (${size} bytes) — nghi hong`);
@@ -158,7 +158,7 @@ function check(name, value, okResult) {
     try {
       // --exit-on-error: KHONG duoc tiep tuc nhu the restore da thanh cong.
       run('pg_restore', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
-        '-U', process.env.PG_USER, '-d', DRILL_DB, '--no-owner', '--no-acl', '--exit-on-error', DUMP]);
+        '-U', process.env.PG_USER, '-d', DRILL_DB, '--no-owner', '--exit-on-error', '--single-transaction', DUMP]);
     } catch (e) {
       restoreFailed = 'pg_restore exit ' + (e.status ?? 'unknown');
     }
@@ -182,6 +182,18 @@ function check(name, value, okResult) {
       const mig = await one(dst, 'SELECT COUNT(*)::int n FROM schema_migrations');
       const srcMig = await one(src, 'SELECT COUNT(*)::int n FROM schema_migrations');
       check('migration version', `${mig.n}/${srcMig.n}`, mig.n === srcMig.n && mig.n > 0);
+      // Preserve object ACLs, including restrictions on SECURITY DEFINER functions.
+      const grants = `SELECT table_name,grantee,privilege_type FROM information_schema.table_privileges
+        WHERE table_schema='public' ORDER BY 1,2,3`;
+      const sourceGrants = (await src.query(grants)).rows;
+      const restoredGrants = (await dst.query(grants)).rows;
+      check('table grants', restoredGrants.length, JSON.stringify(sourceGrants) === JSON.stringify(restoredGrants));
+      const functions = `SELECT proname,has_function_privilege('public',oid,'EXECUTE') AS exposed
+        FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN
+        ('agent_budget_reserve','agent_budget_release','agent_budget_settle') ORDER BY 1`;
+      const restoredFunctions = (await dst.query(functions)).rows;
+      check('restricted budget functions', restoredFunctions.length,
+        restoredFunctions.length === 3 && restoredFunctions.every(f => !f.exposed));
       const ledger = 'SELECT version,checksum FROM schema_migrations ORDER BY version';
       check('migration checksums', mig.n, JSON.stringify((await src.query(ledger)).rows) === JSON.stringify((await dst.query(ledger)).rows));
       const invariants = fs.readFileSync(path.join(__dirname, '../docs/contract/invariants.sql'), 'utf8');
@@ -207,6 +219,7 @@ function check(name, value, okResult) {
 
       // So dong tung bang quan trong: phai bang nguon (cung thoi diem doc).
       for (const t of ['users', 'employees', 'orders', 'approvals', 'stock_moves', 'payments',
+        'notification_outbox', 'notification_outbox_archive',
         'purchase_orders', 'purchase_order_items', 'purchase_receipts', 'purchase_receipt_items',
         'debts', 'notifications', 'ai_tasks', 'ai_events', 'audit_log', 'resource_dept', 'products', 'customers']) {
         const a = await one(src, `SELECT COUNT(*)::int n FROM ${t}`);
@@ -238,9 +251,20 @@ function check(name, value, okResult) {
       // Truy van nghiep vu doc that.
       const biz = await one(dst, `SELECT COUNT(*)::int n FROM orders WHERE status IS NOT NULL`);
       check('truy van nghiep vu orders', biz.n, biz.n > 0);
+      if (process.env.PG_AGENT_PASSWORD) {
+        const agent = new Client({ ...conn(DRILL_DB), user: process.env.PG_AGENT_USER || 'agent_ro', password: process.env.PG_AGENT_PASSWORD });
+        try {
+          await agent.connect();
+          await agent.query('SELECT id FROM customers_public_view LIMIT 0');
+          const rights = await one(agent, `SELECT NOT has_any_column_privilege('customers','SELECT')
+            AND NOT has_any_column_privilege('debts','SELECT')
+            AND has_function_privilege('agent_budget_release(date,text,text)','EXECUTE') AS ok`);
+          check('restricted agent access', rights.ok, rights.ok);
+        } finally { await agent.end(); }
+      }
       // Backend runtime role doc duoc sau restore (khong chi admin).
-      if (process.env.PG_BACKEND_USER && process.env.PG_BACKEND_PASSWORD) {
-        const rw = new Client({ ...conn(DRILL_DB), user: process.env.PG_BACKEND_USER, password: process.env.PG_BACKEND_PASSWORD });
+      if (process.env.PG_BACKEND_PASSWORD) {
+        const rw = new Client({ ...conn(DRILL_DB), user: process.env.PG_BACKEND_USER || 'backend_rw', password: process.env.PG_BACKEND_PASSWORD });
         try {
           await rw.connect();
           const r = (await rw.query('SELECT COUNT(*)::int n FROM users')).rows[0];

@@ -194,23 +194,32 @@ describe('App', () => {
         : { user: { username: 'nv1', role: 'staff' }, permissions: ['qa.checks.read'], scope: { dept_code: 'qa', depts: ['qa'] } }) }),
       '/api/auth/logout': () => ({ body: okBody({}) }),
       '/api/auth/login': () => ({ body: okBody({ csrf_token: 'csrf-test' }) }),
+      '/api/debts': () => ({ body: okBody([{ id: 52, order_id: 5288352, type: 'receivable', status: 'open', amount: 50000, paid: 0 }]) }),
+      '/api/transactions': () => ({ body: okBody([]) }),
+      '/api/unallocated-payments': () => ({ body: okBody([]) }),
+      '/api/finance/kpis': () => ({ body: okBody({}) }),
       ...healthRoute(),
     });
     render(<App />);
     // Tai khoan owner: thay HR + Finance.
     expect(await screen.findByRole('button', { name: 'Nhân sự' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tài chính' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Tài chính' }));
+    expect(await screen.findByRole('cell', { name: '5288352' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
     // Doi tai khoan roi dang nhap lai.
     who = 'staff';
-    await userEvent.type(await screen.findByLabelText(/Tên đăng nhập/i), 'nv1');
-    await userEvent.type(screen.getByLabelText(/Mật khẩu/i), 'User@12345');
-    await userEvent.click(screen.getByRole('button', { name: /Đăng nhập/i }));
+    await userEvent.type(await screen.findByLabelText('Tên đăng nhập'), 'nv1');
+    expect(screen.queryByText('5288352')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Mật khẩu'), 'User@12345');
+    await userEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     // STAFF khong duoc thay module cua owner.
     expect(await screen.findByRole('button', { name: 'QA' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Nhân sự' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Tài chính' })).toBeNull();
-    expect(fetchFn).toBeTruthy();
+    expect(screen.queryByText('5288352')).not.toBeInTheDocument();
+    expect(fetchFn.mock.calls.filter(([url]) => url === '/api/debts')).toHaveLength(1);
+    expect(fetchFn.mock.calls.filter(([url, init]) => url === '/api/auth/logout' && init.method === 'POST')).toHaveLength(1);
+    expect(fetchFn.mock.calls.filter(([url, init]) => url === '/api/auth/login' && init.method === 'POST')).toHaveLength(1);
   });
 
   it('dang xuat: goi /api/auth/logout roi quay ve form dang nhap', async () => {

@@ -68,6 +68,25 @@ test('NC-1: flushOutbox + sweep dong thoi khong phat trung', async () => {
   }
 });
 
+test('V31 shipment notifications use resource scope, attempt and commit boundary', async () => {
+  const id = S;
+  const rolledBack = new Error('test rollback');
+  await assert.rejects(db.tx(async c => {
+    const send = (attempt,status) => notify.onShipmentUpdated(c, {shipment:{id,attempt},status});
+    assert.deepEqual((await send(1,'shipping')).ids, []);
+    await c.run("INSERT INTO resource_dept(table_name,record_id,dept_code) VALUES('shipments',?,'sales')",[id]);
+    const first = await send(1,'shipping');
+    assert.ok(first.ids.length > 0);
+    assert.equal((await send(1,'shipping')).ids.length,0);
+    assert.equal((await send(2,'shipping')).ids.length,first.ids.length);
+    const done = await send(2,'done');
+    const row = await c.get('SELECT n.event_type FROM notifications n JOIN notification_outbox o ON o.notification_id=n.id WHERE n.id=?',[done.ids[0]]);
+    assert.equal(row.event_type,'shipment.completed');
+    throw rolledBack;
+  }), e => e === rolledBack);
+  assert.ok(!await get("SELECT id FROM notifications WHERE entity_type='shipments' AND entity_id=?",[id]));
+});
+
 test('NC-2: nhieu sweep dong thoi khong nhan doi', async () => {
   const u = await makeUser();
   const res = fakeRes();

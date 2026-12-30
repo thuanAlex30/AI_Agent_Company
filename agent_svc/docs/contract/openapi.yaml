@@ -76,7 +76,24 @@ paths:
   /api/hr/payroll-preview: {get: {description: US-HR-02}}
   /api/recruitments: {get: {}, post: {}}
   /api/trainings: {get: {}, post: {}}
-  /api/cskh/chat: {post: {}}
+  /api/cskh/chat:
+    post:
+      description: Requires chat.write and customer scope. Personal debt requires finance.read and scoped balances.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: {type: string, minLength: 1, maxLength: 2000}
+                customer_id: {type: integer, minimum: 1}
+      responses:
+        '200': {description: Scoped support reply}
+        '403': {description: Access denied}
+        '429': {description: Rate limited}
+        '503': {description: Assistant unavailable}
   /api/cskh/tickets: {get: {}, post: {}}
   /api/cskh/tickets/{id}: {patch: {}}
   /api/cskh/sla: {get: {}}
@@ -105,7 +122,28 @@ paths:
   /api/public/service-requests: {post: {description: US-STOREFRONT-02 dat lich teabreak chi tiet (slot/party/location/MST)}}
   /api/public/orders/{code}: {get: {description: US-STOREFRONT-03 tra cuu 2 yeu to U6 (ma + SDT/email hoac X-Lookup-Token; tra pay_method/delivery_type/awaiting_approval/vietqr), parameters: [contact, X-Lookup-Token]}}
   /api/public/payments/webhook: {post: {description: US-STOREFRONT-03 webhook VietQR tinh (HMAC + replay + idempotency), parameters: [x-signature, x-timestamp]}}
-  /api/public/chat: {post: {description: US-STOREFRONT-04 chat public proxy sang agent_svc /public-chat}}
+  /api/public/chat:
+    post:
+      description: US-STOREFRONT-04 public support and order lookup with a valid lookup token or an owning customer session
+      security: []
+      parameters:
+        - {in: header, name: X-Lookup-Token, required: false, schema: {type: string, maxLength: 128}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: {type: string, minLength: 1, maxLength: 500}
+                lookup_token: {type: string, maxLength: 128, writeOnly: true}
+      responses:
+        '200': {description: Reply with no order details when authorization fails}
+        '400': {description: Empty message}
+        '429': {description: Rate limited}
+        '502': {description: Invalid upstream response}
+        '503': {description: Assistant unavailable}
 
 components:
   securitySchemes:

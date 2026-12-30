@@ -38,20 +38,6 @@ const CACHEABLE = [
   /^\/api\/public\/promotions(\?|$)/,
 ];
 
-// Header nhan dang nguoi dung: co mat => KHONG BAO GIO cache/gop, bat ke path.
-const SENSITIVE_HEADERS = ['x-contact', 'x-lookup-token', 'authorization', 'cookie', 'x-csrf-token'];
-
-function hasSensitiveHeaders(headers) {
-  if (!headers) return false;
-  return Object.keys(headers).some((k) => SENSITIVE_HEADERS.includes(String(k).toLowerCase()));
-}
-
-function isCacheable(method, path, headers) {
-  if (method !== 'GET') return false;
-  if (hasSensitiveHeaders(headers)) return false; // phong thu nhieu lop
-  return CACHEABLE.some((re) => re.test(path));
-}
-
 function friendlyError(code, status, msg) {
   if (code === 'RATE_LIMIT') {
     return 'Bạn thao tác hơi nhanh, vui lòng thử lại sau ít phút.';
@@ -69,29 +55,41 @@ function err(code, status, msg, extra) {
   });
 }
 
-/**
- * @param {string} path
- * @param {{method?:string, body?:any, headers?:object, signal?:AbortSignal, cache?:boolean}} opts
- */
-function consume(run, signal) {
-  if (!signal) return run;
-  return new Promise((resolve,reject) => {
-    const abort = () => reject(err('ABORTED',0));
-    signal.addEventListener('abort',abort,{once:true});
-    run.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
-    if (signal.aborted) abort();
-  });
+async function consume(shared, key, signal) {
+  shared.subscribers++;
+  let abort;
+  try {
+    if (!signal) return await shared.run;
+    const cancelled = new Promise((_, reject) => {
+      abort = () => reject(err('ABORTED', 0));
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+    });
+    return await Promise.race([shared.run, cancelled]);
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    if (--shared.subscribers === 0 && signal?.aborted) {
+      if (inflight.get(key) === shared) inflight.delete(key);
+      shared.controller.abort();
+    }
+  }
 }
 
+/**
+ * @param {string} path
+ * @param {{method?:string, body?:any, headers?:HeadersInit, signal?:AbortSignal, cache?:boolean}} opts
+ */
 export async function request(path, opts = {}) {
   if (opts.signal?.aborted) throw err('ABORTED',0);
   const method = (opts.method || 'GET').toUpperCase();
   const timeoutMs = Number(opts.timeoutMs || DEFAULT_TIMEOUT_MS);
   const isGet = method === 'GET';
-  // Chi cache khi nam trong allowlist VA caller khong tat cache.
-  const useCache = isCacheable(method, path, opts.headers) && opts.cache !== false;
+  const headers = new Headers(opts.headers);
+  // Shared catalog responses are anonymous and independent of caller headers.
+  const anonymous = isGet && headers.keys().next().done && CACHEABLE.some(re => re.test(path));
+  const useCache = anonymous && opts.cache !== false;
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const consumer = useCache ? opts.signal : null;
-  if (consumer) opts = {...opts, signal:undefined};
   const cacheKey = method + ' ' + path;
 
   // 1. Cache in-memory (stale-while-revalidate don gian)
@@ -102,9 +100,11 @@ export async function request(path, opts = {}) {
   // 2. Gop request trung lap (tranh N+1) — chi trong generation hien tai.
   if (useCache && inflight.has(cacheKey)) {
     const f = inflight.get(cacheKey);
-    if (f.gen === cacheGeneration) return consume(f.run,consumer);
+    if (f.gen === cacheGeneration) return consume(f, cacheKey, consumer);
   }
 
+  const shared = useCache ? { controller: new AbortController(), gen: cacheGeneration, subscribers: 0 } : null;
+  if (shared) opts = { ...opts, signal: shared.controller.signal };
   const startedGen = cacheGeneration;
   const run = (async () => {
     const retries = isGet ? MAX_GET_RETRY : 0;
@@ -126,11 +126,9 @@ export async function request(path, opts = {}) {
         const res = await fetch(BASE + path, {
           method,
           signal: controller.signal,
-          ...(isGet && opts.cache === false ? { cache: 'no-store' } : {}),
-          headers: {
-            'Content-Type': 'application/json',
-            ...(opts.headers || {}),
-          },
+          credentials: anonymous ? 'omit' : 'same-origin',
+          ...(isGet ? { cache: 'no-store' } : {}),
+          headers,
           ...(opts.body !== undefined ? { body: opts.body } : {}),
         });
 
@@ -142,6 +140,7 @@ export async function request(path, opts = {}) {
           if (controller.signal.aborted) throw e;
           if (res.ok) throw err('INVALID_RESPONSE',res.status,'Phản hồi không hợp lệ.');
         }
+        controller.signal.throwIfAborted();
         if (res.ok && (!body || typeof body !== 'object')) throw err('INVALID_RESPONSE',res.status);
 
         if (res.status === 429) {
@@ -154,7 +153,7 @@ export async function request(path, opts = {}) {
 
         const data = body?.data !== undefined ? body.data : body;
         // Chi ghi cache neu generation chua doi trong luc request chay.
-        if (useCache && startedGen === cacheGeneration && inflight.get(cacheKey)?.run === run) {
+        if (shared && startedGen === cacheGeneration && inflight.get(cacheKey) === shared) {
           if (cache.size >= 100) cache.delete(cache.keys().next().value);
           cache.set(cacheKey, { at: Date.now(), gen: startedGen, data });
         }
@@ -190,15 +189,15 @@ export async function request(path, opts = {}) {
     throw lastErr || err('UNKNOWN', 0, 'Lỗi không xác định');
   })();
 
-  if (useCache) {
+  if (shared) {
     if (inflight.size >= 100) inflight.delete(inflight.keys().next().value);
-    inflight.set(cacheKey, { run, gen: startedGen });
-    run.finally(() => {
-      const cur = inflight.get(cacheKey);
-      if (cur && cur.run === run) inflight.delete(cacheKey);
-    }).catch(() => {});
+    inflight.set(cacheKey, shared);
+    shared.run = run.finally(() => {
+      if (inflight.get(cacheKey) === shared) inflight.delete(cacheKey);
+    });
+    return consume(shared, cacheKey, consumer);
   }
-  return consume(run,consumer);
+  return run;
 }
 
 export function clearCache() {

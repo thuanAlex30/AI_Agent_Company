@@ -10,6 +10,8 @@ const { safe } = require('../src/modules/iam/account-report');
 const LINE = '='.repeat(60);
 
 (async () => {
+  if (!await require('./_safety.cjs').confirmAccountOp('export-org-accounts-txt')) return;
+  const dir = require('./_safety.cjs').privateOutputDir();
   const rows = await all(`
     SELECT e.code AS employee_code, e.name AS full_name, e.title, e.dept_code, d.name AS dept_name,
            m.code AS manager_code, m.name AS manager_name,
@@ -76,14 +78,12 @@ const LINE = '='.repeat(60);
   out.push(LINE, 'END OF REPORT', LINE);
 
   const content = out.join('\n');
-  const dir = path.join(__dirname, '..', '..', 'docs', 'Bàn_giao');
-  fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
   const file = path.join(dir, `BIZOPS_EMPLOYEE_ACCOUNTS_AND_ORG.${stamp}.txt`);
-  fs.writeFileSync(file, content, 'utf8');
-  console.log('Wrote:', file);
+  fs.writeFileSync(file, content, { encoding:'utf8', mode:0o600, flag:'wx', flush:true });
+  console.log('Private export completed');
   console.log('Records:', rows.length, '| Bytes:', Buffer.byteLength(content));
   console.log('Status:', byStatus);
   console.log('Role:', byRole);
   await closePool();
-})().catch((e) => { console.error('ERR', e.message); process.exit(1); });
+})().catch((e) => { console.error('Account operation failed', /^[A-Z0-9_]{3,32}$/.test(e.code) ? e.code : 'check configuration and target'); process.exit(1); });

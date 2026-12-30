@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { getShippingMethods } from '../services/api.js';
 import { fmtVND, normalizePhoneVN, isPhoneVN, DELIVERY_TYPE_VN } from '../utils/format.js';
 import { cartStorageMatches, getCart, getCoupon, getCartVersion, clearCartIfUnchanged } from '../store/cart.js';
-import { sessionGeneration } from '../services/customer.js';
+import { captureSession } from '../services/customer.js';
 import {
   checkout, checkoutState, storageKey, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../services/checkout.js';
@@ -255,8 +255,8 @@ function CheckoutForm({ toast, auth }) {
     submitLock.current = true;
     setBusy(true);
     setSubmitErr('');
-    const epoch = sessionGeneration();
-    const active = () => mounted.current && epoch === sessionGeneration();
+    const activeSession = captureSession();
+    const active = () => mounted.current && activeSession();
     const revision = getCartVersion();
     try {
       const d = await checkout(account, payload, () => JSON.stringify([getCart(), getCoupon(), getCartVersion()]),

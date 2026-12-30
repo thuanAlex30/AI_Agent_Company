@@ -1,4 +1,5 @@
 import {postOrder} from './api.js';
+import {captureSession} from './customer.js';
 
 const hex = bytes => Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 async function digest(text) {
@@ -94,17 +95,24 @@ export function clearCheckoutDraft(account) {
 // accepting a different payload. The shared attempt contains only its proof and hashes.
 export async function checkout(account, payload, currentBasket, basketIsCurrent = () => true, accept) {
   const key = storageKey(account);
+  const activeSession = captureSession();
+  const payloadText = payload ? JSON.stringify(payload) : null;
+  function requireSession() {
+    if (!activeSession()) throw Object.assign(new Error('Phiên đã thay đổi.'), { code: 'SESSION_CHANGED' });
+  }
   const execute = async () => {
+    requireSession();
     const initial = currentBasket();
     const old = readAttempt(key);
     const recovery = old !== null;
     const stored = recovery ? parseAttempt(old) : null;
-    if (recovery && payload) throw otherTab();
-    if (!recovery && !payload) return {missing:true};
+    if (recovery && payloadText) throw otherTab();
+    if (!recovery && !payloadText) return {missing:true};
     const proof = old ? stored.proof : hex(crypto.getRandomValues(new Uint8Array(32)));
-    const fingerprint = old ? stored.fingerprint : await digest(JSON.stringify(payload));
+    const fingerprint = old ? stored.fingerprint : await digest(payloadText);
     const basket = old ? stored.basket : await digest(initial);
     const id = await digest(proof + fingerprint);
+    requireSession();
     const saved = old || JSON.stringify({proof,fingerprint,basket});
     if (!old) {
       if (currentBasket() !== initial || !basketIsCurrent() || readAttempt(key) !== null) throw Object.assign(
@@ -119,15 +127,21 @@ export async function checkout(account, payload, currentBasket, basketIsCurrent 
       } catch { return false; }
     }
     try {
-      const body = recovery ? {proof,fingerprint,expected_account:account} : {...payload,proof};
+      const body = recovery ? {proof,fingerprint,expected_account:account} : {...JSON.parse(payloadText),proof};
       const data = await postOrder(body,id,recovery);
-      if (!data?.closed && (!data?.code || !data.lookup_token)) throw Error('Invalid order response');
-      if (data.closed && !recovery) throw Error('Unexpected reconciliation response');
+      if (data?.closed !== undefined && typeof data.closed !== 'boolean') throw Error('Invalid order response');
+      if (data?.closed === true) {
+        if (!recovery) throw Error('Unexpected reconciliation response');
+      } else if (typeof data?.code !== 'string' || !data.code || typeof data.lookup_token !== 'string' || !data.lookup_token) {
+        throw Error('Invalid order response');
+      }
       const snapshot = currentBasket();
       const unchanged = await digest(snapshot) === basket && currentBasket() === snapshot;
+      requireSession();
       // A response can arrive after the checkout page has unmounted. Keep the
       // proof until the active page has applied the result and can show it.
       function acknowledge() {
+        if (!activeSession()) return false;
         if (data.code) {
           const receipt = receiptKey(account, data.code);
           memoryReceipts.set(receipt, data.lookup_token);
@@ -172,9 +186,9 @@ function otherTab() {
 const submitting = new Set();
 async function withReservation(key, execute) {
   if (submitting.has(key)) throw otherTab();
+  const owner = hex(crypto.getRandomValues(new Uint8Array(16)));
   submitting.add(key);
   let db;
-  const owner = hex(crypto.getRandomValues(new Uint8Array(16)));
   function reserve(release = false) {
     return new Promise((resolve,reject) => {
       const tx = db.transaction('leases','readwrite');

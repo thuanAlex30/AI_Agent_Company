@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate, requirePerm, actorId } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { all, get, tx, insertedId } = require('../common/db');
+const { all, tx, insertedId } = require('../common/db');
 const { reqStr, reqIntPos, reqCode, optionalDate } = require('../common/validate');
 const { writeAudit } = require('../common/audit');
 const notify = require('../common/notify');
@@ -194,24 +194,18 @@ router.patch('/shipments/:id', requireScoped('shipments.write'), async (req, res
   try {
     // Phase 3 (P0-4): IDOR — doi URL id van don cua phong ban khac.
     const id = reqIntPos(req.params, 'id');
-    await assertBusinessScope(null, req.user, 'shipments', id);
-    const shipBefore = await get('SELECT * FROM shipments WHERE id=?', [id]);
-    const out = await supplyService.setShipment(null, id, {
+    const update = {
       status: reqStr(req.body, 'status', { enum: ['shipping', 'done', 'failed', 'cancelled'] }),
-      tracking_code: reqStr(req.body, 'tracking_code', { optional: true }) ?? null, carrier: reqStr(req.body, 'carrier', { optional: true }) ?? null,
-    }, req.user.username);
-    // REALTIME: bao trang thai van don cho kho trong scope (loi thong bao khong
-    // lam hong nghiep vu da commit).
-    if (shipBefore && out) {
-      try {
-        await tx(async (c) => notify.onShipmentUpdated(c, {
-          shipment: shipBefore, status: out.status, actorUsername: req.user.username,
-        }));
-        await notify.flushOutbox();
-      } catch (notifyErr) {
-        require('../common/logger').warn('thong bao van don that bai', { msg: String(notifyErr.message || notifyErr).slice(0, 200) });
-      }
-    }
+      tracking_code: reqStr(req.body, 'tracking_code', { optional: true }) ?? null,
+      carrier: reqStr(req.body, 'carrier', { optional: true }) ?? null,
+    };
+    const out = await tx(async c => {
+      await assertBusinessScope(c, req.user, 'shipments', id);
+      return supplyService.setShipment(c, id, update, req.user.username);
+    });
+    // Delivery may be retried from the durable outbox after commit.
+    try { await notify.flushOutbox(); }
+    catch { require('../common/logger').warn('shipment notification delivery deferred'); }
     return ok(res, out);
   } catch (e) { return fail(res, e); }
 });

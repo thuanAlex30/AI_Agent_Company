@@ -6,7 +6,11 @@
       ],
       "via_service": [],
       "write": [
+        "login_throttles",
+        "provisioning_batches",
+        "provisioning_results",
         "refresh_tokens",
+        "user_activation_tokens",
         "users"
       ]
     },
@@ -25,13 +29,16 @@
         "sales.setOrderPaid"
       ],
       "write": [
+        "bank_payment_allocations",
         "budgets",
         "debts",
         "expenses",
+        "finance_operations",
         "pay_webhook_logs",
         "payments",
         "reminder_log",
-        "transactions"
+        "transactions",
+        "unallocated_payments"
       ]
     },
     "governance": {
@@ -42,6 +49,8 @@
       "write": [
         "approvals",
         "audit_log",
+        "departments",
+        "resource_dept",
         "risks"
       ]
     },
@@ -113,6 +122,7 @@
         "order_lookup_tokens",
         "orders",
         "quotes",
+        "refund_settlement_evidence",
         "service_requests",
         "services"
       ]
@@ -148,9 +158,14 @@
         "product_combos",
         "product_prices",
         "products",
+        "promotion_products",
         "promotions",
+        "purchase_order_items",
         "purchase_orders",
+        "purchase_receipt_items",
+        "purchase_receipts",
         "shipments",
+        "shipping_methods",
         "sop_tasks",
         "stock_moves",
         "suppliers"
@@ -163,6 +178,89 @@
       "via_service": [],
       "write": [
         "kb_chunks"
+      ]
+    },
+    "ai": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "ai_actions",
+        "ai_agents",
+        "ai_alerts",
+        "ai_context_snapshots",
+        "ai_decisions",
+        "ai_events",
+        "ai_fallback",
+        "ai_findings",
+        "ai_learnings",
+        "ai_objectives",
+        "ai_plan_revisions",
+        "ai_plans",
+        "ai_task_deps",
+        "ai_task_events",
+        "ai_tasks",
+        "ai_token_usage_daily",
+        "business_kg_edges",
+        "business_kg_nodes"
+      ]
+    },
+    "marketing": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "campaigns"
+      ]
+    },
+    "customer_iam": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "customer_accounts",
+        "customer_addresses",
+        "customer_password_resets",
+        "customer_sessions",
+        "customer_verifications",
+        "order_link_otps"
+      ]
+    },
+    "checkout": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "checkout_closed_attempts",
+        "promotion_redemptions"
+      ]
+    },
+    "imports": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "import_batches",
+        "import_rows"
+      ]
+    },
+    "notifications": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "notification_outbox",
+        "notification_preferences",
+        "notifications"
+      ]
+    },
+    "maintenance": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "notification_outbox_archive",
+        "schema_migrations"
+      ]
+    },
+    "scheduler": {
+      "read": [],
+      "via_service": [],
+      "write": [
+        "scheduler_runs"
       ]
     }
   },

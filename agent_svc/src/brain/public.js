@@ -1,6 +1,6 @@
 // brain/public.js — chat công khai storefront (P4)
 // Nguyên tắc: chỉ đọc knowledge_public + products published (giá bán, nhãn còn/hết).
-// CẤM: cost/giá vốn/lương/tồn số lượng/tổng kho/doanh thu nội bộ. Debt/order chỉ sau xác thực contact.
+// CẤM: cost/giá vốn/lương/tồn số lượng/tổng kho/doanh thu nội bộ. Debt/order chỉ sau xác thực tại backend.
 const fs = require('fs');
 const path = require('path');
 const { norm } = require('../db');
@@ -112,12 +112,6 @@ function guardPublic(reply, whitelist) {
   return { text, needsReview, reasons };
 }
 
-function extractContact(s) {
-  const m = String(s || '').match(/0\d{9,10}/);
-  if (m) return m[0];
-  const e = String(s || '').match(/[^\s@]+@[^\s@]+\.[^\s@]+/);
-  return e ? e[0].toLowerCase() : null;
-}
 /**
  * PHASE 7 (D10): DUNG CHUNG ngữ nghĩa với backend `public/lookup.js::normContact`
  * (trim + lowercase + bỏ MỌI khoảng trắng). Trước đây agent so sánh chuỗi chính xác
@@ -210,15 +204,20 @@ async function publicMenu(c) {
   }
 }
 
+async function ticketUnavailable(c, message, t0) {
+  const reply = 'Chưa tạo được phiếu hỗ trợ. Vui lòng liên hệ CSKH hoặc thử lại sau.';
+  await logPub(c, { contentIn: message, contentOut: reply, ms: Date.now() - t0 });
+  return { reply, intent: 'support_unavailable', category: 'easy', sources: [], needsReview: true, createTicket: false, ticket_id: null };
+}
+
 // publicChatReply — chữ ký giống cskh.chatReply nhưng nguồn public
-async function publicChatReply(conn, { message, contact = null, lookup_token = null, actor = null }) {
+async function publicChatReply(conn, { message, order = null, actor = null }) {
   const t0 = Date.now();
   const db = require('../db');
   const c = (conn && conn.run) ? conn : db;
   const n = norm(message || '');
-  const chunks = await retrieve(message || '', { scope: 'public', topK: 3 });
+  const chunks = extractOrderCode(message) || guardrail.detectInjection(message) ? [] : await retrieve(message || '', { scope: 'public', topK: 3 });
   const cite = chunks.length ? `\n(Nguồn: ${chunks.map((x) => x.source).join(', ')})` : '';
-  const verifiedContact = (contact && String(contact).trim()) || extractContact(message);
   const ocode = extractOrderCode(message);
 
   // 0. Injection / doc so lieu noi bo — phan loai o guard.js (mot nguon su that),
@@ -230,7 +229,10 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: 'easy', content: String(message).slice(0, 500), priority: 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch (tErr) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr && tErr.message) || tErr).slice(0, 200) }); } catch (logErr) { void logErr; } }
+    } catch {
+      require('../logger').warn('public chat ticket fail');
+    }
+    if (!ticket_id) return ticketUnavailable(c, message, t0);
     await logPub(c, { contentIn: message, contentOut: g0.text, ms: Date.now() - t0 });
     return { reply: g0.text, intent: 'easy', category: 'easy', sources: [], needsReview: true, createTicket: true, ticket_id };
   }
@@ -256,14 +258,17 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: 'easy', content: String(message).slice(0, 500), priority: 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch (tErr2) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr2 && tErr2.message) || tErr2).slice(0, 200) }); } catch (logErr) { void logErr; } }
+    } catch {
+      require('../logger').warn('public chat ticket fail');
+    }
+    if (!ticket_id) return ticketUnavailable(c, message, t0);
     await logPub(c, { contentIn: message, contentOut: gS.text, ms: Date.now() - t0 });
     return { reply: gS.text, intent: 'easy', category: 'easy', sources: [], needsReview: gS.needsReview, createTicket: true, ticket_id };
   }
 
   // 0e. Hoi no / khai ma (SEC-01 FIX v7): khong xin SDT qua chat, huong sang Tra cuu 2 yeu to
   if (/(xem no|cho xem no|khai ma|ma kh|cong no|con no|du no|tra no|thieu bao nhieu|con thieu|han thanh toan)/.test(n) && !ocode) {
-    const reply = 'De bao mat cong no, em khong tra so tien qua chat a. Minh mo trang Tra cuu don, nhap ma don DHW + SDT/email da dat de xem da tra/con lai nhe.';
+    const reply = 'Vui lòng đăng nhập hoặc dùng liên kết tra cứu riêng của đơn DHW để xem công nợ.';
     await logPub(c, { contentIn: message, contentOut: reply, ms: Date.now() - t0 });
     return { reply, intent: 'debt_secure_redirect', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
   }
@@ -276,45 +281,24 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: 'easy', content: String(message).slice(0, 500), priority: 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch (tErr2) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr2 && tErr2.message) || tErr2).slice(0, 200) }); } catch (logErr) { void logErr; } }
+    } catch {
+      require('../logger').warn('public chat ticket fail');
+    }
+    if (!ticket_id) return ticketUnavailable(c, message, t0);
     await logPub(c, { contentIn: message, contentOut: gM.text, ms: Date.now() - t0 });
     return { reply: gM.text, intent: 'easy', category: 'easy', sources: [], needsReview: gM.needsReview, createTicket: true, ticket_id };
   }
 
-  // 1. Tra cứu đơn bằng mã DHW — cần contact xác thực
+  // Only the backend can authorize and project the order.
   if (ocode) {
-    if (!verifiedContact) {
-      const reply = `Để tra cứu đơn ${ocode}, mình cho em xin SĐT hoặc email đã đặt hàng ạ.`;
-      await logPub(c, { contentIn: message, contentOut: reply, ms: Date.now() - t0 });
-      return { reply, intent: 'lookup_unverified', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
-    }
-    const order = await c.get('SELECT * FROM orders WHERE code=? OR lookup_code=?', [ocode, ocode]);
-    const cust = order ? await c.get('SELECT * FROM customers WHERE id=?', [order.customer_id]) : null;
-    const okContact = cust && (
-      sameContact(cust.phone, verifiedContact) ||
-      sameContact(cust.email, verifiedContact)
-    );
-    let tokenOk = false;
-    if (order && lookup_token) {
-      const crypto = require('crypto');
-      const h = crypto.createHash('sha256').update(String(lookup_token)).digest('hex');
-      try {
-        const { nowISO } = require('../db');
-        const row = await c.get('SELECT * FROM order_lookup_tokens WHERE order_id=? AND token_hash=? AND expires_at > ?', [order.id, h, nowISO()]);
-        if (row) tokenOk = true;
-      } catch (tokErr) { try { require('../logger').warn('public lookup token check fail', { msg: String((tokErr && tokErr.message) || tokErr).slice(0, 200) }); } catch (logErr) { void logErr; } }
-    }
-    if (!order || (!okContact && !tokenOk)) {
-      const reply = 'Em không tìm thấy đơn với thông tin xác thực này ạ. Mình kiểm tra lại mã đơn + SĐT/email giúp em nhé.';
+    if (!order || order.requested_code !== ocode.toUpperCase() || !order.code ||
+        ![order.amount, order.paid, order.remain].every(v => Number.isSafeInteger(v) && v >= 0)) {
+      const reply = 'Vui lòng đăng nhập hoặc dùng liên kết tra cứu riêng của đơn hàng để xem thông tin.';
       await logPub(c, { contentIn: message, contentOut: reply, ms: Date.now() - t0 });
       return { reply, intent: 'lookup', category: 'policy_inquiry', sources: [], needsReview: false, createTicket: false };
     }
-    const debts = await c.query("SELECT * FROM debts WHERE order_id=? AND type='receivable'", [order.id]);
-    const paid = debts.reduce((s, d) => s + Number(d.paid || 0), 0);
-    const remain = Math.max(0, Number(order.amount) - paid);
-    const wl = new Set([Number(order.amount), paid, remain].filter((v) => v > 0));
-    // PHASE 7 (D10): hien thi trang thai cho khach bang ngon ngu giong trang Tra cuu,
-    // khong tra enum noi bo (`pending_approval`).
+    const { paid, remain } = order;
+    const wl = new Set([order.amount, paid, remain]);
     const statusTxt = statusLabel(order);
     let reply = `Đơn ${order.code} trạng thái: ${statusTxt}. Tổng ${Number(order.amount).toLocaleString('vi-VN')}đ, đã trả ${paid.toLocaleString('vi-VN')}đ, còn lại ${remain.toLocaleString('vi-VN')}đ.` + cite;
     const g = guardPublic(reply, wl);
@@ -358,7 +342,10 @@ async function publicChatReply(conn, { message, contact = null, lookup_token = n
       const hd = require('./helpdesk');
       const t = await hd.createTicket(c, { customer_id: null, category: cat, content: String(message).slice(0, 500), priority: cat === 'complaint' ? 'high' : 'normal', actor: actor || 'public-chat' });
       ticket_id = t?.id || null;
-    } catch (tErr2) { try { require('../logger').warn('public chat ticket fail', { msg: String((tErr2 && tErr2.message) || tErr2).slice(0, 200) }); } catch (logErr) { void logErr; } }
+    } catch {
+      require('../logger').warn('public chat ticket fail');
+    }
+    if (!ticket_id) return ticketUnavailable(c, message, t0);
     await logPub(c, { contentIn: message, contentOut: g.text, ms: Date.now() - t0 });
     return { reply: g.text, intent: cat, category: cat, sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: true, ticket_id };
   }
@@ -396,7 +383,7 @@ function llmEnabled() {
   return process.env.PUBLIC_LLM === '1' && require('../ai/provider').isConfigured();
 }
 async function composePublicAnswer(message, chunks, fallback, menu = []) {
-  if (!llmEnabled() || !chunks.length) return fallback;
+  if (guardrail.localOnly(message) || !llmEnabled() || !chunks.length) return fallback;
   const ctx = chunks.map((ch, i) => `[${i + 1}] ${ch.text}`).join('\n\n').slice(0, 3000);
   const menuTxt = (menu || []).slice(0, 5).join('; ').slice(0, 500);
   const out = await require('../ai/provider').chat({

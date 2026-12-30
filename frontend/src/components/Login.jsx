@@ -1,5 +1,5 @@
 import PasswordInput from './PasswordInput.jsx';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from './icons.jsx';
 
@@ -8,15 +8,17 @@ export default function Login({ onDone, toast }) {
   const [p, setP] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const submitting = useRef(false);
 
   async function submit(e) {
-    e?.preventDefault();
+    e.preventDefault();
+    if (submitting.current) return;
     if (!u.trim() || !p) {
       setErr(!u.trim() ? 'Nhập tên đăng nhập.' : 'Nhập mật khẩu.');
       e.currentTarget.querySelector(!u.trim() ? '#login-u' : '#login-p').focus();
       return;
     }
-    if (busy) return;
+    submitting.current = true;
     setBusy(true);
     setErr('');
     try {
@@ -27,6 +29,7 @@ export default function Login({ onDone, toast }) {
       setErr(msg);
       toast(msg, 'err');
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }

@@ -105,11 +105,16 @@ async function addRating(conn, { customer_id, order_id = null, ticket_id = null,
   if (!customer_id) throw new AppError('VALIDATION', 'customer_id bat buoc', 400);
   if (!order_id && !ticket_id) throw new AppError('VALIDATION', 'can order_id hoac ticket_id', 400);
   const doAdd = async (txc) => {
-    const cust = await txc.get('SELECT * FROM customers WHERE id=?', [customer_id]);
+    const cust = await txc.get('SELECT id FROM customers_public_view WHERE id=?', [customer_id]);
     if (!cust) throw new AppError('NOT_FOUND', 'Khong tim thay khach hang', 404);
+    for (const [table, ref] of [['orders', order_id], ['tickets', ticket_id]]) {
+      if (ref != null && !await txc.get(`SELECT id FROM ${table} WHERE id=? AND customer_id=?`, [ref, customer_id]))
+        throw new AppError('NOT_FOUND', 'Khong tim thay giao dich cua khach hang', 404);
+    }
     const r = await txc.run('INSERT INTO ratings(customer_id,order_id,ticket_id,stars,comment) VALUES(?,?,?,?,?)', [customer_id, order_id, ticket_id, stars, comment]);
     // P1-8 parity backend: dung insertedId(), KHONG fallback ORDER BY id DESC LIMIT 1.
     const id = db.insertedId(r, 'ratings', 'addRating');
+    await txc.run("INSERT INTO resource_dept(table_name,record_id,dept_code,owner_employee_id) VALUES('ratings',?,'cskh',NULL)", [id]);
     await writeAudit(txc, actor || 'system', 'create', 'ratings', id, null, { customer_id, stars });
     return { id };
   };

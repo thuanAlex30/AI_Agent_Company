@@ -5,6 +5,7 @@ import {
   checkout, checkoutState, pendingOrder, storageKey, readOrderReceipt, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../src/services/checkout.js';
 import {request} from '../src/services/http.js';
+import {sessionChangeKey} from '../src/services/customer.js';
 
 function storage() {
   const values = new Map();
@@ -139,7 +140,7 @@ test('lost response reconciles the original attempt without persisting contacts 
   const payload={name:'Private recipient',expected_account:null};
   let key;
   globalThis.fetch=async(path,opts)=>{
-    key=opts.headers['Idempotency-Key'];
+    key=opts.headers.get('Idempotency-Key');
     throw new TypeError('offline');
   };
   await assert.rejects(checkout(null,payload,()=> 'first'),{code:'NETWORK'});
@@ -153,7 +154,7 @@ test('lost response reconciles the original attempt without persisting contacts 
   };
   const result=await checkout(null,null,()=> 'changed');
   assert.equal(call.path,'/api/public/orders/reconcile');
-  assert.equal(call.opts.headers['Idempotency-Key'],key);
+  assert.equal(call.opts.headers.get('Idempotency-Key'),key);
   assert.equal(result.unchanged,false);
   assert.equal(pendingOrder(null),true);
   result.acknowledge();
@@ -170,7 +171,7 @@ test('a successful response after leaving checkout stays recoverable until ackno
   t.after(()=>{ globalThis.fetch=original; delete globalThis.localStorage; delete globalThis.sessionStorage; });
   const calls=[];
   globalThis.fetch=async(path,opts)=>{
-    calls.push([path,opts.headers['Idempotency-Key']]);
+    calls.push([path,opts.headers.get('Idempotency-Key')]);
     return response({code:'placed',lookup_token:'receipt'});
   };
   const first=await checkout(7,{expected_account:7},()=> 'cart');
@@ -252,7 +253,7 @@ test('receipt storage failure preserves the proof while this tab can still show 
   t.after(() => { globalThis.fetch = original; delete globalThis.localStorage; delete globalThis.sessionStorage; });
   const calls = [];
   globalThis.fetch = async (path, opts) => {
-    calls.push([path, opts.headers['Idempotency-Key']]);
+    calls.push([path, opts.headers.get('Idempotency-Key')]);
     return response({ code: 'placed', lookup_token: 'private-token' });
   };
   const basket = () => 'cart';

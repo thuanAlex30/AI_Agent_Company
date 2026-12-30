@@ -91,6 +91,28 @@ test('V193-8: huy trong luc backoff -> ABORTED, khong retry tiep', async () => {
   assert.equal(n, 1, 'khong gui them request sau khi huy trong backoff');
 });
 
+test('a shared catalog request aborts transport after the last consumer leaves', async () => {
+  responder = (_, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const a = new AbortController();
+  const b = new AbortController();
+  const path = '/api/public/products?search=coffee';
+  const first = request(path, { signal: a.signal });
+  const second = request(path, { signal: b.signal });
+  const transport = calls[0].init.signal;
+  assert.equal(calls.length, 1);
+  a.abort();
+  await assert.rejects(first, { code: 'ABORTED' });
+  assert.equal(transport.aborted, false);
+  b.abort();
+  await assert.rejects(second, { code: 'ABORTED' });
+  assert.equal(transport.aborted, true);
+  responder = () => json({ items: ['new'] });
+  assert.deepEqual(await request(path), { items: ['new'] });
+  assert.equal(calls.length, 2);
+});
+
 test('V193-9: GET cu khong restore cache sau mutation (generation-aware)', async () => {
   let resolveFirst;
   responder = () => new Promise((resolve) => { resolveFirst = resolve; });
