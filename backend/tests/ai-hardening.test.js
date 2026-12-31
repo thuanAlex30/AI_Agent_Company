@@ -51,11 +51,11 @@ test('reasoning: department reasoning is persisted in the Central AI plan diagno
     run: async (sql, params) => {
       if (sql.startsWith('INSERT INTO ai_plans')) {
         storedDiagnosis = JSON.parse(params[4]);
-        return { lastInsertRowid: 1 };
+        return { lastInsertRowid: 1, changes: 1 };
       }
       return { lastInsertRowid: 1 };
     },
-    get: async () => ({ id: 1, code: 'PLAN-TEST' }),
+    get: async sql => sql.includes('FROM ai_plans WHERE trigger_event_id') ? null : { id: 1, code: 'PLAN-TEST' },
   };
   const originalTx = db.tx;
   db.tx = async (fn) => fn(conn);

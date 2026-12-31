@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./setup');
+const { checkout, prepareCheckout, rejectInvalidItem } = require('./helpers/checkout.cjs');
 process.env.WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'test-webhook-secret';
 const crypto = require('crypto');
 const request = require('supertest');
@@ -37,7 +38,7 @@ test.before(async () => {
 
 test('p2a: checkout don thuong (gia server, khong tin client)', async () => {
   await ensureStock();
-  const r = await request(app).post('/api/public/orders').send({
+  const r = await checkout(app, {
     name: 'KH P2', phone: PHONE, email: EMAIL, address: 'HCM',
     pay_method: 'bank', note: 'P2P3 test',
     items: [
@@ -45,7 +46,7 @@ test('p2a: checkout don thuong (gia server, khong tin client)', async () => {
       { sku: 'BANH-01', qty: 1 },
     ],
     client_total: 1, // server phai bo qua, tu tinh
-  }).expect(200);
+  });
   assert.equal(r.body.ok, true);
   ORDER = r.body.data;
   assert.ok(ORDER.code && ORDER.code.startsWith('DHW-'), 'ma DHW');
@@ -57,10 +58,10 @@ test('p2a: checkout don thuong (gia server, khong tin client)', async () => {
 
 test('p2b: combo explode tru kho thanh phan', async () => {
   const beforeCF = Number((await get('SELECT COALESCE(SUM(qty),0) s FROM stock_moves WHERE product_sku=?', ['CF-SUA-01']))?.s || 0);
-  const r = await request(app).post('/api/public/orders').send({
+  const r = await checkout(app, {
     name: 'KH P2', phone: PHONE, pay_method: 'cash',
     items: [{ sku: 'COMBO-SANG', qty: 1 }],
-  }).expect(200);
+  });
   assert.equal(r.body.ok, true);
   const afterCF = Number((await get('SELECT COALESCE(SUM(qty),0) s FROM stock_moves WHERE product_sku=?', ['CF-SUA-01']))?.s || 0);
   assert.equal(afterCF, beforeCF - 1, 'combo tru 1 CF thanh phan');
@@ -69,18 +70,19 @@ test('p2b: combo explode tru kho thanh phan', async () => {
 });
 
 test('p2c: idempotency-key chong double-click', async () => {
-  const key = 'p2p3-' + Date.now();
-  const body = { name: 'KH P2', phone: PHONE, pay_method: 'cash', items: [{ sku: 'BANH-01', qty: 1 }], idempotency_key: key };
-  const a = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body).expect(200);
-  const b = await request(app).post('/api/public/orders').set('Idempotency-Key', key).send(body).expect(200);
+  const submit = await prepareCheckout(app, {
+    name: 'KH P2', phone: PHONE, pay_method: 'cash', items: [{ sku: 'BANH-01', qty: 1 }],
+  });
+  const a = await submit().expect(200);
+  const b = await submit().expect(200);
   assert.equal(a.body.data.code, b.body.data.code, 'dup phai tra cung ma don');
   assert.equal(b.body.data.deduped, true);
 });
 
 test('p2d: validation + het hang', async () => {
   await request(app).post('/api/public/orders').send({ name: 'X', phone: '123', pay_method: 'cash', items: [{ sku: 'BANH-01', qty: 1 }] }).expect(400);
-  await request(app).post('/api/public/orders').send({ name: 'X', phone: PHONE, pay_method: 'cash', items: [{ sku: 'KHONG-CO', qty: 1 }] }).expect(404);
-  await request(app).post('/api/public/orders').send({ name: 'X', phone: PHONE, pay_method: 'cash', items: [{ sku: 'BANH-01', qty: 9999 }] }).expect(400);
+  await rejectInvalidItem(app, { name: 'X', phone: PHONE, pay_method: 'cash', items: [{ sku: 'KHONG-CO', qty: 1 }] }, 404);
+  await rejectInvalidItem(app, { name: 'X', phone: PHONE, pay_method: 'cash', items: [{ sku: 'BANH-01', qty: 9999 }] }, 400);
 });
 
 test('p2e: service-request teabreak chi tiet', async () => {
@@ -98,9 +100,9 @@ test('p3a: tra cuu 2 yeu to (ma + SDT) + token', async () => {
   // thieu contact -> 404 chung
   await request(app).get(`/api/public/orders/${ORDER.code}`).expect(404);
   // sai contact -> 404
-  await request(app).get(`/api/public/orders/${ORDER.code}?contact=0900000000`).expect(404);
+  await request(app).get(`/api/public/orders/${ORDER.code}`).set('X-Contact', '0900000000').expect(404);
   // dung SDT -> 200, co timeline + remain
-  const ok1 = await request(app).get(`/api/public/orders/${ORDER.code}?contact=${PHONE}`).expect(200);
+  const ok1 = await request(app).get(`/api/public/orders/${ORDER.code}`).set('X-Contact', PHONE).expect(200);
   assert.equal(ok1.body.data.code, ORDER.code);
   assert.ok(ok1.body.data.timeline && Array.isArray(ok1.body.data.timeline.steps), 'co timeline');
   assert.ok(typeof ok1.body.data.remain === 'number');
@@ -113,7 +115,7 @@ test('p3b: webhook HMAC byte-tho + timestamp bat buoc + idempotency + khong doub
   const secret = process.env.WEBHOOK_SECRET;
   const ref = 'P2P3-' + Date.now();
   // lay remain hien tai de webhook tra dung so
-  const cur = await request(app).get(`/api/public/orders/${ORDER.code}?contact=${PHONE}`).expect(200);
+  const cur = await request(app).get(`/api/public/orders/${ORDER.code}`).set('X-Contact', PHONE).expect(200);
   const remain = Number(cur.body.data.remain);
   assert.ok(remain > 0, 'don P2 con du de test webhook');
   const ts = String(Math.floor(Date.now() / 1000));
@@ -149,7 +151,7 @@ test('p3b: webhook HMAC byte-tho + timestamp bat buoc + idempotency + khong doub
     .set('Content-Type', 'application/json').send(raw).expect(401);
   void sigRe; void bodyRe; void rawRe;
   // sau webhook don paid + remain 0
-  const after = await request(app).get(`/api/public/orders/${ORDER.code}?contact=${PHONE}`).expect(200);
+  const after = await request(app).get(`/api/public/orders/${ORDER.code}`).set('X-Contact', PHONE).expect(200);
   // PHASE 4: truc thanh toan la nguon su that; `status` cu la dan xuat
   // (da tra du nhung chua giao => 'partial' theo dung thiet ke 2 truc).
   assert.equal(after.body.data.payment_status, 'paid');

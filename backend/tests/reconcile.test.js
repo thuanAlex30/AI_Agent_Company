@@ -6,6 +6,7 @@ const fs = require('fs');
 const request = require('supertest');
 const app = require('../src/server');
 const { get, run, query } = require('../src/common/db');
+const { setBusinessScope } = require('../src/common/scope');
 const financeService = require('../src/modules/finance/service');
 const { createAppendOnlyTrigger, dropAppendOnlyTrigger } = require('./helpers/triggers');
 
@@ -65,14 +66,18 @@ async function setupDebts() {
       await run('INSERT INTO customers(code,name,phone,type) VALUES(?,?,?,?)', [s.c, 'KH ' + s.c, '09' + String(10000000 + i), 'retail']);
       cust = await get('SELECT * FROM customers WHERE code=?', [s.c]);
     }
+    await setBusinessScope(null, 'customers', cust.id, 'finance');
     let orderId = null;
     if (s.o) {
       await run("INSERT INTO orders(code,customer_id,amount,status,order_date) VALUES(?, ?,?,'pending',date('now'))", [s.o, cust.id, s.amt]);
       orderId = (await get('SELECT id FROM orders WHERE code=?', [s.o])).id;
+      await setBusinessScope(null, 'orders', orderId, 'finance');
     }
     await financeService.createReceivable(null, { customer_id: cust.id, order_id: orderId, amount: s.amt, created_by: 'test', note: `RECTEST ${s.o || s.c}` });
   }
   await run("INSERT INTO transactions(trans_date,amount,content,bank_ref,status) VALUES(date('now'),111000,'Chuyen tien KHR10','RC010','unmatched') ON CONFLICT(bank_ref) DO NOTHING");
+  const tie = await get("SELECT id FROM transactions WHERE bank_ref='RC010'");
+  await setBusinessScope(null, 'transactions', tie.id, 'finance');
 }
 
 async function tokenKetToan() {

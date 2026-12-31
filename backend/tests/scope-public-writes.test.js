@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./setup');
+const { checkout } = require('./helpers/checkout.cjs');
 const request = require('supertest');
 const app = require('../src/server');
 const { get } = require('../src/common/db');
@@ -23,10 +24,10 @@ test.before(async () => {
 });
 
 test('l1a: checkout web -> orders/customers/order_items/tickets deu co resource_dept', async () => {
-  const r = await request(app).post('/api/public/orders').send({
+  const r = await checkout(app, {
     name: 'KH Scope', phone: PHONE, address: 'HCM', pay_method: 'cash',
     items: [{ sku: 'BANH-01', qty: 1 }],
-  }).expect(200);
+  });
 
   const orderId = r.body.data.id;
   const items = await get('SELECT id FROM order_items WHERE order_id=? LIMIT 1', [orderId]);

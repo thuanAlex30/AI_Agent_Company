@@ -14,9 +14,10 @@ function transaction(contract, document = order, refType = 'order') {
   const locks = [];
   return {
     locks,
+    afterRelease(callback) { assert.equal(typeof callback, 'function'); },
     async get(sql) {
       if (sql.includes('FROM approvals')) return approval;
-      if (sql.includes('FROM users')) return { id: decision.decider, role: 'owner' };
+      if (sql.includes('FROM users')) return { id: decision.decider, role: 'owner', account_status: 'active' };
       if (sql.includes('FROM customers')) return { id: order.customer_id };
       if (sql.includes('JOIN orders')) {
         assert.match(sql, /FOR UPDATE OF ct$/);

@@ -52,9 +52,11 @@ test('logger: giu nguyen du lieu debug hop le', () => {
 });
 
 test('logger: che PII long sau (object nested)', () => {
-  const out = redactMeta({ payload: { phone: '0901234567', note: 'ok' } });
-  assert.ok(String(out.payload.phone).includes('***'), 'phai che PII trong object nested');
-  assert.equal(out.payload.note, 'ok');
+  const nested = { phone: '0901234567', note: 'ok' };
+  const out = redactMeta({ payload: nested, context: nested });
+  assert.equal(out.payload, '***', 'raw payload must not be logged');
+  assert.ok(String(out.context.phone).includes('***'), 'phai che PII trong object nested');
+  assert.equal(out.context.note, 'ok');
 });
 
 test('logger: dong log thuc su khong chua PII', () => {

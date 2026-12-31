@@ -39,7 +39,10 @@ test('ticket transitions validate the locked status and use the same instant for
   assert.match(writes[0].args[1], /Z$/);
   assert.equal(writes[0].args[1], writes[0].args[2]);
   assert.match(writes[1].sql, /INSERT INTO audit_log/);
-  conn.query = async (sql, args) => assert.match(args[0], /Z$/);
+  conn.query = async sql => {
+    assert.match(sql, /sla_due IS NOT NULL AND sla_due < statement_timestamp\(\)/);
+    assert.match(sql, /status IN \('open','processing'\)/);
+  };
   await helpdesk.listSLA(conn);
 });
 

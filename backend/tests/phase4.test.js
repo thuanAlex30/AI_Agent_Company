@@ -11,6 +11,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./setup');
+const { prepareCheckout } = require('./helpers/checkout.cjs');
 
 const request = require('supertest');
 const app = require('../src/server');
@@ -207,16 +208,24 @@ test('p404: thanh toan day du khi don chua `done` van qua partial truoc paid', a
 // ---------------------------------------------------------------------------
 test('p405: storefront het hang => 409 va khong tao don ma', async () => {
   // Don so luong <= 100 moi qua duoc validation (P2-20 test khac).
-  // De "het hang", tao 1 SKU rieng voi ton = 0.
+  // Use a dedicated SKU so other suites cannot change its stock.
   const sku = 'P4-NO-STOCK-' + S;
-  await db.run('INSERT INTO products(sku,name,price,cost) VALUES(?,?,?,?)', [sku, 'P4 het hang', 10000, 5000]);
+  await db.run('INSERT INTO products(sku,name,price,cost,is_published) VALUES(?,?,?,?,TRUE)', [sku, 'P4 het hang', 10000, 5000]);
   const before = await db.get("SELECT COUNT(*) c FROM orders WHERE source='storefront'");
-  const r = await request(app).post('/api/public/orders').send({
+  await ensureStockAll([sku], 1);
+  const submit = await prepareCheckout(app, {
     name: 'KH P4', phone: '0909994001', pay_method: 'cash',
     items: [{ sku, qty: 1 }],
   });
-  assert.equal(r.status, 409, 'phai 409 STOCK_SHORTAGE, thay ' + r.status + ' ' + JSON.stringify(r.body));
-  assert.equal(r.body.error.code, 'STOCK_SHORTAGE');
+  // Stock sold after the quote. Checkout must revalidate before writing any order.
+  await supplyService.moveStock(null, {
+    sku, type: 'out', qty: -1, ref_code: sku, created_by: null, actor: 'test',
+  });
+  const quote = await request(app).post('/api/public/orders/quote')
+    .send({ items: [{ sku, qty: 1 }], delivery_type: 'pickup', shipping_method: 'pickup' }).expect(409);
+  assert.equal(quote.body.error.code, 'OUT_OF_STOCK');
+  const r = await submit().expect(409);
+  assert.equal(r.body.error.code, 'QUOTE_CHANGED');
   const after = await db.get("SELECT COUNT(*) c FROM orders WHERE source='storefront'");
   assert.equal(Number(after.c), Number(before.c), 'khong duoc tao don khi het hang (rollback)');
 });

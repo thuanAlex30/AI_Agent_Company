@@ -114,7 +114,7 @@ router.post('/notifications/read-all', async (req, res) => {
   try {
     const result = await tx(async (c) => {
       const r = await c.run('UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL', [req.user.id]);
-      const ack = await c.run("UPDATE notification_outbox o SET status='sent', sent_at=CURRENT_TIMESTAMP FROM notifications n WHERE o.notification_id=n.id AND n.user_id=o.user_id AND o.user_id=? AND n.read_at IS NOT NULL AND o.status='pending'", [req.user.id]);
+      const ack = await c.run("UPDATE notification_outbox o SET status='sent', sent_at=CURRENT_TIMESTAMP FROM notifications n WHERE o.notification_id=n.id AND n.user_id=o.user_id AND o.user_id=? AND n.read_at IS NOT NULL AND o.status='pending' RETURNING o.id", [req.user.id]);
       return { marked: Number(r.changes || 0), acknowledged: Number(ack.changes || 0) };
     });
     require('../common/notify-bridge').acknowledge(result.acknowledged);
