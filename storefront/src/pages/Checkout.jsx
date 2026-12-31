@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import VnpayLink from '../components/VnpayLink.jsx';
+import PayosLink from '../components/PayosLink.jsx';
 import { getShippingMethods } from '../services/api.js';
 import { fmtVND, normalizePhoneVN, isPhoneVN, DELIVERY_TYPE_VN } from '../utils/format.js';
 import { cartStorageMatches, getCart, getCoupon, getCartVersion, clearCartIfUnchanged } from '../store/cart.js';
@@ -371,6 +373,8 @@ function CheckoutForm({ toast, auth }) {
       </header>
 
       <Stepper steps={STEPS} current={step} />
+      {!hasOut && <VnpayLink/>}
+      {!hasOut && <PayosLink/>}
 
       <div className="checkout-layout">
         <aside className="checkout-summary" ref={summary} aria-labelledby="checkout-summary-title" tabIndex={-1}>

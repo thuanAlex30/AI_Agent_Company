@@ -7,13 +7,14 @@ import {DELIVERY_TYPE_VN, fmtVND, ORDER_STATUS_VN, PAY_METHOD_VN, normalizePhone
 import Field, {Input} from '../components/ui/Field.jsx';
 import Button from '../components/ui/Button.jsx';
 import VietQrBox from '../components/VietQrBox.jsx';
+import {PayosOrderAction} from '../components/PayosLink.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 import {readOrderReceipt} from '../services/checkout.js';
 import {useAuth} from '../store/auth.js';
 import Icon from '../components/ui/Icon.jsx';
 import '../styles/checkout-account.css';
 
-function Order({data, toast, refresh, busy, stale, confirmation}) {
+function Order({data, toast, refresh, busy, stale, confirmation, verifiedToken}) {
   const {timeline, payment_status, fulfillment_status, status, remain, held_amount, remain_reason} = data;
   const pickup = data.delivery_type === 'pickup';
   const states = [fulfillment_status, status, payment_status, timeline?.current, timeline?.payment_status];
@@ -65,6 +66,9 @@ function Order({data, toast, refresh, busy, stale, confirmation}) {
     {data.refund_queued > 0 && <p className="alert" role="status">Đang chờ hoàn {fmtVND(data.refund_queued)}.</p>}
     {waiting && !closed && <p className="alert">Vui lòng chờ cửa hàng xác nhận trước khi thanh toán.</p>}
     {!closed && !waiting && !held && paid && <p className="alert ok">Đã thanh toán đủ.</p>}
+    {payable && !held && !(data.refund_queued > 0) && data.pay_method === 'bank' && verifiedToken &&
+      <PayosOrderAction key={JSON.stringify([data.code, remain])} code={data.code} amount={Number(balance)}
+        token={verifiedToken} disabled={busy || stale}/>}
     {payable && !busy && !stale && !(data.refund_queued > 0) && <>
       {data.pay_method === 'bank' && !held && (data.vietqr?.configured && wholeVND(data.vietqr.amount) === balance
         ? <VietQrBox vietqr={data.vietqr} code={data.code} amount={remain} onCopy={copy}/>
@@ -188,6 +192,7 @@ function LookupForm({initial, confirmation, toast, account, authReady, receiptNe
     check(orderCode, credential, false);
   }
   const tokenReady = token && code === initial && !contact;
+  const verifiedToken = tokenReady && verified.current?.[2] && verified.current[1] === token ? token : '';
   return <div className="cf-page order-page purchase-order-page">
     <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / {title}</nav>
     <header className="shop-page-head"><h1>{title}</h1>
@@ -207,7 +212,7 @@ function LookupForm({initial, confirmation, toast, account, authReady, receiptNe
       <h2>Tra cứu để xác minh đơn</h2>
       <p>Nhập mã đơn và thông tin liên hệ đã dùng khi đặt để xem trạng thái.</p>
     </div>}
-    {data && <div ref={resultPanel}><p className="purchase-note" role="status">{watch.label}</p><Order data={data} toast={toast} busy={busy} stale={Boolean(error || failed || !watch.online)} confirmation={confirmation} refresh={tokenReady ? refreshToken : () => refresh()}/></div>}
+    {data && <div ref={resultPanel}><p className="purchase-note" role="status">{watch.label}</p><Order data={data} toast={toast} busy={busy} stale={Boolean(error || failed || !watch.online)} confirmation={confirmation} verifiedToken={verifiedToken} refresh={tokenReady ? refreshToken : () => refresh()}/></div>}
     <div className="order-actions">
       {confirmation && <Link className="ui-btn btn-ghost" to={'/tra-cuu' + (code ? '?code=' + encodeURIComponent(code) : '')}>Tra cứu bằng thông tin liên hệ</Link>}
       {error && !data && tokenReady && <Button variant="ghost" onClick={refreshToken}>Thử lại</Button>}

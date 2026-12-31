@@ -1,4 +1,6 @@
 import {Link} from 'react-router-dom';
+import VnpayLink from '../components/VnpayLink.jsx';
+import PayosLink from '../components/PayosLink.jsx';
 import {clearCart} from '../store/cart.js';
 import {useBasket} from '../hooks/useBasket.js';
 import {BasketLines, Totals} from '../components/Basket.jsx';
@@ -32,6 +34,8 @@ export default function Cart() {
         <aside className="cart-summary" aria-labelledby="cart-summary-title">
           <h2 className="purchase-summary-heading" id="cart-summary-title">Đơn của bạn</h2>
           <Totals basket={basket}/>
+          {!basket.unavailable && <VnpayLink/>}
+          {!basket.unavailable && <PayosLink/>}
           {basket.valid && <Link ref={target} className="ui-btn btn-primary" to="/thanh-toan">Thanh toán</Link>}
         </aside>
         {basket.valid && visible && <div ref={bar} className="cart-sticky">

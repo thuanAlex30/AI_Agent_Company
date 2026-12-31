@@ -88,6 +88,16 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
       throw new AppError('AUTH', 'Webhook khong thuoc tai khoan nhan da cau hinh', 401);
     }
     const payloadHash = crypto.createHash('sha256').update(rawBuf).digest('hex');
+    const out = await tx(c => recordCredit(c, payload, amountNum, payloadHash));
+    // Chi tra 2xx SAU khi commit (tx resolve = da commit)
+    return ok(res, out);
+  } catch (e) { return fail(res, e); }
+});
+
+module.exports = router;
+
+async function recordCredit(c, payload, amountNum, payloadHash) {
+    const { bank_ref, order_code, provider } = payload;
     const finance = require('../modules/finance/service');
     const source = provider || 'vietqr';
     if (!['vietqr', 'payos', 'bank', 'cod'].includes(source))
@@ -98,7 +108,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
       (_, value) => value && typeof value === 'object' && !Array.isArray(value)
         ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
     const request = { digest: crypto.createHash('sha256').update(canonical).digest('hex') };
-    const out = await tx(c => finance.runOperation(c, 'webhook', bank_ref, source, request, async () => {
+    return finance.runOperation(c, 'webhook', bank_ref, source, request, async () => {
       // CHONG TRUNG + CHONG RACE: chen/lay khoa dong pay_webhook_logs theo bank_ref
       // NGAY trong transaction. ON CONFLICT DO UPDATE giu row lock toi khi commit,
       // nen 2 webhook cung bank_ref den dong thoi se XEP HANG (truoc day ca hai deu
@@ -145,10 +155,6 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
         order_code: order.code, order_status: ful, payment_id, payment_ids, allocated, unallocated: excess,
         status: !allocated ? 'unallocated' : excess ? 'partially-allocated' : 'paid-recorded', deduped: false,
       };
-    }));
-    // Chi tra 2xx SAU khi commit (tx resolve = da commit)
-    return ok(res, out);
-  } catch (e) { return fail(res, e); }
-});
-
-module.exports = router;
+    });
+}
+module.exports.recordCredit = recordCredit;

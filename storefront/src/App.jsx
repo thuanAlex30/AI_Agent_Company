@@ -17,6 +17,8 @@ const Detail = lazy(() => import('./pages/Detail.jsx'));
 const Services = lazy(() => import('./pages/Services.jsx'));
 const Cart = lazy(() => import('./pages/Cart.jsx'));
 const Checkout = lazy(() => import('./pages/Checkout.jsx'));
+const Vnpay = lazy(() => import('./pages/Vnpay.jsx'));
+const Payos = lazy(() => import('./pages/Payos.jsx'));
 const Confirm = lazy(() => import('./pages/Confirm.jsx'));
 const Lookup = lazy(() => import('./pages/Lookup.jsx'));
 const SearchPage = lazy(() => import('./pages/SearchPage.jsx'));
@@ -78,6 +80,8 @@ function Shell() {
               <Route path="/dich-vu" element={<Services toast={toast} />} />
               <Route path="/gio" element={<Cart toast={toast} />} />
               <Route path="/thanh-toan" element={<Checkout toast={toast} />} />
+              <Route path="/thanh-toan/vnpay" element={<Vnpay />} />
+              <Route path="/thanh-toan/payos" element={<Payos />} />
               <Route path="/xac-nhan" element={<Confirm toast={toast} />} />
               <Route path="/tra-cuu" element={<Lookup toast={toast} />} />
               <Route path="/tim-kiem" element={<SearchPage toast={toast} />} />

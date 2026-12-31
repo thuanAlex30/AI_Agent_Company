@@ -122,6 +122,8 @@ app.get('/api/ready', async (req, res) => {
 });
 app.get('/favicon.ico', (req, res) => res.status(204).end());
 // Public storefront truoc (khong auth NV) — phai mount truoc cac router authenticate
+app.use('/api/public/vnpay', require('./public/vnpay').router);
+app.use('/api/public/payos', require('./public/payos'));
 app.use('/api/public', publicCatalog);
 app.use('/api/public/customer', publicCustomer);
 app.use('/api/public', publicOrders);
