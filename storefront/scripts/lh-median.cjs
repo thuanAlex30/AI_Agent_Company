@@ -14,7 +14,7 @@ const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applic
 const ROUTES = [
   { path: '/', name: 'Home' },
   { path: '/san-pham', name: 'Catalog' },
-  { path: '/san-pham/ca-phe-sua', name: 'Detail' },
+  { path: '/san-pham/bac-xiu-da', name: 'Detail' },
   { path: '/thanh-toan', name: 'Checkout' },
 ];
 

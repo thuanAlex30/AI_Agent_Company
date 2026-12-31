@@ -3,7 +3,7 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import { getProduct, getProducts } from '../services/api.js';
 import { fmtVND, lineAmount } from '../utils/format.js';
 import { imageUrls } from '../utils/media.js';
-import { addToCart, getCart, useCart, MAX_LINES, MAX_QTY } from '../store/cart.js';
+import { addToCart, getCart, getCartGeneration, useCart, MAX_LINES, MAX_QTY } from '../store/cart.js';
 import QuantityInput from '../components/ui/QuantityInput.jsx';
 import PriceTag from '../components/ui/PriceTag.jsx';
 import Badge from '../components/ui/Badge.jsx';
@@ -15,8 +15,9 @@ import ProductMedia from '../components/ProductMedia.jsx';
 import ProductCard, {badgeLabel} from '../components/ProductCard.jsx';
 import usePageMeta from '../hooks/usePageMeta.js';
 import useStickyCta from '../hooks/useStickyCta.js';
+import { CAFE_CATS } from '../components/CafeHeader.jsx';
 
-const CAT_LABEL = { cafe: 'Cà phê', tra: 'Trà', banh: 'Bánh' };
+const CAT_LABEL = Object.fromEntries(CAFE_CATS.map(({ key, label }) => [key, label]));
 
 export default function Detail({ toast }) {
   const { slug } = useParams();
@@ -107,7 +108,10 @@ function Product({slug,toast}) {
   const estimate = fmtVND(lineAmount(p.price, count));
   async function add(immediate = false) {
     if (out) return;
-    if (!await addToCart(p.sku, count, undefined, max)) {
+    const generation = getCartGeneration();
+    const added = await addToCart(p.sku, count, undefined, max);
+    if (generation !== getCartGeneration()) return;
+    if (!added) {
       const inCart = getCart().find(i => i.sku === p.sku)?.qty || 0;
       if (inCart + count > max) return toast.error('Mỗi đơn có thể chọn tối đa ' + max + ' phần của món này.');
       return toast.error(`Giỏ đã đủ ${MAX_LINES} món khác nhau.`);
@@ -122,7 +126,7 @@ function Product({slug,toast}) {
   return (
     <div className="cf-page cafe-scope cafe-detail-page">
       <nav className="crumb" aria-label="Đường dẫn">
-        <Link to="/demo-fb">BizOps Café</Link> / <Link to="/san-pham">Thực đơn</Link> /{' '}
+        <Link to="/">BizOps Café</Link> / <Link to="/san-pham">Thực đơn</Link> /{' '}
         {(p.is_combo || CAT_LABEL[p.category]) && <><Link to={`/san-pham?category=${p.is_combo ? 'combo' : p.category}`}>{catLabel}</Link> / </>}
         <span aria-current="page">{p.name}</span>
       </nav>

@@ -20,7 +20,7 @@ export function ForgotPassword({ toast }) {
   const [err, setErr] = useState('');
   const [emailError, setEmailError] = useState('');
 
-  usePageMeta('Quên mật khẩu', 'Đặt lại mật khẩu tài khoản khách hàng BizOps AI.');
+  usePageMeta('Quên mật khẩu', 'Đặt lại mật khẩu tài khoản khách hàng BizOps Café.');
 
   async function submit(e) {
     e.preventDefault();

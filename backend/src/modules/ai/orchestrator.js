@@ -236,6 +236,7 @@ async function finishEvent(id, options) {
 }
 
 async function settleEvent(id, { ok, error = null, claim = null, cancelled = false, permanent = false } = {}) {
+  if (error) error = logger.redactMeta(String(error));
   // finishEvent luon yeu cau claim that (owner + generation). Khong co => tu choi.
   if (!claim || String(claim.id) !== String(id) || !claim.locked_by || claim.locked_generation == null) {
     logger.warn('finishEvent tu choi: thieu claim/fence', { event: id });
@@ -665,6 +666,7 @@ async function handleAgentFinding(ev) {
 // Keep plan status for API clients. Outcome describes delivery, independently
 // of whether the new plan has already finished.
 async function processEvent(ev, signal) {
+  const started = Date.now();
   const stale = { status: 'stale', outcome: 'stale' };
   let renewing = null;
   let lost = false;
@@ -697,8 +699,9 @@ async function processEvent(ev, signal) {
   if (failure?.code === 'COMMIT_UNKNOWN') throw failure;
   if (lost || result?.stale || failure?.code === 'STALE_CLAIM') return stale;
   const cancelled = !!signal?.aborted && !result;
-  const error = failure && !cancelled ? String(failure.message || failure).slice(0, 200) : null;
-  if (error) logger.error('ai event fail', { event_id: ev.id, code: failure.code });
+  const error = failure && !cancelled ? logger.redactMeta(String(failure.message || failure)).slice(0, 200) : null;
+  if (error) logger.error('ai event fail', { event_id:ev.id, type:ev.event_type, attempt:ev.attempts,
+    order_id:ev.entity_type === 'orders' ? ev.entity_id : undefined, code:failure.code, duration_ms:Date.now()-started });
   // Only the conditional UPDATE can confirm ownership at acknowledgement.
   const permanent = ['AUTH', 'FORBIDDEN', 'VALIDATION', 'CONFLICT'].includes(failure?.code);
   const settled = await settleEvent(ev.id, { ok: !!result && !failure, claim: ev, error, cancelled, permanent });

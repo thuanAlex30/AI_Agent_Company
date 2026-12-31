@@ -141,9 +141,9 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
       {(onSearch || onOpenPalette) && (
         <div className="top-search-group">
           {onOpenPalette && (
-            <button type="button" className="palette-trigger" onClick={onOpenPalette} aria-label={`Mở bảng lệnh (${commandShortcut})`} aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog" title={`Bảng lệnh · ${commandShortcut}`}>
+            <button type="button" className="palette-trigger" onClick={onOpenPalette} aria-label={`Tìm nhanh ${commandShortcut} – Mở bảng lệnh`} aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog" title={`Bảng lệnh · ${commandShortcut}`}>
               <Icon name="search" size={15} />
-              <span className="palette-trigger-text">Tìm nhanh</span>
+              <span className="palette-trigger-text">Tìm nhanh</span>{' '}
               <kbd aria-hidden="true">{commandShortcut}</kbd>
             </button>
           )}
@@ -185,9 +185,10 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
         <div className="pop-wrap" ref={accountRef} onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setAccountOpen(false);
         }}>
-          <button ref={accountBtnRef} type="button" className="account-btn" aria-label={`Tài khoản ${user?.username || ''}`} aria-expanded={accountOpen} aria-controls={accountOpen ? 'account-menu' : undefined} onClick={() => setAccountOpen((v) => !v)}>
+          <button ref={accountBtnRef} type="button" className="account-btn" aria-expanded={accountOpen} aria-controls={accountOpen ? 'account-menu' : undefined} onClick={() => setAccountOpen((v) => !v)}>
             <span className="avatar" aria-hidden="true">{initial}</span>
-            <span className="account-text">
+            <span className="sr-only">Tài khoản {user?.username} {role}</span>
+            <span className="account-text" aria-hidden="true">
               <b>{user?.username}</b>
               <em>{role}</em>
             </span>

@@ -201,15 +201,19 @@ function recordPayment(conn, input, user) {
   return postPayment(conn,input,user);
 }
 
-async function reverseReceivable(conn, debt, order, actor) {
-  const amount = Number(debt.paid);
+async function reverseReceivable(conn, debt, order, actor, amount = Number(debt.paid), partialKey = null) {
+  const paid = Number(debt.paid);
   if (!conn || !actor || debt.type !== 'receivable' || String(debt.order_id) !== String(order.id) || String(debt.customer_id) !== String(order.customer_id) ||
-      !Number.isSafeInteger(amount) || amount <= 0 || !['paid','partial'].includes(order.payment_status))
+      !Number.isSafeInteger(paid) || !Number.isSafeInteger(amount) || amount <= 0 || amount > paid ||
+      (amount < paid && !partialKey) || !['paid','partial'].includes(order.payment_status))
     throw new AppError('CONFLICT','Không thể đảo khoản thu này.',409);
   const net = await conn.get('SELECT COALESCE(SUM(amount),0) AS paid FROM payments WHERE debt_id=? AND order_id=?',[debt.id,order.id]);
-  if (Number(net.paid) !== amount) throw new AppError('CONFLICT','Số dư không khớp sổ thanh toán.',409);
+  if (Number(net.paid) !== paid) throw new AppError('CONFLICT','Số dư không khớp sổ thanh toán.',409);
+  // Keep the original key reserved for closing the order, even when a
+  // partial refund consumes the entire balance of one receivable.
+  const legKey = 'refund-ledger-'+order.id+'-'+debt.id;
   return postPayment(conn,{debt_id:debt.id,order_id:order.id,amount:-amount,method:'cash',actor,
-    note:'REFUND_LEDGER_ONLY '+order.code, idempotency_key:'refund-ledger-'+order.id+'-'+debt.id});
+    note:'REFUND_LEDGER_ONLY '+order.code, idempotency_key:partialKey ? legKey+'-partial-'+partialKey : legKey});
 }
 
 function replayPayment(row, expected) {

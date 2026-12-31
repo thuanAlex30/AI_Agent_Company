@@ -25,8 +25,13 @@ it('keeps purchase lines after validation and submits ordered quantities', async
   });
   render(<OpsTab toast={noop} permissions={['products.read','purchase_orders.read','po.write']} />);
   await userEvent.type(await screen.findByLabelText(/Mã đơn mua/), 'PO1');
-  await userEvent.type(screen.getByLabelText(/Giá trị \(VND\)/), '300');
-  await userEvent.click(screen.getByRole('button',{name:'Tạo đơn mua'}));
+  const amount = screen.getByLabelText(/Giá trị \(VND\)/);
+  const create = screen.getByRole('button',{name:'Tạo đơn mua'});
+  fireEvent.change(amount, {target:{value:'300.00000000000001'}});
+  expect(create).toBeDisabled();
+  await userEvent.clear(amount);
+  await userEvent.type(amount, '300');
+  await userEvent.click(create);
   await userEvent.click(await screen.findByRole('button',{name:'Thêm sản phẩm'}));
   await userEvent.selectOptions(screen.getByLabelText('Sản phẩm 1'), 'C1');
   const quantity = () => screen.getByLabelText('Số lượng đặt 1');

@@ -117,7 +117,7 @@ export default function Catalog({toast, searchPage=false}) {
   const activePrice = PRICES.find(price => price.value === query.get('price'));
   const canReset = Boolean(search || activePrice || query.has('category') || query.has('sort'));
   const title = searchPage ? 'Tìm món' : 'Thực đơn';
-  usePageMeta(title, 'Xem cà phê, trà, bánh và combo của BizOps Café theo danh mục, giá hoặc tên món.');
+  usePageMeta(title, 'Tìm cà phê, trà, nước trái cây, bánh, món nhẹ và combo theo tên hoặc mức giá.');
   useEffect(() => {
     if (!valid) setParams(update(params,'page',''),{replace:true});
     return () => clearTimeout(timer.current);
@@ -158,10 +158,10 @@ export default function Catalog({toast, searchPage=false}) {
   }
   const clear = () => apply(new URLSearchParams());
   return <div className="cf-page catalog-page">
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <span aria-current="page">{title}</span></nav>
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / <span aria-current="page">{title}</span></nav>
     <header className="shop-page-head cafe-page-head catalog-head">
       <h1>{title}</h1>
-      <p>{searchPage ? 'Tìm theo tên, sau đó thu hẹp kết quả theo danh mục và mức giá.' : 'Cà phê, trà, bánh và combo cho giờ nghỉ hoặc buổi gặp mặt.'}</p>
+      <p>{searchPage ? 'Tìm theo tên, sau đó thu hẹp kết quả theo danh mục và mức giá.' : 'Cà phê, trà, nước trái cây, bánh, món nhẹ và combo cho giờ nghỉ hoặc buổi gặp mặt.'}</p>
     </header>
     <div className="cafe-cats catalog-categories" role="group" aria-label="Danh mục thực đơn">
       {CATEGORIES.map(({value,label}) => <button key={value} type="button"

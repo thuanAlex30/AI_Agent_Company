@@ -189,7 +189,7 @@ function LookupForm({initial, confirmation, toast, account, authReady, receiptNe
   }
   const tokenReady = token && code === initial && !contact;
   return <div className="cf-page order-page purchase-order-page">
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / {title}</nav>
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / {title}</nav>
     <header className="shop-page-head"><h1>{title}</h1>
       <p>{confirmation ? data ? 'Lưu mã đơn để theo dõi tiến trình và xem hướng dẫn thanh toán.' : 'Kiểm tra tiến trình xử lý và thanh toán của đơn hàng.' : 'Dùng mã đơn và thông tin liên hệ đã nhập khi đặt món.'}</p>
     </header>

@@ -265,12 +265,20 @@ router.post('/orders/:id/cancel', requireScoped('orders.write'), async (req, res
 });
 router.post('/orders/:id/refund', requireScoped('orders.write'), async (req, res) => {
   try {
-    const key = req.headers['idempotency-key'] ?? req.body?.idempotency_key;
-    if (key != null && (typeof key !== 'string' || !key.trim() || key.length > 128))
-      throw new AppError('VALIDATION', 'Mã hoàn tiền không hợp lệ.', 400);
+    // An unparsed amount must never fall through to the no-body full refund.
+    const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'];
+    if ((hasBody && !req.is('application/json')) || Object.keys(req.query).length)
+      throw new AppError('VALIDATION', 'Gửi thông tin hoàn tiền trong nội dung JSON.', 400);
+    const body = req.body ?? {};
+    if (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['amount','idempotency_key'].includes(k)))
+      throw new AppError('VALIDATION', 'Nội dung hoàn tiền không hợp lệ.', 400);
+    const header = req.headers['idempotency-key'];
+    if ('idempotency_key' in body && (typeof body.idempotency_key !== 'string' || (header != null && header !== body.idempotency_key)))
+      throw new AppError('VALIDATION', 'Mã hoàn tiền không hợp lệ hoặc không khớp.', 400);
+    const key = header ?? body.idempotency_key;
     return ok(res, await tx(async c => {
       await assertBusinessScope(c, req.user, 'orders', req.params.id);
-      return salesService.refundOrder(c, req.params.id, req.user.username, actorId(req.user), key);
+      return salesService.refundOrder(c, req.params.id, req.user.username, actorId(req.user), key, body.amount);
     }));
   } catch (e) { return fail(res, e); }
 });

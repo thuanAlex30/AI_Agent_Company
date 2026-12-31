@@ -99,6 +99,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   const [lastSynced, setLastSynced] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [prefsError, setPrefsError] = useState(null);
+  const [shownIdentity, setShownIdentity] = useState(identity);
   // id thong bao vua den (dung de lam noi dong trong danh sach, khong reload).
   const [lastEvent, setLastEvent] = useState(null);
   const seenRef = useRef(new Set());
@@ -116,6 +117,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   const refreshTimer = useRef(null);
   const lifecycle = useRef(null);
   const history = useRef(null);
+  const pendingRead = useRef(new Map());
 
   const cursorRef = useRef(0);
   const connectRef = useRef(() => {});
@@ -361,6 +363,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   useEffect(() => {
     if (identityRef.current === identity) return;
     identityRef.current = identity;
+    setShownIdentity(identity);
     lastChime.current = -Infinity;
     epochRef.current += 1; // vo hieu hoa moi response cua identity cu
     setItems([]);
@@ -391,6 +394,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     }
     const sync = makeSync(identity);
     const controller = new AbortController();
+    const pending = pendingRead.current;
     lifecycle.current = controller;
     syncRef.current = sync;
     // ESLint react-hooks/set-state-in-effect: reload()/loadPrefs() cap nhat
@@ -446,6 +450,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
     return () => {
       controller.abort();
       history.current?.abort();
+      pending.clear();
       clearTimeout(timerRef.current);
       clearTimeout(refreshTimer.current);
       refreshTimer.current = null;
@@ -460,39 +465,38 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
   }, [enabled, identity]);
 
   const markRead = useCallback(async (id) => {
-    const target = items.find((n) => n.id === id);
+    if (!lifecycle.current || lifecycle.current.signal.aborted) return false;
+    const target = itemsRef.current.find((n) => n.id === id);
     if (target?.read_at) return true;
+    if (!target || pendingRead.current.has(id)) return false;
     const epoch = epochRef.current;
+    pendingRead.current.set(id, epoch);
     loadId.current++;
     setLoading(false);
-    // Optimistic: badge giam ngay, quay lai neu API loi.
+    // The server snapshot resolves failures because a lost response can follow a commit.
     setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n)));
     setUnread((c) => Math.max(0, c - 1));
     try { await api(`/api/notifications/${id}/read`, { method: 'POST', body: '{}' }); if (epoch === epochRef.current) { syncRef.current?.post({ type: 'read', id }); reconcile(); return true; } } catch (error) {
       if (epoch !== epochRef.current) return;
-      setItems((cur) => cur.map((n) => (n.id === id ? { ...n, read_at: null } : n)));
-      setUnread((c) => c + 1);
+      reconcile();
       onErrorRef.current?.(friendlyErr(error));
+    } finally {
+      if (pendingRead.current.get(id) === epoch) pendingRead.current.delete(id);
     }
-  }, [items, reconcile]);
+  }, [reconcile]);
 
   const markAllRead = useCallback(async () => {
     const epoch = epochRef.current;
     loadId.current++;
     setLoading(false);
-    const snapshot = items;
-    const prevUnread = unread;
     setItems((cur) => cur.map((n) => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
     setUnread(0);
     try { await api('/api/notifications/read-all', { method: 'POST', body: '{}' }); if (epoch === epochRef.current) { syncRef.current?.post({ type: 'resync' }); reconcile(); } } catch (error) {
       if (epoch !== epochRef.current) return;
-      const before = new Map(snapshot.map(n => [n.id, n]));
-      setItems(cur => cur.map(n => before.get(n.id) || n));
-      setUnread(c => c + prevUnread);
       reconcile();
       onErrorRef.current?.(friendlyErr(error));
     }
-  }, [items, unread, reconcile]);
+  }, [reconcile]);
 
   const remove = useCallback(async (id) => {
     const epoch = epochRef.current;
@@ -509,8 +513,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
       return true;
     } catch (error) {
       if (epoch !== epochRef.current) return false;
-      setItems(cur => target && !cur.some(n => n.id === id) ? [target, ...cur].slice(0, MAX_KEEP) : cur);
-      if (target && !target.read_at) setUnread(c => c + 1);
+      reconcile();
       onErrorRef.current?.(friendlyErr(error));
       return false;
     }
@@ -537,7 +540,7 @@ export function useNotifications({ enabled = true, identity = '', onNotify, onEr
 
   // Khi khong dang nhap, hien that trang thai idle thay vi gia tri con ton
   // tu phien truoc (logout phan biet ro voi mat mang).
-  const show = enabled && identityRef.current === identity;
+  const show = enabled && shownIdentity === identity;
   const shownState = show ? state : 'idle';
 
   return useMemo(() => ({

@@ -87,15 +87,3 @@ export function todayISO(d = new Date()) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-// dem nguoc den 9h sang hom nay (flash-sale combo)
-export function flashLeft() {
-  const now = new Date();
-  const end = new Date(now);
-  end.setHours(9, 0, 0, 0);
-  if (end <= now) end.setDate(end.getDate() + 1);
-  const s = Math.floor((end - now) / 1000);
-  const h = String(Math.floor(s / 3600)).padStart(2, '0');
-  const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-  const ss = String(s % 60).padStart(2, '0');
-  return `${h}:${m}:${ss}`;
-}

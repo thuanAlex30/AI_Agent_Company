@@ -166,8 +166,9 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
     });
   }
   const selected = stock.find(p => p.sku === sku);
-  const validStock = selected && !stockError && !error && !refreshing && Number.isSafeInteger(Number(qty)) &&
+  const validStock = selected && !stockError && !error && !refreshing && /^-?[0-9]+$/.test(qty) && Number.isSafeInteger(Number(qty)) &&
     (adjust ? Number(qty) !== 0 && reason.trim() : Number(qty) > 0);
+  const validPoAmount = /^[0-9]+$/.test(poAmt) && Number.isSafeInteger(Number(poAmt)) && Number(poAmt) > 0;
   const shortage = selected?.stock != null && Math.abs(Number(qty)) > Number(selected.stock);
   const stockBusy = m.busy || !!operation.pending || !validStock;
   function openStock(kind) {
@@ -258,10 +259,10 @@ export default function OpsTab({ toast, permissions, scope, unconfirmedRequests 
           </SectionCard>}
 
           {canWritePo && <SectionCard id="ops-create" command="Mở Tạo đơn mua" title="Tạo đơn mua" desc="Đơn mới được lưu ở trạng thái nháp trước khi phê duyệt.">
-            <form data-unsaved={!!(poCode || poAmt) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && Number.isSafeInteger(Number(poAmt)) && Number(poAmt) > 0 && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
+            <form data-unsaved={!!(poCode || poAmt) || undefined} className="row" onSubmit={(e) => { e.preventDefault(); if (poCode.trim() && validPoAmount && !operation.pending) setConfirm({ kind: 'po', payload: { code: poCode.trim(), amt: Number(poAmt), idem: uuid() } }); }}>
               <FormField label="Mã đơn mua"><input className="input" value={poCode} onChange={(e) => setPoCode(e.target.value)} required /></FormField>
               <FormField label="Giá trị (VND)"><input className="input" value={poAmt} onChange={(e) => setPoAmt(e.target.value)} type="number" min="1" required /></FormField>
-              <button className="btn" type="submit" disabled={m.busy || !!operation.pending || !Number.isSafeInteger(Number(poAmt)) || Number(poAmt) <= 0}>Tạo đơn mua</button>
+              <button className="btn" type="submit" disabled={m.busy || !!operation.pending || !validPoAmount}>Tạo đơn mua</button>
             </form>
           </SectionCard>}
         </div>

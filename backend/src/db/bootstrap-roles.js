@@ -119,6 +119,7 @@ async function applyRoles(c,config) {
         GRANT USAGE ON SCHEMA public TO ${role};
         GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${role};
         GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};
+        GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ${role};
         ALTER ROLE ${role} SET default_transaction_read_only = on`);
     }
     await verifyCatalog(c,config);
@@ -140,6 +141,7 @@ async function verify(c,config) {
       await client.query('SELECT id FROM orders LIMIT 0');
       if (name === config.backup) {
         await client.query('SELECT id FROM public.audit_log LIMIT 0');
+        await client.query('SELECT system_identifier FROM pg_catalog.pg_control_system()');
         continue;
       }
       if (index === 1) {

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { addToCart, getCart, MAX_QTY, MAX_LINES } from '../store/cart.js';
+import { addToCart, getCart, getCartGeneration, MAX_QTY, MAX_LINES } from '../store/cart.js';
 import highlight from '../utils/highlight.js';
 import PriceTag from './ui/PriceTag.jsx';
 import Badge from './ui/Badge.jsx';
@@ -21,7 +21,9 @@ function ProductCard({ p, toast, highlight: query, priority = false, heading: He
 
   async function handleAdd() {
     if (out) return;
+    const generation = getCartGeneration();
     const added = await addToCart(p.sku, 1, undefined, max);
+    if (generation !== getCartGeneration()) return;
     if (added) {
       toast.success(`Đã thêm ${p.name} vào giỏ.`);
       return;

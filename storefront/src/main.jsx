@@ -29,7 +29,6 @@ import './styles/landing.css';
 // override transition/animation tĩnh đã có (không dùng !important).
 import './styles/motion.css';
 import './styles/premium.css';
-import './styles/three.css';
 // Commerce surfaces 2.0 (art san pham, gio hang, tai khoan, checkout summary)
 import './styles/commerce.css';
 // BizOps Café: nhan dien thuong mai F&B (header/footer/trang mua hang rieng).
@@ -60,10 +59,7 @@ const container = document.getElementById('root');
 function preloadRouteChunk() {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   const MAP = {
-    '/': () => import('./pages/Landing.jsx'),
-    '/nen-tang': () => import('./pages/NenTang.jsx'),
-    '/ai-agent': () => import('./pages/AiAgent.jsx'),
-    '/demo-fb': () => import('./pages/DemoFb.jsx'),
+    '/': () => import('./pages/Home.jsx'),
     '/san-pham': () => import('./pages/Catalog.jsx'),
     '/dich-vu': () => import('./pages/Services.jsx'),
     '/gio': () => import('./pages/Cart.jsx'),

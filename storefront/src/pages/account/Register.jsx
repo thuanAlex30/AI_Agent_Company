@@ -18,7 +18,7 @@ export default function Register({ toast }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
 
-  usePageMeta('Đăng ký', 'Tạo tài khoản khách hàng BizOps AI để lưu địa chỉ nhận hàng và theo dõi đơn.');
+  usePageMeta('Đăng ký', 'Tạo tài khoản khách hàng BizOps Café để lưu địa chỉ nhận hàng và theo dõi đơn.');
 
   function validate(form) {
     const e = {};

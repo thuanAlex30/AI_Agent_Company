@@ -21,14 +21,16 @@ async function getOverview(conn) {
 
   out.sales = await safe(async () => {
     const rev = await c.get('SELECT COALESCE(SUM(amount),0) s, COUNT(*) co FROM orders WHERE order_date >= ? AND ' + APPROVED_REVENUE_SQL, [sinceVN(30)]);
-    const won = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='won'");
-    const lost = await c.get("SELECT COUNT(*) c FROM leads WHERE stage='lost'");
-    const w = Number(won?.c || 0), l = Number(lost?.c || 0);
-    const win_rate = (w + l) ? Math.round(w / (w + l) * 1000) / 10 : null;
-    const r1 = await c.get('SELECT COUNT(DISTINCT customer_id) c FROM orders WHERE ' + APPROVED_REVENUE_SQL);
-    const r2 = await c.get('SELECT COUNT(*) c FROM (SELECT customer_id FROM orders WHERE ' + APPROVED_REVENUE_SQL + ' GROUP BY customer_id HAVING COUNT(*) >= 2) AS repeat_customers');
-    const retention = Number(r1?.c || 0) ? Math.round(Number(r2?.c || 0) / Number(r1.c) * 1000) / 10 : null;
-    return { revenue30d: Number(rev?.s || 0), orders30d: Number(rev?.co || 0), win_rate, retention };
+    const {won, lost} = await c.get(`SELECT COUNT(*) FILTER (WHERE stage='won') AS won,
+      COUNT(*) FILTER (WHERE stage='lost') AS lost FROM leads`);
+    const win_rate = won + lost ? Math.round(won / (won + lost) * 1000) / 10 : null;
+    const {customers, returning_customers} = await c.get(`SELECT COUNT(*) AS customers,
+      COUNT(*) FILTER (WHERE orders_count >= 2) AS returning_customers FROM (
+      SELECT customer_id, COUNT(*) AS orders_count FROM orders
+      WHERE customer_id IS NOT NULL AND ${APPROVED_REVENUE_SQL} GROUP BY customer_id
+    ) counts`);
+    const retention = customers ? Math.round(returning_customers / customers * 1000) / 10 : null;
+    return { revenue30d: rev.s, orders30d: rev.co, win_rate, retention };
   });
 
   out.marketing = await safe(async () => {
@@ -39,14 +41,14 @@ async function getOverview(conn) {
   });
 
   out.cskh = await safe(async () => {
-    const open = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing')");
-    // Compare TIMESTAMPTZ against the database instant at this read, even in a long transaction.
-    const breach = await c.get("SELECT COUNT(*) c FROM tickets WHERE status IN ('open','processing') AND sla_due < statement_timestamp()");
-    const csat = await c.get('SELECT AVG(stars) a, COUNT(*) c FROM ratings');
-    const res = await c.get("SELECT COUNT(*) c, COALESCE(SUM(reopen_count),0) s FROM tickets WHERE status IN ('resolved','closed')");
-    const rc = Number(res?.c || 0), rs = Number(res?.s || 0);
-    const fcr = rc ? Math.round((rc - Math.min(rs, rc)) / rc * 1000) / 10 : null;
-    return { open: Number(open?.c || 0), sla_breach: Number(breach?.c || 0), csat_avg: csat?.a ? Math.round(Number(csat.a) * 100) / 100 : null, fcr };
+    const stats = await c.get(`SELECT COUNT(*) FILTER (WHERE status IN ('open','processing')) AS open,
+      COUNT(*) FILTER (WHERE status IN ('open','processing') AND sla_due < statement_timestamp()) AS sla_breach,
+      COUNT(*) FILTER (WHERE status IN ('resolved','closed')) AS resolved,
+      COUNT(*) FILTER (WHERE status IN ('resolved','closed') AND reopen_count > 0) AS reopened,
+      (SELECT AVG(stars) FROM ratings) AS csat FROM tickets`);
+    const {open, sla_breach, resolved, reopened, csat} = stats;
+    const fcr = resolved ? Math.round((resolved - reopened) / resolved * 1000) / 10 : null;
+    return { open, sla_breach, csat_avg:csat == null ? null : Math.round(Number(csat) * 100) / 100, fcr };
   });
 
   out.ops = await safe(async () => {
@@ -65,12 +67,13 @@ async function getOverview(conn) {
   });
 
   out.it = await safe(async () => {
-    const open = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE status IN ('open','fixing')");
-    const p1 = await c.get("SELECT COUNT(*) c FROM it_incidents WHERE severity='p1' AND status IN ('open','fixing')");
-    const mttr = await c.get('SELECT AVG(mttr_min) a FROM it_incidents WHERE mttr_min IS NOT NULL');
+    const {open, p1_open, mttr} = await c.get(`SELECT
+      COUNT(*) FILTER (WHERE status IN ('open','fixing')) AS open,
+      COUNT(*) FILTER (WHERE severity='p1' AND status IN ('open','fixing')) AS p1_open,
+      AVG(mttr_min) AS mttr FROM it_incidents`);
     // P0-05: bo cong thuc uptime tu nghi ra (truoc day Math.max(90, 100 - ...)).
     // Khong co du lieu monitoring => null, khong bia con so.
-    return { open: Number(open?.c || 0), p1_open: Number(p1?.c || 0), mttr_min: mttr?.a ? Math.round(Number(mttr.a)) : null, uptime_estimate: null, note: 'Chua co du lieu uptime that (can monitoring).' };
+    return { open, p1_open, mttr_min: mttr == null ? null : Math.round(Number(mttr)), uptime_estimate: null, note: 'Chua co du lieu uptime that (can monitoring).' };
   });
 
   out.legal = await safe(async () => {
@@ -80,11 +83,10 @@ async function getOverview(conn) {
   });
 
   out.qa = await safe(async () => {
-    const total = await c.get('SELECT COUNT(*) c FROM qa_checks');
-    const fail = await c.get("SELECT COUNT(*) c FROM qa_checks WHERE result='fail'");
-    const repeat = await c.get('SELECT COUNT(*) c FROM qa_checks WHERE repeat_of IS NOT NULL');
-    const t = Number(total?.c || 0);
-    return { total: t, fail: Number(fail?.c || 0), defect_rate: t ? Math.round(Number(fail?.c || 0) / t * 1000) / 10 : 0, repeat: Number(repeat?.c || 0) };
+    const {total,fail,repeat} = await c.get(`SELECT COUNT(*) AS total,
+      COUNT(*) FILTER (WHERE result='fail') AS fail,
+      COUNT(*) FILTER (WHERE repeat_of IS NOT NULL) AS repeat FROM qa_checks`);
+    return { total, fail, defect_rate:total ? Math.round(fail / total * 1000) / 10 : null, repeat };
   });
 
   out.product = await safe(async () => {
@@ -115,7 +117,10 @@ function dailyBrief(ov) {
     if (part?.status === 'forbidden') return 'không có quyền';
     if (part?.status === 'stale') return 'đã cũ';
     if (!part || part.status === 'unavailable') return 'không khả dụng';
-    return part[key] == null ? 'chưa có dữ liệu' : Number(part[key]).toLocaleString('vi-VN') + suffix;
+    const value = part[key];
+    if (value == null || value === '') return 'chưa có dữ liệu';
+    const numeric = typeof value === 'string' && /^-?\d+$/.test(value) ? BigInt(value) : Number(value);
+    return typeof numeric === 'bigint' || Number.isFinite(numeric) ? numeric.toLocaleString('vi-VN') + suffix : 'không khả dụng';
   };
   L.push(`- Doanh thu 30 ngày ${field(ov.sales,'revenue30d','đ')} | Đơn ${field(ov.sales,'orders30d')} | Win-rate ${field(ov.sales,'win_rate','%')} | Retention ${field(ov.sales,'retention','%')}`);
   L.push(`- AR ${field(ov.finance,'ar_total','đ')} | Quá hạn ${field(ov.finance,'ar_overdue','đ')} | DSO ${field(ov.finance,'dso',' ngày')} | Tồn thấp ${field(ov.ops,'stock_low')} | Trễ SLA ${field(ov.cskh,'sla_breach')}`);

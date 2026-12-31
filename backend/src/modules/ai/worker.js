@@ -220,7 +220,7 @@ async function releaseClaim(id, task = null) {
 
 /** Retry or escalate atomically, including the fenced release. */
 async function noteFailure(task, reason, { retryable = true } = {}) {
-  const msg = String(reason || '').slice(0, 500);
+  const msg = logger.redactMeta(String(reason || '')).slice(0, 500);
   try {
     return await db.tx(async (c) => {
       const current = await tasks.lockWorkerClaim(c, task.id, fenceOf(task));
@@ -528,12 +528,14 @@ async function runOnce({ limit = 10, signal } = {}) {
     const t = await claimTask(cand.id, { executable: true });
     if (!t) continue;
     if (t.plan_id) planIds.add(t.plan_id);
+    const started = Date.now();
     try {
       const r = await runTask(t, { signal });
       // Gan plan_id de vong replanning biet plan nao vua that bai (khong doan).
       results.push({ ...r, plan_id: t.plan_id || null });
     } catch (e) {
-      logger.error('ai task worker fail', { task: t.id, code: e.code });
+      logger.error('ai task worker fail', { task:t.id, plan_id:t.plan_id, generation:t.claim_generation,
+        attempts:t.attempts, code:e.code, duration_ms:Date.now()-started });
       if (e.code === 'COMMIT_UNKNOWN') {
         results.push({ task_id:t.id, status:'unknown', reason:e.code, plan_id:t.plan_id });
         continue;

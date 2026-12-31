@@ -1,35 +1,4 @@
-// utils/cafePhotoMap.js — Resolver ảnh sản phẩm tập trung (Storefront 2.0).
-//
-// Thứ tự ưu tiên:
-// 1. Ảnh thật trong DB (API trả `images`, gồm URL tuyệt đối/http(s) và
-//    đường dẫn gốc được máy chủ phục vụ như /media/...). Các đường dẫn
-//    legacy /img/* không có file được phục vụ ở đâu cả (không có trong
-//    public/, backend không static-serve) nên bị loại khỏi nhóm này —
-//    chúng chỉ là đường dẫn chết trong seed cũ, không phải ảnh thật.
-// 2. Ảnh local map chính xác theo SKU/slug đã biết (data demo seed).
-// 3. Ảnh minh họa theo NHÓM danh mục (pool local trong cafePhotos.js),
-//    xoay vòng ổn định theo SKU+tên để các món khác nhau không trùng ảnh
-//    đầu tiên, và mỗi món có tiễn gallery nhiều ảnh khác nhau.
-// 4. Không còn nhóm phù hợp -> [] để UI hiện placeholder tối giản.
-//
-// Không sinh URL bằng cách đoán tên file; mọi URL đều là tài sản local có
-// thật trong public/media/cafe/ hoặc URL do API cung cấp.
-import { CAFE_PHOTOS } from './cafePhotos.js';
 import { cleanImageUrl } from './media.js';
-
-// SKU/slug demo đã biết trong seed-storefront (backend/seed-storefront.cjs).
-const SKU_PHOTOS = {
-  'CF-SUA-01': '/media/cafe/photo-1509042239860-f550ce710b93.jpg',
-  'TRA-DAO-01': '/media/cafe/photo-1576092768241-dec231879fc3.jpg',
-  'BANH-01': '/media/cafe/photo-1565958011703-44f9829ba187.jpg',
-  'COMBO-SANG': '/media/cafe/photo-1512621776951-a57141f2eefd.jpg',
-};
-const SLUG_PHOTOS = {
-  'ca-phe-sua': SKU_PHOTOS['CF-SUA-01'],
-  'tra-dao': SKU_PHOTOS['TRA-DAO-01'],
-  'banh-ngot': SKU_PHOTOS['BANH-01'],
-  'combo-sang': SKU_PHOTOS['COMBO-SANG'],
-};
 
 function norm(s) {
   return String(s || '')
@@ -38,15 +7,6 @@ function norm(s) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-}
-
-function hash32(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
 }
 
 const GROUP_RULES = [
@@ -108,39 +68,10 @@ function dbImageUrls(p) {
   return out;
 }
 
-/**
- * Nguồn của một URL so với sản phẩm: 'db' (ảnh thật của SKU) |
- * 'sku' (map chính xác theo SKU) | 'category' (minh họa theo nhóm) | ''.
- * Dùng để phân biệt rõ ảnh minh họa với ảnh thật trên PDP.
- */
 export function productImageSource(p, url) {
-  if (!p || !url) return '';
-  if (dbImageUrls(p).includes(url)) return 'db';
-  if (SKU_PHOTOS[p.sku] === url || SLUG_PHOTOS[p.slug] === url) return 'sku';
-  const pool = CAFE_PHOTOS[cafeGroup(p)] || [];
-  if (pool.includes(url)) return 'category';
-  return '';
+  return p && url && dbImageUrls(p).includes(url) ? 'db' : '';
 }
 
-/**
- * Danh sách ảnh hiển thị cho sản phẩm theo đúng thứ tự ưu tiên ở đầu file.
- * @param {object} p @param {number} max @returns {string[]}
- */
 export function resolveProductImages(p, max = 4) {
-  if (!p || max <= 0) return [];
-  const db = dbImageUrls(p);
-  if (db.length) return db.slice(0, max);
-
-  const out = [];
-  const push = (u) => { if (u && !out.includes(u)) out.push(u); };
-  push(SKU_PHOTOS[p.sku] || SLUG_PHOTOS[p.slug]);
-
-  const pool = CAFE_PHOTOS[cafeGroup(p)] || CAFE_PHOTOS.hotCoffee || [];
-  if (pool.length) {
-    const seed = hash32(`${p.sku || ''}|${p.name || ''}|${p.slug || ''}`);
-    for (let i = 0; i < pool.length && out.length < max; i++) {
-      push(pool[(seed + i) % pool.length]);
-    }
-  }
-  return out.slice(0, max);
+  return max > 0 ? dbImageUrls(p).slice(0, max) : [];
 }

@@ -15,6 +15,8 @@ const CATEGORY_PHOTOS = {
   tra: 'photo-1544787219-7f47ccb76574.jpg',
   banh: 'photo-1555507036-ab1f4038808a.jpg',
   combo: 'photo-1528735602780-2552fd46c7af.jpg',
+  'do-uong': 'photo-1551024709-8f23befc6f87.jpg',
+  'do-an': 'photo-1546069901-ba9599a7e63c.jpg',
 };
 
 function Combo({exclude}) {
@@ -26,13 +28,14 @@ function Combo({exclude}) {
     }).catch(() => {});
     return () => {live = false;};
   }, []);
-  const combo = items.find(p => p.is_combo && p.stock !== 'out_of_stock' && !exclude.includes(p.sku));
+  const combo = items.find(p => p.is_combo && !exclude.includes(p.sku));
   return combo ? <section className="cafe-feature" aria-labelledby="cafe-combo-title">
     <ProductMedia p={combo} ratio="wide"/>
     <div className="cafe-feature-copy">
       <h2 id="cafe-combo-title">{combo.name}</h2>
       {combo.description && <p>{combo.description}</p>}
       <PriceTag price={combo.price} originalPrice={combo.original_price}/>
+      {combo.stock === 'out_of_stock' && <p>Hết hàng</p>}
       <Link className="ui-btn btn-primary" to={'/san-pham/' + encodeURIComponent(combo.slug || combo.sku)}>
         Xem combo <Icon name="arrowRight" size={16}/>
       </Link>
@@ -40,7 +43,7 @@ function Combo({exclude}) {
   </section> : null;
 }
 export default function Home({toast}) {
-  usePageMeta('BizOps Café', 'Khám phá thực đơn cà phê, trà, bánh và trải nghiệm luồng đặt món của BizOps Café.');
+  usePageMeta('BizOps Café', 'Xem thực đơn cà phê, trà, bánh và các gói teabreak của BizOps Café.');
   const [params, setParams] = useSearchParams();
   const category = CAFE_CATS.find(c => c.key === params.get('category'))?.key || '';
   const [shown, setShown] = useState(null);
@@ -49,13 +52,12 @@ export default function Home({toast}) {
       <div className="cafe-hero-inner">
         <div className="cafe-hero-copy">
           <span className="cafe-hero-label">BizOps Café</span>
-          <h1 id="cafe-hero-title">Một chút <em>thảnh thơi.</em></h1>
-          <p>Cà phê, trà và bánh cho giờ nghỉ. Thử đặt món giao tận nơi hoặc nhận tại quán.</p>
+          <h1 id="cafe-hero-title">Cà phê cho <em>giờ nghỉ.</em></h1>
+          <p>Xem cà phê, trà, nước trái cây và bánh trong thực đơn.</p>
           <div className="cafe-hero-actions">
             <Link className="ui-btn btn-primary" to="/san-pham">Xem thực đơn <Icon name="arrowRight" size={16}/></Link>
             <Link className="ui-btn cafe-hero-secondary" to="/tra-cuu">Tra cứu đơn</Link>
           </div>
-          <small className="cafe-hero-note">Trải nghiệm đặt món mô phỏng</small>
         </div>
         <div className="cafe-hero-image" aria-hidden="true">
           <img src={CAFE_HERO} alt="" fetchpriority="high" onError={e => {e.currentTarget.hidden = true;}}/>
@@ -64,7 +66,7 @@ export default function Home({toast}) {
     </section>
     <section className="cafe-categories" aria-labelledby="cafe-categories-title">
       <div className="cafe-categories-inner">
-        <h2 id="cafe-categories-title">Chọn món theo gu</h2>
+        <h2 id="cafe-categories-title">Danh mục thực đơn</h2>
         <ul className="cafe-category-list">
           {CAFE_CATS.map(({key, label, to}) => <li key={key}>
             <Link className="cafe-category" to={to}>

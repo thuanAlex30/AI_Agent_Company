@@ -2,21 +2,16 @@
 //
 // B2 chia ma theo route (React.lazy + Suspense) — JS ban dau giam, cac trang tai ve sau
 import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { bootAuth } from './store/auth.js';
-import Layout, {isCommercePath} from './components/Layout.jsx';
+import Layout from './components/Layout.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { ToastProvider, useToast } from './components/ui/Toast.jsx';
 import { SkeletonCard, Skeleton } from './components/ui/Skeleton.jsx';
 import { OfflineBanner } from './components/ui/States.jsx';
 import usePageMeta from './hooks/usePageMeta.js';
-const Landing = lazy(() => import('./pages/Landing.jsx'));
-
-const DemoFb = lazy(() => import('./pages/DemoFb.jsx'));
-const NenTang = lazy(() => import('./pages/NenTang.jsx'));
-const AiAgent = lazy(() => import('./pages/AiAgent.jsx'));
-
+const Home = lazy(() => import('./pages/Home.jsx'));
 const Catalog = lazy(() => import('./pages/Catalog.jsx'));
 const Detail = lazy(() => import('./pages/Detail.jsx'));
 const Services = lazy(() => import('./pages/Services.jsx'));
@@ -44,9 +39,8 @@ function RouteFallback() {
   const {pathname} = useLocation();
   const products = ['/san-pham','/tim-kiem'].includes(pathname);
   const detail = pathname.startsWith('/san-pham/');
-  return <div className={(isCommercePath(pathname) ? 'cf-page' : 'container') + (products ? ' route-product-fallback' : '')} aria-busy="true" role="status" style={products ? {containerType:'inline-size'} : undefined}>
+  return <div className={'cf-page' + (products ? ' route-product-fallback' : '')} aria-busy="true" role="status" style={products ? {containerType:'inline-size'} : undefined}>
     <span className="sr-only">Đang tải trang…</span>
-    {pathname === '/demo-fb' && <Skeleton h="clamp(240px,28vw,440px)"/>}
     {detail ? <div className="pdp"><Skeleton h="auto" className="pmedia-hero"/><div className="skel-stack"><Skeleton h={32}/><Skeleton h={90}/><Skeleton h={44}/></div></div> :
       products ? <div className="commerce-grid">{[1,2,3,4,5,6].map(n => <SkeletonCard key={n}/>)}</div> :
         <div className="skel-stack"><Skeleton w="min(70%,320px)" h={32}/><Skeleton w="min(95%,560px)" h={120}/></div>}
@@ -67,7 +61,6 @@ function NotFound() {
 function Shell() {
   const toast = useToast();
   const {pathname, search} = useLocation();
-  const cafe = isCommercePath(pathname);
   const quiet = /^\/(thanh-toan|tai-khoan|tra-cuu|xac-nhan|dich-vu|gio)(\/|$)/.test(pathname);
   // Kiem tra phien khach hang 1 lan khi app khoi dong (khong chan render).
   useEffect(() => { bootAuth(); }, []);
@@ -78,10 +71,8 @@ function Shell() {
         <ErrorBoundary name="page" key={pathname} resetKey={search}>
           <Suspense fallback={<RouteFallback />}>
             <Routes>
-              <Route path="/" element={<Landing toast={toast} />} />
-              <Route path="/nen-tang" element={<NenTang toast={toast} />} />
-              <Route path="/ai-agent" element={<AiAgent toast={toast} />} />
-              <Route path="/demo-fb" element={<DemoFb toast={toast} />} />
+              <Route path="/" element={<Home toast={toast} />} />
+              <Route path="/demo-fb" element={<Navigate to={{ pathname: '/', search }} replace />} />
               <Route path="/san-pham" element={<Catalog toast={toast} />} />
               <Route path="/san-pham/:slug" element={<Detail toast={toast} />} />
               <Route path="/dich-vu" element={<Services toast={toast} />} />
@@ -91,8 +82,8 @@ function Shell() {
               <Route path="/tra-cuu" element={<Lookup toast={toast} />} />
               <Route path="/tim-kiem" element={<SearchPage toast={toast} />} />
               <Route path="/khuyen-mai" element={<Promos toast={toast} />} />
-              <Route path="/ho-tro" element={<Support toast={toast} />} />
-              <Route path="/ho-tro/cafe" element={<Support cafe toast={toast} />} />
+              <Route path="/ho-tro" element={<Support />} />
+              <Route path="/ho-tro/cafe" element={<Navigate to="/ho-tro" replace />} />
               {/* --- Tai khoan khach hang (IAM rieng cho B2C) --- */}
               <Route path="/tai-khoan" element={<RequireAuth><Account toast={toast} /></RequireAuth>} />
               <Route path="/tai-khoan/dang-nhap" element={<Login toast={toast} />} />
@@ -107,9 +98,9 @@ function Shell() {
           </Suspense>
         </ErrorBoundary>
       </Layout>
-      <ErrorBoundary name="chat" key={String(cafe)} resetKey={pathname} fallback={() => null}>
+      <ErrorBoundary name="chat" resetKey={pathname} fallback={() => null}>
         <Suspense fallback={null}>
-          <ChatWidget key={String(cafe)} cafe={cafe} path={pathname} quiet={quiet}/>
+          <ChatWidget path={pathname} quiet={quiet}/>
         </Suspense>
       </ErrorBoundary>
     </ErrorBoundary>

@@ -65,7 +65,7 @@ function chartKeys(event) {
 }
 
 function PointCopy({ point }) {
-  return <><span className="analytics-chart__label">{point.item.label}</span><span className="analytics-chart__value">{point.display}</span></>;
+  return <><span className="analytics-chart__label">{point.item.label}</span>{' '}<span className="analytics-chart__value">{point.display}</span></>;
 }
 
 function Mark({ point, start, length, className = '' }) {
@@ -189,7 +189,7 @@ function Matrix({ points, control }) {
       {points.map((point, index) => (
         <li key={point.item.id}>
           <button {...control(point, index)}>
-            <PointCopy point={point} />
+            <PointCopy point={point} />{' '}
             {point.tone && <span className="analytics-chart__tone">{TONES[point.tone]}</span>}
           </button>
         </li>
@@ -246,7 +246,7 @@ export function AnalyticsChart({ title, description, type = 'bar', items = [], u
     tabIndex: points.length > 10 && index !== keyboardIndex ? -1 : 0,
     type: 'button',
     className: 'analytics-chart__point',
-    'aria-label': [point.item.label, point.display, TONES[point.tone]].filter(Boolean).join(' · '),
+    'aria-label': [point.item.label, point.display, TONES[point.tone]].filter(Boolean).join(' '),
     'aria-describedby': point.item.detail ? `${id}-detail-${index}` : undefined,
     'aria-pressed': point.item.id === selectedId,
     'data-tone': point.tone,

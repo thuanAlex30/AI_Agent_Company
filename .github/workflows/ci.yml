@@ -73,7 +73,7 @@ jobs:
           PG_DB: bizops_test
           PG_PASSWORD: ci-agent-role-password
         run: node scripts/check-runtime-role.js
-      - run: npm run seed:storefront
+      - run: node tests/helpers/storefront-fixture.cjs
         working-directory: backend
         env:
           PG_HOST: localhost
@@ -131,7 +131,7 @@ jobs:
         run: |
           npm run migrate
           ALLOW_AUTO_SEED=1 npm run seed:demo
-          npm run seed:storefront
+          node tests/helpers/storefront-fixture.cjs
       - run: npm ci --no-audit --no-fund
         working-directory: agent_svc
       - run: npm test
@@ -204,7 +204,7 @@ jobs:
           PG_USER: bizops
           PG_PASSWORD: bizops
           PG_DB: bizops_test
-      - run: npm run seed:storefront
+      - run: node tests/helpers/storefront-fixture.cjs
         working-directory: backend
         env:
           PG_HOST: localhost
@@ -281,7 +281,7 @@ jobs:
         working-directory: storefront
       - run: npm run migrate
         working-directory: backend
-      - run: npm run seed:storefront
+      - run: node tests/helpers/storefront-fixture.cjs
         working-directory: backend
       - name: Build + serve storefront (static server + /api proxy)
         working-directory: storefront

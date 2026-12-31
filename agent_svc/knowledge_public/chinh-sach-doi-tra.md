@@ -1,9 +1,7 @@
-## Chính sách đổi trả công khai
+## Hỗ trợ đổi trả
 
-- Sản phẩm lỗi do nhà sản xuất được đổi trong 7 ngày khi còn hóa đơn.
-- Gửi ảnh sản phẩm lỗi + mã đơn DHW để được hỗ trợ đổi trả, QA kiểm tra trong 24h.
-- Không cam kết giảm giá hay tặng quà nếu chưa có chương trình công bố tại mục Ưu đãi.
+Nếu nhận thiếu món, sai món hoặc sản phẩm bị hỏng, giữ hình ảnh sản phẩm và mã đơn để yêu cầu hỗ trợ. Cửa hàng kiểm tra thông tin trước khi xác nhận phương án xử lý.
 
 ## Hóa đơn VAT
 
-- Có xuất hóa đơn VAT khi khách cung cấp mã số thuế hợp lệ.
+Nếu cần hóa đơn, hãy chuẩn bị thông tin xuất hóa đơn và liên hệ cửa hàng để xác nhận thủ tục.

@@ -26,7 +26,7 @@ const FULFILLMENT_FLOW = {
 const PAYMENT_FLOW = {
   unpaid:   ['partial', 'paid'],
   partial:  ['paid', 'refunded'],
-  paid:     ['refunded'],
+  paid:     ['refunded', 'partial'],
   refunded: [],
 };
 
@@ -464,6 +464,7 @@ async function setOrderPaid(conn, orderId, actor) {
     // Khong ha cap o day: hoan tien do refundOrder/refundPayment quyet dinh
     // (unpaid -> partial -> paid la tien, khong lui).
     if (ns === oldPay) return { id: orderId, payment_status: ns, paidSum };
+    if (oldPay === 'paid') throw new AppError('CONFLICT', 'Số dư đơn đã thanh toán cần đối soát.', 409);
     assertPaymentTransition(oldPay, ns);
     const legacy = deriveLegacyStatus(o.fulfillment_status, ns);
     const up = await updateIfUnchanged(c, 'orders',
@@ -572,59 +573,77 @@ async function advanceFulfillmentFromShipments(c, orderId, actor = 'system') {
   return { id: orderId, fulfillment_status: next, changed: true };
 }
 
-async function refundOrder(conn, orderId, actor, actor_id = null, operationKey = null) {
+async function refundOrder(conn, orderId, actor, actor_id = null, operationKey = null, amount) {
+  const requested = amount === undefined ? undefined : reqIntPos({ amount }, 'amount');
+  if ((requested !== undefined || operationKey != null) &&
+      (typeof operationKey !== 'string' || !operationKey.trim() || operationKey.length > 128 || operationKey.includes('\0'))) {
+    throw new AppError('VALIDATION', 'Cần mã hoàn tiền hợp lệ khi chỉ định số tiền.', 400);
+  }
   return withTx(async (c) => {
     const o = await lockOrder(c, orderId);
     if (!o) throw new AppError('NOT_FOUND', 'Khong tim thay don', 404);
     const financeService = require('../finance/service');
     const key = operationKey == null ? 'order:' + o.id : 'key:' + operationKey;
-    return financeService.runOperation(c, 'order-refund', key, actor_id ?? actor, { order_id: o.id }, async () => {
+    // Omitted amount retains the stored request shape for legacy full refunds.
+    return financeService.runOperation(c, 'order-refund', key, actor_id ?? actor, { order_id: o.id, amount: requested }, async () => {
       const oldPay = String(o.payment_status || 'unpaid');
-      if (!['paid', 'partial'].includes(oldPay)) {
+      if (!['paid', 'partial'].includes(oldPay) || ['cancelled','refunded','rejected'].includes(o.status) ||
+          (o.fulfillment_status != null && !['approved','in_progress','delivered'].includes(o.fulfillment_status))) {
         throw new AppError('VALIDATION', 'Chi refund don da thanh toan (paid/partial)', 400);
       }
-      assertPaymentTransition(oldPay, 'refunded');
       const supplyService = require('../supply/service');
       // [L4] Hang dang giao / da giao => KHONG nhap lai kho tu dong: phai qua
       // luong tra hang (kiem hang, QA, quyet dinh nhap lai).
-      const ships = await c.query('SELECT * FROM shipments WHERE order_id=?', [orderId]);
+      const ships = await c.query('SELECT * FROM shipments WHERE order_id=? ORDER BY id FOR UPDATE', [orderId]);
       const outThere = ships.filter((s) => s.status !== 'cancelled' && ['shipping', 'done'].includes(String(s.status)));
-      if (outThere.length) {
+      if (outThere.length || o.fulfillment_status === 'delivered') {
         throw new AppError(
           'VALIDATION',
           `Van don ${outThere.map((s) => `${s.id}:${s.status}`).join(', ')} dang giao/da giao — khong the hoan tien truc tiep. Hay tao phieu tra hang (kiem hang ve kho) roi moi hoan tien.`,
           400
         );
       }
-      // Van don pending/failed => huy (hang chua ra khoi cua hang).
-      await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-refunded' });
       const debts = await c.query("SELECT * FROM debts WHERE order_id=? AND type='receivable' ORDER BY id FOR UPDATE", [orderId]);
-      const { paid: refundAmount } = await financeService.orderBalance(c, o);
-      if (refundAmount <= 0 || (oldPay === 'paid') !== (refundAmount === Number(o.amount)) ||
-          debts.some(d => d.paid == null || Number(d.paid) < 0 || Number(d.paid) > Number(d.amount))) {
+      const { paid } = await financeService.orderBalance(c, o);
+      if (paid <= 0 || (oldPay === 'paid') !== (paid === Number(o.amount)) ||
+          debts.some(d => d.paid == null || Number(d.paid) < 0 || Number(d.paid) > Number(d.amount) ||
+            (d.status === 'cancelled' && Number(d.paid) > 0))) {
         throw new AppError('CONFLICT', 'So tien hoan can doi soat lai', 409);
       }
+      const refundAmount = requested ?? paid;
+      if (refundAmount > paid) throw new AppError('VALIDATION', 'Số tiền hoàn vượt số đã thu còn lại.', 400);
+      const full = refundAmount === paid;
+      const nextPay = full ? 'refunded' : 'partial';
+      assertPaymentTransition(oldPay, nextPay);
+      let remaining = refundAmount;
+      let firstPaymentId;
       for (const d of debts) {
+        if (!remaining) break;
         if (Number(d.paid) > 0) {
           // G.2: ban ghi am chi la BUT TOAN NOI BO. Khong duoc goi la da hoan tien
           // khi chua co bang chung giao dich ngoai (bank_ref / phieu chi).
-          const reversal = await financeService.reverseReceivable(c, d, o, actor);
+          const leg = Math.min(Number(d.paid), remaining);
+          const reversal = await financeService.reverseReceivable(c, d, o, actor, leg, full ? null : operationKey);
           // A completed refund replays via runOperation above. An existing leg
           // here would leave the current receivable paid while closing the order.
           if (reversal.deduped) throw new AppError('CONFLICT', 'Bút toán hoàn tiền đã tồn tại, cần đối chiếu.', 409);
+          firstPaymentId ??= reversal.id;
+          remaining -= leg;
         }
       }
-      // Neu tien khach dang o hang doi chua gan cong no (unallocated), phai xe
-      // sang hang doi hoan TAI DAY — khong de tien "mat" trong no.
-      await financeService.queueUnallocatedRefund(c, orderId, actor);
-      // PHASE 5 (A3): hoan kho theo ledger, doi xung voi luc xuat.
-      await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
-      const legacy = deriveLegacyStatus(o.fulfillment_status, 'refunded');
+      if (remaining || (await financeService.orderBalance(c, o)).paid !== paid - refundAmount)
+        throw new AppError('CONFLICT', 'Số dư sau hoàn tiền không khớp sổ đơn hàng.', 409);
+      if (full) {
+        await supplyService.cancelShipmentsForOrder(c, { order_id: orderId, actor, reason: 'order-refunded' });
+        await financeService.queueUnallocatedRefund(c, orderId, actor);
+        await supplyService.reverseStockForOrder(c, { order_id: orderId, code: o.code, actor, actor_id });
+      }
+      const legacy = deriveLegacyStatus(o.fulfillment_status, nextPay);
       // G.2: giu contract payment_status hien co ('refunded') de khong vo CHECK/UI,
       // nhung gan nhan `settlement_evidence='ledger_only'` de verifier va API khong
       // duoc coi but toan am la da chuyen tien that cho khach.
       const up = await updateIfUnchanged(c, 'orders',
-        'payment_status=?, status=?', ['refunded', legacy], orderId, 'payment_status',
+        'payment_status=?, status=?', [nextPay, legacy], orderId, 'payment_status',
         o.payment_status == null ? null : o.payment_status);
       if (Number(up?.changes || 0) !== 1) {
         throw new AppError('CONFLICT', 'Don vua bi cap nhat boi giao dich khac — thu lai', 409);
@@ -634,15 +653,20 @@ async function refundOrder(conn, orderId, actor, actor_id = null, operationKey =
       await c.run(
         `INSERT INTO refund_settlement_evidence(order_id,order_code,amount,provider_ref,created_by,note)
          VALUES(?,?,?,?,?,?)`,
-        [o.id, o.code, refundAmount, `LEDGER-REFUND-${o.id}`, actor || 'system',
+        [o.id, o.code, refundAmount, full ? `LEDGER-REFUND-${o.id}` : `LEDGER-PARTIAL-${o.id}-${firstPaymentId}`, actor || 'system',
          `But toan am ${o.code} — can doi chieu bank_ref/phieu chi truoc khi xac nhan da tra tien khach`]
       );
-      await financeService.markDebtCancelled(c, orderId, actor);
+      if (full) await financeService.markDebtCancelled(c, orderId, actor);
+      const result = { id: orderId, payment_status: nextPay, status: legacy, settlement_evidence: 'ledger_only',
+        refund_amount: refundAmount, paid_remaining: paid - refundAmount };
       await writeAudit(c, actor || 'system', 'update', 'orders', orderId,
-        { payment_status: oldPay, status: o.status }, { payment_status: 'refunded', status: legacy, settlement_evidence: 'ledger_only' });
-      const refundedRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
-      if (refundedRow) await require('../../common/order-events').emitOrderEvent(c, refundedRow, 'order_refunded', { from: oldPay, settlement_evidence: 'ledger_only' });
-      return { id: orderId, payment_status: 'refunded', status: legacy, settlement_evidence: 'ledger_only' };
+        { payment_status: oldPay, status: o.status, paid }, result);
+      // The order_refunded playbook verifies a terminal cancellation and stock reversal.
+      if (full) {
+        const refundedRow = await c.get('SELECT * FROM orders WHERE id=?', [orderId]);
+        if (refundedRow) await require('../../common/order-events').emitOrderEvent(c, refundedRow, 'order_refunded', { from: oldPay, settlement_evidence: 'ledger_only' });
+      }
+      return result;
     });
   }, conn);
 }

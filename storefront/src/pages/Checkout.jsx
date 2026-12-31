@@ -364,7 +364,7 @@ function CheckoutForm({ toast, auth }) {
 
   return (
     <div className="cf-page cafe-scope checkout-page">
-      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</nav>
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / <Link to="/gio">Giỏ</Link> / Thanh toán</nav>
       <header className="shop-page-head">
         <h1 className="cart-head-h">Thanh toán</h1>
         <p>Chọn cách nhận món, thanh toán và kiểm tra đơn trước khi đặt.</p>

@@ -179,12 +179,12 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
   const prodOptions = products.map((p) => ({ value: p.sku, label: `${p.name ? p.name + ' — ' : ''}${p.sku}` }));
 
   const prices = new Map(products.map(product => [product.sku, wholeVND(product.price)]));
+  const validQty = qty => /^[0-9]+$/.test(qty) && Number.isSafeInteger(Number(qty)) && Number(qty) > 0;
   function estimateFor(items) {
     if (productError || error || !items.length || order.pending) return null;
     return sumVND(items, line => {
       const price = prices.get(line.sku);
-      const qty = Number(line.qty);
-      return price == null || !Number.isSafeInteger(qty) || qty < 1 ? null : price * BigInt(qty);
+      return price == null || !validQty(line.qty) ? null : price * BigInt(line.qty);
     });
   }
   const estimate = estimateFor(shownLines);
@@ -262,7 +262,7 @@ export default function SalesTab({ toast, unconfirmedRequests, permissions }) {
                 toast('Chọn khách hàng', 'err');
                 return;
               }
-              const invalid = shownLines.findIndex(l => !l.sku || !Number.isSafeInteger(Number(l.qty)) || Number(l.qty) < 1);
+              const invalid = shownLines.findIndex(l => !l.sku || !validQty(l.qty));
               if (invalid >= 0) {
                 const field = shownLines[invalid].sku ? 'qty' : 'sku';
                 e.currentTarget.querySelector(`#order-${field}-${invalid}`).focus();

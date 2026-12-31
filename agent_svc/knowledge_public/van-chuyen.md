@@ -1,5 +1,4 @@
-## Vận chuyển công khai
+## Vận chuyển
 
-- Giao nội thành 1-2 ngày, liên tỉnh 2-4 ngày. Phí ship theo khu vực từ 15000đ, có mã vận đơn tra cứu.
-- Giao chậm quá hẹn được miễn phí ship lần sau.
-- Tra cứu đơn bằng mã DHW kèm SĐT/email, hoặc link xác nhận sau đặt trong 30 ngày.
+Khi thanh toán, chọn nhận tại quán hoặc phương án giao hàng đang hiển thị. Kiểm tra địa chỉ và phí giao trước khi xác nhận đơn.
+Tra cứu tiến độ bằng mã đơn và thông tin liên hệ đã dùng khi đặt. Nếu đơn chưa đến theo lịch hẹn, hãy liên hệ bộ phận hỗ trợ.

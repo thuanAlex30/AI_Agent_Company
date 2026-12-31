@@ -108,7 +108,7 @@ fi
 export PGPASSWORD="${PG_PASSWORD:-}"
 connection=(-w -h "$PG_HOST" -p "${PG_PORT:-5432}" -U "$PG_USER")
 source "$(dirname "$0")/backup-verify.sh"
-export PGPASSWORD="$verify_password"
+source_sql() { timeout -k 10 "$deadline" psql "${connection[@]}" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
 owned_oid=''
 cleanup() {
   local rc=$?
@@ -116,7 +116,8 @@ cleanup() {
   if [[ $owned_oid =~ ^[1-9][0-9]*$ ]]; then
     current="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND pg_get_userbyid(datdba)=current_user")" || exit 1
     [[ $current == "$owned_oid" ]] || exit 1
-    psql "${verify_connection[@]}" -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE $DRILL_DB" || exit 1
+    PGPASSWORD="$verify_password" timeout -k 10 "$deadline" \
+      psql "${verify_connection[@]}" -X -v ON_ERROR_STOP=1 -d postgres -c "DROP DATABASE $DRILL_DB" || exit 1
   fi
   if (( rc == 0 )); then echo "[drill] DRILL PASS"; fi
   exit "$rc"
@@ -130,7 +131,7 @@ sql -d postgres -c "CREATE DATABASE $DRILL_DB TEMPLATE template0 ALLOW_CONNECTIO
 owned_oid="$(sql -d postgres -c "SELECT oid FROM pg_database WHERE datname='$DRILL_DB' AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user")"
 [[ $owned_oid =~ ^[1-9][0-9]*$ ]] || exit 1
 sql -d postgres -c "REVOKE ALL ON DATABASE $DRILL_DB FROM PUBLIC" -c "ALTER DATABASE $DRILL_DB ALLOW_CONNECTIONS true"
-timeout -k 10 "$deadline" pg_restore "${verify_connection[@]}" -d "$DRILL_DB" --exit-on-error --single-transaction --no-owner "$BACKUP_FILE"
+PGPASSWORD="$verify_password" timeout -k 10 "$deadline" pg_restore "${verify_connection[@]}" -d "$DRILL_DB" --exit-on-error --single-transaction --no-owner "$BACKUP_FILE"
 tables="$(sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='public'")"
 [[ $tables -ge 10 ]]
 sql -d "$DRILL_DB" -c "SELECT COUNT(*) FROM users"

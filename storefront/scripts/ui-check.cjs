@@ -10,8 +10,7 @@ const CHROME = process.env.CHROME_PATH
   || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 const ROUTES = [
-  { path: '/', name: 'Landing' },
-  { path: '/demo-fb', name: 'DemoFb' },
+  { path: '/', name: 'Home' },
   { path: '/san-pham', name: 'Catalog' },
   { path: '/tra-cuu', name: 'Lookup' },
   { path: '/gio', name: 'Cart' },

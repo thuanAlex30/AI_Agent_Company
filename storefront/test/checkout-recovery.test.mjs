@@ -5,7 +5,6 @@ import {
   checkout, checkoutState, pendingOrder, storageKey, readOrderReceipt, readCheckoutDraft, saveCheckoutDraft, clearCheckoutDraft,
 } from '../src/services/checkout.js';
 import {request} from '../src/services/http.js';
-import {sessionChangeKey} from '../src/services/customer.js';
 
 function storage() {
   const values = new Map();
@@ -122,6 +121,40 @@ test('queued quantity steps use the latest cart and enforce the product limit', 
 
   assert.deepEqual(await Promise.all(steps), [true, true, false]);
   assert.deepEqual(getCart(), [{sku:'coffee',qty:4}]);
+});
+
+test('checkout handoff reads the newest guest cart and preserves a concurrently populated account', async t => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const queued = [];
+  globalThis.window = new EventTarget();
+  globalThis.localStorage = storage();
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: { request: (_, __, run) => new Promise(resolve => queued.push(() => resolve(run({})))) },
+  } });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor);
+    else delete globalThis.navigator;
+    delete globalThis.window;
+    delete globalThis.localStorage;
+  });
+  const { getCart, selectCartAccount } = await import('../src/store/cart.js');
+  selectCartAccount(null);
+  selectCartAccount(7, { resumeCheckout: true });
+  localStorage.setItem('bizops-cart-v1', JSON.stringify([{sku:'fresh-guest',qty:2}]));
+  localStorage.setItem('bizops-cart-revision', 'newer-guest');
+  localStorage.setItem('bizops-cart-v1:7', JSON.stringify([{sku:'other-tab',qty:1}]));
+  queued.shift()();
+  assert.deepEqual(getCart(), [{sku:'other-tab',qty:1}]);
+  assert.equal(localStorage.getItem('bizops-cart-revision'), 'newer-guest');
+
+  selectCartAccount(null);
+  selectCartAccount(8, { resumeCheckout: true });
+  localStorage.setItem('bizops-cart-v1', JSON.stringify([{sku:'fresh-guest',qty:3}]));
+  localStorage.setItem('bizops-cart-revision', 'latest-guest');
+  queued.shift()();
+  assert.deepEqual(getCart(), [{sku:'fresh-guest',qty:3}]);
+  assert.equal(localStorage.getItem('bizops-cart-v1'), null);
+  selectCartAccount(null);
 });
 
 test('storefront renders and multiplies whole đồng without rounding unsafe values', async () => {

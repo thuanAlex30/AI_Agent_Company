@@ -16,8 +16,6 @@
 
 // Goc CDN/backend neu trien khai tach domain. Rong = dung cung origin (dev proxy
 // /api + /media ve backend). Cau hinh qua VITE_MEDIA_BASE, khong suy dien.
-import {seedImage} from './cafePhotos.js';
-
 const MEDIA_BASE = String(import.meta.env.VITE_MEDIA_BASE || '').replace(/\/+$/, '');
 
 const OK_SCHEME = /^(https?:\/\/|data:image\/|blob:)/i;
@@ -68,11 +66,10 @@ export function imageUrls(p, max = 6) {
   const urls = [];
   collectUrls(p?.images, urls);
   collectUrls(p?.images_json, urls);
-  return [...new Set(urls.map(path => {
-    const url = seedImage(p?.sku, path);
+  return [...new Set(urls.map(url => {
     if (url.startsWith('/media/cafe/')) return url;
     return url.startsWith('/') ? MEDIA_BASE + url : url;
-  }).filter(Boolean))].slice(0, max);
+  }))].slice(0, max);
 }
 
 /** Anh dai dien dau tien (hoac '' neu khong co). */

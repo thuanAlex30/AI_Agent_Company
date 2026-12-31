@@ -19,7 +19,7 @@ export default function Login({ toast }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  usePageMeta('Đăng nhập', 'Đăng nhập tài khoản khách hàng BizOps AI để xem lịch sử và theo dõi đơn hàng.');
+  usePageMeta('Đăng nhập', 'Đăng nhập tài khoản khách hàng BizOps Café để xem lịch sử và theo dõi đơn hàng.');
 
   async function submit(e) {
     e.preventDefault();

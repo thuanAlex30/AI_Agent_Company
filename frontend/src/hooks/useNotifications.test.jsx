@@ -353,6 +353,33 @@ describe('useNotifications — du lieu nguoi dung', () => {
     await waitFor(() => expect(txt('unread')).toBe('1'));
   });
 
+  it('deduplicates an in-flight read and checks server state after a lost response', async () => {
+    let respond;
+    let committed = false;
+    const result = new Promise(resolve => { respond = resolve; });
+    fetchMock = mockFetch(allRoutes([N(101)], 1, {
+      '/api/notifications?limit=30': () => ({ body: okBody([N(101, { read_at: committed ? '2026-01-01' : null })]) }),
+      '/api/notifications/unread-count': () => ({ body: okBody({ unread: committed ? 0 : 1 }) }),
+      '/api/notifications/101/read': () => result,
+    }));
+    render(<Harness />);
+    await waitFor(() => expect(txt('unread')).toBe('1'));
+    act(() => {
+      const button = screen.getByRole('button', { name: 'doc' });
+      button.click();
+      button.click();
+    });
+    const calls = path => fetchMock.mock.calls.filter(([url]) => String(url) === path);
+    expect(calls('/api/notifications/101/read')).toHaveLength(1);
+    await act(async () => {
+      committed = true;
+      respond({ status: 500, body: { ok: false, error: { code: 'INTERNAL', message: 'lost response' } } });
+    });
+    expect(txt('unread')).toBe('0');
+    await waitFor(() => expect(calls('/api/notifications/unread-count')).toHaveLength(2));
+    expect(txt('unread')).toBe('0');
+  });
+
   it('V194-8: A -> B khi enabled van true -> SSE cu dong, SSE moi mo', async () => {
     const { rerender } = render(<Harness enabled identity="A" />);
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));

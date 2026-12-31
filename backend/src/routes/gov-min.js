@@ -1,7 +1,7 @@
 const express = require('express');
 const { authenticate, requirePerm } = require('../common/auth');
 const { ok, fail, AppError } = require('../common/errors');
-const { get, all, tx } = require('../common/db');
+const { all, tx, asNumericId } = require('../common/db');
 const {
   requireScoped, scopedList, assertBusinessScope,
   parsePagination, setPaginationHeaders, paginateSql,
@@ -100,8 +100,8 @@ for (const [table, permission] of Object.entries({
 })) {
   router.get('/workspace/records/' + table + '/:id', requireScoped(permission), async (req, res) => {
     try {
-      const id = Number(req.params.id);
-      if (!Number.isSafeInteger(id) || id < 1) throw new AppError('VALIDATION', 'Mã bản ghi không hợp lệ', 400);
+      const id = asNumericId(req.params.id);
+      if (id == null) throw new AppError('VALIDATION', 'Mã bản ghi không hợp lệ', 400);
       let rows = await scopedList(null, req.user, table, 'SELECT x.* FROM ' + table + ' x WHERE x.id=?', [id]);
       if (!rows.length) throw new AppError('NOT_FOUND', 'Bản ghi không còn trong phạm vi truy cập.', 404);
       if (table === 'approvals') rows = await enrichApprovals(rows, req.user);
@@ -156,7 +156,7 @@ router.post('/approvals/:id/decide', requirePerm('approvals.decide'), async (req
     // Phase 3 (P0-4): chi quyet approval trong pham vi scope.
     const out = await gov.decideApproval(null, req.params.id, {
       scopeUser: req.user,
-      decider: req.user.id, decider_username: req.user.username,
+      decider: req.user.id,
       contract_revision: req.body.contract_revision,
       decision: req.body.decision, note: req.body.decision_note ?? req.body.note ?? null, // [U2] ly do quyet dinh
     });
@@ -236,15 +236,17 @@ router.get('/audit', requirePerm('audit.read'), async (req, res) => {
 
 router.post('/users/:id/unlock', requirePerm('users.unlock'), async (req, res) => {
   try {
-    const u = await get('SELECT * FROM users WHERE id=?', [req.params.id]);
-    if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay user', 404);
+    const id = asNumericId(req.params.id);
+    if (id == null) throw new AppError('VALIDATION', 'Mã tài khoản không hợp lệ', 400);
     const { writeAudit } = require('../common/audit');
     // GOV-01: ghi du lieu + audit trong CUNG transaction.
     await tx(async (c) => {
-      await c.run('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?', [req.params.id]);
-      await writeAudit(c, req.user.username, 'update', 'users', req.params.id, { locked: true }, { locked: false });
+      const u = await c.lock('SELECT locked_until > clock_timestamp() AS locked,failed_attempts FROM users WHERE id=?', [id]);
+      if (!u) throw new AppError('NOT_FOUND', 'Khong tim thay user', 404);
+      await c.run('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=?', [id]);
+      await writeAudit(c, req.user.username, 'update', 'users', id, { locked: !!u.locked, failed_attempts:u.failed_attempts }, { locked: false, failed_attempts:0 });
     });
-    return ok(res, { id: Number(req.params.id), unlocked: true });
+    return ok(res, { id, unlocked: true });
   } catch (e) { return fail(res, e); }
 });
 

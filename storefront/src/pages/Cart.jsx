@@ -15,7 +15,7 @@ export default function Cart() {
   const shop = <Link className="ui-btn btn-ghost" to="/san-pham">Xem thực đơn</Link>;
   const count = basket.items.reduce((total, item) => total + item.qty, 0);
   return <div className="cf-page cart-page" data-purchase-bar={visible ? '' : undefined}>
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Giỏ hàng</nav>
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / Giỏ hàng</nav>
     <header className="shop-page-head"><h1>Giỏ hàng</h1>
       {count > 0 && <p>{count} món · Kiểm tra số lượng trước khi thanh toán.</p>}
     </header>

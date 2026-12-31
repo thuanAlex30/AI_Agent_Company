@@ -1,5 +1,5 @@
 import {useEffect, useState, useRef} from 'react';
-import {useCart, useCoupon, MAX_QTY, MAX_LINES} from '../store/cart.js';
+import {useCart, useCoupon, useCartGeneration, MAX_QTY, MAX_LINES} from '../store/cart.js';
 import {getProductsBySkus, quoteCart} from '../services/api.js';
 import {useAuth} from '../store/auth.js';
 import {friendlyOrderError, wholeVND} from '../utils/format.js';
@@ -7,6 +7,7 @@ import {friendlyOrderError, wholeVND} from '../utils/format.js';
 export function useBasket(delivery = 'delivery', method = '', ready = true, shippingRevision = 0) {
   const items = useCart();
   const code = useCoupon();
+  const generation = useCartGeneration();
   const auth = useAuth();
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt(n => n + 1);
@@ -35,9 +36,9 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
   const body = JSON.stringify({items, promo_code:code || undefined,
     shipping_method: delivery === 'delivery' && method || undefined, delivery_type:delivery});
   const key = ready && auth.status !== 'unknown' && items.length && !unavailable && !loading && !refreshing && !error
-    ? JSON.stringify([body, attempt, shippingRevision, auth.status, auth.account?.id]) : '';
+    ? JSON.stringify([body, attempt, shippingRevision, auth.status, auth.account?.id, generation]) : '';
   const [response, setResponse] = useState({});
-  const prices = useRef(new Map());
+  const prices = useRef(null);
   useEffect(() => {
 
     if (!key) return;
@@ -56,15 +57,16 @@ export function useBasket(delivery = 'delivery', method = '', ready = true, ship
           (request.shipping_method && (request.shipping_method !== quote.shipping?.code || !money(quote.shipping.fee))) ||
           request.items.some(i => Number(lines.get(i.sku)?.qty) !== i.qty ||
             !money(lines.get(i.sku)?.unit_price) || !money(lines.get(i.sku)?.line_total))) throw Error();
-        const changed = quote.items.some(l => prices.current.has(l.sku) && prices.current.get(l.sku) !== wholeVND(l.unit_price));
-        prices.current = new Map(quote.items.map(l => [l.sku,wholeVND(l.unit_price)]));
+        const prior = prices.current?.generation === generation ? prices.current.lines : null;
+        const changed = quote.items.some(l => prior?.has(l.sku) && prior.get(l.sku) !== wholeVND(l.unit_price));
+        prices.current = { generation, lines: new Map(quote.items.map(l => [l.sku, wholeVND(l.unit_price)])) };
         setResponse({key, quote, lines, changed});
       }).catch(e => {
         if (live) setResponse({key, errorCode:e.code, message:e.code === 'OUT_OF_STOCK' ? e.message : e.code ? friendlyOrderError(e) : 'Không thể cập nhật giá.'});
       });
     }, 200);
     return () => { live = false; clearTimeout(timer); };
-  }, [key, body]);
+  }, [key, body, generation]);
   const result = key && response.key === key ? response : {};
   const {quote, lines, message} = result;
   const invalid = Boolean(code && quote && (!quote.promo?.applied || quote.promo.code !== code));

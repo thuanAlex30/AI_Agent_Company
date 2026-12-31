@@ -1,10 +1,9 @@
-## FAQ công khai
+## Đặt món và thanh toán
 
-- Giờ mở cửa 8h-22h mỗi ngày. Đặt món tại Thực đơn, thêm giỏ, checkout tên + SĐT/email + địa chỉ.
-- Thanh toán COD khi nhận, VietQR tĩnh quét mã, hoặc ví điện tử. Sau đặt nhận mã DHW + link tra cứu 30 ngày.
-- Xuất hóa đơn VAT khi cung cấp MST 10 hoặc 13 số. Legal soạn hợp đồng trong 2 ngày làm việc.
+Chọn món tại Thực đơn, thêm vào giỏ và nhập thông tin liên hệ khi thanh toán. Chỉ dùng các phương thức thanh toán hiện có trên trang thanh toán.
+Giờ nhận món cần được cửa hàng xác nhận. Không mặc định món đã sẵn sàng chỉ vì đã gửi yêu cầu.
 
-## Đặt teabreak
+## Đặt teabreak văn phòng
 
-- Tiệc teabreak văn phòng tính theo người, setup tận nơi. Đặt trước ngày giờ, số người 1-1000, địa điểm, MST nếu cần VAT.
-- Sau gửi yêu cầu nhận mã SRV + phiếu hỗ trợ, CSKH báo giá trong 24h.
+Mục Dịch vụ có tiệc trà cho nhóm mười người và hộp sáu bánh croissant bơ. Chọn gói, nhập ngày giờ, số người và thông tin liên hệ để yêu cầu báo giá.
+Cửa hàng cần xác nhận nguyên liệu, thời gian và địa điểm trước khi nhận đặt.

@@ -17,7 +17,9 @@ async function orderBalance(order) {
         OR EXISTS (SELECT 1 FROM payments p WHERE p.debt_id=d.id AND p.order_id IS DISTINCT FROM o.id)
       )) AS invalid_debt,
       (SELECT COALESCE(SUM(amount),0) FROM unallocated_payments WHERE order_id=o.id AND status='held') AS held,
-      (SELECT COALESCE(SUM(amount),0) FROM unallocated_payments WHERE order_id=o.id AND status='refund_queued') AS queued
+      (SELECT COALESCE(SUM(amount),0) FROM unallocated_payments WHERE order_id=o.id AND status='refund_queued')
+        + (SELECT COALESCE(SUM(amount),0) FROM refund_settlement_evidence
+           WHERE order_id=o.id AND (NOT verified OR evidence_type='ledger_only')) AS queued
     FROM orders o WHERE o.id=?) balances`, [order.id]);
   if (!row || String(row.customer_id) !== String(order.customer_id) || row.status !== order.status || row.payment_status !== order.payment_status ||
       row.fulfillment_status !== order.fulfillment_status || String(row.amount) !== String(order.amount))
@@ -32,6 +34,7 @@ async function orderBalance(order) {
   const closed = ['cancelled','rejected'].includes(order.fulfillment_status || order.status);
   const refunded = (order.payment_status || order.status) === 'refunded';
   const reason = closed ? 'Đơn đã hủy hoặc bị từ chối' : refunded ? 'Đã ghi nhận yêu cầu hoàn tiền'
+    : row.queued > 0 ? 'Đang đối chiếu khoản hoàn tiền. Vui lòng không chuyển thêm.'
     : row.due < 0 ? 'Tiền đang đối soát vượt số còn phải trả. Vui lòng không chuyển thêm.' : null;
   return {paid:row.paid,held_amount:row.held,refund_queued:row.queued,remain:reason ? 0 : row.due,remain_reason:reason};
 }

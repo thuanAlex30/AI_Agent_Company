@@ -8,8 +8,7 @@ const BASE = process.argv[2] || 'http://127.0.0.1:5174';
 const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 const ROUTES = [
-  { path: '/', name: 'Landing' },
-  { path: '/demo-fb', name: 'DemoFb' },
+  { path: '/', name: 'Home' },
   { path: '/ho-tro', name: 'Support' },
 ];
 

@@ -181,3 +181,6 @@ ERP-QUANTITY,Validate order lines and bound on-hand stock,"orders,order_items,st
 ERP-CANCEL,Reconcile debt-linked receipts before cancellation,"orders,payments,debts,stock_moves",cancel-ledger.unit.test.js,tab-finance
 AGENT-WORKFLOW,Ticket transitions token settlement and revoked knowledge,"tickets,ai_token_usage_daily,kb_chunks",agent-workflow-unit.test.js,agent
 WORKER-RECOVERY,Retry events and terminal plan reconciliation,"ai_tasks,ai_task_events,ai_plans",worker-recovery-unit.test.js,tab-ai
+AI-LIFECYCLE,Event ownership and concurrent replanning,"ai_events,ai_tasks,ai_plans",ai-lifecycle-concurrency.test.js,tab-ai
+ORDER-RECEIPTS,Validate receivables separately from payables,"orders,debts,payments",order-receipt-integrity.test.js,tab-finance
+PARTIAL-REFUND,POST /api/orders/:id/refund,"orders,debts,payments,refund_settlement_evidence",partial-refund.test.js,tab-sales

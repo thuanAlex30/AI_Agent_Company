@@ -1,10 +1,3 @@
-// components/CafeHeader.jsx — Header riêng cho BizOps Café (khu thương mại).
-//
-// Tách khỏi header marketing ERP: khách đang mua cà phê/bánh không cần thấy
-// "Module nghiệp vụ" hay "Quản trị & bảo mật". Cùng API, cùng auth, cùng cart
-// engine với storefront enterprise, nhưng điều hướng và nhận diện là của quán.
-//
-// Không đổi đường dẫn thương mại hiện có: mọi link ở đây trỏ tới route đã tồn tại.
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Modal from './ui/Modal.jsx';
@@ -18,6 +11,8 @@ export const CAFE_CATS = [
   { to: '/san-pham?category=tra', label: 'Trà', key: 'tra' },
   { to: '/san-pham?category=banh', label: 'Bánh', key: 'banh' },
   { to: '/san-pham?category=combo', label: 'Combo', key: 'combo' },
+  { to: '/san-pham?category=do-uong', label: 'Nước trái cây', key: 'do-uong' },
+  { to: '/san-pham?category=do-an', label: 'Món nhẹ', key: 'do-an' },
 ];
 
 export default function CafeHeader({ onOpenCart }) {
@@ -63,7 +58,7 @@ export default function CafeHeader({ onOpenCart }) {
     <>
       <header className={'cafe-header' + (scrolled ? ' is-scrolled' : '')}>
         <div className="cafe-header-inner">
-          <Link className="cafe-brand" to="/demo-fb" aria-label="BizOps Café — trang chủ cửa hàng">
+          <Link className="cafe-brand" to="/" aria-label="BizOps Café — trang chủ cửa hàng">
             <span className="cafe-brand-mark" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9Z" />
@@ -84,7 +79,7 @@ export default function CafeHeader({ onOpenCart }) {
             <NavLink to="/dich-vu" className={({ isActive }) => 'cafe-nav-link' + (isActive ? ' is-active' : '')}>
               Teabreak
             </NavLink>
-            <NavLink to="/ho-tro/cafe" className="cafe-nav-link">Hỗ trợ</NavLink>
+            <NavLink to="/ho-tro" className="cafe-nav-link">Hỗ trợ</NavLink>
           </nav>
 
           <form className="cafe-search" role="search" aria-label="Tìm món trong cửa hàng" onSubmit={submitSearch}>
@@ -125,13 +120,13 @@ export default function CafeHeader({ onOpenCart }) {
 
       <Modal open={open} title="BizOps Café" variant="drawer" onClose={() => setOpen(false)}>
             <nav onClick={e => {if (e.target.closest('a')) setOpen(false);}} className="cafe-drawer-nav" aria-label="Menu cửa hàng di động">
-              <Link to="/demo-fb">Trang chủ cửa hàng</Link>
+              <Link to="/">Trang chủ cửa hàng</Link>
               <Link to="/san-pham">Toàn bộ thực đơn</Link>
               {CAFE_CATS.map((c) => <Link key={c.key} to={c.to}>{c.label}</Link>)}
               <Link to="/khuyen-mai">Khuyến mãi</Link>
               <Link to="/dich-vu">Đặt teabreak</Link>
               <Link to="/tra-cuu">Tra cứu đơn</Link>
-              <Link to="/ho-tro/cafe">Câu hỏi thường gặp</Link>
+              <Link to="/ho-tro">Câu hỏi thường gặp</Link>
               <button className="ui-btn btn-ghost" onClick={() => {setOpen(false); requestAnimationFrame(() => window.dispatchEvent(new Event('bizops-open-chat')));}}>Hỗ trợ đặt món</button>
               <Link to="/gio">Giỏ hàng{n ? ` (${n})` : ''}</Link>
               <Link to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'}>
@@ -143,7 +138,6 @@ export default function CafeHeader({ onOpenCart }) {
   );
 }
 
-// Footer thương mại: gọn, đúng việc, không lặp lại sitemap ERP.
 export function CafeFooter() {
   const {status} = useAuth();
   const count = useCart().reduce((sum,i) => sum+i.qty,0);
@@ -152,8 +146,7 @@ export function CafeFooter() {
       <div className="cafe-footer-inner">
         <div className="cafe-footer-brand">
           <span className="cafe-brand-txt">BizOps<em>Café</em></span>
-          <p>Cà phê, trà và bánh cho ngày làm việc. Đặt giao tận văn phòng, hoặc đặt teabreak cho cả team.</p>
-          <span className="cafe-footer-note">Khu demo F&amp;B · dữ liệu minh hoạ</span>
+          <p>Cà phê, trà, bánh và teabreak cho những buổi gặp mặt ở văn phòng.</p>
         </div>
         <div className="cafe-footer-col">
           <h2>Mua sắm</h2>
@@ -164,21 +157,18 @@ export function CafeFooter() {
         </div>
         <div className="cafe-footer-col">
           <h2>Hỗ trợ</h2>
-          <Link to="/ho-tro/cafe">Câu hỏi thường gặp</Link>
+          <Link to="/ho-tro">Câu hỏi thường gặp</Link>
           <Link to="/dich-vu">Đặt teabreak</Link>
-          <Link to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
-          <Link to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'}>{status === 'authed' ? 'Tài khoản của tôi' : 'Đăng nhập'}</Link>
           <button className="footer-chat" onClick={() => window.dispatchEvent(new Event('bizops-open-chat'))}>Hỗ trợ đặt món</button>
         </div>
         <div className="cafe-footer-col">
-          <h2>BizOps AI</h2>
-          <Link to="/">Về trang chủ</Link>
-          <Link to="/nen-tang">Nền tảng</Link>
-          <Link to="/ai-agent">AI Agent</Link>
+          <h2>Tài khoản</h2>
+          <Link to={status === 'authed' ? '/tai-khoan' : '/tai-khoan/dang-nhap'}>{status === 'authed' ? 'Tài khoản của tôi' : 'Đăng nhập'}</Link>
+          <Link to="/tai-khoan/don-hang">Đơn hàng của tôi</Link>
         </div>
       </div>
       <div className="cafe-footer-legal">
-        <span>© {new Date().getFullYear()} BizOps AI · BizOps Café là khu demo, không phải cửa hàng thương mại đang hoạt động.</span>
+        <span>© {new Date().getFullYear()} BizOps Café</span>
       </div>
     </footer>
   );

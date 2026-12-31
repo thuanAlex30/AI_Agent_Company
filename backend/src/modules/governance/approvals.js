@@ -242,7 +242,7 @@ async function requestContractApproval(c, contract, { requester, requester_usern
   const steps = [];
   for (const step of required) {
     const existing = !changed && current.find((row) => row.level === step &&
-      ['pending','approved'].includes(row.status) && (step !== target || Number(row.requester) === Number(requester)));
+      ['pending','approved'].includes(row.status) && (step !== target || String(row.requester) === String(requester)));
     if (existing) {
       steps.push({ id: existing.id, level: step, deduped: true });
       continue;
@@ -340,9 +340,8 @@ async function auditDenial(id, actor, detail) {
 
 async function decideApproval(conn, approvalId, { decider, decision, note = null, contract_revision, scopeUser }) {
   const db = require('../../common/db');
-  // PHASE 4 (A12): ton trong `conn` cua caller (khong mo tx moi khi da o trong tx).
-  // Truoc day luon `db.tx(...)` => neu caller da co tx thi tao transaction long nhau
-  // (SQLite khong ho tro) hoac ghi ngoai tx cua caller.
+  const targetId = db.asNumericId(approvalId);
+  if (targetId == null) throw new AppError('VALIDATION','Mã phê duyệt không hợp lệ.',400);
   let denial;
   const decide = async (tc, decUser) => {
     if (scopeUser) {
@@ -379,7 +378,7 @@ async function decideApproval(conn, approvalId, { decider, decision, note = null
     if (document) assertApprovable(ap.ref_type, document);
     // INV-04: khong tu duyet chinh dong cua minh (khong the tat, ke ca CEO).
     if (ap.requester != null && String(ap.requester) === String(decUser.id)) {
-      denial = { ap, detail: { rule: 'self_approval', decider } };
+      denial = { rule:'self_approval', decider:decUser.id };
       throw new AppError('FORBIDDEN', 'Requester khong duoc tu duyet (ke ca CEO)', 403);
     }
 
@@ -389,16 +388,12 @@ async function decideApproval(conn, approvalId, { decider, decision, note = null
     // roi A duyet buoc 2 va B duyet buoc 1 deu lot.
     const sod = sodPolicyFor(ap.ref_type);
     if (sod.document_level) {
-      const priorRequesters = [...new Set(docApprovals
-        .filter((x) => x.requester != null && String(x.requester) !== String(decUser.id))
-        .map((x) => x.requester))];
       const conflicted = docApprovals.find((x) => x.requester != null && String(x.requester) === String(decUser.id));
       if (conflicted) {
-        denial = { ap, detail: {
-          rule: 'document_level_sod', decider, requested_step: conflicted.level,
+        denial = {
+          rule: 'document_level_sod', decider:decUser.id, requested_step: conflicted.level,
           requested_approval: conflicted.id, deciding_approval: ap.id,
-          other_requesters: priorRequesters,
-        } };
+        };
         throw new AppError('FORBIDDEN',
           `SoD: ban da de xuat buoc '${conflicted.level}' cua chung tu ${ap.ref_type}#${ap.ref_id} nen khong duoc duyet buoc '${ap.level}'`, 403);
       }
@@ -438,9 +433,9 @@ async function decideApproval(conn, approvalId, { decider, decision, note = null
       if (user.account_status !== 'active') throw new AppError('FORBIDDEN','Tài khoản không hoạt động.',403);
       return await decide(tc,user);
     } catch (err) {
-      if ([400,403,409].includes(err.status) && /^[1-9]\d{0,18}$/.test(String(approvalId))) {
-        const detail = denial?.detail || { rule:err.status === 403 ? 'access_denied' : 'invalid_transition', decider:user.id };
-        tc.afterRelease(() => auditDenial(approvalId,user.username,detail));
+      if ([400,403,409].includes(err.status)) {
+        const detail = denial || { rule:err.status === 403 ? 'access_denied' : 'invalid_transition', decider:user.id };
+        tc.afterRelease(() => auditDenial(targetId,user.username,detail));
       }
       throw err;
     }

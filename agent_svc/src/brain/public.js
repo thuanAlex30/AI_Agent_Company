@@ -171,11 +171,19 @@ function extractOrderCode(s) {
   return m ? m[0].toUpperCase() : null;
 }
 
-async function publicMenu(c) {
+async function publicMenu(c, question = '') {
   try {
-    const rows = await c.query('SELECT sku, name, price, is_combo FROM products WHERE COALESCE(is_published, TRUE) IS TRUE ORDER BY sort_order, name LIMIT 8');
+    const rows = await c.query('SELECT sku, name, price, is_combo FROM products WHERE COALESCE(is_published, TRUE) IS TRUE ORDER BY sort_order, name LIMIT 100');
+    // Match the requested item before limiting stock lookups to five products.
+    const terms = new Set(question.split(' ').filter(word => word.length > 1 && !STOP.has(word)));
+    const score = row => {
+      const name = norm(row.name);
+      if (name && (' ' + question + ' ').includes(' ' + name + ' ')) return 100;
+      return name.split(' ').filter(word => terms.has(word)).length + (row.is_combo && terms.has('combo') ? 3 : 0);
+    };
+    const ranked = rows.map(row => ({ row, score: score(row) })).sort((a, b) => b.score - a.score);
     const labels = [];
-    for (const r of rows.slice(0, 5)) {
+    for (const {row: r} of ranked.slice(0, 5)) {
       let stock = 0;
       if (r.is_combo) {
         const parts = await c.query('SELECT * FROM product_combos WHERE parent_sku=?', [r.sku]);
@@ -300,7 +308,9 @@ async function publicChatReply(conn, { message, order = null, actor = null }) {
     const { paid, remain } = order;
     const wl = new Set([order.amount, paid, remain]);
     const statusTxt = statusLabel(order);
-    let reply = `Đơn ${order.code} trạng thái: ${statusTxt}. Tổng ${Number(order.amount).toLocaleString('vi-VN')}đ, đã trả ${paid.toLocaleString('vi-VN')}đ, còn lại ${remain.toLocaleString('vi-VN')}đ.` + cite;
+    const reply = order.refund_queued > 0
+      ? `Đơn ${order.code} đang đối chiếu khoản hoàn tiền. Vui lòng không chuyển thêm.`
+      : `Đơn ${order.code} trạng thái: ${statusTxt}. Tổng ${Number(order.amount).toLocaleString('vi-VN')}đ, đã trả ${paid.toLocaleString('vi-VN')}đ, còn lại ${remain.toLocaleString('vi-VN')}đ.` + cite;
     const g = guardPublic(reply, wl);
     await logPub(c, { contentIn: message, contentOut: g.text, ms: Date.now() - t0 });
     return { reply: g.text, intent: 'lookup', category: 'policy_inquiry', sources: chunks.map((x) => x.source), needsReview: g.needsReview, createTicket: false, order_code: order.code };
@@ -332,10 +342,10 @@ async function publicChatReply(conn, { message, order = null, actor = null }) {
   if (isComplaint || isTechnical || isLegal) {
     const cat = isComplaint ? 'complaint' : isTechnical ? 'technical' : 'legal';
     let reply = isComplaint
-      ? 'Em rất tiếc về trải nghiệm này ạ. Em đã ghi nhận và tạo phiếu hỗ trợ, QA kiểm tra trong 24h. Mình cho em xin mã đơn + ảnh sản phẩm nhé.' + cite
+      ? 'Em rất tiếc về trải nghiệm này. Em đã tạo phiếu hỗ trợ. Mình vui lòng chuẩn bị mã đơn và ảnh sản phẩm để cửa hàng kiểm tra.' + cite
       : isTechnical
         ? 'Em ghi nhận sự cố kỹ thuật và tạo phiếu cho IT xử lý ạ. Mình mô tả thêm thiết bị + bước bị lỗi nhé.' + cite
-        : 'Em chuyển yêu cầu pháp lý cho legal soạn trong 2 ngày làm việc ạ. Mình để lại MST/thông tin hợp đồng nhé.' + cite;
+        : 'Em đã tạo phiếu để bộ phận phụ trách xem xét yêu cầu về hợp đồng.' + cite;
     const g = guardPublic(reply, new Set([2, 24]));
     let ticket_id = null;
     try {
@@ -351,12 +361,12 @@ async function publicChatReply(conn, { message, order = null, actor = null }) {
   }
 
   // 4. Thực đơn / giá / khuyến mãi / ship / giờ mở cửa — context public (giá + nhãn hàng)
-  const menu = await publicMenu(c);
+  const menu = await publicMenu(c, n);
   const wlMenu = new Set(menu.flatMap((m) => (m.match(/\d[\d.,]*/g) || []).map((x) => Number(String(x).replace(/[.,]/g, ''))).filter((v) => v > 0)));
   for (const ch of chunks) for (const mm of String(ch.text).match(/\d[\d.,]*/g) || []) { const v = Number(String(mm).replace(/[.,]/g, '')); if (v > 0) wlMenu.add(v); }
   if (chunks.length || /(gia|menu|thuc don|combo|khuyen mai|uu dai|dat|ship|giao|mo cua|tra cuu|teabreak|vat|hoa don)/.test(n)) {
     const top = chunks[0] ? chunks[0].text.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 2).join(' ').slice(0, 250) : 'em gửi thông tin ạ.';
-    const ruleMenu = `Dạ ${top} ${menu.length ? 'Thực đơn: ' + menu.slice(0, 3).join('; ') + '. ' : ''}Mình chọn món nào để em lên đơn ạ?`;
+    const ruleMenu = `Dạ ${top} ${menu.length ? 'Thực đơn: ' + menu.slice(0, 3).join('; ') + '. ' : ''}Mình có thể xem các món còn hàng trên trang Thực đơn.`;
     // Chi dien dat lai tu chunk public + menu da co; guardPublic van chay sau.
     const reply = chunks.length ? await composePublicAnswer(message, chunks, ruleMenu, menu) : ruleMenu;
     const g = guardPublic(reply + cite, wlMenu);

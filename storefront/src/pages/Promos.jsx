@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import {Link, useNavigate} from 'react-router-dom';
 import {getPromos} from '../services/api.js';
-import {useCart, useCoupon, setCoupon, getCart} from '../store/cart.js';
+import {useCart, useCoupon, setCoupon, getCart, getCartGeneration, useCartGeneration} from '../store/cart.js';
 import usePageMeta from '../hooks/usePageMeta.js';
 import {ErrorState} from '../components/ui/States.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -16,7 +16,9 @@ export function Offers({compact = false, toast}) {
   const [retry, reload] = useState(0);
   const [failed, setFailed] = useState(false);
   const [manual, setManual] = useState('');
-  const [replacement, setReplacement] = useState('');
+  const [selection, setReplacement] = useState(null);
+  const generation = useCartGeneration();
+  const replacement = selection?.generation === generation ? selection.code : '';
   const current = useCoupon();
   const cartAction = useCart().length ? 'Xem giỏ hàng' : 'Xem thực đơn';
   const navigate = useNavigate();
@@ -32,12 +34,12 @@ export function Offers({compact = false, toast}) {
       toast.info('Mã vượt giới hạn 40 ký tự. Vui lòng liên hệ cửa hàng để kiểm tra.');
       return;
     }
-    if (current && current !== code) setReplacement(code);
+    if (current && current !== code) setReplacement({code, generation});
     else applyCode(code);
   }
   async function applyCode(code) {
-    await setCoupon(code);
-    setReplacement('');
+    if (generation !== getCartGeneration() || !await setCoupon(code) || generation !== getCartGeneration()) return;
+    setReplacement(null);
     if (current !== code) toast.info('Đã chọn ' + code + '. Mã sẽ được kiểm tra trong giỏ hàng.');
     navigate(getCart().length ? '/gio' : '/san-pham');
   }
@@ -62,8 +64,8 @@ export function Offers({compact = false, toast}) {
         <Button variant="ghost" icon="copy" aria-label={`Sao chép mã ${p.code}`} onClick={() => copy(p.code)}>Sao chép</Button></div>
       {manual === p.code && <input className="ui-input" aria-label="Sao chép mã thủ công" readOnly autoFocus onFocus={e => e.target.select()} value={p.code}/>}
     </article>)}</div>
-    <Modal open={Boolean(replacement)} title="Đổi mã ưu đãi" onClose={() => setReplacement('')}
-      footer={<><Button variant="ghost" onClick={() => setReplacement('')}>Giữ mã {current}</Button>
+    <Modal open={Boolean(replacement)} title="Đổi mã ưu đãi" onClose={() => setReplacement(null)}
+      footer={<><Button variant="ghost" onClick={() => setReplacement(null)}>Giữ mã {current}</Button>
         <Button onClick={() => applyCode(replacement)}>Đổi mã</Button></>}>
       <p>Thay mã <strong>{current}</strong> bằng <strong>{replacement}</strong>? Giỏ hàng sẽ kiểm tra điều kiện của mã mới.</p>
     </Modal>
@@ -72,7 +74,7 @@ export function Offers({compact = false, toast}) {
 export default function Promos({toast}) {
   usePageMeta('Khuyến mãi');
   return <div className="cf-page">
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / <span aria-current="page">Khuyến mãi</span></nav>
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / <span aria-current="page">Khuyến mãi</span></nav>
     <header className="shop-page-head cafe-page-head">
       <h1>Khuyến mãi</h1>
       <p>Chọn mã ưu đãi. Điều kiện áp dụng được kiểm tra trong giỏ hàng.</p>

@@ -208,7 +208,7 @@ function AccountForm({ account, toast }) {
 
   return (
     <div className="cf-page cafe-scope purchase-account-page">
-      <nav className="crumb" aria-label="Đường dẫn"><Link to="/demo-fb">BizOps Café</Link> / Tài khoản</nav>
+      <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / Tài khoản</nav>
       <header className="cat-head shop-page-head">
         <div className="cat-head-copy">
           <h1 className="page-h1">Tài khoản của tôi</h1>

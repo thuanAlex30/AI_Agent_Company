@@ -1,15 +1,16 @@
-## Sản phẩm công khai
+## Cà phê, trà và nước trái cây
 
-- CF-SUA-01 — Cà phê sữa 35000đ/ly (web 7h-9h 32000đ, giao tận nơi 40000đ). Còn hàng hoặc hết hàng.
-- TRA-DAO-01 — Trà đào 40000đ/ly. Còn hàng hoặc hết hàng.
-- BANH-01 — Bánh ngọt 25000đ/cái. Còn hàng hoặc hết hàng.
-- COMBO-SANG — Combo sáng (1 cà phê sữa + 1 bánh ngọt) 55000đ. Trừ kho theo thành phần, hết khi 1 món hết.
+Thực đơn có bạc xỉu đá, Americano nóng, latte nóng, cappuccino và cà phê sữa đá phin.
+Các lựa chọn khác gồm matcha latte nóng, trà đen chanh tươi, trà ô long ấm, trà hoa quả đỏ, sinh tố xoài và chanh bạc hà.
 
-## Giá theo kênh giờ
+## Bánh và món nhẹ
 
-- Giá web do server quyết định theo kênh + khung giờ, không theo giá khách tự nhập.
-- Khung 7h-9h web có ưu đãi cà phê sữa 32000đ. Ngoài giờ về giá gốc.
+Có croissant bơ, bánh kem dâu, bánh mì nướng bơ, salad bơ đậu gà và salad trứng và bơ. Xem thành phần ở trang chi tiết. Nếu bạn có dị ứng, hãy xác nhận với cửa hàng trước khi đặt.
 
-## Combo
+## Combo đồ uống
 
-- 1 COMBO-SANG = 1 CF-SUA-01 + 1 BANH-01. Kho combo = min(tồn thành phần).
+Latte đôi gồm hai ly latte nóng. Cặp chanh bạc hà gồm hai ly chanh bạc hà. Giá của từng bộ hiển thị trong mục Combo trên thực đơn.
+
+## Giá và khuyến mãi
+
+Giá bán được cập nhật trong thực đơn. Chỉ áp dụng ưu đãi đang công bố và đáp ứng điều kiện trong giỏ hàng.

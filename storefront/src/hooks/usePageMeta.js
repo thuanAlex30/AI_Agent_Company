@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 
-const SITE = 'BizOps AI';
-const PUBLIC = new Set(['/', '/nen-tang', '/ai-agent', '/demo-fb', '/san-pham', '/khuyen-mai', '/dich-vu', '/ho-tro']);
-const DEFAULT_DESCRIPTION = 'BizOps AI hỗ trợ doanh nghiệp quản lý bán hàng, tài chính, kho, nhân sự và phê duyệt trên một nền tảng.';
+const SITE = 'BizOps Café';
+const PUBLIC = new Set(['/', '/san-pham', '/khuyen-mai', '/dich-vu', '/ho-tro']);
+const DEFAULT_DESCRIPTION = 'Xem thực đơn cà phê, trà, bánh và các gói teabreak của BizOps Café.';
 
 function setMeta(attr, key, content) {
   let el = document.head.querySelector(`meta[${attr}="${key}"]`);

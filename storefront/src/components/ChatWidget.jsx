@@ -6,25 +6,11 @@ import Modal from './ui/Modal.jsx';
 import Icon from './ui/Icon.jsx';
 import Button from './ui/Button.jsx';
 
-// SEC-01: KHONG co quick-question nao hoi "cong no theo SDT".
-// Chi huong khach sang khu demo F&B hoac trang Tra cuu don (2 yeu to).
 const CAFE = [
   {label:'Tìm món',go:'/tim-kiem'}, {label:'Thực đơn',go:'/san-pham'},
   {label:'Khuyến mãi',go:'/khuyen-mai'}, {label:'Giỏ hàng',go:'/gio'},
-  {label:'Tra cứu đơn',go:'/tra-cuu'}, {label:'Hỗ trợ đặt món',go:'/ho-tro/cafe'},
+  {label:'Tra cứu đơn',go:'/tra-cuu'}, {label:'Hỗ trợ đặt món',go:'/ho-tro'},
 ];
-const QUICK = [
-  { label: 'BizOps AI có gì?', go: null },
-  { label: 'Xem demo F&B', go: '/demo-fb' },
-  { label: 'AI Agent làm gì?', go: '/#ai-agent' },
-  { label: 'Đăng ký demo', go: '/#demo' },
-  { label: 'Hỗ trợ', go: '/ho-tro' },
-];
-
-const ANSWERS = {
-  'BizOps AI có gì?': 'BizOps AI là ERP + AI Agent cho doanh nghiệp vừa và nhỏ: bán hàng, tài chính, kho, nhân sự, CSKH và phê duyệt trên một nền tảng. Xem chi tiết ở trang chủ hoặc mở khu Demo F&B (/demo-fb) để thử luồng mẫu.',
-  'AI Agent làm gì?': 'Agent hiện tại là rule engine + RAG (trích tài liệu kèm nguồn) + 12 skill theo phòng ban + brief sáng. Em là bản demo hỗ trợ tra cứu, không phải hệ multi-agent tự hành.',
-};
 
 const MAX_LEN = 500;
 function Answer({text}) {
@@ -47,7 +33,7 @@ export default function ChatWidget(props) {
   return <ChatSession key={auth.account?.id ?? auth.status} {...props}/>;
 }
 
-function ChatSession({cafe, quiet, path}) {
+function ChatSession({quiet, path}) {
   const input = useRef(null);
   const active = useRef(null);
   const composing = useRef(false);
@@ -76,7 +62,7 @@ function ChatSession({cafe, quiet, path}) {
     setOpen(false);
   }
   const [msgs, setMsgs] = useState(() => {
-    return [{ me: false, text: cafe ? 'Bạn muốn tìm món, xem ưu đãi hay tra cứu đơn hàng?' : 'Em chào anh/chị! Em là trợ lý demo của BizOps AI (ERP + AI Agent). Mình hỏi về tính năng, quy trình mẫu hoặc mở demo F&B nhé.' }];
+    return [{ me: false, text: 'Bạn muốn tìm món, xem ưu đãi hay tra cứu đơn hàng?' }];
   });
   const [inp, setInp] = useState('');
   const [busy, setBusy] = useState(false);
@@ -97,7 +83,7 @@ function ChatSession({cafe, quiet, path}) {
     // Keep fixed controls clear of links and purchase actions, including after image/data loads.
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const controls = document.querySelectorAll('main :is(button,a:not(.pcard-media),input,select,textarea,.b2b-workflow,.pcard-price),footer :is(a,button)');
+      const controls = document.querySelectorAll('main :is(button,a:not(.pcard-media),input,select,textarea,.pcard-price),footer :is(a,button)');
       const overlap = Array.from(controls).some(node => {
         const r = node.getBoundingClientRect();
         return r.width && r.right > rect.left && r.left < rect.right && r.top < rect.bottom && r.bottom > rect.top;
@@ -140,21 +126,12 @@ function ChatSession({cafe, quiet, path}) {
     return () => window.removeEventListener('bizops-open-chat', fn);
   }, []);
 
-  async function send(text, go) {
-    const q = (text ?? inp).trim();
-    if (!q || pending.current || composing.current || (!online && !go && !ANSWERS[q])) return;
+  async function send() {
+    const q = inp.trim();
+    if (!q || pending.current || composing.current || !online) return;
     showLatest();
     setInp('');
     setMsgs((m) => [...m, { me: true, text: q }]);
-
-    if (go) {
-      setMsgs((m) => [...m, { me: false, text: `Dạ, em mở trang ${q} cho mình nhé.`, go }]);
-      return;
-    }
-    if (ANSWERS[q]) {
-      setMsgs((m) => [...m, { me: false, text: ANSWERS[q] }]);
-      return;
-    }
 
     pending.current = true;
     setBusy(true);
@@ -193,7 +170,7 @@ function ChatSession({cafe, quiet, path}) {
         </button>}
       </div>}
 
-      <Modal open={open} variant="chat" onClose={() => setOpen(false)} title={cafe ? 'Hỗ trợ đặt món' : 'Trợ lý BizOps AI'}>
+      <Modal open={open} variant="chat" onClose={() => setOpen(false)} title="Hỗ trợ đặt món">
           <small className="chat-session" role="status">{online ? 'Tin nhắn chỉ được giữ trong phiên này.' : 'Ngoại tuyến · Bạn vẫn có thể soạn tin.'}</small>
           <div className="chatlog" role="log" aria-label="Tin nhắn hỗ trợ" tabIndex={0} ref={logRef} aria-live="polite"
             onScroll={e => {
@@ -209,19 +186,14 @@ function ChatSession({cafe, quiet, path}) {
                 {m.retry && <Button variant="ghost" size="sm" disabled={busy || Boolean(inp)} onClick={() => {
                   setInp(m.retry); input.current?.focus();
                 }}>Soạn lại</Button>}
-                {m.go ? (
-                  <div>
-                    <Button size="sm" onClick={() => { setOpen(false); nav(m.go); }}>Mở ngay →</Button>
-                  </div>
-                ) : null}
               </div>
             ))}
           </div>
 
           <div className="quickq">
             {lastRead && lastRead !== msgs.at(-1) && !busy && <button type="button" onClick={showLatest}>Tin nhắn mới ↓</button>}
-            {(cafe ? CAFE : QUICK).map((q) => (
-              <button key={q.label} type="button" onClick={() => {if (cafe) {setOpen(false); nav(q.go);} else send(q.label,q.go);}}>{q.label}</button>
+            {CAFE.map((q) => (
+              <button key={q.label} type="button" onClick={() => {setOpen(false); nav(q.go);}}>{q.label}</button>
             ))}
           </div>
 

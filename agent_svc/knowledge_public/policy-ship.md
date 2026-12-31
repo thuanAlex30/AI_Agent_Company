@@ -1,24 +1,11 @@
-## Tra cứu đơn công khai
+## Tra cứu đơn
 
-Tra cứu bằng mã đơn DHW kèm SĐT hoặc email đã đặt hàng.
-Hoặc dùng link xác nhận sau khi đặt trong 30 ngày.
-Kết quả chỉ báo trạng thái, số đã trả, còn lại, vận chuyển, timeline.
-Không cung cấp qua chat nếu chưa xác thực 2 yếu tố.
+Mở Tra cứu đơn, nhập mã đơn kèm số điện thoại hoặc email đã dùng khi đặt. Không cung cấp thông tin đơn hàng qua chat khi chưa xác thực.
 
-## Vận chuyển và giao hàng công khai
+## Phí giao hàng và thời gian nhận
 
-Giao nội thành 1-2 ngày, liên tỉnh 2-4 ngày.
-Phí ship theo khu vực từ 15000đ, có mã vận đơn để tra cứu hành trình.
-Giao chậm quá hẹn được miễn phí ship lần sau.
+Phí giao hàng phụ thuộc phương thức giao hiện có. Xem chi phí trên trang thanh toán và xác nhận thời gian nhận với cửa hàng.
 
-## Đổi trả và hóa đơn công khai
+## Dịch vụ cho văn phòng
 
-Sản phẩm lỗi do nhà sản xuất được đổi trong 7 ngày khi còn hóa đơn.
-Gửi ảnh sản phẩm lỗi + mã đơn để được hỗ trợ đổi trả.
-Có xuất hóa đơn VAT khi khách cung cấp mã số thuế, legal soạn hợp đồng trong 2 ngày.
-
-## Đặt tiệc teabreak công khai
-
-Tiệc teabreak văn phòng trọn gói tính theo người, setup tận nơi.
-Đặt lịch trước với ngày giờ, số người, địa điểm, mã số thuế nếu cần VAT.
-Sau khi gửi yêu cầu sẽ nhận mã SRV và phiếu hỗ trợ, CSKH báo giá trong 24h.
+Gửi yêu cầu báo giá tại mục Dịch vụ. Cung cấp ngày, giờ, số người, địa điểm và cách liên hệ để cửa hàng phản hồi.

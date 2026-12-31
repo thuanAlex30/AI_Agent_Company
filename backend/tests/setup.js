@@ -53,7 +53,7 @@ async function seedStorefront() {
   await new Promise((resolve, reject) => {
     execFile(
       process.execPath,
-      [path.join(BACKEND_DIR, 'seed-storefront.cjs')],
+      [path.join(BACKEND_DIR, 'tests/helpers/storefront-fixture.cjs')],
       { cwd: BACKEND_DIR, env: { ...process.env } },
       (err) => {
         if (err) return reject(new Error('[setup] seed-storefront FAIL: ' + err.message));

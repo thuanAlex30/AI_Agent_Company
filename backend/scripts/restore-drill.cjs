@@ -39,13 +39,33 @@ const conn = (db) => ({
   user: process.env.PG_USER, password: process.env.PG_PASSWORD, database: db,
 });
 
+const verifier = database => ({
+  ...conn(database), host:process.env.PG_VERIFY_HOST, port:Number(process.env.PG_VERIFY_PORT || 5432),
+  user:'restore_admin', password:process.env.PG_VERIFY_PASSWORD,
+});
+const agentRole = process.env.PG_AGENT_USER || 'agent_ro';
+const backendRole = process.env.PG_BACKEND_USER || 'backend_rw';
+const identity = 'SELECT system_identifier::text AS id FROM pg_catalog.pg_control_system()';
+async function prepareRoles(admin) {
+  const roles = new Set([process.env.PG_SOURCE_OWNER, process.env.PG_USER, agentRole, backendRole]);
+  await admin.query('BEGIN');
+  await admin.query('SELECT pg_advisory_xact_lock(827364521)');
+  for (const role of roles) {
+    if (!role || !/^[a-z_][a-z0-9_]{0,62}$/.test(role) || role === 'restore_admin') throw Error('Invalid ACL role');
+    const {rows} = await admin.query('SELECT rolcanlogin,rolsuper FROM pg_roles WHERE rolname=$1',[role]);
+    if (!rows.length) await admin.query(`CREATE ROLE "${role}" NOLOGIN`);
+    else if (rows[0].rolcanlogin || rows[0].rolsuper) throw Error('Unsafe verification role');
+  }
+  await admin.query('COMMIT');
+}
+
 function run(bin, args) {
   // execFileSync + mang tham so: khong qua shell => khong the bi injection.
   const exe = BIN ? path.join(BIN, process.platform === 'win32' ? bin + '.exe' : bin) : bin;
   return execFileSync(exe, args, {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024,
     // Password chi truyen qua env cho client, khong nam trong command line (log).
-    env: { ...process.env, PGPASSWORD: process.env.PG_PASSWORD },
+    env: { ...process.env, PGPASSWORD: bin === 'pg_restore' ? process.env.PG_VERIFY_PASSWORD : process.env.PG_PASSWORD },
   });
 }
 
@@ -82,6 +102,9 @@ function check(name, value, okResult) {
     console.error('[drill] TU CHOI: thieu PG_HOST/PG_USER/PG_DB');
     process.exit(2);
   }
+  if (!process.env.PG_VERIFY_HOST || process.env.PG_VERIFY_HOST === process.env.PG_HOST ||
+      !process.env.PG_VERIFY_PASSWORD || process.env.PG_VERIFY_PASSWORD === process.env.PG_PASSWORD ||
+      !process.env.PG_SOURCE_OWNER) throw Error('Separate verification endpoint and source owner required');
   assertSafeIdentifier(SOURCE_DB);
 
   const DRILL_DB = uniqueDrillName();
@@ -98,16 +121,24 @@ function check(name, value, okResult) {
   const src = new Client(conn(SOURCE_DB));
   let exitCode = 1;
 
+  let sourceId, targetId;
   const adminConn = async () => {
-    const c = new Client(conn('postgres'));
-    await c.connect();
-    return c;
+    const c = new Client(verifier('postgres'));
+    try {
+      await c.connect();
+      const id = (await c.query(identity)).rows[0]?.id;
+      if (!sourceId || !id || id === sourceId || (targetId && id !== targetId)) throw Error('Unsafe verification cluster');
+      targetId = id;
+      return c;
+    } catch (err) { await c.end(); throw err; }
   };
 
   try {
     console.log(`[drill] source=${SOURCE_DB} drill=${DRILL_DB}`);
 
     // ---------- B. Kiem tra DB drill chua ton tai (khong dung IF EXISTS) ----------
+    await src.connect();
+    sourceId = (await src.query(identity)).rows[0]?.id;
     let admin = await adminConn();
     try {
       const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname=$1', [DRILL_DB]);
@@ -116,7 +147,6 @@ function check(name, value, okResult) {
 
     // ---------- C. Backup ----------
     // Compare counts against the exact MVCC snapshot read by pg_dump.
-    await src.connect();
     await src.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const snapshot = (await src.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
     const t0 = Date.now();
@@ -144,6 +174,7 @@ function check(name, value, okResult) {
     // ---------- D. Tao database drill ----------
     admin = await adminConn();
     try {
+      await prepareRoles(admin);
       await admin.query(`CREATE DATABASE ${DRILL_DB} TEMPLATE template0 ALLOW_CONNECTIONS false`);
       ownedOid = (await admin.query('SELECT oid FROM pg_database WHERE datname=$1 AND NOT datallowconn AND pg_get_userbyid(datdba)=current_user', [DRILL_DB])).rows[0]?.oid;
       if (!ownedOid) throw new Error('Cannot verify drill ownership');
@@ -157,8 +188,8 @@ function check(name, value, okResult) {
     let restoreFailed = null;
     try {
       // --exit-on-error: KHONG duoc tiep tuc nhu the restore da thanh cong.
-      run('pg_restore', ['-h', process.env.PG_HOST, '-p', String(process.env.PG_PORT || 5432),
-        '-U', process.env.PG_USER, '-d', DRILL_DB, '--no-owner', '--exit-on-error', '--single-transaction', DUMP]);
+      run('pg_restore', ['-h', process.env.PG_VERIFY_HOST, '-p', String(process.env.PG_VERIFY_PORT || 5432),
+        '-U', 'restore_admin', '-d', DRILL_DB, '--no-owner', '--exit-on-error', '--single-transaction', DUMP]);
     } catch (e) {
       restoreFailed = 'pg_restore exit ' + (e.status ?? 'unknown');
     }
@@ -170,7 +201,7 @@ function check(name, value, okResult) {
     console.log(`[drill] RESTORE OK trong ${((Date.now() - t1) / 1000).toFixed(1)}s`);
 
     // ---------- F. Verification ----------
-    const dst = new Client(conn(DRILL_DB));
+    const dst = new Client(verifier(DRILL_DB));
     try {
       await dst.connect();
       const one = async (c, sql, p) => (await c.query(sql, p)).rows[0];
@@ -183,8 +214,10 @@ function check(name, value, okResult) {
       const srcMig = await one(src, 'SELECT COUNT(*)::int n FROM schema_migrations');
       check('migration version', `${mig.n}/${srcMig.n}`, mig.n === srcMig.n && mig.n > 0);
       // Preserve object ACLs, including restrictions on SECURITY DEFINER functions.
-      const grants = `SELECT table_name,grantee,privilege_type FROM information_schema.table_privileges
-        WHERE table_schema='public' ORDER BY 1,2,3`;
+      const grants = `SELECT relname, CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+        a.privilege_type, a.is_grantable FROM pg_class t CROSS JOIN LATERAL aclexplode(t.relacl) a
+        WHERE t.relnamespace='public'::regnamespace AND a.grantee<>t.relowner AND t.relkind IN ('r','v','S','p')
+        ORDER BY 1,2,3,4`;
       const sourceGrants = (await src.query(grants)).rows;
       const restoredGrants = (await dst.query(grants)).rows;
       check('table grants', restoredGrants.length, JSON.stringify(sourceGrants) === JSON.stringify(restoredGrants));
@@ -206,6 +239,7 @@ function check(name, value, okResult) {
         ...['approvals','ai_tasks','ai_events'].map(table => [table + ' by state',
           `SELECT status,count(*)::text AS n, SUM(id)::text AS ids FROM ${table} GROUP BY status ORDER BY status`]),
         ['payment totals','SELECT method,SUM(amount)::text AS total FROM payments GROUP BY method ORDER BY method'],
+        ['refund settlement totals','SELECT evidence_type,verified,COUNT(*)::text AS n,SUM(amount)::text AS total FROM refund_settlement_evidence GROUP BY 1,2 ORDER BY 1,2'],
         ['debt totals','SELECT type,SUM(amount)::text AS billed,SUM(paid)::text AS paid FROM debts GROUP BY type ORDER BY type'],
         ['purchase quantities','SELECT purchase_order_id,sku,qty::text,received_qty::text FROM purchase_order_quantities ORDER BY purchase_order_id,sku'],
         ['finance replay records','SELECT operation,COUNT(*)::text AS n FROM finance_operations GROUP BY operation ORDER BY operation'],
@@ -251,10 +285,11 @@ function check(name, value, okResult) {
       // Truy van nghiep vu doc that.
       const biz = await one(dst, `SELECT COUNT(*)::int n FROM orders WHERE status IS NOT NULL`);
       check('truy van nghiep vu orders', biz.n, biz.n > 0);
-      if (process.env.PG_AGENT_PASSWORD) {
-        const agent = new Client({ ...conn(DRILL_DB), user: process.env.PG_AGENT_USER || 'agent_ro', password: process.env.PG_AGENT_PASSWORD });
+      {
+        const agent = new Client(verifier(DRILL_DB));
         try {
           await agent.connect();
+          await agent.query(`SET ROLE "${agentRole}"`);
           await agent.query('SELECT id FROM customers_public_view LIMIT 0');
           const rights = await one(agent, `SELECT NOT has_any_column_privilege('customers','SELECT')
             AND NOT has_any_column_privilege('debts','SELECT')
@@ -263,10 +298,11 @@ function check(name, value, okResult) {
         } finally { await agent.end(); }
       }
       // Backend runtime role doc duoc sau restore (khong chi admin).
-      if (process.env.PG_BACKEND_PASSWORD) {
-        const rw = new Client({ ...conn(DRILL_DB), user: process.env.PG_BACKEND_USER || 'backend_rw', password: process.env.PG_BACKEND_PASSWORD });
+      {
+        const rw = new Client(verifier(DRILL_DB));
         try {
           await rw.connect();
+          await rw.query(`SET ROLE "${backendRole}"`);
           const r = (await rw.query('SELECT COUNT(*)::int n FROM users')).rows[0];
           check('runtime role backend_rw doc duoc', r.n, r.n > 0);
         } finally { await rw.end().catch(() => {}); }

@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Link} from 'react-router-dom';
-import {removeRow, setQty, setCoupon, stepQty} from '../store/cart.js';
+import {removeRow, setQty, setCoupon, stepQty, useCartGeneration} from '../store/cart.js';
 import {fmtVND} from '../utils/format.js';
 import ProductMedia from './ProductMedia.jsx';
 import Icon from './ui/Icon.jsx';
@@ -9,17 +9,18 @@ import {useToast} from './ui/Toast.jsx';
 
 export function BasketLines({basket, onClose}) {
   const toast = useToast();
+  const generation = useCartGeneration();
   return <ul className="basket-lines">{basket.rows.map(row => {
     const line = basket.lines?.get(row.sku);
-    const out = row.missing || row.stock === 'out_of_stock';
     const max = row.max_quantity ?? 100;
-    return <li className="basket-row" key={row.sku}>
+    const out = row.missing || row.stock === 'out_of_stock' || max < 1;
+    return <li className="basket-row" key={`${generation}:${row.sku}`}>
       <ProductMedia ratio="thumb" p={row}/>
       <div className="basket-item-name">{row.missing ? row.name : <Link onClick={onClose} to={'/san-pham/' + encodeURIComponent(row.slug || row.sku)}>{row.name}</Link>}
         <small>{row.missing ? 'Ngừng bán' : out ? 'Hết hàng' : line ? fmtVND(line.unit_price) : '—'}</small></div>
       <button type="button" className="icon-btn" aria-label={'Xóa ' + row.name} onClick={() => removeRow(row.sku,toast)}><Icon name="trash"/></button>
       <QuantityInput label={'Số lượng ' + row.name} value={row.qty} max={Math.max(1,max)} disabled={out}
-        onChange={qty => setQty(row.sku, qty)} onStep={delta => stepQty(row.sku, delta, Math.max(1,max))}/>
+        onChange={qty => setQty(row.sku, qty, max)} onStep={delta => stepQty(row.sku, delta, max)}/>
       <strong>{line ? fmtVND(line.line_total) : '—'}{!out && row.qty >= max && <small>{row.qty > max ? 'Chỉ còn ' + max : 'Đã đạt tối đa'}</small>}</strong>
     </li>;
   })}</ul>;
@@ -52,10 +53,11 @@ function Coupon({basket}) {
 }
 export function Totals({basket, checkout, showCoupon = true, onClose, detailsId, children, reloadShipping}) {
   const {quote, message, changed, pending, retry, unavailable, invalid} = basket;
+  const generation = useCartGeneration();
   return <>
     <div id={detailsId} className="purchase-cost-details">
       {children}
-      {showCoupon && <Coupon key={basket.code} basket={basket}/>}
+      {showCoupon && <Coupon key={`${generation}:${basket.code}`} basket={basket}/>}
       {quote && <div className="purchase-totals">
         <div className="line"><span>Tiền món</span><span>{fmtVND(quote.subtotal)}</span></div>
         {Number(quote.discount) > 0 && <div className="line"><span>Giảm giá</span><span>−{fmtVND(quote.discount)}</span></div>}
