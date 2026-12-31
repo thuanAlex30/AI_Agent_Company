@@ -1,0 +1,25 @@
+# Use an existing migrated database or provision render/database.yaml first.
+# Run node backend/src/db/migrate-managed.js outside the web service before release.
+# DATABASE_URL must use backend_rw, never the database owner.
+services:
+  - type: web
+    name: bizops-cafe
+    runtime: docker
+    region: singapore
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./render/Cafe.Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - {key: NODE_ENV, value: production}
+      - {key: DATABASE_URL, sync: false}
+      - {key: PG_POOL_MAX, value: "5"}
+      - {key: AGENT_INTERNAL_KEY, sync: false}
+      - {key: AGENT_PUBLIC_KEY, sync: false}
+      - {key: JWT_SECRET, sync: false}
+      - {key: WEBHOOK_SECRET, sync: false}
+      - {key: CORS_ORIGIN, sync: false}
+      - {key: VNPAY_DEMO_MODE, value: "off"}
+      - {key: PAYOS_MODE, value: "off"}

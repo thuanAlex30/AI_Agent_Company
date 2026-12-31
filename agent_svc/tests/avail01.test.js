@@ -93,3 +93,20 @@ test('avail01c: 1 client gui 20 tin lien tiep -> bi chan dung nguong 10/5phut', 
     assert.equal(blocked, 10, '10 tin sau bi chan dung nguong (thuc te: ' + JSON.stringify(codes) + ')');
   });
 });
+
+test('Agent health stays available when the business quota is exhausted', async () => {
+  await withServer(async port => {
+    const base = 'http://127.0.0.1:' + port;
+    let status;
+    for (let i = 0; i < 121; i++) {
+      const response = await fetch(base + '/missing');
+      status = response.status;
+      await response.body.cancel();
+      if (status === 429) break;
+    }
+    assert.equal(status, 429);
+    const health = await fetch(base + '/health');
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).ok, true);
+  });
+});

@@ -1,0 +1,75 @@
+# Optional paid private services. Do not sync for a Free deployment.
+# Supply agent_ro for the Agent and backend_rw for the API. Migrate separately first.
+services:
+  - type: pserv
+    name: bizops-agent
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./agent_svc/Dockerfile
+    dockerContext: ./agent_svc
+    envVars:
+      - {key: NODE_ENV, value: production}
+      - {key: DATABASE_URL, sync: false}
+      - {key: PG_POOL_MAX, value: "5"}
+      - {key: AGENT_INTERNAL_KEY, sync: false}
+      - {key: AGENT_PUBLIC_KEY, sync: false}
+      - {key: AGENT_PORT, value: "3100"}
+  - type: pserv
+    name: bizops-core
+    runtime: docker
+    region: singapore
+    plan: 0.5c-512mb
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    envVars:
+      - {key: NODE_ENV, value: production}
+      - {key: DATABASE_URL, sync: false}
+      - {key: PG_POOL_MAX, value: "5"}
+      - key: AGENT_INTERNAL_KEY
+        fromService: {type: pserv, name: bizops-agent, envVarKey: AGENT_INTERNAL_KEY}
+      - key: AGENT_PUBLIC_KEY
+        fromService: {type: pserv, name: bizops-agent, envVarKey: AGENT_PUBLIC_KEY}
+      - {key: JWT_SECRET, sync: false}
+      - {key: WEBHOOK_SECRET, sync: false}
+      - {key: CORS_ORIGIN, sync: false}
+      - {key: VNPAY_DEMO_MODE, value: "off"}
+      - {key: PAYOS_MODE, value: "off"}
+      - {key: PORT, value: "10000"}
+      - {key: TRUST_PROXY, value: "1"}
+      - key: AGENT_HOST
+        fromService: {type: pserv, name: bizops-agent, property: host}
+  - type: web
+    name: bizops-frontend
+    runtime: docker
+    region: singapore
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - {key: UI, value: frontend}
+      - key: API_HOST
+        fromService: {type: pserv, name: bizops-core, property: host}
+      - {key: API_PORT, value: "10000"}
+  - type: web
+    name: bizops-storefront
+    runtime: docker
+    region: singapore
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - {key: UI, value: storefront}
+      - key: API_HOST
+        fromService: {type: pserv, name: bizops-core, property: host}
+      - {key: API_PORT, value: "10000"}

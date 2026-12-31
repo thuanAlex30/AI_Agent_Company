@@ -186,4 +186,5 @@ ORDER-RECEIPTS,Validate receivables separately from payables,"orders,debts,payme
 PARTIAL-REFUND,POST /api/orders/:id/refund,"orders,debts,payments,refund_settlement_evidence",partial-refund.test.js,tab-sales
 VNPAY-ISP,VNPAY installment signature and plan,vnpay_sandbox,vnpay-installment.unit.test.js,storefront
 VNPAY-TOKEN,VNPAY saved token and callback,"vnpay_trial_profiles,vnpay_sandbox",vnpay-token.unit.test.js,storefront
+COMMERCE-PROD,Reject demo gateways and unsafe cart amounts,"products,product_prices",production-commerce.unit.test.js,storefront
 PAYMENT-OFF,Disabled gateway config and denied session access,"payos_links,vnpay_sandbox,vnpay_trial_profiles",payment-config.unit.test.js,storefront

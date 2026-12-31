@@ -101,6 +101,7 @@ export default function Catalog({toast, searchPage=false}) {
   const [filterDraft, setFilterDraft] = useState(null);
   const [searchDraft, setSearchDraft] = useState(null);
   const timer = useRef();
+  const composing = useRef(false);
   const searchKey = searchPage ? 'q' : 'search';
   const search = (params.get(searchKey) || '').trim().slice(0, 60);
   const draft = searchDraft?.locationKey === locationKey ? searchDraft.value : search;
@@ -134,7 +135,13 @@ export default function Catalog({toast, searchPage=false}) {
     setSearchDraft(null);
     setParams(next,{replace});
   }
+  function updateDraft(value) {
+    setSearchDraft({locationKey,value});
+    clearTimeout(timer.current);
+    if (!composing.current) timer.current = setTimeout(() => commitSearch(value),320);
+  }
   function commitSearch(value) {
+    if (composing.current) return;
     const term = value.trim();
     if (term !== search) apply(update(params,searchKey,term),true);
   }
@@ -170,12 +177,10 @@ export default function Catalog({toast, searchPage=false}) {
     <div className="catalog-tools">
       <form role="search" aria-label="Tìm trong thực đơn" onSubmit={e => {e.preventDefault(); clearTimeout(timer.current); commitSearch(draft);}}>
         <input className="ui-input" type="search" aria-label="Tìm trong thực đơn" placeholder="Tên món, ví dụ cà phê sữa" maxLength={60}
-          value={draft} onChange={e => {
-            const value = e.target.value;
-            setSearchDraft({locationKey,value});
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => commitSearch(value),320);
-          }}/>
+          value={draft}
+          onCompositionStart={() => { composing.current = true; clearTimeout(timer.current); }}
+          onCompositionEnd={e => { composing.current = false; updateDraft(e.currentTarget.value); }}
+          onChange={e => updateDraft(e.target.value)}/>
         <button className="ui-btn btn-ghost catalog-search-button" type="submit" aria-label="Tìm món"><Icon name="search" size={18}/></button>
       </form>
       <button type="button" className="catfilter-toggle" aria-haspopup="dialog" onClick={() => {clearTimeout(timer.current); stageFilters(new URLSearchParams(withDraft()));}}>

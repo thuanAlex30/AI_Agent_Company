@@ -142,4 +142,5 @@ test('two independent storefront attempts compete for the last unit over HTTP', 
   assert.ok(responses.some(r=>!r.ok && ['QUOTE_CHANGED','STOCK_SHORTAGE'].includes(r.code)),JSON.stringify(responses));
   assert.equal((await db.get('SELECT sum(qty)::int AS qty FROM stock_moves WHERE product_sku=?',[sku])).qty,0);
   assert.equal((await db.get('SELECT count(*)::int AS n FROM order_items WHERE product_sku=?',[sku])).n,1);
+  assert.equal(Number((await db.get('SELECT cost FROM order_items WHERE product_sku=?',[sku])).cost),5000);
 });

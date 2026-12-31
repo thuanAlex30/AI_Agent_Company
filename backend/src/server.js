@@ -63,7 +63,7 @@ function agentReady() {
   return agentProbe.result;
 }
 async function probeAgent() {
-  const endpoint = new URL('/ready', process.env.AGENT_URL || 'http://localhost:3100');
+  const endpoint = new URL('/ready', require('./common/agent-request').agentOrigin());
   const response = await fetch(endpoint, { signal: AbortSignal.timeout(1500), redirect: 'error' });
   if (!response.ok) { await response.body?.cancel(); return false; }
   const body = await response.json();

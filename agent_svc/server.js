@@ -27,9 +27,9 @@ const isTest = process.env.NODE_ENV === 'test';
 function clientKey(req) {
   // [S3] Chi tin x-client-ip khi kem agent-key hop le (backend gui).
   const ip = cfg.trustedClientIp(req);
-  if (ip && ip !== 'unknown') return ip;
-  const svc = String(req.headers['x-agent-key'] || '').trim().slice(0, 64);
-  return svc || 'unknown';
+  if (['GET','HEAD'].includes(req.method) && ['/health','/ready'].includes(req.path))
+    return 'probe:' + ip;
+  return ip;
 }
 app.use(rateLimit({
   windowMs: 5 * 60 * 1000, max: isTest ? 1000 : 120, standardHeaders: true, legacyHeaders: false,
@@ -38,7 +38,7 @@ app.use(rateLimit({
 // Limiter rieng cho route noi bo (brief/skills) — theo key dich vu, khong theo IP khach
 const internalLimiter = rateLimit({
   windowMs: 5 * 60 * 1000, max: isTest ? 1000 : 60, standardHeaders: true, legacyHeaders: false,
-  keyGenerator: (req) => String(req.headers['x-agent-key'] || 'unknown').slice(0, 64),
+  keyGenerator: req => cfg.checkInternalKey(req.headers['x-agent-key']) ? 'internal' : 'untrusted:' + req.ip,
 });
 
 app.get('/health', (req, res) => ok(res, { status: 'up', service: 'agent_svc', version: APP_VERSION, time: new Date().toISOString() }));

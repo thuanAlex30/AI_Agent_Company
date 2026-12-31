@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, act, within } from '@testing-library/react';
+import { render, fireEvent, screen, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { canSeeTab, defaultTabFor, orderGroupsForRole } from './App.jsx';
 import { mockFetch, okBody } from './test/mockFetch.js';
@@ -76,7 +76,13 @@ describe('App', () => {
     const nav = within(await screen.findByRole('navigation', { name: 'Module nghiệp vụ' }));
     expect(nav.getByRole('button', { name: 'QA' })).toHaveAttribute('aria-current', 'page');
     await userEvent.keyboard('/');
-    expect(screen.getByRole('searchbox', { name: 'Lọc bảng trong trang' })).toHaveFocus();
+    const search = screen.getByRole('searchbox', { name: 'Lọc bảng trong trang' });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'trà' } });
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
+    expect(search).toHaveValue('trà');
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveValue('');
     await userEvent.click(nav.getByRole('button', { name: 'Kinh doanh' }));
     expect(window.location.hash).toBe('#/sales');
     act(() => window.history.back());

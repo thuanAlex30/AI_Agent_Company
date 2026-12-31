@@ -2,6 +2,11 @@
 // Luu y: tranh literal khoa mac dinh trong src de grep bao mat = 0 (dung base64).
 const crypto = require('crypto');
 const prod = process.env.NODE_ENV === 'production';
+// VNPAY currently supports only simulation and sandbox transactions.
+if (prod && (['local', 'sandbox'].includes(process.env.VNPAY_DEMO_MODE) ||
+    process.env.PAYOS_MODE === 'local')) {
+  throw new Error('[config] Demo payments are disabled in production');
+}
 // [S1] Moi moi truong ngoai test (dev/staging/prod) deu fail-fast khi thieu/yeu key.
 const strict = process.env.NODE_ENV !== 'test';
 const _dflt = Buffer.from('ZGV2LWFnZW50LWtleQ==', 'base64').toString(); // khoa mac dinh (khong viet literal)
@@ -105,6 +110,11 @@ if (DEV_IDENTITY_ENABLED && prod) {
   throw new Error('[config] DEV_IDENTITY_HEADER bi cam o production (x-user-code co the gia mao identity)');
 }
 cfg.DEV_IDENTITY_ENABLED = DEV_IDENTITY_ENABLED && !prod;
+// VNPAY currently supports only simulation and sandbox transactions.
+if (prod && (['local', 'sandbox'].includes(process.env.VNPAY_DEMO_MODE) ||
+    process.env.PAYOS_MODE === 'local')) {
+  throw new Error('[config] Demo payments are disabled in production');
+}
 // [S1] timingSafeEqual cho moi lan so sanh key.
 function safeKeyEq(given, expected) {
   const a = Buffer.from(String(given ?? ''));

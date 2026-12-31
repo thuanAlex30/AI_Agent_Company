@@ -32,6 +32,20 @@ async function verifyCheckout(page) {
     check('Thực đơn không tràn ngang ở ' + width + 'px', fits);
   }
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+  const input = 'input[type="search"][aria-label="Tìm trong thực đơn"]';
+  await page.focus(input);
+  const session = await page.createCDPSession();
+  try {
+    await session.send('Input.imeSetComposition', {text:'tra',selectionStart:3,selectionEnd:3});
+    await new Promise(resolve => setTimeout(resolve, 500));
+    check('Không tìm từ đang ghép dấu', !new URL(page.url()).searchParams.has('search') &&
+      await page.$eval(input, el => el.value === 'tra'));
+    await session.send('Input.insertText', {text:'trà'});
+    await page.waitForFunction(() => new URL(location.href).searchParams.get('search') === 'trà');
+    check('Tìm đúng từ sau khi kết thúc bộ gõ', true);
+  } finally { await session.detach(); }
+  await page.goto(new URL('/san-pham', BASE).href, {waitUntil:'domcontentloaded'});
+  await page.waitForSelector(add, {visible:true});
   const picked = await page.$eval(add, button => button.closest('article').querySelector('.pcard-h').textContent.trim());
   await page.click(add);
   check('Thêm món từ thẻ sản phẩm', true, picked);

@@ -1,5 +1,14 @@
 const { AppError } = require('./errors');
 
+function agentOrigin(env = process.env) {
+  if (env.AGENT_HOST) {
+    if (!/^[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(env.AGENT_HOST) || env.AGENT_HOST === 'localhost')
+      throw new Error('Invalid private Agent host');
+    return 'http://' + env.AGENT_HOST + ':3100';
+  }
+  return (env.AGENT_URL || 'http://localhost:3100').replace(/\/$/, '');
+}
+
 // Only server-defined routes and credentials may reach the private agent.
 async function agentRequest(path, { key, payload, headers, res, timeoutMs = 30000 }) {
   const controller = new AbortController();
@@ -8,7 +17,7 @@ async function agentRequest(path, { key, payload, headers, res, timeoutMs = 3000
   const timeout = setTimeout(close, timeoutMs);
   let status = 503;
   try {
-    const base = (process.env.AGENT_URL || 'http://localhost:3100').replace(/\/$/, '');
+    const base = agentOrigin();
     const response = await fetch(base + path, {
       method: payload ? 'POST' : 'GET',
       headers: { ...headers, 'Content-Type': 'application/json', 'x-agent-key': key },
@@ -37,4 +46,4 @@ async function agentRequest(path, { key, payload, headers, res, timeoutMs = 3000
   }
 }
 
-module.exports = { agentRequest };
+module.exports = { agentRequest, agentOrigin };

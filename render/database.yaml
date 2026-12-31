@@ -1,0 +1,8 @@
+# Separate provisioning lets the owner migrate and verify runtime roles before the first deploy.
+databases:
+  - name: bizops-postgres
+    databaseName: bizops_cafe
+    region: singapore
+    plan: free
+    postgresMajorVersion: "16"
+    ipAllowList: []

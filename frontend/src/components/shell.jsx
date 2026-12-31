@@ -156,7 +156,9 @@ export function CommandBar({ title, activeGroup, onMenu, menuOpen = false, menuB
                 value={searchValue}
                 onChange={(e) => onSearch(e.target.value)}
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === 'Escape' && searchValue) {
+                    event.preventDefault();
                     event.stopPropagation();
                     onSearch('');
                   }

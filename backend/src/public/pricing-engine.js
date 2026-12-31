@@ -237,7 +237,7 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
   }
   if (new Set(skus).size !== skus.length || skus.some(s=>typeof s !== 'string' || !s.trim() || s.length>32 || s!==s.trim()))
     throw new AppError('VALIDATION','Mã sản phẩm trùng hoặc không hợp lệ.',400);
-  const products = await db.all('SELECT * FROM products WHERE sku=ANY(?::text[]) AND COALESCE(is_published, TRUE) IS TRUE', [skus]);
+  const products = await db.all('SELECT sku,name,slug,price,cost,is_combo,category FROM products WHERE sku=ANY(?::text[]) AND COALESCE(is_published, TRUE) IS TRUE', [skus]);
   const prices = await resolvePrices(products, 'web', conn);
   const out = [];
   let subtotal = 0;
@@ -250,7 +250,9 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
     const p = products.find(row=>row.sku===sku);
     if (!p) throw new AppError('NOT_FOUND', 'San pham da ngung ban', 404);
     const pr = prices.get(sku);
-    const lineTotal = Number(pr.price) * qty;
+    const lineTotal = pr.price * qty;
+    if (!Number.isSafeInteger(pr.price) || pr.price < 0 || !Number.isSafeInteger(subtotal + lineTotal))
+      throw new AppError('INVALID_PRICE','Giá không hợp lệ.',409);
     subtotal += lineTotal;
     out.push({
       sku, name: p.name, slug: p.slug || sku, qty, unit_price: Number(pr.price),
@@ -269,7 +271,7 @@ async function quoteCart(conn, { lines = [], promoCode = null, shippingMethod = 
   const discount = Math.max(0, Number(promo.discount || 0));
   const ship = await resolveShipping(conn, { method: shippingMethod, subtotal, deliveryType });
   const total = Math.max(0, subtotal - discount) + Number(ship.fee || 0);
-  if (![subtotal,discount,ship.fee ?? 0,total,...out.map(l=>l.unit_price)].every(n=>Number.isSafeInteger(n)&&n>=0))
+  if (![discount,ship.fee ?? 0,total].every(n=>Number.isSafeInteger(n)&&n>=0))
     throw new AppError('INVALID_PRICE','Giá không hợp lệ.',409);
   // An estimate without a shipping choice can still acquire a delivery fee.
   if (ship.code && total === 0)
