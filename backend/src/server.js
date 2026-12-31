@@ -5,25 +5,14 @@ require('./config'); // SEC-02 v7: fail-fast secrets ngay khi boot (prod thieu/y
 const { applySecurity, apiLimiter, csrfGuard } = require('./common/security');
 const { errorHandler, ok } = require('./common/errors');
 const { normalizeBodyError } = require('./common/validate');
-const authRoutes = require('./routes/auth');
-const salesRoutes = require('./routes/sales');
-const supplyRoutes = require('./routes/supply');
-const financeRoutes = require('./routes/finance');
-const govRoutes = require('./routes/gov-min');
-const hrRoutes = require('./routes/hr');
-const helpdeskRoutes = require('./routes/helpdesk');
-const marketingRoutes = require('./routes/marketing');
-const overviewRoutes = require('./routes/overview');
-const aiRoutes = require('./routes/ai');
-const notificationRoutes = require('./routes/notifications');
 const publicCatalog = require('./public/catalog');
 const publicOrders = require('./public/orders');
 const publicCustomer = require('./public/customer');
 const publicLookup = require('./public/lookup');
 const publicWebhook = require('./public/webhook');
-const publicChat = require('./public/chat');
 
 const app = express();
+const cafeOnly = process.env.BIZOPS_CAFE_ONLY === '1';
 app.use(require('./common/logger').measureRequest);
 app.use((req,res,next) => {
   if (!shuttingDown || ['/api/health','/api/ready'].includes(req.path)) return next();
@@ -95,7 +84,7 @@ app.get('/api/ready', async (req, res) => {
   if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
   const [database, dependency] = await Promise.all([
     databaseReady().catch(() => ({ db:false, schema:false })),
-    agentReady().catch(() => false),
+    cafeOnly ? {} : agentReady().catch(() => false),
   ]);
   if (shuttingDown) return res.status(503).json({ok:false,status:'draining'});
   const checks = { ...database, agent: !!dependency.agent, ai: !!dependency.ai, scheduler: !schedulerFailed };
@@ -108,6 +97,7 @@ app.get('/api/ready', async (req, res) => {
   }
   // Preserve the ERP during a background job outage. Surface a degraded state.
   const ready = checks.db && checks.schema;
+  if (cafeOnly) return res.status(ready ? 200 : 503).json({ok:ready});
   // V19.3: public readiness CHI thong tin tien trinh + dependency boolean.
   // Khong expose queue depth, executor username/user id, DB error hay alerts:
   // nhung thong tin nay chi co tai /api/ai/control-tower (requirePerm ai.agents.read).
@@ -129,18 +119,35 @@ app.use('/api/public/customer', publicCustomer);
 app.use('/api/public', publicOrders);
 app.use('/api/public', publicLookup);
 app.use('/api/public', publicWebhook);
-app.use('/api/public', publicChat);
-app.use('/api/auth', authRoutes);
-app.use('/api', salesRoutes);
-app.use('/api', supplyRoutes);
-app.use('/api', financeRoutes);
-app.use('/api', govRoutes);
-app.use('/api', hrRoutes);
-app.use('/api', helpdeskRoutes);
-app.use('/api', marketingRoutes);
-app.use('/api', overviewRoutes);
-app.use('/api', aiRoutes);
-app.use('/api', notificationRoutes);
+if (cafeOnly) {
+  // The loopback app must also deny staff routes and never contact the AI service.
+  app.post('/api/public/chat', (_req,res) => res.status(503).json({ok:false,error:{code:'CHAT_UNAVAILABLE'}}));
+} else {
+  const authRoutes = require('./routes/auth');
+  const salesRoutes = require('./routes/sales');
+  const supplyRoutes = require('./routes/supply');
+  const financeRoutes = require('./routes/finance');
+  const govRoutes = require('./routes/gov-min');
+  const hrRoutes = require('./routes/hr');
+  const helpdeskRoutes = require('./routes/helpdesk');
+  const marketingRoutes = require('./routes/marketing');
+  const overviewRoutes = require('./routes/overview');
+  const aiRoutes = require('./routes/ai');
+  const notificationRoutes = require('./routes/notifications');
+  const publicChat = require('./public/chat');
+  app.use('/api/public', publicChat);
+  app.use('/api/auth', authRoutes);
+  app.use('/api', salesRoutes);
+  app.use('/api', supplyRoutes);
+  app.use('/api', financeRoutes);
+  app.use('/api', govRoutes);
+  app.use('/api', hrRoutes);
+  app.use('/api', helpdeskRoutes);
+  app.use('/api', marketingRoutes);
+  app.use('/api', overviewRoutes);
+  app.use('/api', aiRoutes);
+  app.use('/api', notificationRoutes);
+}
 
 app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Khong tim thay API' } }));
 app.use(errorHandler);

@@ -36,9 +36,12 @@
         "finance_operations",
         "pay_webhook_logs",
         "payments",
+        "payos_links",
         "reminder_log",
         "transactions",
-        "unallocated_payments"
+        "unallocated_payments",
+        "vnpay_sandbox",
+        "vnpay_trial_profiles"
       ]
     },
     "governance": {

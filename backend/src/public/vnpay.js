@@ -160,11 +160,11 @@ function localPlans(amount) {
 }
 router.use((req,res,next)=>{
   res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
-  if (!enabled) return res.sendStatus(404);
   if (req.method==='POST' && (!req.is('application/json') || req.get('sec-fetch-site')==='cross-site')) return res.sendStatus(403);
   next();
 });
 router.get('/config',publicLimiter,wrap(async(req,res)=>{
+  if (!enabled) return result(res,{mode:'off',channels:[],hasToken:false});
   let id=owner(req);
   if (!id) {
     const raw=randomRef();
@@ -177,6 +177,7 @@ router.get('/config',publicLimiter,wrap(async(req,res)=>{
   if (local || isp.enabled()) channels.push('installment');
   return result(res,{mode,channels,hasToken});
 }));
+router.use((_req,res,next)=>enabled ? next() : res.sendStatus(404));
 router.post('/forget',publicOrderLimiter,wrap(async(req,res)=>{
   const id=owner(req);
   if (id && !local && req.body?.revoke===true) {

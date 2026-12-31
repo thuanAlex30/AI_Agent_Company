@@ -13,7 +13,6 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-require('dotenv').config();
 
 const { MIG_DIR, migrationFiles, fileVersion } = require('./migration-files');
 const SEED_LOCK_KEY = 827364519;
@@ -125,6 +124,7 @@ function fileChecksum(file) {
  * @param {import('pg').Pool} [opts.pool] pool co san (test); mac dinh tao tu env.
  */
 async function migrate(opts = {}) {
+  if (!opts.schemaOnly) require('dotenv').config();
   const { createPool, closePool } = require('../db/database');
   const ownPool = !opts.pool;
   const pool = opts.pool || createPool();
@@ -136,6 +136,7 @@ async function migrate(opts = {}) {
     // that bai => ROLLBACK (khong ghi version, khong de schema dang do).
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)', [SEED_LOCK_KEY]);
+    if (opts.beforeSchema) await opts.beforeSchema(client);
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)'
     );
@@ -174,6 +175,7 @@ async function migrate(opts = {}) {
       );
       console.log('Migrated:', ver);
     }
+    if (opts.beforeCommit) await opts.beforeCommit(client);
     await client.query('COMMIT');
   } catch (e) {
     try { await client.query('ROLLBACK'); } catch (rbErr) {
@@ -185,6 +187,7 @@ async function migrate(opts = {}) {
     if (ownPool) await closePool();
   }
 
+  if (opts.schemaOnly) return;
   // --- Seed: CHI chay khi duoc yeu cau tuyet doi ---
   // Production: tuyet doi khong seed.
   const explicit = process.argv.includes('--seed') || process.env.ALLOW_AUTO_SEED === '1';

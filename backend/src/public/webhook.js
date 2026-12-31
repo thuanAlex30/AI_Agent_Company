@@ -68,7 +68,7 @@ router.post('/payments/webhook', webhookLimiter, async (req, res) => {
     let payload;
     try { payload = JSON.parse(rawBuf.toString('utf8')); }
     catch { throw new AppError('VALIDATION', 'Webhook body khong phai JSON', 400); }
-    const { bank_ref, order_code, amount, provider } = payload || {};
+    const { bank_ref, order_code, amount } = payload || {};
     if (typeof bank_ref !== 'string' || !bank_ref.trim() || bank_ref !== bank_ref.trim() || bank_ref.length > 128 ||
         typeof order_code !== 'string' || !order_code.trim() || order_code.length > 64 || amount == null) throw new AppError('VALIDATION', 'Webhook can bank_ref + order_code + amount', 400);
     // Kiem tra TINH HOP LE cua so lieu truoc khi cham vao nghiep vu:

@@ -44,10 +44,11 @@ function configuration(env) {
 }
 
 // This static template contains identifiers only. Credentials never enter it.
-function renderRolesSql({agent,backend,database}) {
+function renderRolesSql({agent,backend,database}, {managed = false} = {}) {
   const ids = { agent_ro:agent,backend_rw:backend,__DATABASE__:database };
-  return fs.readFileSync(path.join(__dirname,'roles.sql'),'utf8')
-    .replace(/\b(agent_ro|backend_rw|__DATABASE__)\b/g, token => '"' + ids[token].replaceAll('"','""') + '"');
+  let sql = fs.readFileSync(path.join(__dirname,'roles.sql'),'utf8');
+  if (managed) sql = sql.replace(/^-- local-only begin\r?\n[\s\S]*?^-- local-only end\r?$/gm, '');
+  return sql.replace(/\b(agent_ro|backend_rw|__DATABASE__)\b/g, token => '"' + ids[token].replaceAll('"','""') + '"');
 }
 
 async function verifyCatalog(c, {agent,backend,backup,roles}) {
@@ -76,7 +77,8 @@ async function verifyCatalog(c, {agent,backend,backup,roles}) {
     'customer_accounts','customer_sessions','customer_addresses','customer_password_resets','customer_verifications',
     'order_link_otps','order_lookup_tokens','unallocated_payments','import_rows','provisioning_results','notifications',
     'notification_outbox_archive','notification_preferences','recruitments','trainings','debts','payments','transactions','expenses','budgets','notification_outbox','import_batches','provisioning_batches',
-    'pay_webhook_logs','customers','finance_operations','ai_token_usage_daily','bank_payment_allocations','refund_settlement_evidence'];
+    'pay_webhook_logs','customers','finance_operations','ai_token_usage_daily','bank_payment_allocations','refund_settlement_evidence',
+    'vnpay_sandbox','vnpay_trial_profiles','payos_links'];
   const denied = await c.query(`SELECT tbl FROM unnest($1::text[]) tbl
     CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) p
     WHERE has_table_privilege($2,tbl,p) OR (p <> 'DELETE' AND has_any_column_privilege($2,tbl,p))`,[sensitive,agent]);
@@ -183,4 +185,4 @@ if (require.main === module) main(process.argv.slice(2)).catch(err => {
   console.error('[bootstrap] failed', /^[A-Z0-9]{5}$/.test(err.code) ? err.code : 'configuration or privilege check');
   process.exitCode = 1;
 });
-module.exports = { configuration, renderRolesSql, applyRoles, verify };
+module.exports = { configuration, renderRolesSql, applyRoles, verify, verifyCatalog };

@@ -24,82 +24,8 @@
   margin: var(--s-1) 0 0;
 }
 
-.payos-page {
-  padding-block-end: var(--s-7);
-}
+.payos-panel p { margin: 0; }
 
-.payos-panel {
-  display: grid;
-  justify-items: start;
-  gap: var(--s-3);
-  width: min(100%, 38rem);
-  margin: var(--s-5) auto 0;
-  padding: clamp(1rem, 4vw, 2rem);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
-}
-
-.payos-panel p {
-  margin: 0;
-}
-
-.payos-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-2);
-  width: 100%;
-  padding-block-end: var(--s-4);
-  border-bottom: 1px solid var(--line);
-}
-
-.payos-brand,
-.payos-mode,
-.payos-state {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  padding: var(--s-1) var(--s-2);
-  border-radius: var(--r-sm);
-  font-weight: 700;
-}
-
-.payos-brand {
-  color: var(--surface);
-  background: var(--ink-900);
-}
-
-.payos-mode {
-  color: var(--warn);
-  background: var(--warn-bg);
-  font-size: var(--fs-sm);
-}
-
-.payos-head h1 {
-  flex-basis: 100%;
-  margin: var(--s-2) 0 0;
-  font-size: var(--fs-h2);
-  line-height: 1.15;
-  letter-spacing: var(--tr-heading);
-}
-
-.payos-head p {
-  flex-basis: 100%;
-  color: var(--ink-600);
-}
-
-.payos-lines {
-  display: grid;
-  gap: 0;
-  width: 100%;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.payos-lines li,
 .payos-detail,
 .payos-amount {
   display: grid;
@@ -108,17 +34,6 @@
   gap: var(--s-2);
   width: 100%;
   overflow-wrap: anywhere;
-}
-
-.payos-lines li {
-  padding-block: var(--s-2);
-  border-bottom: 1px solid var(--line);
-}
-
-.payos-amount {
-  padding: var(--s-3);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
 }
 
 .payos-amount strong {

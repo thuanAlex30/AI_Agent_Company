@@ -1,21 +1,8 @@
-import {Link} from 'react-router-dom';
 import {useCreatePayos, usePayosMode} from '../hooks/usePayos.js';
-import {PAYOS_PATH} from '../services/payos.js';
 import {fmtVND} from '../utils/format.js';
 import Button from './ui/Button.jsx';
 import Icon from './ui/Icon.jsx';
 import '../styles/payos.css';
-
-export default function PayosLink() {
-  const mode = usePayosMode();
-  if (mode !== 'local') return null;
-  return <div className="payos-entry payos-entry--trial">
-    <Link className="ui-btn btn-ghost" to={PAYOS_PATH} data-testid="payos-trial-link">
-      <Icon name="wallet" size={18}/> Thử thanh toán payOS
-    </Link>
-    <small>Phiên mô phỏng · Không trừ tiền hoặc đặt đơn.</small>
-  </div>;
-}
 
 export function PayosOrderAction({code, amount, token, disabled}) {
   const mode = usePayosMode(Boolean(token));

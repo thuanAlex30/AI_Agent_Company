@@ -1,3 +1,4 @@
+import {Bill, PaymentHeader} from '../components/Payment.jsx';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {Link, useSearchParams} from 'react-router-dom';
 import Button from '../components/ui/Button.jsx';
@@ -28,15 +29,6 @@ function expirationTime(value) {
   return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString('vi-VN');
 }
 
-function PayosHeader({local, title, description}) {
-  return <header className="payos-head">
-    <div className="payos-brand"><Icon name="wallet" size={21}/> payOS</div>
-    {local && <span className="payos-mode">Mô phỏng</span>}
-    <h1>{title}</h1>
-    {description && <p>{description}</p>}
-  </header>;
-}
-
 function TrialQuote({items, generation}) {
   const [revision, retry] = useState(0);
   const [result, setResult] = useState(null);
@@ -61,32 +53,32 @@ function TrialQuote({items, generation}) {
   }, [input, items.length, revision]);
 
   const quote = result?.revision === revision ? result : null;
-  return <>
-    <PayosHeader local title="Thử thanh toán payOS"
-      description="Xem quy trình với tiền món trong giỏ. Phiên thử không trừ tiền và không tạo đơn hàng."/>
+  return <div className={quote?.data?'gateway-layout':'gateway-single'}>
+    {quote?.data && <Bill items={quote.data.items} amount={quote.total}/>}
+    <section className="payos-panel gateway-panel">
+    <PaymentHeader mode="Mô phỏng" title="Thanh toán qua payOS"/>
     {!items.length ? <p>Giỏ hàng đang trống. Hãy chọn món để bắt đầu.</p> :
       !quote ? <p role="status">Đang tính tiền món…</p> :
       quote.error ? <p className="alert err" role="alert">Chưa tính được tiền món. Hãy thử lại hoặc kiểm tra giỏ hàng.</p> :
       <>
-        <ul className="payos-lines" aria-label="Món trong giỏ">
-          {quote.data.items.map(item => <li key={item.sku}>
-            <span>{item.qty} × {item.name}</span><strong>{fmtVND(item.line_total)}</strong>
-          </li>)}
-        </ul>
-        <div className="payos-amount"><span>Tổng tiền món thử</span><strong>{fmtVND(quote.total)}</strong></div>
-        <p className="payos-muted">Số tiền thử chỉ gồm tiền món, chưa áp dụng ưu đãi và phí giao hàng.</p>
+        <ol className="gateway-steps">
+          <li><Icon name="receipt"/><div><strong>Kiểm tra số tiền</strong><small>Đối chiếu các món trong giỏ trước khi tiếp tục.</small></div></li>
+          <li><Icon name="wallet"/><div><strong>Thử chuyển khoản</strong><small>Chọn thanh toán thành công hoặc hủy ở bước sau.</small></div></li>
+          <li><Icon name="check"/><div><strong>Xem kết quả</strong><small>Trạng thái giao dịch hiển thị ngay tại đây.</small></div></li>
+        </ol>
         {error && <p className="alert err" role="alert">{error}</p>}
         <Button iconRight="arrowRight" loading={busy} data-testid="payos-local-create"
           onClick={() => {
             if (getCartGeneration() === generation) start({items: JSON.parse(input), expectedTotal: quote.total});
-          }}>Tạo phiên mô phỏng</Button>
+          }}>Tiếp tục với payOS</Button>
       </>}
     {items.length > 0 && (quote?.error || error) && <Button variant="ghost" icon="refresh" disabled={busy}
       onClick={() => retry(value => value + 1)}>Cập nhật giá thử</Button>}
-    <Link className="ui-btn btn-ghost" to={items.length ? '/gio' : '/san-pham'}>
+    <Link className="gateway-back" to={items.length ? '/gio' : '/san-pham'}>
       {items.length ? 'Quay lại giỏ hàng' : 'Xem thực đơn'}
     </Link>
-  </>;
+    </section>
+  </div>;
 }
 
 function StartPayos() {
@@ -94,12 +86,12 @@ function StartPayos() {
   const items = useCart();
   const generation = useCartGeneration();
   if (mode === 'local') return <TrialQuote key={generation} generation={generation} items={items}/>;
-  return <>
-    <PayosHeader title="Thanh toán payOS"/>
+  return <section className="gateway-single payos-panel gateway-panel">
+    <PaymentHeader title="Thanh toán payOS"/>
     {mode === null ? <p role="status">Đang kiểm tra phương thức thanh toán…</p> :
       <p>{mode === 'live' ? 'Xác minh đơn hàng để xem tùy chọn thanh toán qua payOS.' : 'payOS hiện chưa khả dụng.'}</p>}
     <Link className="ui-btn btn-ghost" to="/tra-cuu">Tra cứu đơn hàng</Link>
-  </>;
+  </section>;
 }
 
 function PayosSession({reference}) {
@@ -164,9 +156,9 @@ function PayosSession({reference}) {
 
   const [statusIcon, statusLabel] = statusDetails[status?.state] ?? [];
   const expiry = pending && expirationTime(status.expires);
-  return <>
-    <PayosHeader local={local} title={local ? 'Kết quả thanh toán thử' : 'Thanh toán payOS'}
-      description={local ? 'Phiên mô phỏng không trừ tiền và không tạo đơn hàng.' : undefined}/>
+  return <div className="gateway-single">
+    <section className="payos-panel gateway-panel">
+    <PaymentHeader mode={local?'Mô phỏng':null} title={pending?'Xác nhận thanh toán':'Kết quả thanh toán'}/>
     {!validPayosRef(reference) && <p className="alert err" role="alert">Mã phiên thanh toán không hợp lệ.</p>}
     {validPayosRef(reference) && !status && !error && <p role="status">Đang xác minh phiên thanh toán…</p>}
     {error && <p className="alert err" role="alert">{error}</p>}
@@ -188,23 +180,23 @@ function PayosSession({reference}) {
       {checkoutUrl && <a className="ui-btn btn-primary" href={checkoutUrl} referrerPolicy="no-referrer"
         data-testid="payos-gateway-link">Mở cổng thanh toán payOS <Icon name="external" size={18}/></a>}
     </>}
-    {validPayosRef(reference) && (status || error) && <Button variant="ghost" icon="refresh" loading={busy}
+    {validPayosRef(reference) && ((!local && status) || error) && <Button variant="ghost" icon="refresh" loading={busy}
       data-testid="payos-refresh" onClick={() => update(canReconcile ? signal => payosReconcile(reference, signal) : null)}>
       Cập nhật kết quả
     </Button>}
     {local && !pending && <Link className="ui-btn btn-ghost" to={PAYOS_PATH}>Thử giao dịch mới</Link>}
-    <Link className="ui-btn btn-ghost" to={local ? '/gio' : '/tra-cuu'}>{local ? 'Về giỏ hàng' : 'Về tra cứu đơn'}</Link>
-  </>;
+    <Link className="gateway-back" to={local ? '/gio' : '/tra-cuu'}>{local ? 'Về giỏ hàng' : 'Về tra cứu đơn'}</Link>
+    </section>
+  </div>;
 }
 
 export default function Payos() {
   usePageMeta('Thanh toán payOS', '', {noIndex: true});
   const [params] = useSearchParams();
   const reference = params.get('ref');
-  return <div className="cf-page payos-page">
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/">BizOps Café</Link> / Thanh toán payOS</nav>
-    <section className="payos-panel">
+  return <div className="cf-page gateway-page">
+    <nav className="crumb" aria-label="Đường dẫn">{reference ? <Link to="/">BizOps Café</Link> : <Link to="/gio">Giỏ hàng</Link>} / payOS</nav>
+
       {reference == null ? <StartPayos/> : <PayosSession key={reference} reference={reference}/>}
-    </section>
   </div>;
 }

@@ -1,7 +1,9 @@
--- Executed only by bootstrap-roles.js in the provisioning transaction.
+-- Shared ACLs. Managed deployments validate existing logins instead of altering them.
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 -- Khong superuser/createdb/createrole/bypassrls (chong leo thang quyen).
+-- local-only begin
 ALTER ROLE agent_ro NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+-- local-only end
 
 REVOKE ALL ON DATABASE __DATABASE__ FROM agent_ro;
 REVOKE ALL ON SCHEMA public FROM agent_ro;
@@ -92,7 +94,9 @@ GRANT USAGE, SELECT ON SEQUENCE tickets_id_seq, ratings_id_seq,
 -- ---------------------------------------------------------------------------
 
 
+-- local-only begin
 ALTER ROLE backend_rw NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+-- local-only end
 
 GRANT CONNECT ON DATABASE __DATABASE__ TO backend_rw;
 REVOKE CREATE ON SCHEMA public FROM backend_rw;
@@ -106,8 +110,10 @@ GRANT EXECUTE ON FUNCTION public.agent_budget_reserve(date,text,text,text,text,b
   public.agent_budget_settle(date,text,text,bigint,bigint,bigint,boolean),
   public.agent_budget_release(date,text,text) TO agent_ro;
 
+-- local-only begin
 ALTER DEFAULT PRIVILEGES FOR ROLE backend_rw IN SCHEMA public
   REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLES FROM backend_rw;
+-- local-only end
 
 -- ---------------------------------------------------------------------------
 -- 4. Chan tuong minh: neu ai do cap SELECT ON ALL TABLES, cac lenh nay thu hoi.
@@ -121,9 +127,11 @@ REVOKE ALL ON users, refresh_tokens, user_activation_tokens, login_throttles,
   pay_webhook_logs, reminder_log, notifications, notification_preferences
 FROM agent_ro;
 
+-- local-only begin
 COMMENT ON ROLE agent_ro IS
   'AI agent — allowlist doc + ghi gioi han (tickets/messages/ratings/audit). Khong co quyen tren users/employees/debts/payments.';
 COMMENT ON ROLE backend_rw IS
   'Backend ERP — toan quyen schema public cua DB nay, khong tao duoc role/database khac.';
+-- local-only end
 COMMENT ON VIEW customers_public_view IS
   'View che PII cho AI agent: phone/email da mask.';

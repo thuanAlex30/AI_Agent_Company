@@ -1,3 +1,4 @@
+import {Bill, PaymentHeader} from '../components/Payment.jsx';
 import {useEffect,useRef,useState} from 'react';
 import {Link,useSearchParams} from 'react-router-dom';
 import {useCart} from '../store/cart.js';
@@ -241,30 +242,29 @@ export default function Vnpay() {
 
   const paidAt = paymentDate(data?.payDate);
   const disablePayment = busy || !channel || (linking && !consent) || (choosingPlan && !selectedPlan);
-  return <div className="cf-page vn-page">
-    <nav className="crumb" aria-label="Đường dẫn"><Link to="/gio">Giỏ hàng</Link> / Thanh toán thử</nav>
-    <section className="vn-panel">
-      <div className="vn-top"><strong>VNPAY</strong><span>{data ? (local?'Mô phỏng nội bộ':'Sandbox'):'Thanh toán thử'}</span></div>
-      <h1 aria-live="polite">{statuses[data?.state] || 'Thanh toán thử VNPAY'}</h1>
-      <p>Chỉ thử quy trình thanh toán tiền món. Không trừ tiền thật, không tạo đơn bán hàng và không thay đổi giỏ hàng hay tồn kho.</p>
+  return <div className="cf-page gateway-page">
+    <nav className="crumb" aria-label="Đường dẫn"><Link to="/gio">Giỏ hàng</Link> / VNPAY</nav>
+    <div className={data?'gateway-layout':'gateway-single'}>
+    {data && <Bill items={data.items} amount={data.amount ?? data.total}/>}
+    <section className="vn-panel gateway-panel">
+      <PaymentHeader vn mode={data ? (local?'Mô phỏng':'Sandbox'):'Thanh toán thử'}
+        state={data?.state} title={statuses[data?.state] || 'Thanh toán qua VNPAY'}/>
       {(error || actionError?.key === viewKey) && <div className="alert err" role="alert">
         {error || actionError.message}
         {(error || !ref) && <button type="button" className="ui-btn btn-ghost" onClick={retryStatus}>Tải lại</button>}
       </div>}
       {!data && !error && <p role="status">Đang kiểm tra…</p>}
       {data && <>
-        <ul aria-label="Món đã chọn">{data.items.map(item=><li key={item.sku}>
-          <span>{item.qty} × {item.name}</span><strong>{fmtVND(item.line_total)}</strong>
-        </li>)}</ul>
-        <div className="vn-total"><span>Tổng tiền món</span><strong>{fmtVND(data.amount ?? data.total)}</strong></div>
         {!ref && <>
           <fieldset className="vn-fieldset" disabled={busy}>
             <legend>Chọn phương thức thanh toán</legend>
-            <div className="vn-options">{channels.map(key=><label className="vn-option" key={key}>
+            <div className="vn-options vn-channels">{channels.map(key=><label className="vn-option" key={key}>
               <input type="radio" name="vn-channel" value={key} checked={channel === key}
                 onChange={()=>{setChoice(key);setConsent(false);setActionError(null);}}/>
-              <span><strong>{methods[key][0]}</strong><small>{methods[key][1]}</small></span>
+              <Icon name={({auto:'grid',VNPAYQR:'qr',VNBANK:'building',INTCARD:'wallet',installment:'calendar',token:'key'})[key] || 'lock'} size={21}/>
+              <span><strong>{methods[key][0]}</strong></span>
             </label>)}</div>
+            {channel && methods[channel] && <p className="channel-hint"><Icon name="info" size={16}/>{methods[channel][1]}</p>}
             {!channels.length && <p role="status">Chưa có phương thức thanh toán khả dụng.</p>}
           </fieldset>
           {linking && <label className="vn-consent">
@@ -280,7 +280,7 @@ export default function Vnpay() {
           {choosingPlan && <Installments local={local} plans={plans} error={planResult?.error}
             retry={()=>refreshPlans(value=>value+1)} planId={planId} selectPlan={setPlanId} disabled={busy}/>}
           <button type="button" className="ui-btn btn-primary" disabled={disablePayment} onClick={startPayment}>
-            {busy?'Đang xử lý…':local?'Mở cổng mô phỏng':'Tiếp tục đến VNPAY Sandbox'} <Icon name="arrowRight" size={16}/>
+            {busy?'Đang xử lý…':local?'Tiếp tục với VNPAY':'Tiếp tục đến VNPAY Sandbox'} <Icon name="arrowRight" size={16}/>
           </button>
           {!local && <p className="vn-help">Chỉ nhập thông tin và thẻ thử nghiệm khi chuyển đến VNPAY Sandbox.</p>}
         </>}
@@ -312,5 +312,6 @@ export default function Vnpay() {
       </>}
       <Link to="/gio">Quay lại giỏ hàng</Link>
     </section>
+    </div>
   </div>;
 }
